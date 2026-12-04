@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "Fenêtre principale : seul le lien d'activation de Twitch peut être ouvert dans le navigateur du système.",
+  "windows": ["main"],
+  "permissions": [
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [{ "url": "https://www.twitch.tv/*" }]
+    }
+  ]
+}

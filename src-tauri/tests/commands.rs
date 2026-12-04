@@ -1,0 +1,146 @@
+//! Les commandes de la fenêtre, appelées par le mécanisme d'IPC de Tauri (exécution simulée, sans
+//! fenêtre native) : noms de commandes, clés d'arguments en camelCase et forme des erreurs.
+//!
+//! Ces tests ne sont pas exécutés sous Linux (Tauri y demande webkit2gtk) : c'est la CI Windows
+//! qui les compile et les lance (`cargo test --manifest-path src-tauri/Cargo.toml`).
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+use serde_json::{json, Value};
+use studio_app::{AppCore, AppDeps, AppHost, CoreFactory, HttpChatBackend};
+use studio_core::config::Config;
+use studio_engine::FakeEngine;
+use studio_twitch::auth::MemoryStore;
+use studio_twitch::HttpTwitch;
+use tauri::ipc::{CallbackFn, InvokeBody};
+use tauri::test::{get_ipc_response, mock_context, noop_assets, INVOKE_KEY};
+use tauri::webview::InvokeRequest;
+use tauri::{WebviewWindow, WebviewWindowBuilder};
+
+static DIRS: AtomicUsize = AtomicUsize::new(0);
+
+fn temp_dir() -> PathBuf {
+    let n = DIRS.fetch_add(1, Ordering::SeqCst);
+    let d = std::env::temp_dir().join(format!("obs-leger-shell-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// Une application et une fenêtre simulées avec les vraies commandes, sur un coeur sans réseau ni moteur réel.
+fn window(configured: bool) -> (tauri::App<tauri::test::MockRuntime>, WebviewWindow<tauri::test::MockRuntime>) {
+    let dir = temp_dir();
+    if configured {
+        std::fs::write(
+            dir.join("config.json"),
+            r#"{"client_id":"abc123","channel_login":"moncanal"}"#,
+        )
+        .unwrap();
+    }
+    let scenes = dir.join("scenes.json");
+    let factory: CoreFactory = Box::new(move |config: Config| {
+        let twitch = Arc::new(HttpTwitch::new(
+            "http://127.0.0.1:1".to_string(),
+            config.client_id.clone(),
+            String::new(),
+            String::new(),
+            String::new(),
+        ));
+        let chat = Arc::new(HttpChatBackend::new(twitch.clone()));
+        Ok(AppCore::new(AppDeps::new(
+            Box::new(FakeEngine::new()),
+            twitch,
+            chat,
+            Arc::new(MemoryStore::default()),
+            config,
+            scenes.clone(),
+        )))
+    });
+    let host = Arc::new(AppHost::new(dir.join("config.json"), factory, None));
+    let app = obs_leger_lib::install(tauri::test::mock_builder(), host)
+        .build(mock_context(noop_assets()))
+        .expect("application simulée");
+    let w = WebviewWindowBuilder::new(&app, "main", Default::default()).build().expect("fenêtre simulée");
+    // L'application doit rester en vie autant que la fenêtre.
+    (app, w)
+}
+
+fn invoke(w: &WebviewWindow<tauri::test::MockRuntime>, cmd: &str, args: Value) -> Result<Value, Value> {
+    get_ipc_response(
+        w,
+        InvokeRequest {
+            cmd: cmd.into(),
+            callback: CallbackFn(0),
+            error: CallbackFn(1),
+            url: "http://tauri.localhost".parse().unwrap(),
+            body: InvokeBody::Json(args),
+            headers: Default::default(),
+            invoke_key: INVOKE_KEY.to_string(),
+        },
+    )
+    .map(|b| b.deserialize::<Value>().unwrap())
+}
+
+#[test]
+fn les_commandes_du_contrat_repondent_avec_les_formes_attendues() {
+    let (_app, w) = window(true);
+    let scenes = invoke(&w, "list_scenes", json!({})).unwrap();
+    let first = scenes[0]["name"].as_str().unwrap().to_string();
+    assert!(scenes[0]["items"].is_array());
+
+    assert_eq!(invoke(&w, "apply_scene", json!({ "name": first })).unwrap(), Value::Null);
+    assert_eq!(invoke(&w, "set_volume", json!({ "channel": "Mic", "v": 0.5 })).unwrap(), Value::Null);
+    let v = invoke(&w, "get_volume", json!({ "channel": "Mic" })).unwrap();
+    assert!((v.as_f64().unwrap() - 0.5).abs() < 1e-6, "{v}");
+    assert_eq!(invoke(&w, "save_scene", json!({ "scene": scenes[0] })).unwrap(), Value::Null);
+    assert_eq!(invoke(&w, "stop_stream", json!({})).unwrap(), Value::Null);
+
+    let stats = invoke(&w, "get_stats", json!({})).unwrap();
+    for k in ["viewers", "uptimeSecs", "engine"] {
+        assert!(stats.get(k).is_some(), "{k} absent de {stats}");
+    }
+    let status = invoke(&w, "get_status", json!({})).unwrap();
+    for k in ["streaming", "webcamPresent", "loggedIn", "currentScene"] {
+        assert!(status.get(k).is_some(), "{k} absent de {status}");
+    }
+    assert_eq!(status["loggedIn"], json!(false));
+    assert_eq!(invoke(&w, "get_config", json!({})).unwrap()["configured"], json!(true));
+}
+
+#[test]
+fn une_erreur_rejette_avec_un_code_et_un_message() {
+    let (_app, w) = window(true);
+    let err = invoke(&w, "apply_scene", json!({ "name": "scène qui n'existe pas" })).unwrap_err();
+    assert_eq!(err["code"], json!("scene_inconnue"), "{err}");
+    assert!(err["message"].as_str().is_some_and(|m| !m.is_empty()), "{err}");
+    let err = invoke(&w, "chat_pairing", json!({})).unwrap_err();
+    assert_eq!(err["code"], json!("non_connecte"), "{err}");
+}
+
+#[test]
+fn le_premier_lancement_demande_la_configuration_puis_l_accepte_en_camel_case() {
+    let (_app, w) = window(false);
+    let c = invoke(&w, "get_config", json!({})).unwrap();
+    assert_eq!(c["configured"], json!(false));
+    let err = invoke(&w, "list_scenes", json!({})).unwrap_err();
+    assert_eq!(err["code"], json!("configuration"), "{err}");
+
+    // Clés en snake_case : refusées (Tauri attend des clés camelCase pour les paramètres snake_case).
+    assert!(invoke(&w, "set_config", json!({ "client_id": "abc123", "channel_login": "moncanal" })).is_err());
+    assert_eq!(
+        invoke(&w, "set_config", json!({ "clientId": "abc123", "channelLogin": "MonCanal" })).unwrap(),
+        Value::Null
+    );
+    let c = invoke(&w, "get_config", json!({})).unwrap();
+    assert_eq!(c["configured"], json!(true));
+    assert_eq!(c["channelLogin"], json!("moncanal"));
+    assert!(invoke(&w, "list_scenes", json!({})).unwrap().is_array());
+}
+
+#[test]
+fn une_commande_inconnue_est_refusee() {
+    let (_app, w) = window(true);
+    assert!(invoke(&w, "commande_qui_n_existe_pas", json!({})).is_err());
+}
