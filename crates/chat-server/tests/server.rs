@@ -51,6 +51,16 @@ impl TwitchApi for Fake {
     async fn send_message(&self, text: &str) -> Result<(), TwitchError> {
         self.result(format!("send:{text}"))
     }
+    async fn get_stream_key(&self) -> Result<studio_twitch::StreamKey, TwitchError> {
+        Err(TwitchError::Other("non utilisé".into()))
+    }
+    async fn get_viewer_count(&self) -> Result<Option<u32>, TwitchError> {
+        Ok(None)
+    }
+    async fn get_user(&self) -> Result<studio_twitch::TwitchUser, TwitchError> {
+        Err(TwitchError::Other("non utilisé".into()))
+    }
+    fn set_session(&self, _access_token: &str, _user_id: &str) {}
 }
 
 fn filter() -> Arc<Mutex<BotFilter>> {

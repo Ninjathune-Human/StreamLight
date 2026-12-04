@@ -80,7 +80,7 @@ impl HttpTwitch {
         let channel = self
             .send(
                 self.get("/helix/chat/badges")?
-                    .query(&[("broadcaster_id", self.broadcaster_id.as_str())]),
+                    .query(&[("broadcaster_id", self.broadcaster_id().as_str())]),
             )
             .await?;
         ImageCatalog::from_json(&global, &channel)

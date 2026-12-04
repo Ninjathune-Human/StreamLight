@@ -99,6 +99,9 @@ impl fmt::Display for EngineError {
 
 impl std::error::Error for EngineError {}
 
+/// Pas de supertrait `Send` : l'appelant qui partage un moteur entre fils le range dans
+/// `Box<dyn StreamEngine + Send>` (voir `studio-app`). `FakeEngine` est `Send` ; pour `ObsEngine`
+/// (Windows) cette propriété n'est pas vérifiée, voir le `TODO(gate-windows)` de `obs.rs`.
 pub trait StreamEngine {
     /// Applique la scène. En cas d'échec, la scène précédemment appliquée reste active.
     fn apply_scene(&mut self, s: &Scene) -> Result<(), EngineError>;
@@ -113,6 +116,9 @@ pub trait StreamEngine {
     fn volume(&self, ch: AudioChannel) -> f32;
     /// Mesures courantes ; des zéros hors diffusion.
     fn stats(&self) -> EngineStats;
+    /// Vrai si une webcam est utilisable. Sert à l'état affiché ; `apply_scene` reste l'arbitre
+    /// (`WebcamMissing`).
+    fn webcam_present(&self) -> bool;
 }
 
 /// Rectangle (x, y, largeur, hauteur) en pixels d'un `Transform` normalisé sur un canevas.

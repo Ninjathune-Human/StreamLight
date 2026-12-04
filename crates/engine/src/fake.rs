@@ -86,6 +86,10 @@ impl StreamEngine for FakeEngine {
         }
     }
 
+    fn webcam_present(&self) -> bool {
+        self.webcam_present
+    }
+
     fn stats(&self) -> EngineStats {
         if self.streaming {
             FAKE_STATS

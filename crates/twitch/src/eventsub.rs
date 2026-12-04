@@ -189,8 +189,8 @@ impl ChatSubscriber for HttpTwitch {
             "type": CHAT_TYPE,
             "version": "1",
             "condition": {
-                "broadcaster_user_id": self.broadcaster_id,
-                "user_id": self.user_id,
+                "broadcaster_user_id": self.broadcaster_id(),
+                "user_id": self.user_id(),
             },
             "transport": {"method": "websocket", "session_id": session_id},
         }));

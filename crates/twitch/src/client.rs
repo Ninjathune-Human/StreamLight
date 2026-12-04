@@ -1,4 +1,5 @@
 use std::fmt;
+use std::sync::RwLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
@@ -30,12 +31,51 @@ impl fmt::Display for TwitchError {
 
 impl std::error::Error for TwitchError {}
 
-/// Actions de modération et d'envoi sur le tchat Twitch.
+/// Clé de diffusion. Ni `Debug` ni aucun affichage ne la montrent : seule `expose` la rend, pour
+/// la remettre au moteur de diffusion.
+#[derive(Clone, PartialEq, Eq)]
+pub struct StreamKey(String);
+
+impl StreamKey {
+    pub fn new(key: String) -> Self {
+        Self(key)
+    }
+
+    /// Valeur de la clé. À n'utiliser que pour la donner au moteur de diffusion.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for StreamKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("StreamKey(<masquée>)")
+    }
+}
+
+/// Utilisateur propriétaire du jeton (Get Users sans paramètre).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TwitchUser {
+    pub id: String,
+    /// Nom de connexion, en minuscules.
+    pub login: String,
+}
+
+/// Actions de modération, d'envoi sur le tchat et lectures utiles à la diffusion.
 #[async_trait]
 pub trait TwitchApi: Send + Sync {
     async fn ban_user(&self, user_id: &str, reason: &str) -> Result<(), TwitchError>;
     async fn add_moderator(&self, user_id: &str) -> Result<(), TwitchError>;
     async fn send_message(&self, text: &str) -> Result<(), TwitchError>;
+    /// Clé de diffusion de la chaîne (`GET /helix/streams/key`, portée `channel:read:stream_key`).
+    async fn get_stream_key(&self) -> Result<StreamKey, TwitchError>;
+    /// Spectateurs de la chaîne ; `None` si elle n'est pas en ligne (`GET /helix/streams`).
+    async fn get_viewer_count(&self) -> Result<Option<u32>, TwitchError>;
+    /// Utilisateur du jeton (`GET /helix/users` sans paramètre).
+    async fn get_user(&self) -> Result<TwitchUser, TwitchError>;
+    /// Remplace le jeton d'accès et l'identifiant de l'utilisateur (aussi celui de la chaîne : la
+    /// clé de diffusion exige que les deux coïncident) pour les appels suivants.
+    fn set_session(&self, access_token: &str, user_id: &str);
 }
 
 /// Client HTTP de l'API Helix.
@@ -50,9 +90,13 @@ pub struct HttpTwitch {
     http: Result<reqwest::Client, String>,
     base_url: String,
     client_id: String,
+    session: RwLock<Session>,
+}
+
+struct Session {
     token: String,
-    pub(crate) broadcaster_id: String,
-    pub(crate) user_id: String,
+    broadcaster_id: String,
+    user_id: String,
 }
 
 impl HttpTwitch {
@@ -94,10 +138,22 @@ impl HttpTwitch {
             http,
             base_url: base_url.trim_end_matches('/').to_string(),
             client_id,
-            token,
-            broadcaster_id,
-            user_id,
+            session: RwLock::new(Session { token, broadcaster_id, user_id }),
         }
+    }
+
+    fn token(&self) -> String {
+        self.session.read().unwrap_or_else(|e| e.into_inner()).token.clone()
+    }
+
+    /// Identifiant de la chaîne (copie).
+    pub(crate) fn broadcaster_id(&self) -> String {
+        self.session.read().unwrap_or_else(|e| e.into_inner()).broadcaster_id.clone()
+    }
+
+    /// Identifiant du propriétaire du jeton (copie).
+    pub(crate) fn user_id(&self) -> String {
+        self.session.read().unwrap_or_else(|e| e.into_inner()).user_id.clone()
     }
 
     pub(crate) fn get(&self, path: &str) -> Result<reqwest::RequestBuilder, TwitchError> {
@@ -107,7 +163,7 @@ impl HttpTwitch {
             .map_err(|e| TwitchError::Other(format!("client HTTP indisponible: {e}")))?;
         Ok(http
             .get(format!("{}{}", self.base_url, path))
-            .bearer_auth(&self.token)
+            .bearer_auth(self.token())
             .header("Client-Id", &self.client_id))
     }
 
@@ -118,7 +174,7 @@ impl HttpTwitch {
             .map_err(|e| TwitchError::Other(format!("client HTTP indisponible: {e}")))?;
         Ok(http
             .post(format!("{}{}", self.base_url, path))
-            .bearer_auth(&self.token)
+            .bearer_auth(self.token())
             .header("Client-Id", &self.client_id))
     }
 
@@ -192,8 +248,8 @@ impl TwitchApi for HttpTwitch {
         let req = self
             .post("/helix/moderation/bans")?
             .query(&[
-                ("broadcaster_id", self.broadcaster_id.as_str()),
-                ("moderator_id", self.user_id.as_str()),
+                ("broadcaster_id", self.broadcaster_id().as_str()),
+                ("moderator_id", self.user_id().as_str()),
             ])
             .json(&json!({"data": {"user_id": user_id, "reason": reason}}));
         self.send(req).await.map(|_| ())
@@ -201,7 +257,7 @@ impl TwitchApi for HttpTwitch {
 
     async fn add_moderator(&self, user_id: &str) -> Result<(), TwitchError> {
         let req = self.post("/helix/moderation/moderators")?.query(&[
-            ("broadcaster_id", self.broadcaster_id.as_str()),
+            ("broadcaster_id", self.broadcaster_id().as_str()),
             ("user_id", user_id),
         ]);
         self.send(req).await.map(|_| ())
@@ -209,8 +265,8 @@ impl TwitchApi for HttpTwitch {
 
     async fn send_message(&self, text: &str) -> Result<(), TwitchError> {
         let req = self.post("/helix/chat/messages")?.json(&json!({
-            "broadcaster_id": self.broadcaster_id,
-            "sender_id": self.user_id,
+            "broadcaster_id": self.broadcaster_id(),
+            "sender_id": self.user_id(),
             "message": text,
         }));
         let body = self.send(req).await?;
@@ -228,4 +284,77 @@ impl TwitchApi for HttpTwitch {
             None => Err(TwitchError::Other("réponse sans résultat d'envoi".to_string())),
         }
     }
+
+    async fn get_stream_key(&self) -> Result<StreamKey, TwitchError> {
+        let broadcaster = self.broadcaster_id();
+        let req = self.get("/helix/streams/key")?.query(&[("broadcaster_id", broadcaster.as_str())]);
+        let body = self.send(req).await?;
+        // Aucune erreur de lecture n'est recopiée : elle pourrait citer un fragment de la clé.
+        let parsed: KeyResponse = serde_json::from_str(&body)
+            .map_err(|_| TwitchError::Other("réponse de clé de diffusion illisible".to_string()))?;
+        match parsed.data.into_iter().next() {
+            Some(item) if !item.stream_key.trim().is_empty() => Ok(StreamKey::new(item.stream_key)),
+            _ => Err(TwitchError::Other("réponse sans clé de diffusion".to_string())),
+        }
+    }
+
+    async fn get_viewer_count(&self) -> Result<Option<u32>, TwitchError> {
+        let broadcaster = self.broadcaster_id();
+        let req = self.get("/helix/streams")?.query(&[("user_id", broadcaster.as_str())]);
+        let body = self.send(req).await?;
+        let parsed: StreamsResponse = serde_json::from_str(&body)
+            .map_err(|_| TwitchError::Other("réponse des spectateurs illisible".to_string()))?;
+        Ok(parsed.data.first().map(|s| s.viewer_count))
+    }
+
+    async fn get_user(&self) -> Result<TwitchUser, TwitchError> {
+        let body = self.send(self.get("/helix/users")?).await?;
+        let parsed: UsersResponse = serde_json::from_str(&body)
+            .map_err(|_| TwitchError::Other("réponse de l'utilisateur illisible".to_string()))?;
+        match parsed.data.into_iter().next() {
+            Some(u) if !u.id.is_empty() => {
+                Ok(TwitchUser { id: u.id, login: u.login.trim().to_lowercase() })
+            }
+            _ => Err(TwitchError::Other("réponse sans utilisateur".to_string())),
+        }
+    }
+
+    fn set_session(&self, access_token: &str, user_id: &str) {
+        let mut s = self.session.write().unwrap_or_else(|e| e.into_inner());
+        s.token = access_token.to_string();
+        s.user_id = user_id.to_string();
+        s.broadcaster_id = user_id.to_string();
+    }
 }
+
+#[derive(Deserialize)]
+struct KeyResponse {
+    data: Vec<KeyItem>,
+}
+
+#[derive(Deserialize)]
+struct KeyItem {
+    stream_key: String,
+}
+
+#[derive(Deserialize)]
+struct StreamsResponse {
+    data: Vec<StreamItem>,
+}
+
+#[derive(Deserialize)]
+struct StreamItem {
+    viewer_count: u32,
+}
+
+#[derive(Deserialize)]
+struct UsersResponse {
+    data: Vec<UserItem>,
+}
+
+#[derive(Deserialize)]
+struct UserItem {
+    id: String,
+    login: String,
+}
+

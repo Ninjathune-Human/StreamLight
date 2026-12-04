@@ -255,3 +255,22 @@ fn canevas_transform_hors_bornes_est_borne_et_arrondi() {
     let t = Transform { x: 0.9, y: -0.5, w: 2.0, h: 0.3333 };
     assert_eq!(to_canvas_rect(t, 1920, 1080), (0.0, 0.0, 1920.0, 360.0));
 }
+
+#[test]
+fn le_moteur_factice_signale_la_presence_de_la_webcam() {
+    assert!(FakeEngine::new().webcam_present());
+    assert!(!FakeEngine::without_webcam().webcam_present());
+}
+
+#[test]
+fn le_moteur_factice_peut_etre_confie_a_un_autre_fil() {
+    fn assert_send<T: Send>() {}
+    assert_send::<FakeEngine>();
+    assert_send::<Box<dyn StreamEngine + Send>>();
+    let mut b: Box<dyn StreamEngine + Send> = Box::new(FakeEngine::new());
+    let h = std::thread::spawn(move || {
+        b.set_volume(AudioChannel::Mic, 0.5);
+        b.volume(AudioChannel::Mic)
+    });
+    assert_eq!(h.join().unwrap(), 0.5);
+}

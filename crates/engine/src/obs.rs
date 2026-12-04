@@ -254,6 +254,14 @@ impl ObsEngine {
 }
 
 impl StreamEngine for ObsEngine {
+    fn webcam_present(&self) -> bool {
+        // TODO(gate-windows) : aucune énumération de caméras n'est confirmée dans libobs-wrapper.
+        // Valeur prudente : `true`, pour ne pas masquer les scènes à webcam ; `apply_scene` signale
+        // l'absence réelle. Vérifier aussi que `ObsEngine` est `Send` (requis par `studio-app`,
+        // qui le range dans `Box<dyn StreamEngine + Send>`) : non vérifiable sous Linux.
+        true
+    }
+
     fn apply_scene(&mut self, s: &Scene) -> Result<(), EngineError> {
         let key = self.pick_key(s);
         if self.slots.get(&key).and_then(|sl| sl.def.as_ref()) != Some(s) {

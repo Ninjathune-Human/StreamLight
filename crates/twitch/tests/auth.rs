@@ -139,7 +139,8 @@ fn les_portees_demandees_sont_celles_de_la_conception() {
             "user:read:chat",
             "user:write:chat",
             "moderator:manage:banned_users",
-            "channel:manage:moderators"
+            "channel:manage:moderators",
+            "channel:read:stream_key"
         ]
     );
 }

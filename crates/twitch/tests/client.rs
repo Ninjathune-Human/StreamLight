@@ -204,3 +204,171 @@ async fn reponse_trop_lente_donne_other_dans_un_delai_borne() {
     assert!(matches!(c.add_moderator("42").await, Err(TwitchError::Other(_))));
     assert!(t.elapsed() < std::time::Duration::from_millis(1500), "{:?}", t.elapsed());
 }
+
+// ---------------------------------------------------------------------------
+// Tâche 12a : clé de diffusion, spectateurs, utilisateur du jeton, changement de session.
+// ---------------------------------------------------------------------------
+
+const KEY: &str = "live_123456_SECRETKEYSECRETKEY";
+
+#[tokio::test]
+async fn cle_de_diffusion_utilise_le_point_de_terminaison_verifie() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/helix/streams/key"))
+        .and(query_param("broadcaster_id", "B1"))
+        .and(header("Authorization", "Bearer tok"))
+        .and(header("Client-Id", "cid"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":[{"stream_key": KEY}]})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let key = client(server.uri()).get_stream_key().await.unwrap();
+    assert_eq!(key.expose(), KEY);
+}
+
+#[tokio::test]
+async fn la_cle_de_diffusion_n_apparait_dans_aucun_debug_ni_affichage() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/helix/streams/key"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":[{"stream_key": KEY}]})))
+        .mount(&server)
+        .await;
+    let key = client(server.uri()).get_stream_key().await.unwrap();
+    assert!(!format!("{key:?}").contains("SECRETKEY"));
+    assert!(!format!("{key:#?}").contains("SECRETKEY"));
+    let ok: Result<_, TwitchError> = Ok(key);
+    assert!(!format!("{ok:?}").contains("SECRETKEY"));
+}
+
+#[tokio::test]
+async fn cle_de_diffusion_reponses_anormales_sans_fuite() {
+    // Corps illisible dont une valeur ressemble à une clé : l'erreur ne la recopie pas.
+    for body in [
+        json!({"data":[]}),
+        json!({"data":[{"stream_key": ""}]}),
+        json!({"data": KEY}),
+        json!({"data":[{"stream_key": 12345}], "x": KEY}),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/helix/streams/key"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(&server)
+            .await;
+        match client(server.uri()).get_stream_key().await {
+            Err(e) => {
+                assert!(!format!("{e:?}").contains("SECRETKEY"));
+                assert!(!e.to_string().contains("SECRETKEY"));
+            }
+            Ok(k) => panic!("attendu une erreur, obtenu {k:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn cle_de_diffusion_401_et_403() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/helix/streams/key"))
+        .respond_with(ResponseTemplate::new(401))
+        .mount(&server)
+        .await;
+    assert_eq!(client(server.uri()).get_stream_key().await.unwrap_err(), TwitchError::Unauthorized);
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/helix/streams/key"))
+        .respond_with(ResponseTemplate::new(403).set_body_string("etapes supplementaires"))
+        .mount(&server)
+        .await;
+    assert!(matches!(client(server.uri()).get_stream_key().await, Err(TwitchError::Other(_))));
+}
+
+#[tokio::test]
+async fn spectateurs_lit_viewer_count() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/helix/streams"))
+        .and(query_param("user_id", "B1"))
+        .and(header("Authorization", "Bearer tok"))
+        .and(header("Client-Id", "cid"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"data":[{"id":"1","user_id":"B1","viewer_count": 87}]}),
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
+    assert_eq!(client(server.uri()).get_viewer_count().await, Ok(Some(87)));
+}
+
+#[tokio::test]
+async fn spectateurs_chaine_hors_ligne_donne_none() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/helix/streams"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":[]})))
+        .mount(&server)
+        .await;
+    assert_eq!(client(server.uri()).get_viewer_count().await, Ok(None));
+}
+
+#[tokio::test]
+async fn spectateurs_erreurs_et_valeurs_hostiles() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/helix/streams"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+    assert!(client(server.uri()).get_viewer_count().await.is_err());
+    // Valeur hors plage ou de mauvais type : jamais de panique.
+    for body in [
+        json!({"data":[{"viewer_count": -5}]}),
+        json!({"data":[{"viewer_count": 99999999999u64}]}),
+        json!({"data":[{"viewer_count": "x"}]}),
+        json!({"data":[{}]}),
+        json!("n'importe quoi"),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/helix/streams"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(&server)
+            .await;
+        assert!(client(server.uri()).get_viewer_count().await.is_err());
+    }
+}
+
+#[tokio::test]
+async fn utilisateur_du_jeton_sans_parametre() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/helix/users"))
+        .and(header("Authorization", "Bearer tok"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"data":[{"id":"777","login":"MonCanal","display_name":"MonCanal"}]}),
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let u = client(server.uri()).get_user().await.unwrap();
+    assert_eq!(u.id, "777");
+    assert_eq!(u.login, "moncanal");
+}
+
+#[tokio::test]
+async fn set_session_change_jeton_et_identifiants_pour_les_appels_suivants() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/helix/streams"))
+        .and(query_param("user_id", "U2"))
+        .and(header("Authorization", "Bearer nouveau"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":[{"viewer_count": 3}]})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let c = client(server.uri());
+    c.set_session("nouveau", "U2");
+    assert_eq!(c.get_viewer_count().await, Ok(Some(3)));
+}
