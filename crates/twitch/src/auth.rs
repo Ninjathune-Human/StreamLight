@@ -6,7 +6,7 @@
 //! d'erreur ni dans les sorties `Debug`.
 
 use std::fmt;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -38,6 +38,12 @@ pub enum AuthError {
     Denied,
     /// Le code d'appareil a expiré ou n'est plus valable : recommencer la connexion.
     Expired,
+    /// Aucun jeton enregistré : lancer la connexion par code.
+    NoStoredToken,
+    /// Le renouvellement a réussi mais l'enregistrement a échoué. Le jeton de renouvellement est à
+    /// usage unique : le nouveau jeton est porté ici (son `Debug` masque les secrets) pour que
+    /// l'appelant réessaie `store_token` ; le message affiché ne contient aucun secret.
+    StoreAfterRefresh(Token),
 }
 
 impl fmt::Display for AuthError {
@@ -51,6 +57,11 @@ impl fmt::Display for AuthError {
             }
             AuthError::Denied => write!(f, "Autorisation refusée par l'utilisateur"),
             AuthError::Expired => write!(f, "Le code de connexion a expiré : recommencer la connexion"),
+            AuthError::NoStoredToken => write!(f, "Aucun jeton enregistré : connexion à Twitch nécessaire"),
+            AuthError::StoreAfterRefresh(_) => write!(
+                f,
+                "Jeton renouvelé mais enregistrement impossible : réessayer l'enregistrement avant de perdre le jeton"
+            ),
         }
     }
 }
@@ -59,7 +70,7 @@ impl std::error::Error for AuthError {}
 
 /// Jeton utilisateur. `Debug` masque les deux secrets ; la structure n'est pas sérialisable
 /// directement (le coffre utilise une forme interne).
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Token {
     pub access_token: String,
     pub refresh_token: String,
@@ -98,11 +109,16 @@ fn decode(s: &str) -> Result<Token, AuthError> {
     // Le contenu n'est jamais cité dans l'erreur.
     let stored: StoredToken = serde_json::from_str(s)
         .map_err(|_| AuthError::Store("jeton illisible dans le coffre".to_string()))?;
-    Ok(Token {
-        access_token: stored.access_token,
-        refresh_token: stored.refresh_token,
-        expires_at: UNIX_EPOCH + Duration::from_secs(stored.expires_at_unix),
-    })
+    let expires_at = UNIX_EPOCH
+        .checked_add(Duration::from_secs(stored.expires_at_unix))
+        .ok_or_else(|| AuthError::Store("jeton illisible dans le coffre".to_string()))?;
+    Ok(Token { access_token: stored.access_token, refresh_token: stored.refresh_token, expires_at })
+}
+
+/// Relit un jeton depuis sa forme enregistrée (exposé pour les tests de coffres personnalisés).
+#[doc(hidden)]
+pub fn decode_stored(s: &str) -> Result<Token, AuthError> {
+    decode(s)
 }
 
 /// Coffre de jetons.
@@ -141,6 +157,10 @@ impl TokenStore for MemoryStore {
 
 /// Coffre du système via la crate `keyring` (Gestionnaire d'identifiants sous Windows).
 /// Le jeton y est enregistré en JSON, service `obs-leger`, utilisateur `twitch-token`.
+///
+/// Hors Windows, `keyring` n'a aucun coffre persistant dans cette configuration (il se rabattrait
+/// sur un coffre factice qui oublie tout au prochain lancement) : toutes les opérations renvoient
+/// donc `AuthError::Store("coffre système indisponible sur cette plateforme")`.
 pub struct KeyringStore {
     service: String,
     user: String,
@@ -154,6 +174,9 @@ impl Default for KeyringStore {
 
 impl KeyringStore {
     fn entry(&self) -> Result<keyring::Entry, AuthError> {
+        if !cfg!(windows) {
+            return Err(AuthError::Store("coffre système indisponible sur cette plateforme".to_string()));
+        }
         keyring::Entry::new(&self.service, &self.user).map_err(|e| AuthError::Store(e.to_string()))
     }
 }
@@ -284,12 +307,11 @@ fn url(base_url: &str, path: &str) -> String {
     format!("{}{}", base_url.trim_end_matches('/'), path)
 }
 
-fn token_from(resp: TokenResponse) -> Token {
-    Token {
-        access_token: resp.access_token,
-        refresh_token: resp.refresh_token,
-        expires_at: SystemTime::now() + Duration::from_secs(resp.expires_in),
-    }
+fn token_from(resp: TokenResponse) -> Result<Token, AuthError> {
+    let expires_at = SystemTime::now()
+        .checked_add(Duration::from_secs(resp.expires_in))
+        .ok_or_else(|| AuthError::BadResponse("durée de validité du jeton hors limites".to_string()))?;
+    Ok(Token { access_token: resp.access_token, refresh_token: resp.refresh_token, expires_at })
 }
 
 /// Démarre le flux : `POST {base_url}/oauth2/device` avec `client_id` et `scopes`
@@ -347,7 +369,7 @@ pub async fn poll_device_flow(
     if status.is_success() {
         let t: TokenResponse = serde_json::from_str(&text)
             .map_err(|_| AuthError::BadResponse("réponse de jeton illisible".to_string()))?;
-        return Ok(PollResult::Granted(token_from(t)));
+        return Ok(PollResult::Granted(token_from(t)?));
     }
     if status.as_u16() == 400 {
         let body: ErrorBody = serde_json::from_str(&text).unwrap_or_default();
@@ -377,7 +399,8 @@ pub async fn wait_for_token(
     opts: &PollOptions,
 ) -> Result<Token, AuthError> {
     let start = Instant::now();
-    let mut interval = opts.interval;
+    // Au moins 1 ms : un intervalle nul sonderait en boucle serrée.
+    let mut interval = opts.interval.max(Duration::from_millis(1));
     loop {
         let remaining = opts.deadline.saturating_sub(start.elapsed());
         if remaining.is_zero() {
@@ -418,10 +441,41 @@ pub async fn refresh(
             .json()
             .await
             .map_err(|_| AuthError::BadResponse("réponse de renouvellement illisible".to_string()))?;
-        return Ok(token_from(t));
+        return token_from(t);
     }
     match status.as_u16() {
         400 | 401 => Err(AuthError::RefreshRejected),
         s => Err(AuthError::BadResponse(format!("HTTP {s} au renouvellement du jeton"))),
+    }
+}
+
+fn refresh_lock() -> &'static tokio::sync::Mutex<()> {
+    static LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+/// Renouvelle le jeton enregistré et enregistre le résultat, de façon sérialisée dans le processus
+/// (verrou global `tokio::sync::Mutex` : deux renouvellements simultanés s'invalideraient, le jeton
+/// de renouvellement étant à usage unique ; le second attend puis relit le jeton déjà renouvelé).
+///
+/// - Aucun jeton enregistré : `AuthError::NoStoredToken`.
+/// - Renouvellement refusé : `AuthError::RefreshRejected`, l'ancien jeton reste en place (rien n'est
+///   effacé en silence) ; l'interface relance la connexion par code, dont le résultat le remplacera.
+/// - Enregistrement impossible après un renouvellement réussi : `AuthError::StoreAfterRefresh`
+///   qui porte le nouveau jeton pour un nouvel essai d'enregistrement.
+///
+/// Ne protège pas contre un arrêt du processus entre l'échange et l'écriture dans le coffre.
+pub async fn refresh_and_store(
+    store: &dyn TokenStore,
+    http: &reqwest::Client,
+    base_url: &str,
+    client_id: &str,
+) -> Result<Token, AuthError> {
+    let _guard = refresh_lock().lock().await;
+    let current = store.load_token()?.ok_or(AuthError::NoStoredToken)?;
+    let new = refresh(http, base_url, client_id, &current.refresh_token).await?;
+    match store.store_token(&new) {
+        Ok(()) => Ok(new),
+        Err(_) => Err(AuthError::StoreAfterRefresh(new)),
     }
 }

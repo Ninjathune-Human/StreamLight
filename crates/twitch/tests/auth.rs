@@ -1,10 +1,11 @@
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
 use studio_core::config::Config;
 use studio_twitch::auth::{
     poll_device_flow, refresh, start_device_flow, wait_for_token, AuthError, DeviceCode,
-    MemoryStore, PollOptions, PollResult, Token, TokenStore, SCOPES,
+    refresh_and_store, MemoryStore, PollOptions, PollResult, Token, TokenStore, SCOPES,
 };
 use wiremock::matchers::{body_string_contains, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -287,9 +288,11 @@ async fn le_sondage_s_arrete_a_l_echeance_meme_si_l_attente_dure() {
 #[tokio::test]
 async fn reponse_inattendue_pendant_le_sondage_est_une_erreur_et_non_une_boucle() {
     let server = MockServer::start().await;
-    Mock::given(method("POST")).and(path("/oauth2/token")).respond_with(ResponseTemplate::new(500)).expect(1).mount(&server).await;
+    Mock::given(method("POST")).and(path("/oauth2/token")).respond_with(ResponseTemplate::new(500).set_body_string(format!("erreur {DEVICE} {REFRESH} {ACCESS}"))).expect(1).mount(&server).await;
     let err = wait_for_token(&http(), &server.uri(), "c", &device(), &fast(2000)).await.unwrap_err();
     assert!(matches!(err, AuthError::BadResponse(_)), "{err:?}");
+    let txt = format!("{err} {err:?}");
+    assert!(!txt.contains(DEVICE) && !txt.contains(REFRESH) && !txt.contains(ACCESS), "{txt}");
 }
 
 #[tokio::test]
@@ -328,11 +331,192 @@ async fn renouvellement_refuse_demande_une_reconnexion() {
     Mock::given(method("POST"))
         .and(path("/oauth2/token"))
         .respond_with(ResponseTemplate::new(400).set_body_json(
-            serde_json::json!({"status": 400, "message": "Invalid refresh token"}),
+            serde_json::json!({"status": 400, "message": format!("Invalid refresh token {REFRESH} {ACCESS}")}),
         ))
         .mount(&server)
         .await;
     let err = refresh(&http(), &server.uri(), "c", REFRESH).await.unwrap_err();
     assert!(matches!(err, AuthError::RefreshRejected), "{err:?}");
     assert!(!format!("{err} {err:?}").contains(REFRESH));
+}
+
+// ---------- renouvellement avec enregistrement ----------
+
+/// Coffre dont l'écriture échoue quand `fail_store` est vrai.
+struct FlakyStore {
+    inner: MemoryStore,
+    fail_store: Mutex<bool>,
+}
+
+impl TokenStore for FlakyStore {
+    fn store_token(&self, t: &Token) -> Result<(), AuthError> {
+        if *self.fail_store.lock().unwrap() {
+            return Err(AuthError::Store("coffre verrouillé".to_string()));
+        }
+        self.inner.store_token(t)
+    }
+    fn load_token(&self) -> Result<Option<Token>, AuthError> {
+        self.inner.load_token()
+    }
+    fn clear_token(&self) -> Result<(), AuthError> {
+        self.inner.clear_token()
+    }
+}
+
+async fn serveur_renouvellement() -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/oauth2/token"))
+        .and(body_string_contains(format!("refresh_token={REFRESH}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "access_token": "NOUVEAUACCES", "refresh_token": "NOUVEAURENOUV", "expires_in": 14000,
+            "token_type": "bearer"
+        })))
+        .mount(&server)
+        .await;
+    server
+}
+
+#[tokio::test]
+async fn renouvellement_enregistre_remplace_le_jeton() {
+    let server = serveur_renouvellement().await;
+    let store = FlakyStore { inner: MemoryStore::default(), fail_store: Mutex::new(false) };
+    store.store_token(&token()).unwrap();
+    let t = refresh_and_store(&store, &http(), &server.uri(), "c").await.unwrap();
+    assert_eq!(t.refresh_token, "NOUVEAURENOUV");
+    assert_eq!(store.load_token().unwrap().unwrap().refresh_token, "NOUVEAURENOUV");
+}
+
+#[tokio::test]
+async fn echec_d_enregistrement_apres_renouvellement_rend_le_jeton_recuperable() {
+    let server = serveur_renouvellement().await;
+    let store = FlakyStore { inner: MemoryStore::default(), fail_store: Mutex::new(false) };
+    store.store_token(&token()).unwrap();
+    *store.fail_store.lock().unwrap() = true;
+    let err = refresh_and_store(&store, &http(), &server.uri(), "c").await.unwrap_err();
+    let texte = format!("{err} {err:?}");
+    assert!(!texte.contains("NOUVEAUACCES") && !texte.contains("NOUVEAURENOUV"), "{texte}");
+    match err {
+        AuthError::StoreAfterRefresh(t) => {
+            *store.fail_store.lock().unwrap() = false;
+            store.store_token(&t).unwrap();
+            assert_eq!(store.load_token().unwrap().unwrap().refresh_token, "NOUVEAURENOUV");
+        }
+        autre => panic!("erreur inattendue : {autre:?}"),
+    }
+}
+
+#[tokio::test]
+async fn renouvellement_sans_jeton_enregistre_est_une_erreur_claire() {
+    let server = MockServer::start().await;
+    let store = MemoryStore::default();
+    let err = refresh_and_store(&store, &http(), &server.uri(), "c").await.unwrap_err();
+    assert!(matches!(err, AuthError::NoStoredToken), "{err:?}");
+    assert!(err.to_string().contains("Aucun jeton"));
+}
+
+#[tokio::test]
+async fn renouvellement_refuse_laisse_l_ancien_jeton() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST")).and(path("/oauth2/token")).respond_with(error_400("Invalid refresh token")).mount(&server).await;
+    let store = MemoryStore::default();
+    store.store_token(&token()).unwrap();
+    let err = refresh_and_store(&store, &http(), &server.uri(), "c").await.unwrap_err();
+    assert!(matches!(err, AuthError::RefreshRejected), "{err:?}");
+    assert_eq!(store.load_token().unwrap().unwrap().refresh_token, REFRESH);
+}
+
+#[tokio::test]
+async fn deux_renouvellements_simultanes_sont_serialises() {
+    let server = MockServer::start().await;
+    // Le premier échange réussit ; le jeton de renouvellement d'origine devient invalide ensuite.
+    Mock::given(method("POST"))
+        .and(path("/oauth2/token"))
+        .and(body_string_contains(format!("refresh_token={REFRESH}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "access_token": "A2", "refresh_token": "R2", "expires_in": 14000, "token_type": "bearer"
+        })))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/oauth2/token"))
+        .and(body_string_contains("refresh_token=R2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "access_token": "A3", "refresh_token": "R3", "expires_in": 14000, "token_type": "bearer"
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST")).and(path("/oauth2/token")).respond_with(error_400("Invalid refresh token")).mount(&server).await;
+    let store = MemoryStore::default();
+    store.store_token(&token()).unwrap();
+    let h = http();
+    let uri = server.uri();
+    let (a, b) = tokio::join!(
+        refresh_and_store(&store, &h, &uri, "c"),
+        refresh_and_store(&store, &h, &uri, "c")
+    );
+    assert!(a.is_ok() && b.is_ok(), "{a:?} {b:?}");
+    assert_eq!(store.load_token().unwrap().unwrap().refresh_token, "R3");
+}
+
+// ---------- débordements ----------
+
+#[test]
+fn entree_du_coffre_corrompue_avec_echeance_enorme_ne_panique_pas() {
+    // Chemin `decode` : on place l'entrée corrompue via un coffre qui renvoie du JSON brut.
+    struct Brut;
+    impl TokenStore for Brut {
+        fn store_token(&self, _: &Token) -> Result<(), AuthError> {
+            Ok(())
+        }
+        fn load_token(&self) -> Result<Option<Token>, AuthError> {
+            studio_twitch::auth::decode_stored(
+                r#"{"access_token":"a","refresh_token":"r","expires_at_unix":18446744073709551615}"#,
+            )
+            .map(Some)
+        }
+        fn clear_token(&self) -> Result<(), AuthError> {
+            Ok(())
+        }
+    }
+    let err = Brut.load_token().unwrap_err();
+    assert_eq!(err, AuthError::Store("jeton illisible dans le coffre".to_string()));
+}
+
+#[tokio::test]
+async fn expires_in_enorme_donne_une_erreur_et_non_une_panique() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/oauth2/token"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(format!(
+            r#"{{"access_token":"{ACCESS}","refresh_token":"{REFRESH}","expires_in":18446744073709551615}}"#
+        )))
+        .mount(&server)
+        .await;
+    let err = refresh(&http(), &server.uri(), "c", "x").await.unwrap_err();
+    assert!(matches!(err, AuthError::BadResponse(_)), "{err:?}");
+    let err = poll_device_flow(&http(), &server.uri(), "c", &device()).await.unwrap_err();
+    assert!(matches!(err, AuthError::BadResponse(_)), "{err:?}");
+    let txt = format!("{err} {err:?}");
+    assert!(!txt.contains(ACCESS) && !txt.contains(REFRESH));
+}
+
+#[tokio::test]
+async fn intervalle_nul_est_releve_a_une_milliseconde() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST")).and(path("/oauth2/token")).respond_with(pending()).mount(&server).await;
+    let opts = PollOptions { interval: Duration::ZERO, slow_down_step: Duration::ZERO, deadline: Duration::from_millis(60) };
+    let err = wait_for_token(&http(), &server.uri(), "c", &device(), &opts).await.unwrap_err();
+    assert!(matches!(err, AuthError::Expired), "{err:?}");
+    let n = server.received_requests().await.unwrap().len();
+    assert!(n <= 61, "au plus un sondage par milliseconde, reçu {n}");
+}
+
+#[test]
+fn le_coffre_systeme_est_indisponible_hors_windows() {
+    if !cfg!(windows) {
+        let err = studio_twitch::auth::load_token().unwrap_err();
+        assert_eq!(err, AuthError::Store("coffre système indisponible sur cette plateforme".to_string()));
+    }
 }

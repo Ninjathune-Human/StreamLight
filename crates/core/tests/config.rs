@@ -115,3 +115,29 @@ fn le_fichier_ne_contient_que_les_deux_champs() {
     cles.sort();
     assert_eq!(cles, ["channel_login", "client_id"]);
 }
+
+#[test]
+fn sauvegardes_concurrentes_laissent_un_fichier_valide_sans_temporaire() {
+    let d = temp_dir();
+    let p = d.join("config.json");
+    let handles: Vec<_> = (0..4)
+        .map(|i| {
+            let p = p.clone();
+            std::thread::spawn(move || {
+                for j in 0..25 {
+                    let c = Config { client_id: format!("id{i}"), channel_login: format!("c{j}") };
+                    c.save_to(&p).unwrap();
+                }
+            })
+        })
+        .collect();
+    for h in handles {
+        h.join().unwrap();
+    }
+    assert!(Config::load_from(&p).unwrap().is_some());
+    let noms: Vec<String> = std::fs::read_dir(&d)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(noms, vec!["config.json".to_string()]);
+}
