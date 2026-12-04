@@ -6,6 +6,7 @@
 mod fake;
 #[cfg(windows)]
 mod obs;
+mod stats;
 
 use std::fmt;
 
@@ -14,6 +15,7 @@ use studio_core::scene::{Scene, Transform};
 pub use fake::FakeEngine;
 #[cfg(windows)]
 pub use obs::ObsEngine;
+pub use stats::{snapshot, StatsSnapshot};
 
 /// Débit vidéo minimal accepté, en kbit/s.
 pub const MIN_BITRATE_KBPS: u32 = 500;

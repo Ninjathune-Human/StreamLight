@@ -1,10 +1,10 @@
 # État
 
-Généré par orchestrator/run-checks.sh le 2026-12-04T21:04:50Z.
+Généré par orchestrator/run-checks.sh le 2026-12-04T21:05:54Z.
 
 ## Critères
 
-Résultat : 10 réussis sur 10.
+Résultat : 11 réussis sur 11.
 
 | Id | Description | État |
 |---|---|---|
@@ -18,6 +18,7 @@ Résultat : 10 réussis sur 10.
 | C08 | Catalogue de badges et emotes | réussi |
 | C09 | Serveur de tchat | réussi |
 | C10 | Moteur de diffusion (FakeEngine, validation, volumes, stats) | réussi |
+| C11 | Statistiques (durée, spectateurs, mesures du moteur) | réussi |
 
 ## Tâches
 

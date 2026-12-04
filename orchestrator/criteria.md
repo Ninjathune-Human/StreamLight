@@ -20,3 +20,4 @@ C07 | Réception du tchat EventSub | cargo test -p studio-twitch --test eventsub
 C08 | Catalogue de badges et emotes | cargo test -p studio-twitch --test catalog | tous les tests passent
 C09 | Serveur de tchat | cargo test -p studio-chat-server --test server | tous les tests passent
 C10 | Moteur de diffusion (FakeEngine, validation, volumes, stats) | cargo test -p studio-engine --test engine | tous les tests passent
+C11 | Statistiques (durée, spectateurs, mesures du moteur) | cargo test -p studio-engine --test stats | tous les tests passent
