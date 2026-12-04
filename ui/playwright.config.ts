@@ -43,9 +43,11 @@ export default defineConfig({
   outputDir: './test-results',
   use: { trace: 'off', baseURL: `http://127.0.0.1:${MAIN_PORT}` },
   webServer: {
-    command: 'node build-main.mjs && node serve-main.mjs',
+    // Construction avec mock (tests), puis construction de production dans dist/release (test du refus hors fenêtre native).
+    command: 'node build-main.mjs --mock && node build-main.mjs --out dist/release && node serve-main.mjs',
     url: `http://127.0.0.1:${MAIN_PORT}/`,
-    reuseExistingServer: false,
+    // Réutilise un serveur déjà lancé : deux exécutions simultanées (ou chat.spec.ts seul) ne se heurtent pas sur le port.
+    reuseExistingServer: true,
     timeout: 60_000,
     env: { MAIN_PORT: String(MAIN_PORT) },
   },

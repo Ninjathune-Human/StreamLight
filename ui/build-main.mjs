@@ -8,7 +8,11 @@ import { build, transform } from 'esbuild';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const src = resolve(root, 'src/main');
-const out = resolve(root, 'dist/main');
+const argv = process.argv.slice(2);
+// --mock : construction de développement et de test (API simulée) ; sans : production, sans aucun mock.
+const mock = argv.includes('--mock');
+const outArg = argv.indexOf('--out');
+const out = resolve(root, outArg >= 0 ? argv[outArg + 1] : 'dist/main');
 
 // Mêmes polices que la page de tchat (DECISIONS.md, tâche 11a) : Inter 400 et 500, Fraunces 400, licence OFL-1.1.
 const fonts = [
@@ -31,6 +35,7 @@ await build({
   minify: true,
   legalComments: 'none',
   charset: 'utf8',
+  define: { __MOCK__: String(mock) },
   logLevel: 'error',
 });
 
@@ -64,4 +69,11 @@ if (remote.length) throw new Error(`CSP : origine distante interdite : ${remote.
 if (/ style="/.test(html) || /<style/.test(html)) throw new Error('index.html : aucun style en ligne (la CSP les refuse)');
 if (/@import|url\(\s*["']?(https?:)?\/\//.test(css)) throw new Error('main.css : aucune ressource distante');
 
-console.log(`fenêtre principale construite dans dist/main (${(css.length / 1024).toFixed(1)} Ko de CSS)`);
+if (!mock) {
+  const js = readFileSync(resolve(out, 'main.js'), 'utf8');
+  for (const needle of ['__mock', 'ABCD-EFGH', 'Démarrage']) {
+    if (js.includes(needle)) throw new Error(`construction de production : « ${needle} » (mock) présent dans main.js`);
+  }
+}
+
+console.log(`fenêtre principale construite dans ${out.replace(root + '/', '')} (${mock ? 'avec mock' : 'production'}, ${(css.length / 1024).toFixed(1)} Ko de CSS)`);

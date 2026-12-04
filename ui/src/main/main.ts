@@ -9,6 +9,10 @@ const STATS_POLL_MS = 1000;
 const LOGIN_POLL_MS = 2000;
 const VOLUME_THROTTLE_MS = 50;
 const ALERT_MS = 6000;
+/** Une commande qui ne répond pas dans ce délai libère l'interface et signale l'erreur. */
+const REQUEST_TIMEOUT_MS = 15000;
+/** Sous cette taille (px), les poignées sortent de l'élément pour laisser saisir son corps. */
+const SMALL_ITEM_PX = 100;
 /** Au-delà de ce déplacement (px), un appui devient un glissement. */
 const DRAG_SLOP_PX = 3;
 /** Pas des flèches du clavier, en fraction du cadre (Maj : pas large). */
@@ -31,10 +35,33 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
 const kindKey = (it: SceneItem): 'screen' | 'webcam' | 'text' | 'countdown' => it.kind.type.toLowerCase() as 'screen';
 const pct = (v: number): string => `${(v * 100).toFixed(4)}%`;
 
+function withTimeout<T>(p: Promise<T>, ms = REQUEST_TIMEOUT_MS): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = window.setTimeout(() => reject(new Error('La commande a mis trop de temps à répondre')), ms);
+    p.then(
+      (v) => {
+        window.clearTimeout(t);
+        resolve(v);
+      },
+      (e: unknown) => {
+        window.clearTimeout(t);
+        reject(e instanceof Error ? e : new Error(String(e)));
+      },
+    );
+  });
+}
+
 function main(): void {
-  const api: Api = selectApi();
+  const found = selectApi();
+  if (!found) {
+    // Version de production ouverte hors de la fenêtre native : aucune fausse interface.
+    $('app').hidden = true;
+    $('bloque').hidden = false;
+    return;
+  }
+  const api: Api = found;
   let state: State = initialState();
-  let status: Status = { streaming: false, webcamPresent: true, loggedIn: true };
+  let status: Status = { streaming: false, webcamPresent: true, loggedIn: true, currentScene: null };
   let statusKnown = false;
 
   const app = $('app');
@@ -65,6 +92,26 @@ function main(): void {
     if (!scene) return;
     const copy: Scene = JSON.parse(JSON.stringify(scene)) as Scene;
     saving = saving.then(() => api.saveScene(copy)).catch(showError);
+  }
+
+  // Texte modifié mais pas encore enregistré : écrit avant tout changement de sélection ou de scène.
+  let textDirty = false;
+  function flushText(): void {
+    if (!textDirty) return;
+    textDirty = false;
+    persist();
+  }
+
+  // Compteur des commandes d'état (démarrer, arrêter, appliquer) : une réponse de get_status
+  // demandée avant l'une d'elles est périmée et ignorée.
+  let actionSeq = 0;
+  async function command<T>(fn: () => Promise<T>): Promise<T> {
+    actionSeq += 1;
+    try {
+      return await withTimeout(fn());
+    } finally {
+      actionSeq += 1;
+    }
   }
 
   function dispatch(a: Action): void {
@@ -133,12 +180,14 @@ function main(): void {
 
   function chooseScene(name: string): void {
     if (name === state.current) return;
+    abortDrag();
+    flushText();
     dispatch({ type: 'selectScene', name });
     syncSceneBar();
     renderItems();
     renderTools(true);
     renderMode();
-    void api.applyScene(name).catch(showError);
+    void command(() => api.applyScene(name)).catch(showError);
   }
 
   // ---------------------------------------------------------------- aperçu
@@ -151,6 +200,8 @@ function main(): void {
     e.style.setProperty('top', pct(t.y));
     e.style.setProperty('width', pct(t.w));
     e.style.setProperty('height', pct(t.h));
+    const small = t.w * cadre.clientWidth < SMALL_ITEM_PX || t.h * cadre.clientHeight < SMALL_ITEM_PX;
+    e.dataset.petit = String(small);
   }
 
   function itemLabel(it: SceneItem): string {
@@ -198,6 +249,7 @@ function main(): void {
   }
 
   function renderItems(): void {
+    abortDrag();
     for (const e of itemEls()) e.remove();
     const scene = currentScene(state);
     (scene?.items ?? []).forEach((it, i) => {
@@ -234,6 +286,7 @@ function main(): void {
   }
 
   function select(index: number | null): void {
+    flushText();
     dispatch({ type: 'selectItem', index });
     syncSelection();
     renderTools(true);
@@ -243,6 +296,8 @@ function main(): void {
   // Glisser et redimensionner (Pointer Events : souris, doigt et stylet)
 
   interface Drag {
+    el: HTMLElement;
+    scene: string;
     id: number;
     target: HTMLElement;
     index: number;
@@ -277,12 +332,21 @@ function main(): void {
     if (!drag) return;
     const d = drag;
     drag = null;
-    const e = itemAt(d.index);
-    if (e) {
-      delete e.dataset.leve;
-      if (d.target.hasPointerCapture(d.id)) d.target.releasePointerCapture(d.id);
-    }
+    delete d.el.dataset.leve;
+    if (d.target.isConnected && d.target.hasPointerCapture(d.id)) d.target.releasePointerCapture(d.id);
     showGuides([], []);
+  }
+
+  /** Abandonne le geste en cours : l'élément retrouve sa géométrie enregistrée, rien n'est écrit. */
+  function abortDrag(): void {
+    const d = drag;
+    if (!d) return;
+    const original = d.scene === state.current ? currentScene(state)?.items[d.index]?.transform : undefined;
+    if (d.el.isConnected && original) {
+      d.el.classList.remove('depose');
+      setGeometry(d.el, original);
+    }
+    endDrag();
   }
 
   cadre.addEventListener('pointerdown', (ev) => {
@@ -304,19 +368,31 @@ function main(): void {
     const holder = (handle ? (target.closest('.poignee') as HTMLElement) : itemEl);
     holder.setPointerCapture(ev.pointerId);
     drag = {
-      id: ev.pointerId, target: holder, index, op: handle ?? 'move',
+      el: itemEl, scene: state.current, id: ev.pointerId, target: holder, index, op: handle ?? 'move',
       sx: ev.clientX, sy: ev.clientY, start: { ...start }, fw: f.width, fh: f.height, moved: false, raw: { ...start },
     };
+  });
+
+  // Toucher le tapis autour du cadre désélectionne (le cadre peut être entièrement recouvert).
+  const sceneZone = $('scene-zone');
+  sceneZone.addEventListener('pointerdown', (ev) => {
+    if (ev.target === sceneZone && state.selected !== null) {
+      abortDrag();
+      select(null);
+    }
   });
 
   cadre.addEventListener('pointermove', (ev) => {
     const d = drag;
     if (!d || ev.pointerId !== d.id) return;
+    if (!d.el.isConnected || d.scene !== state.current) {
+      endDrag();
+      return;
+    }
     const dx = ev.clientX - d.sx;
     const dy = ev.clientY - d.sy;
     if (!d.moved && Math.hypot(dx, dy) < DRAG_SLOP_PX) return;
-    const e = itemAt(d.index);
-    if (!e) return;
+    const e = d.el;
     d.moved = true;
     e.dataset.leve = 'true';
     e.classList.remove('depose');
@@ -334,8 +410,12 @@ function main(): void {
   cadre.addEventListener('pointerup', (ev) => {
     const d = drag;
     if (!d || ev.pointerId !== d.id) return;
-    const e = itemAt(d.index);
-    if (d.moved && e) {
+    const e = d.el;
+    if (!e.isConnected || d.scene !== state.current) {
+      endDrag();
+      return;
+    }
+    if (d.moved) {
       const tolX = SNAP_PX / d.fw;
       const tolY = SNAP_PX / d.fh;
       const snap = d.op === 'move' ? snapMove(d.raw, tolX, tolY) : snapResize(d.raw, d.op, tolX, tolY);
@@ -350,12 +430,8 @@ function main(): void {
   });
 
   const abort = (ev: PointerEvent): void => {
-    const d = drag;
-    if (!d || ev.pointerId !== d.id) return;
-    const e = itemAt(d.index);
-    const original = currentScene(state)?.items[d.index]?.transform;
-    if (e && original) setGeometry(e, original);
-    endDrag();
+    if (!drag || ev.pointerId !== drag.id) return;
+    abortDrag();
   };
   cadre.addEventListener('pointercancel', abort);
   cadre.addEventListener('lostpointercapture', abort);
@@ -367,10 +443,6 @@ function main(): void {
     if (ev.key === 'Enter' || ev.key === ' ') {
       ev.preventDefault();
       if (state.selected !== index) select(index);
-      return;
-    }
-    if (ev.key === 'Escape' && state.selected !== null) {
-      select(null);
       return;
     }
     const arrows: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
@@ -434,6 +506,7 @@ function main(): void {
     if (state.selected === null || it?.kind.type !== 'Text') return;
     if (outilChamp.value.length > MAX_TEXT) outilChamp.value = outilChamp.value.slice(0, MAX_TEXT);
     dispatch({ type: 'setText', index: state.selected, text: outilChamp.value });
+    textDirty = true;
     const e = itemAt(state.selected);
     const now = selectedItem();
     if (e && now) paintContent(e, now);
@@ -444,6 +517,7 @@ function main(): void {
     const index = state.selected;
     if (index === null || !it) return;
     if (it.kind.type === 'Text') {
+      textDirty = false;
       persist();
     } else if (it.kind.type === 'Countdown') {
       const minutes = parseMinutes(outilChamp.value);
@@ -459,12 +533,15 @@ function main(): void {
       persist();
     }
   });
+  outilChamp.addEventListener('blur', flushText);
   outilChamp.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter') outilChamp.blur();
   });
 
   function deleteSelected(): void {
     if (state.selected === null) return;
+    abortDrag();
+    textDirty = false;
     dispatch({ type: 'deleteItem', index: state.selected });
     renderItems();
     renderTools(true);
@@ -515,9 +592,15 @@ function main(): void {
   document.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Escape') return;
     const open = menus.find((m) => m.panel.classList.contains('popover') && isOpen(m));
-    if (!open) return;
-    ev.preventDefault();
-    closeMenu(open, true);
+    if (open) {
+      ev.preventDefault();
+      closeMenu(open, true);
+    } else if (state.selected !== null) {
+      // Échap désélectionne partout : utile quand un élément plein cadre recouvre l'aperçu.
+      ev.preventDefault();
+      abortDrag();
+      select(null);
+    }
   });
   document.addEventListener('pointerdown', (ev) => {
     const t = ev.target as Node;
@@ -532,6 +615,7 @@ function main(): void {
   menus.push(ajouter);
   ajouter.button.addEventListener('click', () => toggle(ajouter));
   const afterAdd = (): void => {
+    abortDrag();
     closeMenu(ajouter);
     renderItems();
     renderTools(true);
@@ -577,14 +661,17 @@ function main(): void {
     set('gpu', `${Math.round(s.engine.gpuPct)} %`);
   }
   let statsBusy = false;
+  let statsFailing = false;
   async function refreshStats(): Promise<void> {
     if (statsBusy) return;
     statsBusy = true;
     try {
       const s = await api.getStats();
+      statsFailing = false;
       if (isOpen(statsMenu)) paintStats(s);
     } catch (e) {
-      showError(e);
+      if (!statsFailing) showError(e);
+      statsFailing = true;
     } finally {
       statsBusy = false;
     }
@@ -685,16 +772,24 @@ function main(): void {
   }
 
   let statusBusy = false;
+  let statusFailing = false;
   async function refreshStatus(): Promise<void> {
     if (statusBusy || directBusy) return;
     statusBusy = true;
+    const seq = actionSeq;
     try {
-      status = await api.getStatus();
+      const next = await api.getStatus();
+      statusFailing = false;
+      // Réponse périmée : une commande est partie ou revenue depuis la demande.
+      if (seq !== actionSeq || directBusy) return;
+      status = next;
       statusKnown = true;
       if (!status.streaming) armedStop.disarm();
       renderStatus();
     } catch (e) {
-      showError(e);
+      // L'erreur n'est annoncée qu'au passage en panne, pas à chaque sondage.
+      if (!statusFailing) showError(e);
+      statusFailing = true;
     } finally {
       statusBusy = false;
     }
@@ -721,7 +816,7 @@ function main(): void {
       directBusy = true;
       renderDirect();
       try {
-        await api.startStream();
+        await command(() => api.startStream());
         status = { ...status, streaming: true };
       } catch (e) {
         showError(e);
@@ -735,7 +830,7 @@ function main(): void {
       directBusy = true;
       renderDirect();
       try {
-        await api.stopStream();
+        await command(() => api.stopStream());
         status = { ...status, streaming: false };
       } catch (e) {
         showError(e);
@@ -792,12 +887,13 @@ function main(): void {
   renderDirect();
   void (async () => {
     try {
-      const scenes = await api.listScenes();
+      const [scenes, initial] = await Promise.all([api.listScenes(), api.getStatus()]);
       dispatch({ type: 'load', scenes });
+      // La scène à l'antenne vient du backend : démarrer ne met jamais la première scène en ligne.
+      if (initial.currentScene) dispatch({ type: 'selectScene', name: initial.currentScene });
       buildSceneBar();
       renderItems();
       renderTools(true);
-      if (state.current) await api.applyScene(state.current);
     } catch (e) {
       showError(e);
     }

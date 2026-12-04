@@ -163,16 +163,34 @@ async function audit44(page: Page, label: string): Promise<void> {
 // ---------------------------------------------------------------------------
 // Chargement et scènes
 
-test('affiche les cinq scènes par défaut et applique la première au démarrage', async ({ page }) => {
+test('affiche les cinq scènes par défaut ; le démarrage ne met aucune scène à l\'antenne', async ({ page }) => {
   await open(page);
   const names = await page.locator('#scenes .scene-btn').allInnerTexts();
   expect(names.map((n) => n.trim())).toEqual(SCENES);
   await expect(sceneBtn(page, 'Démarrage')).toHaveAttribute('aria-pressed', 'true');
   const cmds = (await calls(page)).map((c) => c.cmd);
   expect(cmds.indexOf('list_scenes')).toBeGreaterThanOrEqual(0);
-  const applied = await calls(page, 'apply_scene');
-  expect(applied[0]!.args).toEqual({ name: 'Démarrage' });
+  // La scène à l'antenne vient de get_status : apply_scene n'est appelé que sur action de l'utilisateur.
+  expect(await calls(page, 'apply_scene')).toEqual([]);
   await expect(page.locator('html')).toHaveAttribute('lang', 'fr');
+});
+
+test('la scène à l\'antenne indiquée par le backend est sélectionnée sans appeler apply_scene', async ({ page }) => {
+  await open(page, '?scene=Fin');
+  await expect(sceneBtn(page, 'Fin')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#cadre .item')).toHaveCount(1);
+  expect(await calls(page, 'apply_scene')).toEqual([]);
+  await open(page, '?scene=aucune');
+  await expect(sceneBtn(page, 'Démarrage')).toHaveAttribute('aria-pressed', 'true');
+  expect(await calls(page, 'apply_scene')).toEqual([]);
+});
+
+test('la version de production hors fenêtre native affiche une erreur bloquante, sans mock', async ({ page }) => {
+  await page.goto('/release/');
+  await expect(page.getByRole('alert')).toContainText('Application non démarrée dans la fenêtre native');
+  await expect(page.locator('#scenes .scene-btn')).toHaveCount(0);
+  await expect(page.locator('#app')).toBeHidden();
+  expect(await page.evaluate(() => '__mock' in window)).toBe(false);
 });
 
 test('choisir une scène change l\'aperçu et appelle apply_scene', async ({ page }) => {
@@ -202,7 +220,7 @@ test('barre de scènes au clavier : flèches, Début, Fin, Entrée', async ({ pa
   // Les flèches ne changent pas la scène : seule Entrée ou Espace l'applique.
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('ArrowRight');
-  expect((await calls(page, 'apply_scene')).length).toBe(1);
+  expect((await calls(page, 'apply_scene')).length).toBe(0);
   await page.keyboard.press('Enter');
   await expect(sceneBtn(page, 'Jeu + Webcam')).toHaveAttribute('aria-pressed', 'true');
   await page.keyboard.press('ArrowRight');
@@ -669,7 +687,7 @@ test('le bouton de direct garde sa boîte ; l\'arrêt demande une confirmation a
   expect(await box(direct(page))).toEqual(b0);
 });
 
-test('la confirmation d\'arrêt s\'annule seule après 8 s et ne démarre jamais deux fois', async ({ page }) => {
+test('la confirmation d\'arrêt s\'annule seule après 8 s', async ({ page }) => {
   await openFrozen(page);
   await direct(page).click();
   await expect(direct(page)).toHaveText('Arrêter le direct');
@@ -937,4 +955,214 @@ test('captures pour le critique de design @paysage', async ({ page }, info) => {
   await page.getByRole('button', { name: 'Se connecter à Twitch' }).click();
   await expect(page.locator('#connexion-code')).toHaveText('ABCD-EFGH');
   await snap('webcam-absente-connexion');
+});
+
+// ---------------------------------------------------------------------------
+// Corrections de la revue : gestes, mode de production, sauvegarde du texte, direct
+
+test('double appui sur Démarrer pendant une commande lente : un seul start_stream', async ({ page }) => {
+  await open(page, '?latence=500');
+  await direct(page).dblclick();
+  await expect(direct(page)).toHaveText('Arrêter le direct');
+  expect((await calls(page, 'start_stream')).length).toBe(1);
+  await expect(direct(page)).not.toHaveAttribute('aria-busy', 'true');
+});
+
+test('une commande qui ne répond pas est abandonnée après 15 s et libère le bouton', async ({ page }) => {
+  await openFrozen(page);
+  await page.evaluate(() => {
+    (window as unknown as { __mock: { startStream: () => Promise<void> } }).__mock.startStream = () => new Promise(() => undefined);
+  });
+  await direct(page).click();
+  await expect(direct(page)).toHaveAttribute('aria-busy', 'true');
+  await page.clock.runFor(15_100);
+  await expect(page.getByRole('alert')).toContainText('trop de temps');
+  await expect(direct(page)).not.toHaveAttribute('aria-busy', 'true');
+  await expect(direct(page)).toHaveText('Démarrer le direct');
+});
+
+test('une réponse get_status périmée ne rebascule pas le bouton', async ({ page }) => {
+  await openFrozen(page);
+  await page.evaluate(() => {
+    const w = window as unknown as { __mock: { getStatus: () => Promise<unknown> }; __release?: () => void };
+    const orig = w.__mock.getStatus.bind(w.__mock);
+    w.__mock.getStatus = () => {
+      const snapshot = orig(); // état au moment de la demande : pas en direct
+      return new Promise((resolve) => {
+        w.__release = () => void snapshot.then(resolve);
+      });
+    };
+  });
+  await page.clock.runFor(2100); // un sondage part et reste en attente
+  await direct(page).click();
+  await expect(direct(page)).toHaveText('Arrêter le direct');
+  await page.evaluate(() => (window as unknown as { __release: () => void }).__release());
+  await page.clock.runFor(100);
+  await expect(direct(page)).toHaveText('Arrêter le direct');
+  await expect(page.locator('#app')).toHaveAttribute('data-mode', 'streaming');
+});
+
+test('backend injoignable : l\'erreur n\'est annoncée qu\'une fois, pas à chaque sondage', async ({ page }) => {
+  await openFrozen(page);
+  await page.evaluate(() => {
+    (window as unknown as { __mock: { getStatus: () => Promise<unknown> } }).__mock.getStatus = () => Promise.reject(new Error('Moteur injoignable'));
+  });
+  await page.clock.runFor(2100);
+  await expect(page.getByRole('alert')).toContainText('Moteur injoignable');
+  await page.clock.runFor(7000); // l'annonce disparaît seule, les sondages échouent toujours
+  await expect(page.locator('#alerte')).toBeHidden();
+  await page.clock.runFor(6000);
+  await expect(page.locator('#alerte')).toBeHidden();
+});
+
+test('changer de scène pendant un glissement tactile abandonne le geste sans rien enregistrer', async ({ page }) => {
+  await open(page);
+  await sceneBtn(page, 'Jeu + Webcam').click();
+  const cam = item(page, 'webcam');
+  const f = await box(frame(page));
+  const b0 = await box(cam);
+  const p = await pointer(page, 'touch');
+  await p.down(b0.x + b0.width / 2, b0.y + b0.height / 2);
+  await p.move(b0.x + b0.width / 2 - 0.1 * f.width, b0.y + b0.height / 2 - 0.1 * f.height);
+  await expect(cam).toHaveAttribute('data-leve', 'true');
+  // Un autre doigt (ici le clavier, même chemin de code) choisit une autre scène pendant le geste.
+  await sceneBtn(page, 'Fin').focus();
+  await page.keyboard.press('Enter');
+  await expect(sceneBtn(page, 'Fin')).toHaveAttribute('aria-pressed', 'true');
+  await p.move(b0.x + 40, b0.y + 40);
+  await p.up();
+  await p.detach();
+  expect(await calls(page, 'save_scene')).toEqual([]);
+  // Les gestes suivants fonctionnent (le geste périmé ne bloque plus rien) et visent la bonne scène.
+  const txt = item(page, 'text');
+  const t0 = await box(txt);
+  const m = await pointer(page, 'mouse');
+  await m.down(t0.x + t0.width / 2, t0.y + t0.height / 2);
+  await m.move(t0.x + t0.width / 2, t0.y + t0.height / 2 + 0.1 * f.height);
+  await m.up();
+  await m.detach();
+  const saved = await lastSaved(page);
+  expect(saved.name).toBe('Fin');
+  expect(saved.items).toHaveLength(1);
+});
+
+test('pointercancel pendant un glissement : l\'élément revient et rien n\'est enregistré', async ({ page }) => {
+  await open(page);
+  await sceneBtn(page, 'Jeu + Webcam').click();
+  const cam = item(page, 'webcam');
+  const f = await box(frame(page));
+  const b0 = await box(cam);
+  const cdp = await page.context().newCDPSession(page);
+  const x = b0.x + b0.width / 2;
+  const y = b0.y + b0.height / 2;
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+  for (let i = 1; i <= 4; i++) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x - i * 0.03 * f.width, y: y - i * 0.03 * f.height }] });
+  }
+  await expect(cam).toHaveAttribute('data-leve', 'true');
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+  await cdp.detach();
+  await expect(cam).not.toHaveAttribute('data-leve', 'true');
+  expect(await box(cam)).toEqual(b0);
+  expect(await calls(page, 'save_scene')).toEqual([]);
+  await expect(page.locator('#cadre .guide')).toHaveCount(0);
+  // Un nouveau glissement fonctionne.
+  const m = await pointer(page, 'mouse');
+  await m.down(x, y);
+  await m.move(x - 0.1 * f.width, y - 0.1 * f.height);
+  await m.up();
+  await m.detach();
+  expect((await calls(page, 'save_scene')).length).toBe(1);
+});
+
+test('supprimer l\'élément pendant son glissement : pas d\'écriture périmée, gestes suivants possibles', async ({ page }) => {
+  await open(page);
+  await sceneBtn(page, 'Jeu + Webcam').click();
+  const cam = item(page, 'webcam');
+  const f = await box(frame(page));
+  const b0 = await box(cam);
+  const m = await pointer(page, 'mouse');
+  await m.down(b0.x + b0.width / 2, b0.y + b0.height / 2);
+  await m.move(b0.x + b0.width / 2 - 0.1 * f.width, b0.y + b0.height / 2);
+  await expect(cam).toHaveAttribute('data-leve', 'true');
+  await page.keyboard.press('Delete');
+  await expect(page.locator('#cadre .item')).toHaveCount(1);
+  await m.move(b0.x, b0.y);
+  await m.up();
+  await m.detach();
+  const saves = await calls(page, 'save_scene');
+  expect(saves).toHaveLength(1);
+  expect((saves[0]!.args.scene as { items: unknown[] }).items).toHaveLength(1);
+  await selectItem(page, 'screen');
+});
+
+test('un texte modifié est enregistré quand la sélection change, sans Entrée', async ({ page }) => {
+  await open(page);
+  await selectItem(page, 'text');
+  await page.locator('#outil-champ').fill('Nouveau titre');
+  // Appui sur un autre élément : le texte en attente part avant le changement de sélection.
+  const cd = await box(item(page, 'countdown'));
+  await page.mouse.click(cd.x + cd.width / 2, cd.y + cd.height / 2);
+  await expect(item(page, 'countdown')).toHaveAttribute('data-selected', 'true');
+  await expect.poll(async () => (await calls(page, 'save_scene')).some((c) => (c.args.scene.items as { kind: { text?: string } }[]).some((i) => i.kind.text === 'Nouveau titre'))).toBe(true);
+  // Même chose en changeant de scène.
+  await selectItem(page, 'text');
+  await page.locator('#outil-champ').fill('Encore un titre');
+  await sceneBtn(page, 'Jeu').click();
+  await expect.poll(async () => (await calls(page, 'save_scene')).some((c) => c.args.scene.name === 'Démarrage' && (c.args.scene.items as { kind: { text?: string } }[]).some((i) => i.kind.text === 'Encore un titre'))).toBe(true);
+  await sceneBtn(page, 'Démarrage').click();
+  await expect(item(page, 'text')).toHaveText('Encore un titre');
+});
+
+test('petit élément : les huit poignées sortent de l\'élément et son corps reste saisissable', async ({ page }) => {
+  await open(page);
+  await sceneBtn(page, 'Fin').click();
+  await selectItem(page, 'text');
+  const f = await box(frame(page));
+  const txt = item(page, 'text');
+  const e = await box(txt.locator('.poignee[data-handle="e"]'));
+  const m = await pointer(page, 'mouse');
+  await m.down(e.x + e.width / 2, e.y + e.height / 2);
+  await m.move(e.x + e.width / 2 - 0.72 * f.width, e.y + e.height / 2);
+  await m.up();
+  const t = (await lastSaved(page)).items[0]!.transform;
+  expect(t.w).toBeCloseTo(0.08, 1);
+  await expect(txt).toHaveAttribute('data-petit', 'true');
+  const b = await box(txt);
+  for (const h of await txt.locator('.poignee').all()) {
+    const hb = await box(h);
+    expect(hb.width).toBeGreaterThanOrEqual(44);
+    expect(hb.height).toBeGreaterThanOrEqual(44);
+    // Aucune poignée ne recouvre le centre de l'élément.
+    const covers = hb.x < b.x + b.width / 2 && hb.x + hb.width > b.x + b.width / 2 && hb.y < b.y + b.height / 2 && hb.y + hb.height > b.y + b.height / 2;
+    expect(covers).toBe(false);
+  }
+  const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.classList.contains('poignee') ?? null, [b.x + b.width / 2, b.y + b.height / 2]);
+  expect(hit).toBe(false);
+  // Le corps se déplace.
+  await m.down(b.x + b.width / 2, b.y + b.height / 2);
+  await m.move(b.x + b.width / 2 + 0.1 * f.width, b.y + b.height / 2 + 0.1 * f.height);
+  await m.up();
+  await m.detach();
+  const t2 = (await lastSaved(page)).items[0]!.transform;
+  expect(t2.x).toBeGreaterThan(t.x + 0.05);
+  expect(t2.w).toBeCloseTo(t.w, 9);
+});
+
+test('désélectionner : Échap n\'importe où, ou toucher le tapis autour du cadre', async ({ page }) => {
+  await open(page);
+  await sceneBtn(page, 'Jeu').click();
+  // Un élément plein cadre recouvre tout l'aperçu : on le sélectionne, puis on touche à côté.
+  await selectItem(page, 'screen');
+  const f = await box(frame(page));
+  await page.mouse.click(f.x - 28, f.y + f.height / 2);
+  await expect(page.locator('#app')).toHaveAttribute('data-mode', 'idle');
+  await selectItem(page, 'screen');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#app')).toHaveAttribute('data-mode', 'idle');
+  // Échap depuis un autre contrôle.
+  await selectItem(page, 'screen');
+  await page.getByLabel('Micro').focus();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#app')).toHaveAttribute('data-mode', 'idle');
 });

@@ -11,7 +11,7 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "playwright test",
     "build:main": "node build-main.mjs",
-    "dev:main": "node build-main.mjs && node serve-main.mjs",
+    "dev:main": "node build-main.mjs --mock && node serve-main.mjs",
     "test:main": "playwright test --project=main-desktop --project=main-ipad",
     "test:unit": "playwright test --project=unit"
   },

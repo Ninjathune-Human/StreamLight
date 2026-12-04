@@ -55,6 +55,8 @@ export interface Status {
   streaming: boolean;
   webcamPresent: boolean;
   loggedIn: boolean;
+  /** Scène actuellement à l'antenne, `null` si aucune : l'interface l'affiche au démarrage sans appeler apply_scene. */
+  currentScene: string | null;
 }
 
 /** Flux d'autorisation par code d'appareil de Twitch (aucun secret dans l'interface). */
@@ -133,6 +135,10 @@ export interface MockOptions {
   viewers?: number | null;
   /** Nombre d'interrogations `login_poll` avant `done`. */
   pollsBeforeDone?: number;
+  /** Scène à l'antenne au démarrage (`null` : aucune). */
+  currentScene?: string | null;
+  /** Délai simulé des commandes de direct (ms). */
+  latencyMs?: number;
 }
 
 export interface MockApi extends Api {
@@ -140,6 +146,9 @@ export interface MockApi extends Api {
   /** Pour les tests : change l'état simulé du matériel. */
   setWebcamPresent(v: boolean): void;
 }
+
+/** Drapeau de construction (esbuild define) : vrai pour `dev:main` et les tests, faux pour la production. */
+declare const __MOCK__: boolean;
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
@@ -170,7 +179,9 @@ function defaultScenes(nowSecs: number): Scene[] {
 }
 
 export function createMockApi(opts: MockOptions = {}): MockApi {
-  const o = { webcamPresent: true, loggedIn: true, viewers: 42 as number | null, pollsBeforeDone: 2, ...opts };
+  const o = { webcamPresent: true, loggedIn: true, viewers: 42 as number | null, pollsBeforeDone: 2, currentScene: 'Démarrage' as string | null, latencyMs: 0, ...opts };
+  let current = o.currentScene;
+  const wait = () => (o.latencyMs > 0 ? new Promise<void>((r) => setTimeout(r, o.latencyMs)) : Promise.resolve());
   let scenes = defaultScenes(Math.floor(Date.now() / 1000));
   const volumes: Record<Channel, number> = { Mic: 0.8, Desktop: 0.6 };
   let streaming = false;
@@ -192,6 +203,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     },
     async applyScene(name) {
       log('apply_scene', { name });
+      current = name;
     },
     async saveScene(scene) {
       log('save_scene', { scene });
@@ -207,11 +219,13 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     },
     async startStream() {
       log('start_stream');
+      await wait();
       streaming = true;
       startedAt = Date.now();
     },
     async stopStream() {
       log('stop_stream');
+      await wait();
       streaming = false;
     },
     async getStats() {
@@ -226,7 +240,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     },
     async getStatus() {
       log('get_status');
-      return { streaming, webcamPresent: webcam, loggedIn };
+      return { streaming, webcamPresent: webcam, loggedIn, currentScene: current };
     },
     async loginStart() {
       log('login_start');
@@ -245,18 +259,29 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   };
 }
 
-/** Choisit l'implémentation : Tauri si `window.__TAURI__` existe, sinon le mock (options lues dans l'URL). */
-export function selectApi(): Api {
+/**
+ * Choisit l'implémentation : Tauri si `window.__TAURI__` existe. Le mock n'existe que dans les
+ * constructions de développement et de test (`__MOCK__`) ; en production, sans Tauri, on rend `null`
+ * et l'interface affiche une erreur bloquante au lieu d'une fausse interface qui semble fonctionner.
+ */
+export function selectApi(): Api | null {
   const tauri = (window as unknown as { __TAURI__?: TauriGlobal }).__TAURI__;
   if (tauri?.core?.invoke) return tauriApi(tauri);
-  const q = new URLSearchParams(location.search);
-  const viewers = q.get('viewers');
-  const mock = createMockApi({
-    webcamPresent: q.get('webcam') !== '0',
-    loggedIn: q.get('login') !== '0',
-    viewers: viewers === 'null' ? null : viewers ? Number(viewers) : 42,
-  });
-  // Observation par les tests et l'aperçu : journal des appels et réglages du faux matériel.
-  (window as unknown as { __mock: MockApi }).__mock = mock;
-  return mock;
+  if (__MOCK__) {
+    const q = new URLSearchParams(location.search);
+    const viewers = q.get('viewers');
+    const scene = q.get('scene');
+    const latency = q.get('latence');
+    const mock = createMockApi({
+      webcamPresent: q.get('webcam') !== '0',
+      loggedIn: q.get('login') !== '0',
+      viewers: viewers === 'null' ? null : viewers ? Number(viewers) : 42,
+      currentScene: scene === 'aucune' ? null : (scene ?? 'Démarrage'),
+      latencyMs: latency ? Number(latency) : 0,
+    });
+    // Observation par les tests et l'aperçu : journal des appels et réglages du faux matériel.
+    (window as unknown as { __mock: MockApi }).__mock = mock;
+    return mock;
+  }
+  return null;
 }
