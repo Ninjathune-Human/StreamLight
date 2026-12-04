@@ -1,0 +1,270 @@
+//! `AppHost` : ce que l'enveloppe Tauri tient en état. Il possède le fichier de configuration et le
+//! coeur (`AppCore`), construit le coeur dès que la configuration est complète (au lancement, ou
+//! après la saisie du premier lancement) et enchaîne les démarrages qui suivent la connexion
+//! (tchat de l'iPad, relevé des spectateurs).
+//!
+//! Tout est testable sans Tauri : l'enveloppe ne fait que déléguer ici.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use serde::{Deserialize, Serialize};
+use studio_core::config::{Config, ConfigError};
+use studio_engine::StreamEngine;
+use studio_twitch::auth::KeyringStore;
+use studio_twitch::HttpTwitch;
+
+use crate::chat::HttpChatBackend;
+use crate::core::{AppCore, AppDeps};
+use crate::dto::{ChatPairingDto, LoginPollDto, LoginState, StatusDto};
+use crate::error::CommandError;
+use crate::persist::default_scenes_path;
+
+/// Serveur de l'API Twitch (Helix) de production.
+pub const TWITCH_API_URL: &str = "https://api.twitch.tv";
+
+/// Construit le coeur à partir de la configuration (moteur, client Twitch, coffre). Une erreur
+/// (moteur de diffusion qui ne démarre pas) est montrée telle quelle à l'interface.
+pub type CoreFactory = Box<dyn Fn(Config) -> Result<AppCore, CommandError> + Send + Sync>;
+
+/// Assemblage de production autour d'un moteur donné : client Twitch réel (sans session, elle vient
+/// de la connexion), tchat réel, coffre du système (Windows Credential Manager) et scènes dans le
+/// dossier de configuration. Ne fait aucun accès réseau.
+pub fn production_core(
+    config: Config,
+    engine: Box<dyn StreamEngine + Send>,
+) -> Result<AppCore, CommandError> {
+    let scenes_path = default_scenes_path().ok_or_else(|| {
+        CommandError::new("configuration", "Le système n'indique aucun dossier de configuration.")
+    })?;
+    let twitch = Arc::new(HttpTwitch::new(
+        TWITCH_API_URL.to_string(),
+        config.client_id.clone(),
+        String::new(),
+        String::new(),
+        String::new(),
+    ));
+    let chat = Arc::new(HttpChatBackend::new(twitch.clone()));
+    let store = Arc::new(KeyringStore::default());
+    Ok(AppCore::new(AppDeps::new(engine, twitch, chat, store, config, scenes_path)))
+}
+
+/// Plus longue valeur acceptée pour l'identifiant client.
+const MAX_CLIENT_ID: usize = 100;
+/// Plus long nom de chaîne Twitch.
+const MAX_LOGIN: usize = 25;
+
+/// Configuration montrée à l'interface. `configured` vaut faux tant que l'identifiant client ou la
+/// chaîne manque : l'interface affiche alors le formulaire du premier lancement.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfigDto {
+    pub client_id: String,
+    pub channel_login: String,
+    pub configured: bool,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub warning: Option<String>,
+}
+
+struct HostState {
+    config: Option<Config>,
+    core: Option<Arc<AppCore>>,
+    /// Erreur de construction du coeur au lancement (le moteur n'a pas démarré).
+    problem: Option<CommandError>,
+    warning: Option<String>,
+}
+
+pub struct AppHost {
+    config_path: PathBuf,
+    factory: CoreFactory,
+    /// Avertissement permanent (version de développement avec moteur simulé).
+    dev_notice: Option<String>,
+    state: Mutex<HostState>,
+    activated: AtomicBool,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn invalid(message: &str) -> CommandError {
+    CommandError::new("configuration_invalide", message)
+}
+
+fn not_configured() -> CommandError {
+    CommandError::new(
+        "configuration",
+        "Renseignez d'abord l'identifiant client Twitch et le nom de la chaîne.",
+    )
+}
+
+/// Identifiant client : lettres et chiffres seulement (identifiant public d'une application Twitch).
+fn clean_client_id(raw: &str) -> Result<String, CommandError> {
+    let id = raw.trim();
+    if id.is_empty() {
+        return Err(invalid("L'identifiant client Twitch est obligatoire."));
+    }
+    if id.chars().count() > MAX_CLIENT_ID || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err(invalid(
+            "L'identifiant client ne contient que des lettres et des chiffres (copiez-le depuis la console Twitch).",
+        ));
+    }
+    Ok(id.to_string())
+}
+
+/// Nom de la chaîne : minuscules, chiffres et tiret bas (forme des identifiants de connexion Twitch).
+fn clean_login(raw: &str) -> Result<String, CommandError> {
+    let login = raw.trim().trim_start_matches('@').to_lowercase();
+    if login.is_empty() {
+        return Err(invalid("Le nom de la chaîne Twitch est obligatoire."));
+    }
+    if login.chars().count() > MAX_LOGIN
+        || !login.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    {
+        return Err(invalid(
+            "Le nom de la chaîne ne contient que des lettres, des chiffres et des tirets bas (25 caractères au plus).",
+        ));
+    }
+    Ok(login)
+}
+
+impl AppHost {
+    /// Lit la configuration ; si elle est complète, construit le coeur tout de suite.
+    pub fn new(config_path: PathBuf, factory: CoreFactory, dev_notice: Option<String>) -> Self {
+        let mut state = HostState { config: None, core: None, problem: None, warning: None };
+        match Config::load_from(&config_path) {
+            Ok(Some(c)) if !c.client_id.trim().is_empty() && !c.channel_login.trim().is_empty() => {
+                match factory(c.clone()) {
+                    Ok(core) => state.core = Some(Arc::new(core)),
+                    Err(e) => state.problem = Some(e),
+                }
+                state.config = Some(c);
+            }
+            // Fichier présent mais incomplet : le formulaire est prérempli avec ce qui existe.
+            Ok(Some(c)) => state.config = Some(c),
+            Ok(None) => {}
+            Err(ConfigError::Corrupt { .. }) => {
+                state.warning = Some(
+                    "Le fichier de configuration était illisible : saisissez de nouveau les informations."
+                        .to_string(),
+                );
+            }
+            Err(_) => {
+                state.warning = Some(
+                    "Le fichier de configuration n'a pas pu être lu : saisissez de nouveau les informations."
+                        .to_string(),
+                );
+            }
+        }
+        Self {
+            config_path,
+            factory,
+            dev_notice,
+            state: Mutex::new(state),
+            activated: AtomicBool::new(false),
+        }
+    }
+
+    /// Le coeur, ou l'erreur à montrer (configuration absente, moteur qui n'a pas démarré).
+    pub fn core(&self) -> Result<Arc<AppCore>, CommandError> {
+        let s = lock(&self.state);
+        if let Some(c) = &s.core {
+            return Ok(c.clone());
+        }
+        Err(s.problem.clone().unwrap_or_else(not_configured))
+    }
+
+    /// Commande `get_config`.
+    pub fn get_config(&self) -> ConfigDto {
+        let s = lock(&self.state);
+        let (client_id, channel_login) = s
+            .config
+            .as_ref()
+            .map(|c| (c.client_id.clone(), c.channel_login.clone()))
+            .unwrap_or_default();
+        ConfigDto {
+            client_id,
+            channel_login,
+            configured: s.core.is_some() || s.problem.is_some(),
+            warning: s.warning.clone(),
+        }
+    }
+
+    /// Commande `set_config { clientId, channelLogin }` : valide, construit le coeur, enregistre
+    /// (dans cet ordre : un moteur qui ne démarre pas ne laisse aucun fichier), puis lance les
+    /// démarrages d'arrière-plan. N'est permise qu'une fois : changer d'identifiant demande de
+    /// relancer l'application (le client Twitch et le serveur de tchat sont construits avec).
+    pub async fn set_config(
+        self: &Arc<Self>,
+        client_id: String,
+        channel_login: String,
+    ) -> Result<(), CommandError> {
+        let config = Config { client_id: clean_client_id(&client_id)?, channel_login: clean_login(&channel_login)? };
+        {
+            let mut s = lock(&self.state);
+            if s.core.is_some() || s.problem.is_some() {
+                return Err(CommandError::new(
+                    "deja_configure",
+                    "La configuration est déjà enregistrée : quittez puis relancez l'application pour la changer.",
+                ));
+            }
+            let core = (self.factory)(config.clone())?;
+            config.save_to(&self.config_path).map_err(|_| {
+                CommandError::new("enregistrement", "La configuration n'a pas pu être enregistrée sur le disque.")
+            })?;
+            s.core = Some(Arc::new(core));
+            s.config = Some(config);
+            s.warning = None;
+        }
+        self.activate().await;
+        Ok(())
+    }
+
+    /// Démarrages qui suivent le lancement ou la première configuration : relevé des spectateurs
+    /// (une seule fois) et tchat de l'iPad si l'utilisateur est déjà connecté. À appeler depuis
+    /// un runtime Tokio. Sans coeur, ne fait rien.
+    pub async fn activate(self: &Arc<Self>) {
+        let Ok(core) = self.core() else { return };
+        if self.activated.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        // La tâche de relevé vit autant que le processus.
+        drop(core.spawn_viewer_poll(core.settings().viewer_poll_interval));
+        if core.get_status().await.logged_in {
+            // Un échec (port occupé, pas de réseau local) est signalé à l'ouverture du panneau iPad.
+            let _ = core.start_chat().await;
+        }
+    }
+
+    /// Commande `get_status`. Le coeur parle des fichiers (`warning`) ; la version de développement
+    /// y ajoute que le moteur est simulé.
+    pub async fn get_status(&self) -> Result<StatusDto, CommandError> {
+        let mut status = self.core()?.get_status().await;
+        if let Some(notice) = &self.dev_notice {
+            status.warning = Some(match status.warning.take() {
+                Some(w) => format!("{notice} {w}"),
+                None => notice.clone(),
+            });
+        }
+        Ok(status)
+    }
+
+    /// Commande `login_poll` : une fois connecté, le tchat de l'iPad démarre en arrière-plan.
+    pub async fn login_poll(&self) -> Result<LoginPollDto, CommandError> {
+        let core = self.core()?;
+        let reply = core.login_poll().await?;
+        if reply.state == LoginState::Done {
+            tokio::spawn(async move {
+                let _ = core.start_chat().await;
+            });
+        }
+        Ok(reply)
+    }
+
+    /// Commande `chat_pairing` : démarre le tchat s'il ne l'est pas (idempotent) et renvoie
+    /// l'adresse et le code QR ; les erreurs gardent leur code (`non_connecte`, `tchat_port`...).
+    pub async fn chat_pairing(&self) -> Result<ChatPairingDto, CommandError> {
+        self.core()?.start_chat().await
+    }
+}

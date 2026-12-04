@@ -8,6 +8,7 @@ pub mod chat;
 mod core;
 pub mod dto;
 pub mod error;
+pub mod host;
 pub mod net;
 pub mod persist;
 
@@ -18,5 +19,6 @@ pub use crate::core::{
 pub use chat::{ChatBackend, HttpChatBackend};
 pub use dto::*;
 pub use error::CommandError;
+pub use host::{production_core, AppHost, ConfigDto, CoreFactory, TWITCH_API_URL};
 pub use net::lan_address;
 pub use persist::{default_scenes_path, Loaded, SceneFile};
