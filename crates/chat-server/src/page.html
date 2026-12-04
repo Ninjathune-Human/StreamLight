@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tchat</title>
+<style>
+body{font:18px system-ui,sans-serif;margin:0;background:#111;color:#eee}
+#etat{padding:8px 12px;background:#222}
+#fil{padding:8px 12px}
+.m{padding:4px 0}
+.m b{color:#9cf}
+</style>
+</head>
+<body>
+<div id="etat">Connexion en cours...</div>
+<div id="fil"></div>
+<script>
+(function () {
+  var t = new URLSearchParams(location.search).get("t") || "";
+  var proto = location.protocol === "https:" ? "wss://" : "ws://";
+  var ws = new WebSocket(proto + location.host + "/ws?t=" + encodeURIComponent(t));
+  var etat = document.getElementById("etat");
+  var fil = document.getElementById("fil");
+  ws.onopen = function () { etat.textContent = "Connecté"; };
+  ws.onclose = function () { etat.textContent = "Déconnecté"; };
+  ws.onmessage = function (e) {
+    var m = JSON.parse(e.data);
+    if (m.login === undefined) { return; }
+    var d = document.createElement("div");
+    d.className = "m";
+    var b = document.createElement("b");
+    b.textContent = m.display_name + " : ";
+    d.appendChild(b);
+    d.appendChild(document.createTextNode(m.text));
+    fil.appendChild(d);
+    window.scrollTo(0, document.body.scrollHeight);
+  };
+})();
+</script>
+</body>
+</html>

@@ -18,3 +18,4 @@ C05 | Modèle de tchat | cargo test -p studio-core --test chat | tous les tests 
 C06 | Client Twitch | cargo test -p studio-twitch --test client | tous les tests passent
 C07 | Réception du tchat EventSub | cargo test -p studio-twitch --test eventsub | tous les tests passent
 C08 | Catalogue de badges et emotes | cargo test -p studio-twitch --test catalog | tous les tests passent
+C09 | Serveur de tchat | cargo test -p studio-chat-server --test server | tous les tests passent
