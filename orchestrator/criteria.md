@@ -7,8 +7,11 @@
 # La commande est exécutée avec `bash -c` depuis la racine du dépôt ; le code de sortie 0 signifie réussi.
 # La colonne `attendu` documente le résultat pour les humains.
 # Les lignes vides et les lignes commençant par `#` sont ignorées ; toute autre ligne invalide est une erreur.
+# Règle : une commande de critère cible un binaire de test (--test nom), jamais un simple filtre de nom, car un filtre qui ne correspond à rien réussit sans rien tester.
 # Seuls les critères dont la commande fonctionne déjà sont ajoutés. Chaque tâche ajoute ses lignes en fin de fichier.
 
 C01 | Fichiers de l'orchestrateur valides | bash orchestrator/check-orchestrator.sh | affiche OK
 C02 | Scènes par défaut et transform | cargo test -p studio-core | tous les tests passent
 C03 | Compte à rebours | cargo test -p studio-core --test countdown | 11 tests passent
+C04 | Filtre de bots | cargo test -p studio-core --test bots | tous les tests passent
+C05 | Modèle de tchat | cargo test -p studio-core --test chat | tous les tests passent
