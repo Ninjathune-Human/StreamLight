@@ -1,10 +1,10 @@
 # État
 
-Généré par orchestrator/run-checks.sh le 2026-12-04T20:34:38Z.
+Généré par orchestrator/run-checks.sh le 2026-12-04T20:37:43Z.
 
 ## Critères
 
-Résultat : 5 réussis sur 5.
+Résultat : 6 réussis sur 6.
 
 | Id | Description | État |
 |---|---|---|
@@ -13,6 +13,7 @@ Résultat : 5 réussis sur 5.
 | C03 | Compte à rebours | réussi |
 | C04 | Filtre de bots | réussi |
 | C05 | Modèle de tchat | réussi |
+| C06 | Client Twitch | réussi |
 
 ## Tâches
 

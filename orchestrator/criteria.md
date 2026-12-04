@@ -15,3 +15,4 @@ C02 | Scènes par défaut et transform | cargo test -p studio-core | tous les te
 C03 | Compte à rebours | cargo test -p studio-core --test countdown | 11 tests passent
 C04 | Filtre de bots | cargo test -p studio-core --test bots | tous les tests passent
 C05 | Modèle de tchat | cargo test -p studio-core --test chat | tous les tests passent
+C06 | Client Twitch | cargo test -p studio-twitch --test client | tous les tests passent
