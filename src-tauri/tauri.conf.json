@@ -5,7 +5,7 @@
   "identifier": "dev.obsleger.studio",
   "build": {
     "frontendDist": "../ui/dist/main",
-    "beforeBuildCommand": { "script": "npm run build:main", "cwd": "ui" }
+    "beforeBuildCommand": { "script": "npm run build:main", "cwd": "../ui" }
   },
   "app": {
     "withGlobalTauri": true,

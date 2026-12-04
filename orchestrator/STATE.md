@@ -1,6 +1,6 @@
 # État
 
-Généré par orchestrator/run-checks.sh le 2026-12-04T23:25:59Z.
+Généré par orchestrator/run-checks.sh le 2026-12-04T23:45:28Z.
 
 ## Critères
 
@@ -28,7 +28,7 @@ Résultat : 22 réussis sur 22.
 | C18 | Fenêtre principale : suite Playwright (bureau et iPad : positions des boutons, encoches, cibles de 44 px, glisser et redimensionner souris, tactile et stylet, ajout, édition, suppression, mixeur, direct, stats, webcam absente, connexion, XSS, CSP) | réussi |
 | C19 | Fenêtre principale : la construction de production réussit, sans mock (aucune chaîne __mock) et avec une CSP stricte (aucune origine distante hors ipc) | réussi |
 | C20 | Coeur de l'application (commandes, scènes JSON et persistance, connexion, clé de diffusion jamais exposée, jumelage du tchat, concurrence) | réussi |
-| C21 | Fichiers du dépôt : vitrine (index.html, banner.png 1280x320, README), enveloppe Tauri (licence, workspace vide, CSP identique à la fenêtre, capacité minimale), workflow (permissions minimales, actions officielles, tag après déploiement), sans tiret cadratin ni emoji | réussi |
+| C21 | Fichiers du dépôt : vitrine (index.html, banner.png 1280x320, README), enveloppe Tauri (licence, workspace vide, cwd du hook de construction, CSP identique à la fenêtre, capacité minimale), workflow (permissions minimales, actions officielles, tag après déploiement), sans tiret cadratin ni emoji | réussi |
 | C22 | Hôte de l'application (premier lancement, validation de la configuration, une seule configuration par lancement, jumelage du tchat, connexion) | réussi |
 
 ## Tâches

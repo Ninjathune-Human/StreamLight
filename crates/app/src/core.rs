@@ -497,6 +497,12 @@ impl AppCore {
         Ok(())
     }
 
+    /// Vrai pendant un démarrage ou une diffusion : l'enveloppe s'en sert pour demander une confirmation
+    /// avant de fermer la fenêtre.
+    pub fn is_streaming(&self) -> bool {
+        !matches!(*lock(&self.phase), Phase::Idle)
+    }
+
     /// Commande `stop_stream`. Pendant un démarrage, marque la tentative comme annulée.
     pub fn stop_stream(&self) {
         let mut engine = lock(&self.engine);

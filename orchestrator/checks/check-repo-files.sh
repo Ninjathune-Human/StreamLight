@@ -40,6 +40,8 @@ bad = []
 if c['build']['frontendDist'] != '../ui/dist/main': bad.append('frontendDist')
 bc = c['build'].get('beforeBuildCommand')
 if not (isinstance(bc, dict) and bc.get('script') == 'npm run build:main'): bad.append('beforeBuildCommand')
+# cwd relatif a src-tauri (le CLI s'y place avant de lancer le hook) : ui/ est donc ../ui
+if not (isinstance(bc, dict) and bc.get('cwd') == '../ui'): bad.append('beforeBuildCommand.cwd doit valoir ../ui')
 if c['app'].get('withGlobalTauri') is not True: bad.append('withGlobalTauri')
 if c['app']['windows'][0]['title'] != 'OBS léger': bad.append('titre de la fenêtre')
 csp = c['app']['security'].get('csp')
@@ -52,7 +54,7 @@ else:
     if 'unsafe' in csp: bad.append('csp avec unsafe')
 cap = json.load(open('src-tauri/capabilities/main.json'))
 perms = [p if isinstance(p, str) else p['identifier'] for p in cap['permissions']]
-if perms != ['opener:allow-open-url']: bad.append('permissions de la capacite: %r' % perms)
+if sorted(perms) != ['core:event:allow-listen', 'core:event:allow-unlisten', 'opener:allow-open-url']: bad.append('permissions de la capacite: %r' % perms)
 for b in bad: print('ERREUR: tauri.conf.json / capacite : ' + b)
 sys.exit(1 if bad else 0)
 PY
@@ -74,10 +76,19 @@ if 'windows-latest' not in str(jobs.get('windows', {}).get('runs-on')): bad.appe
 if jobs.get('deploy', {}).get('permissions') != {'pages': 'write', 'id-token': 'write'}: bad.append('permissions de deploy')
 if jobs.get('tag', {}).get('permissions') != {'contents': 'write'}: bad.append('permissions de tag')
 if 'deploy' not in jobs.get('tag', {}).get('needs', []) and jobs.get('tag', {}).get('needs') != 'deploy': bad.append('tag doit dépendre de deploy')
+default = "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
+if default not in str(jobs.get('site', {}).get('if')): bad.append('site: condition de branche par defaut absente')
+tag_if = str(jobs.get('tag', {}).get('if'))
+if "needs.deploy.result == 'success'" not in tag_if: bad.append("tag: if doit contenir needs.deploy.result == 'success'")
+if default not in tag_if: bad.append('tag: condition de branche par defaut absente')
+if jobs.get('site', {}).get('needs') != ['linux']: bad.append('site ne doit attendre que linux')
+import re
 for name, job in jobs.items():
     for s in job.get('steps', []):
         u = s.get('uses', '')
-        if u and not u.startswith('actions/'): bad.append('action non officielle: ' + u)
+        if u and not u.startswith('actions/'):
+            if not re.search(r'@v?\d', u) and not re.search(r'@[0-9a-f]{40}$', u): bad.append('action tierce non epinglee: ' + u)
+        elif u and '@' not in u: bad.append('action sans version: ' + u)
 for b in bad: print('ERREUR: build.yml : ' + b)
 sys.exit(1 if bad else 0)
 PY

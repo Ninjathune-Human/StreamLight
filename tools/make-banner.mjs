@@ -17,10 +17,10 @@ const html = `<!doctype html><html lang="fr"><meta charset="utf-8"><style>
   .titre { position: absolute; left: 88px; top: 92px; font-size: 96px; letter-spacing: -1px; line-height: 1; }
   .sous { position: absolute; left: 92px; top: 214px; font: 28px/1.3 system-ui, "Segoe UI", sans-serif; color: rgba(236,235,231,.72); }
   .cadre { position: absolute; border: 2px solid rgba(236,235,231,.28); border-radius: 14px; background: #1a1a19; }
-  .a { left: 780px; top: 52px; width: 400px; height: 225px; }
-  .b { left: 820px; top: 92px; width: 400px; height: 225px; opacity: .55; }
-  .c { left: 1060px; top: 196px; width: 120px; height: 68px; background: #e4dccb; border-color: #e4dccb; }
-  .point { position: absolute; left: 800px; top: 72px; width: 14px; height: 14px; border-radius: 50%; background: #e4dccb; }
+  .a { left: 780px; top: 36px; width: 400px; height: 225px; }
+  .b { left: 828px; top: 72px; width: 400px; height: 225px; opacity: .55; }
+  .c { left: 1040px; top: 180px; width: 120px; height: 68px; background: #e4dccb; border-color: #e4dccb; }
+  .point { position: absolute; left: 800px; top: 56px; width: 14px; height: 14px; border-radius: 50%; background: #e4dccb; }
 </style><body>
   <div class="cadre b"></div><div class="cadre a"></div><div class="cadre c"></div><div class="point"></div>
   <div class="titre">OBS léger</div>

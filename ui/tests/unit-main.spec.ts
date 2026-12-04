@@ -15,7 +15,7 @@ import { initialState, reduce, currentScene, type State } from '../src/main/scen
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ApiError, createMockApi, errorCode, errorMessage, tauriApi, toError, type Scene, type TauriGlobal } from '../src/main/api';
+import { ApiError, CLOSE_REQUESTED_EVENT, createMockApi, errorCode, errorMessage, tauriApi, toError, type Scene, type TauriGlobal } from '../src/main/api';
 
 const inside = (r: { x: number; y: number; w: number; h: number }) => {
   expect(r.w).toBeGreaterThanOrEqual(0);
@@ -298,12 +298,16 @@ const snakeToCamel = (s: string): string => s.replace(/_([a-z])/g, (_m, c: strin
 /** Commandes déclarées dans commands.rs : nom -> clés d'arguments en camelCase (hors l'état `host`). */
 function rustContract(): Map<string, string[]> {
   const handler = /generate_handler!\[([^\]]*)\]/.exec(rustCommands)?.[1] ?? '';
-  const names = handler.split(',').map((n) => n.trim()).filter(Boolean);
+  // `nom::<R>` : commande générique sur le moteur d'exécution.
+  const names = handler.split(',').map((n) => n.trim().replace(/::<[^>]*>$/, '')).filter(Boolean);
   const out = new Map<string, string[]>();
   for (const name of names) {
-    const sig = new RegExp(`async fn ${name}\\(([^)]*)\\)`).exec(rustCommands)?.[1];
+    const sig = new RegExp(`async fn ${name}(?:<[^>]*>)?\\(([^)]*)\\)`).exec(rustCommands)?.[1];
     if (sig === undefined) throw new Error(`signature introuvable : ${name}`);
-    const rest = sig.replace(/^\s*host:\s*State<'_,\s*Arc<AppHost>>,?/, '');
+    // L'état `host` et le `AppHandle` injecté par Tauri ne sont pas des arguments de JavaScript.
+    const rest = sig
+      .replace(/^\s*host:\s*State<'_,\s*Arc<AppHost>>,?/, '')
+      .replace(/\bapp:\s*tauri::AppHandle<R>,?/, '');
     const keys = [...rest.matchAll(/(\w+)\s*:\s*[A-Za-z]/g)].map((m) => snakeToCamel(m[1]!));
     out.set(name, keys);
   }
@@ -344,18 +348,51 @@ async function callEverything(api: ReturnType<typeof tauriApi>): Promise<void> {
   await api.chatPairing();
   await api.getConfig();
   await api.setConfig('abc', 'canal');
+  await api.quitAfterStop();
 }
 
 test.describe('tauriApi : noms de commandes et clés d\'arguments', () => {
   test('chaque commande appelée existe dans commands.rs, avec exactement les clés camelCase de ses paramètres', async () => {
     const contract = rustContract();
-    expect(contract.size).toBe(14);
+    expect(contract.size).toBe(15);
     const { tauri, log } = fakeTauri();
     await callEverything(tauriApi(tauri));
     expect(log.map((l) => l.cmd).sort()).toEqual([...contract.keys()].sort());
     for (const { cmd, args } of log) {
       expect(Object.keys(args ?? {}).sort(), cmd).toEqual([...(contract.get(cmd) ?? [])].sort());
     }
+  });
+
+  test('onCloseRequested écoute l\'événement émis par src-tauri/src/lib.rs', async () => {
+    const lib = readFileSync(resolve(here, '../../src-tauri/src/lib.rs'), 'utf8');
+    expect(lib).toContain(`CLOSE_REQUESTED_EVENT: &str = "${CLOSE_REQUESTED_EVENT}"`);
+    const listeners: { name: string; cb: (e: unknown) => void }[] = [];
+    const { tauri } = fakeTauri();
+    tauri.event = {
+      listen: (name, cb) => {
+        listeners.push({ name, cb });
+        return Promise.resolve(() => undefined);
+      },
+    };
+    let n = 0;
+    tauriApi(tauri).onCloseRequested(() => (n += 1));
+    await Promise.resolve();
+    expect(listeners.map((l) => l.name)).toEqual([CLOSE_REQUESTED_EVENT]);
+    listeners[0]!.cb({ payload: null });
+    expect(n).toBe(1);
+  });
+
+  test('sans API d\'événements, onCloseRequested ne lève rien', async () => {
+    const { tauri } = fakeTauri();
+    expect(() => tauriApi(tauri).onCloseRequested(() => undefined)).not.toThrow();
+  });
+
+  test('la capacité autorise l\'écoute des événements et rien d\'autre que le lien Twitch', async () => {
+    const cap = JSON.parse(readFileSync(resolve(here, '../../src-tauri/capabilities/main.json'), 'utf8')) as {
+      permissions: (string | { identifier: string })[];
+    };
+    const ids = cap.permissions.map((p) => (typeof p === 'string' ? p : p.identifier)).sort();
+    expect(ids).toEqual(['core:event:allow-listen', 'core:event:allow-unlisten', 'opener:allow-open-url']);
   });
 
   test('les valeurs passent telles quelles (scène, canal, volume, configuration)', async () => {

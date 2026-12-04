@@ -633,6 +633,7 @@ async fn demarrer_construit_la_bonne_configuration_de_diffusion() {
     assert_eq!(cfg.bitrate_kbps, 6000);
     assert!(cfg.validate().is_ok());
     assert!(e.app.get_status().await.streaming);
+    assert!(e.app.is_streaming());
     // Le jeton et l'identifiant de l'utilisateur ont été remis au client Twitch.
     let sessions = e.twitch.sessions.lock().unwrap().clone();
     assert!(sessions.contains(&(ACCESS.to_string(), "777".to_string())), "{sessions:?}");
@@ -643,6 +644,7 @@ async fn demarrer_construit_la_bonne_configuration_de_diffusion() {
     assert_eq!(e.twitch.key_calls.load(Ordering::SeqCst), calls);
     e.app.stop_stream();
     assert!(!e.app.get_status().await.streaming);
+    assert!(!e.app.is_streaming());
     e.app.start_stream().await.expect("redémarrage possible");
 }
 

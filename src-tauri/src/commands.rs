@@ -49,6 +49,20 @@ async fn stop_stream(host: State<'_, Arc<AppHost>>) -> Result<(), CommandError> 
     Ok(())
 }
 
+/// Fermeture confirmée pendant le direct : arrête la diffusion puis quitte l'application.
+/// Générique sur le moteur d'exécution pour que `install` serve aussi aux tests (exécution simulée).
+#[tauri::command]
+async fn quit_after_stop<R: tauri::Runtime>(
+    host: State<'_, Arc<AppHost>>,
+    app: tauri::AppHandle<R>,
+) -> Result<(), CommandError> {
+    if let Ok(core) = host.core() {
+        core.stop_stream();
+    }
+    app.exit(0);
+    Ok(())
+}
+
 #[tauri::command]
 async fn get_stats(host: State<'_, Arc<AppHost>>) -> Result<StatsDto, CommandError> {
     Ok(host.core()?.get_stats())
@@ -99,6 +113,7 @@ pub fn install<R: tauri::Runtime>(builder: tauri::Builder<R>, host: Arc<AppHost>
         set_volume,
         start_stream,
         stop_stream,
+        quit_after_stop::<R>,
         get_stats,
         get_status,
         login_start,

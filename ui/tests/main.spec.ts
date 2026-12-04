@@ -1477,3 +1477,101 @@ test('captures de l\'assemblage @paysage', async ({ page }, info) => {
   await settled(ipadButton(page));
   await page.screenshot({ path: `${shots}/${tag}-ipad-avertissement.png` });
 });
+
+test('set_config sans réponse après 15 s : la configuration est relue et l\'application continue si elle est enregistrée', async ({ page }) => {
+  await page.clock.install({ time: T0 });
+  await page.goto('/?config=0');
+  await expect(page.locator('#config')).toBeVisible();
+  await page.clock.pauseAt(new Date(T0.getTime() + 60_000));
+  // L'enregistrement a bien lieu, mais la réponse ne revient jamais.
+  await page.evaluate(() => {
+    const m = (window as unknown as { __mock: { setConfig: (a: string, b: string) => Promise<void> } }).__mock;
+    const orig = m.setConfig.bind(m);
+    m.setConfig = async (a, b) => {
+      await orig(a, b);
+      return new Promise<void>(() => undefined);
+    };
+  });
+  await page.getByLabel('Identifiant client Twitch').fill('abc123');
+  await page.getByLabel('Nom de la chaîne').fill('moncanal');
+  await page.getByRole('button', { name: 'Enregistrer et continuer' }).click();
+  await expect(page.locator('#config-valider')).toHaveAttribute('aria-busy', 'true');
+  await page.clock.runFor(15_100);
+  await expect(page.locator('#config')).toBeHidden();
+  await expect(page.locator('#scenes .scene-btn')).toHaveCount(5);
+  const order = (await calls(page)).map((c) => c.cmd);
+  expect(order.filter((c) => c === 'set_config')).toHaveLength(1);
+  expect(order.lastIndexOf('get_config')).toBeGreaterThan(order.indexOf('set_config'));
+});
+
+test('set_config sans réponse et toujours non configuré : l\'erreur est affichée, le formulaire reste ouvert', async ({ page }) => {
+  await page.clock.install({ time: T0 });
+  await page.goto('/?config=0');
+  await expect(page.locator('#config')).toBeVisible();
+  await page.clock.pauseAt(new Date(T0.getTime() + 60_000));
+  await page.evaluate(() => {
+    (window as unknown as { __mock: { setConfig: () => Promise<void> } }).__mock.setConfig = () => new Promise<void>(() => undefined);
+  });
+  await page.getByLabel('Identifiant client Twitch').fill('abc123');
+  await page.getByLabel('Nom de la chaîne').fill('moncanal');
+  await page.getByRole('button', { name: 'Enregistrer et continuer' }).click();
+  await page.clock.runFor(15_100);
+  await expect(page.locator('#config-erreur')).toContainText('trop de temps');
+  await expect(page.locator('#config')).toBeVisible();
+  await expect(page.locator('#config-valider')).not.toHaveAttribute('aria-busy', 'true');
+});
+
+// ---- fermeture pendant le direct
+
+const requestClose = (page: Page) =>
+  page.evaluate(() => (window as unknown as { __mock: { requestClose: () => void } }).__mock.requestClose());
+
+test('fermer pendant le direct : confirmation armée 600 ms, Rester la ferme sans rien arrêter', async ({ page }) => {
+  await openFrozen(page);
+  await direct(page).click();
+  await expect(direct(page)).toHaveText('Arrêter le direct');
+  await requestClose(page);
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('Le direct est en cours. Arrêter le direct et quitter ?');
+  const confirmer = page.getByRole('button', { name: 'Arrêter et quitter' });
+  const rester = page.getByRole('button', { name: 'Rester' });
+  await expect(rester).toBeFocused();
+  // Délai d'armement : un appui immédiat est ignoré.
+  await expect(confirmer).toHaveAttribute('aria-disabled', 'true');
+  await confirmer.click({ force: true });
+  expect((await calls(page, 'stop_stream')).length).toBe(0);
+  expect((await calls(page, 'quit_after_stop')).length).toBe(0);
+  await rester.click();
+  await expect(dialog).toBeHidden();
+  expect((await calls(page, 'stop_stream')).length).toBe(0);
+  expect((await calls(page, 'quit_after_stop')).length).toBe(0);
+  await expect(direct(page)).toHaveText('Arrêter le direct');
+});
+
+test('fermer pendant le direct : après 600 ms, Arrêter et quitter arrête puis quitte, dans cet ordre', async ({ page }) => {
+  await openFrozen(page);
+  await direct(page).click();
+  await requestClose(page);
+  const confirmer = page.getByRole('button', { name: 'Arrêter et quitter' });
+  await page.clock.runFor(700);
+  await expect(confirmer).not.toHaveAttribute('aria-disabled', 'true');
+  await audit44(page, 'fermeture pendant le direct');
+  mkdirSync(shots, { recursive: true });
+  await page.screenshot({ path: `${shots}/${test.info().project.name}-fermeture-direct.png` });
+  await confirmer.click();
+  await expect.poll(async () => (await calls(page, 'quit_after_stop')).length).toBe(1);
+  const order = (await calls(page)).map((c) => c.cmd);
+  expect(order.indexOf('stop_stream')).toBeGreaterThan(order.indexOf('start_stream'));
+  expect(order.indexOf('quit_after_stop')).toBeGreaterThan(order.indexOf('stop_stream'));
+});
+
+test('la confirmation de fermeture s\'annule seule après 8 s', async ({ page }) => {
+  await openFrozen(page);
+  await direct(page).click();
+  await requestClose(page);
+  await expect(page.getByRole('alertdialog')).toBeVisible();
+  await page.clock.runFor(8_100);
+  await expect(page.getByRole('alertdialog')).toBeHidden();
+  expect((await calls(page, 'quit_after_stop')).length).toBe(0);
+});

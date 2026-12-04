@@ -226,6 +226,11 @@ async fn une_seconde_saisie_est_refusee_sans_reconstruire() {
     r.host.set_config("abc123".into(), "moncanal".into()).await.unwrap();
     let err = r.host.set_config("autre".into(), "autrecanal".into()).await.unwrap_err();
     assert_eq!(err.code, "deja_configure");
+    // Le message dit où est le fichier et comment revoir le formulaire.
+    let path = r.dir.join("config.json").display().to_string();
+    assert!(err.message.contains(&path), "{}", err.message);
+    assert!(err.message.contains("supprimez ce fichier"), "{}", err.message);
+    assert!(err.message.contains("formulaire du premier lancement"), "{}", err.message);
     assert_eq!(r.builds.lock().unwrap().len(), 1);
     assert_eq!(r.host.get_config().client_id, "abc123");
     assert_eq!(Config::load_from(&r.dir.join("config.json")).unwrap().unwrap().client_id, "abc123");
@@ -455,4 +460,12 @@ fn l_assemblage_de_production_se_construit_sans_reseau() {
         Box::new(FakeEngine::new()),
     );
     assert!(core.is_ok());
+}
+
+#[tokio::test]
+async fn is_streaming_est_faux_sans_configuration_et_au_repos() {
+    let r = rig(Opts::default());
+    assert!(!r.host.is_streaming(), "rien n'est configuré");
+    r.host.set_config("abc123".into(), "moncanal".into()).await.unwrap();
+    assert!(!r.host.is_streaming(), "configuré mais au repos");
 }

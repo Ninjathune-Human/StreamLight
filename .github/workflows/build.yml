@@ -12,6 +12,8 @@
 
 name: Construction
 
+# Hypothèse : la branche par défaut du dépôt s'appelle `main`. Le déclencheur ci-dessous la nomme en dur ;
+# les conditions des jobs `site` et `tag` comparent, elles, avec la branche par défaut réelle du dépôt.
 on:
   push:
     branches: [main]
@@ -105,6 +107,16 @@ jobs:
       - name: Lancement des tests Rust sous Windows (essai)
         continue-on-error: true
         run: cargo test --workspace
+      # Les tests de l'enveloppe sont dans un autre espace de travail, donc un autre dossier target/ : les
+      # binaires OBS doivent être copiés dans src-tauri/target/debug/deps (sortie de `cargo obs-build`,
+      # d'après le README de libobs-wrapper ; non vérifié ici).
+      - name: Binaires OBS pour les tests de l'enveloppe (essai)
+        continue-on-error: true
+        working-directory: src-tauri
+        run: cargo obs-build build --out-dir target/debug/deps
+      - name: Lancement des tests de l'enveloppe Tauri (essai)
+        continue-on-error: true
+        run: cargo test --manifest-path src-tauri/Cargo.toml
 
   bundle:
     name: Installateur Windows (NSIS)
@@ -141,7 +153,8 @@ jobs:
   site:
     name: Page de présentation
     if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-    needs: [linux, windows]
+    # La page statique n'attend pas la compilation de libobs sous Windows (qui échouera sans doute au début).
+    needs: [linux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

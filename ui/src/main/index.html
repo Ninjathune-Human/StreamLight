@@ -32,6 +32,15 @@
     <p id="avis-texte" class="avis-texte"></p>
     <button id="avis-fermer" class="btn" data-variant="discret" type="button"><span>Masquer</span></button>
   </div>
+  <div id="fermeture" class="fermeture" role="alertdialog" aria-modal="true" aria-labelledby="fermeture-titre" hidden>
+    <div class="fermeture-carte">
+      <p id="fermeture-titre" class="fermeture-titre">Le direct est en cours. Arrêter le direct et quitter ?</p>
+      <div class="fermeture-actions">
+        <button id="fermeture-confirmer" class="btn" data-variant="destructif" type="button"><span>Arrêter et quitter</span></button>
+        <button id="fermeture-rester" class="btn" data-variant="secondaire" type="button"><span>Rester</span></button>
+      </div>
+    </div>
+  </div>
   <section id="config" class="config" aria-labelledby="config-titre" hidden>
     <h2 id="config-titre" class="config-titre">Première configuration</h2>
     <p class="legende">Créez une application Twitch de type Public sur la console des développeurs Twitch (dev.twitch.tv/console), puis recopiez son identifiant client et le nom de votre chaîne. Cette saisie n'est demandée qu'une fois.</p>

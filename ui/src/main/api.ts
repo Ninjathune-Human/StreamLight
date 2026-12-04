@@ -158,13 +158,21 @@ export interface Api {
   getConfig(): Promise<Config>;
   /** Commande `set_config { clientId, channelLogin }` : enregistre la configuration (une seule fois). */
   setConfig(clientId: string, channelLogin: string): Promise<void>;
+  /** Quitte l'application après avoir arrêté le direct (fermeture confirmée pendant la diffusion). */
+  quitAfterStop(): Promise<void>;
+  /** `handler` est appelé quand la fenêtre demande à se fermer pendant le direct (la fermeture est suspendue). */
+  onCloseRequested(handler: () => void): void;
 }
+
+/** Nom de l'événement émis par l'enveloppe (src-tauri/src/lib.rs, `CLOSE_REQUESTED_EVENT`). */
+export const CLOSE_REQUESTED_EVENT = 'fermeture-demandee';
 
 // ---------------------------------------------------------------------------------------------
 // Tauri
 
 export interface TauriGlobal {
   core: { invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> };
+  event?: { listen(name: string, handler: (e: unknown) => void): Promise<unknown> };
 }
 
 /**
@@ -193,6 +201,12 @@ export function tauriApi(tauri: TauriGlobal): Api {
     chatPairing: () => call('chat_pairing'),
     getConfig: () => call('get_config'),
     setConfig: (clientId, channelLogin) => call('set_config', { clientId, channelLogin }),
+    quitAfterStop: () => call('quit_after_stop'),
+    onCloseRequested: (handler) => {
+      // Sans écoute possible (permission refusée, API absente), la fermeture reste suspendue côté Rust :
+      // l'erreur est avalée ici car l'interface n'a rien d'autre à faire.
+      void new Promise((resolve) => resolve(tauri.event?.listen(CLOSE_REQUESTED_EVENT, () => handler()))).catch(() => undefined);
+    },
   };
 }
 
@@ -231,6 +245,8 @@ export interface MockApi extends Api {
   calls: MockCall[];
   /** Pour les tests : change l'état simulé du matériel. */
   setWebcamPresent(v: boolean): void;
+  /** Simule la demande de fermeture de la fenêtre pendant le direct. */
+  requestClose(): void;
 }
 
 /** Drapeau de construction (esbuild define) : vrai pour `dev:main` et les tests, faux pour la production. */
@@ -278,12 +294,21 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   let loggedIn = o.loggedIn;
   let webcam = o.webcamPresent;
   const calls: MockCall[] = [];
+  let closeHandler: (() => void) | null = null;
   const log = (cmd: string, args?: unknown) => calls.push({ cmd, args: args === undefined ? null : clone(args) });
 
   return {
     calls,
     setWebcamPresent: (v) => {
       webcam = v;
+    },
+    requestClose: () => closeHandler?.(),
+    onCloseRequested(handler) {
+      closeHandler = handler;
+    },
+    async quitAfterStop() {
+      log('quit_after_stop');
+      streaming = false;
     },
     async listScenes() {
       log('list_scenes');

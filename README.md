@@ -61,15 +61,19 @@ La commande se lance depuis la racine du dépôt. Elle construit d'abord l'inter
 
 ## Premier lancement
 
-L'application ne connaît pas votre compte : au premier lancement elle demande l'identifiant client d'une application Twitch que vous créez sur la console développeur de Twitch (type « public », flux d'appareil), et le nom de votre chaîne. Cette configuration se fait une fois par lancement ; pour la changer, relancez l'application. Ensuite, le bouton de connexion ouvre la page d'activation de Twitch.
+L'application ne connaît pas votre compte : au premier lancement elle demande l'identifiant client d'une application Twitch que vous créez sur la console développeur de Twitch (type « public », flux d'appareil), et le nom de votre chaîne. Ensuite, le bouton de connexion ouvre la page d'activation de Twitch.
+
+La configuration est enregistrée dans `config.json`, dans le dossier de configuration de l'utilisateur, sous `obs-leger` (sous Windows : `%APPDATA%\obs-leger\config.json`, chemin donné par `Config::default_path()`). Une fois ce fichier complet, le formulaire ne revient plus. Pour corriger une faute de frappe : fermez l'application, supprimez `config.json`, relancez-la, le formulaire reparaît. Le message d'erreur de l'application indique aussi le chemin exact. Aucun jeton n'est dans ce fichier.
+
+Pendant un direct, fermer la fenêtre demande confirmation (« Arrêter et quitter » ou « Rester ») au lieu de couper le flux.
 
 ## Intégration continue
 
 `.github/workflows/build.yml` :
 
 1. teste le code Rust et l'interface sous Linux ;
-2. compile tout sous Windows (libobs, enveloppe Tauri) ;
-3. sur la branche par défaut, publie `index.html` et `banner.png` avec GitHub Pages, puis déplace l'étiquette `deploye` sur le commit déployé ;
+2. compile tout sous Windows (libobs, enveloppe Tauri) et tente de lancer les tests, sans bloquer ;
+3. sur la branche par défaut (le déclencheur nomme `main` : on suppose que c'est elle), publie `index.html` et `banner.png` avec GitHub Pages (cette page n'attend que le job Linux), puis déplace l'étiquette `deploye` sur le commit déployé ;
 4. construit l'installateur à la demande (déclenchement manuel).
 
 Réglage à faire une fois dans le dépôt : Settings, Pages, source « GitHub Actions ».
@@ -78,6 +82,16 @@ Réglage à faire une fois dans le dépôt : Settings, Pages, source « GitHub A
 
 `banner.png` (1280 par 320) se refabrique avec `node tools/make-banner.mjs` (Chromium de Playwright, voir l'en-tête du script).
 
+## Test humain (porte 3 et 4)
+
+Après installation sur le PC (et copie des binaires OBS, voir plus haut), avec l'iPad sur le même réseau :
+
+1. Direct de 5 minutes : connexion Twitch par le code affiché, changement de scène, démarrer puis arrêter le direct (confirmation en deux temps), lecture des statistiques (durée, spectateurs, mesures du moteur).
+2. Fermer la fenêtre pendant le direct : la confirmation apparaît, « Rester » ne coupe rien.
+3. iPad : ouvrir la section iPad, scanner le code QR, lire le tchat, envoyer un message, appui long sur un message (bannir, modérer, masquer), interrupteur des bots.
+
+La liste complète des portes humaines est dans `orchestrator/human-gates.md`.
+
 ## Licence
 
-`src-tauri` est en GPL-3.0-only, car il embarque libobs. Les autres crates portent encore la mention MIT : le choix de licence du projet est une décision humaine en attente (`orchestrator/human-gates.md`, porte 5).
+`crates/engine` (studio-engine), `crates/app` (studio-app) et `src-tauri` sont en GPL-3.0-only, car ils lient libobs. Les autres crates portent encore la mention MIT dans leurs métadonnées. Le choix de licence du projet reste à trancher (`orchestrator/human-gates.md`, porte 5) ; il n'y a pas encore de fichier LICENSE.

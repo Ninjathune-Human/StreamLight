@@ -114,6 +114,14 @@ fn clean_client_id(raw: &str) -> Result<String, CommandError> {
 }
 
 /// Nom de la chaîne : minuscules, chiffres et tiret bas (forme des identifiants de connexion Twitch).
+/// Message de `deja_configure` : où est le fichier et comment revoir le formulaire du premier lancement.
+fn already_configured_message(path: &std::path::Path) -> String {
+    format!(
+        "La configuration est déjà enregistrée dans {}. Pour la changer, fermez l'application, supprimez ce fichier puis relancez-la : le formulaire du premier lancement reparaîtra.",
+        path.display()
+    )
+}
+
 fn clean_login(raw: &str) -> Result<String, CommandError> {
     let login = raw.trim().trim_start_matches('@').to_lowercase();
     if login.is_empty() {
@@ -167,6 +175,11 @@ impl AppHost {
     }
 
     /// Le coeur, ou l'erreur à montrer (configuration absente, moteur qui n'a pas démarré).
+    /// Vrai pendant un démarrage ou une diffusion (faux tant que rien n'est configuré).
+    pub fn is_streaming(&self) -> bool {
+        lock(&self.state).core.as_ref().is_some_and(|c| c.is_streaming())
+    }
+
     pub fn core(&self) -> Result<Arc<AppCore>, CommandError> {
         let s = lock(&self.state);
         if let Some(c) = &s.core {
@@ -204,10 +217,7 @@ impl AppHost {
         {
             let mut s = lock(&self.state);
             if s.core.is_some() || s.problem.is_some() {
-                return Err(CommandError::new(
-                    "deja_configure",
-                    "La configuration est déjà enregistrée : quittez puis relancez l'application pour la changer.",
-                ));
+                return Err(CommandError::new("deja_configure", already_configured_message(&self.config_path)));
             }
             let core = (self.factory)(config.clone())?;
             config.save_to(&self.config_path).map_err(|_| {

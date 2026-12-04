@@ -1,4 +1,4 @@
-import { errorMessage, selectApi, toError, type Api, type Channel, type Config, type Scene, type SceneItem, type StatsSnapshot, type Status } from './api';
+import { errorCode, errorMessage, selectApi, toError, type Api, type Channel, type Config, type Scene, type SceneItem, type StatsSnapshot, type Status } from './api';
 import { formatCountdown, formatDuration, minutesFromTarget, parseMinutes, targetFromMinutes, DEFAULT_MINUTES } from './clock';
 import { ArmedConfirm } from './confirm';
 import { HANDLES, SNAP_PX, moveRect, resizeRect, snapMove, snapResize, type Handle, type Rect } from './geometry';
@@ -975,6 +975,44 @@ function main(): void {
     renderMode();
   });
 
+  // ---------------------------------------------------------------- fermeture pendant le direct
+
+  const fermeture = $('fermeture');
+  const fermetureConfirmer = $('fermeture-confirmer');
+  const fermetureRester = $('fermeture-rester');
+  let fermetureBusy = false;
+  const armedQuit = new ArmedConfirm(() => {
+    // Armée : la confirmation attend le délai de lecture ; désarmée (Rester ou expiration) : le dialogue se ferme.
+    fermeture.hidden = !armedQuit.armed;
+    if (armedQuit.armed && !armedQuit.ready) fermetureConfirmer.setAttribute('aria-disabled', 'true');
+    else fermetureConfirmer.removeAttribute('aria-disabled');
+  });
+  api.onCloseRequested(() => {
+    if (fermetureBusy) return;
+    armedQuit.arm();
+    fermetureRester.focus();
+  });
+  fermetureRester.addEventListener('click', () => {
+    if (!fermetureBusy) armedQuit.disarm();
+  });
+  fermetureConfirmer.addEventListener('click', async () => {
+    if (fermetureBusy || !armedQuit.ready) return;
+    fermetureBusy = true;
+    fermetureConfirmer.setAttribute('aria-busy', 'true');
+    try {
+      await command(() => api.stopStream());
+      status = { ...status, streaming: false };
+      renderDirect();
+      await command(() => api.quitAfterStop());
+    } catch (e) {
+      showError(e);
+      armedQuit.disarm();
+    } finally {
+      fermetureBusy = false;
+      fermetureConfirmer.removeAttribute('aria-busy');
+    }
+  });
+
   // ---------------------------------------------------------------- mixeur
 
   /** Branche un curseur ; rend la fonction qui lit son volume (appelée une fois la configuration faite). */
@@ -1046,14 +1084,22 @@ function main(): void {
         busy = true;
         configValider.setAttribute('aria-busy', 'true');
         configErreur.hidden = true;
+        const done = (): void => {
+          configSection.hidden = true;
+          corps.hidden = false;
+          direct.hidden = false;
+          resolve();
+        };
         withTimeout(api.setConfig(configId.value.trim(), configChaine.value.trim())).then(
-          () => {
-            configSection.hidden = true;
-            corps.hidden = false;
-            direct.hidden = false;
-            resolve();
-          },
-          (e: unknown) => {
+          done,
+          async (e: unknown) => {
+            // Une réponse perdue (délai dépassé) ne dit pas si l'enregistrement a eu lieu : on relit la
+            // configuration avant de redemander quoi que ce soit.
+            const now = errorCode(e) === '' ? await withTimeout(api.getConfig()).catch(() => null) : null;
+            if (now?.configured) {
+              done();
+              return;
+            }
             configErreur.textContent = errorMessage(e);
             configErreur.hidden = false;
           },

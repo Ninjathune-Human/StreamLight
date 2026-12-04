@@ -1,8 +1,9 @@
 //! Les commandes de la fenêtre, appelées par le mécanisme d'IPC de Tauri (exécution simulée, sans
 //! fenêtre native) : noms de commandes, clés d'arguments en camelCase et forme des erreurs.
 //!
-//! Ces tests ne sont pas exécutés sous Linux (Tauri y demande webkit2gtk) : c'est la CI Windows
-//! qui les compile et les lance (`cargo test --manifest-path src-tauri/Cargo.toml`).
+//! Ces tests ne sont pas exécutés sous Linux (Tauri y demande webkit2gtk). La CI Windows les compile
+//! toujours, et tente de les lancer (`cargo test --manifest-path src-tauri/Cargo.toml`) dans une étape
+//! non bloquante, après avoir copié les binaires OBS à côté d'eux. Aucune exécution n'a encore eu lieu.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
