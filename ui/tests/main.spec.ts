@@ -1015,7 +1015,7 @@ test('backend injoignable : l\'erreur n\'est annoncée qu\'une fois, pas à chaq
   await expect(page.locator('#alerte')).toBeHidden();
 });
 
-test('changer de scène pendant un glissement tactile abandonne le geste sans rien enregistrer', async ({ page }) => {
+test('changer de scène (par le clavier, même chemin que le deuxième doigt) pendant un glissement tactile abandonne le geste sans rien enregistrer', async ({ page }) => {
   await open(page);
   await sceneBtn(page, 'Jeu + Webcam').click();
   const cam = item(page, 'webcam');
@@ -1025,7 +1025,7 @@ test('changer de scène pendant un glissement tactile abandonne le geste sans ri
   await p.down(b0.x + b0.width / 2, b0.y + b0.height / 2);
   await p.move(b0.x + b0.width / 2 - 0.1 * f.width, b0.y + b0.height / 2 - 0.1 * f.height);
   await expect(cam).toHaveAttribute('data-leve', 'true');
-  // Un autre doigt (ici le clavier, même chemin de code) choisit une autre scène pendant le geste.
+  // Le toucher multipoint CDP n'étant pas fiable, la scène est choisie au clavier : même chemin (chooseScene) qu'un second doigt.
   await sceneBtn(page, 'Fin').focus();
   await page.keyboard.press('Enter');
   await expect(sceneBtn(page, 'Fin')).toHaveAttribute('aria-pressed', 'true');
@@ -1165,4 +1165,24 @@ test('désélectionner : Échap n\'importe où, ou toucher le tapis autour du ca
   await page.getByLabel('Micro').focus();
   await page.keyboard.press('Escape');
   await expect(page.locator('#app')).toHaveAttribute('data-mode', 'idle');
+});
+
+test('get_status en échec au démarrage : les scènes se chargent, l\'état est rattrapé sans seconde alerte', async ({ page }) => {
+  await page.clock.install({ time: T0 });
+  await open(page, '?statutEchec=1&scene=Fin&webcam=0');
+  await expect(page.getByRole('alert')).toContainText('État indisponible');
+  await page.clock.pauseAt(new Date(T0.getTime() + 1000));
+  // La barre est construite et les scènes sont sélectionnables.
+  await expect(page.locator('#scenes .scene-btn')).toHaveCount(5);
+  // Le sondage suivant a réussi : scène à l'antenne, webcam absente appliquées, sans nouvelle annonce.
+  await expect(sceneBtn(page, 'Fin')).toHaveAttribute('aria-pressed', 'true');
+  await expect(sceneBtn(page, 'Webcam').locator('.avert')).toHaveCount(1);
+  await sceneBtn(page, 'Jeu').click();
+  await expect(sceneBtn(page, 'Jeu')).toHaveAttribute('aria-pressed', 'true');
+  expect((await calls(page, 'apply_scene')).at(-1)!.args).toEqual({ name: 'Jeu' });
+  await page.clock.runFor(7000);
+  await expect(page.locator('#alerte')).toBeHidden();
+  await page.clock.runFor(6000);
+  await expect(page.locator('#alerte')).toBeHidden();
+  expect((await calls(page, 'get_status')).length).toBeGreaterThan(2);
 });

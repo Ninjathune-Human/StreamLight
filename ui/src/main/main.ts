@@ -182,6 +182,7 @@ function main(): void {
     if (name === state.current) return;
     abortDrag();
     flushText();
+    scenePicked = true;
     dispatch({ type: 'selectScene', name });
     syncSceneBar();
     renderItems();
@@ -773,6 +774,9 @@ function main(): void {
 
   let statusBusy = false;
   let statusFailing = false;
+  // Vrai une fois la scène à l'antenne connue ; sinon le premier état reçu la fournit (si l'utilisateur n'a pas choisi).
+  let sceneResolved = false;
+  let scenePicked = false;
   async function refreshStatus(): Promise<void> {
     if (statusBusy || directBusy) return;
     statusBusy = true;
@@ -784,6 +788,15 @@ function main(): void {
       if (seq !== actionSeq || directBusy) return;
       status = next;
       statusKnown = true;
+      if (!sceneResolved) {
+        sceneResolved = true;
+        if (!scenePicked && next.currentScene && next.currentScene !== state.current) {
+          dispatch({ type: 'selectScene', name: next.currentScene });
+          syncSceneBar();
+          renderItems();
+          renderTools(true);
+        }
+      }
       if (!status.streaming) armedStop.disarm();
       renderStatus();
     } catch (e) {
@@ -887,10 +900,24 @@ function main(): void {
   renderDirect();
   void (async () => {
     try {
-      const [scenes, initial] = await Promise.all([api.listScenes(), api.getStatus()]);
+      // Un état indisponible ne doit jamais empêcher le chargement des scènes : le sondage rattrapera.
+      let statusError: unknown = null;
+      const [scenes, initial] = await Promise.all([
+        api.listScenes(),
+        api.getStatus().catch((e: unknown) => {
+          statusError = e;
+          return null;
+        }),
+      ]);
       dispatch({ type: 'load', scenes });
-      // La scène à l'antenne vient du backend : démarrer ne met jamais la première scène en ligne.
-      if (initial.currentScene) dispatch({ type: 'selectScene', name: initial.currentScene });
+      if (initial === null) {
+        if (!statusFailing) showError(statusError);
+        statusFailing = true;
+      } else {
+        sceneResolved = true;
+        // La scène à l'antenne vient du backend : démarrer ne met jamais la première scène en ligne.
+        if (initial.currentScene) dispatch({ type: 'selectScene', name: initial.currentScene });
+      }
       buildSceneBar();
       renderItems();
       renderTools(true);

@@ -139,6 +139,8 @@ export interface MockOptions {
   currentScene?: string | null;
   /** Délai simulé des commandes de direct (ms). */
   latencyMs?: number;
+  /** Premier get_status en échec (test du chargement malgré un état indisponible). */
+  failFirstStatus?: boolean;
 }
 
 export interface MockApi extends Api {
@@ -179,7 +181,8 @@ function defaultScenes(nowSecs: number): Scene[] {
 }
 
 export function createMockApi(opts: MockOptions = {}): MockApi {
-  const o = { webcamPresent: true, loggedIn: true, viewers: 42 as number | null, pollsBeforeDone: 2, currentScene: 'Démarrage' as string | null, latencyMs: 0, ...opts };
+  const o = { webcamPresent: true, loggedIn: true, viewers: 42 as number | null, pollsBeforeDone: 2, currentScene: 'Démarrage' as string | null, latencyMs: 0, failFirstStatus: false, ...opts };
+  let statusFailures = o.failFirstStatus ? 1 : 0;
   let current = o.currentScene;
   const wait = () => (o.latencyMs > 0 ? new Promise<void>((r) => setTimeout(r, o.latencyMs)) : Promise.resolve());
   let scenes = defaultScenes(Math.floor(Date.now() / 1000));
@@ -240,6 +243,10 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     },
     async getStatus() {
       log('get_status');
+      if (statusFailures > 0) {
+        statusFailures -= 1;
+        throw new Error('État indisponible');
+      }
       return { streaming, webcamPresent: webcam, loggedIn, currentScene: current };
     },
     async loginStart() {
@@ -278,6 +285,7 @@ export function selectApi(): Api | null {
       viewers: viewers === 'null' ? null : viewers ? Number(viewers) : 42,
       currentScene: scene === 'aucune' ? null : (scene ?? 'Démarrage'),
       latencyMs: latency ? Number(latency) : 0,
+      failFirstStatus: q.get('statutEchec') === '1',
     });
     // Observation par les tests et l'aperçu : journal des appels et réglages du faux matériel.
     (window as unknown as { __mock: MockApi }).__mock = mock;
