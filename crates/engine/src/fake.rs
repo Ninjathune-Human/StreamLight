@@ -1,0 +1,96 @@
+use studio_core::scene::{ItemKind, Scene};
+
+use crate::{clamp_volume, AudioChannel, EngineError, EngineStats, StreamConfig, StreamEngine};
+
+/// Moteur factice pour les tests : aucun flux réel, état simplement enregistré.
+#[derive(Debug)]
+pub struct FakeEngine {
+    webcam_present: bool,
+    scene: Option<String>,
+    streaming: bool,
+    mic: f32,
+    desktop: f32,
+}
+
+/// Valeurs factices renvoyées pendant une diffusion simulée (aucune mesure réelle).
+const FAKE_STATS: EngineStats = EngineStats {
+    bitrate_kbps: 6000,
+    dropped_frames: 0,
+    fps: 60.0,
+    cpu_pct: 12.5,
+    gpu_pct: 20.0,
+};
+
+impl FakeEngine {
+    /// Moteur avec webcam disponible.
+    pub fn new() -> Self {
+        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0 }
+    }
+
+    /// Moteur sans webcam : les scènes qui en contiennent une échouent.
+    pub fn without_webcam() -> Self {
+        Self { webcam_present: false, ..Self::new() }
+    }
+
+    /// Nom de la dernière scène appliquée avec succès.
+    pub fn applied_scene(&self) -> Option<&str> {
+        self.scene.as_deref()
+    }
+
+    pub fn is_streaming(&self) -> bool {
+        self.streaming
+    }
+}
+
+impl Default for FakeEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl StreamEngine for FakeEngine {
+    fn apply_scene(&mut self, s: &Scene) -> Result<(), EngineError> {
+        let needs_webcam = s.items.iter().any(|i| matches!(i.kind, ItemKind::Webcam));
+        if needs_webcam && !self.webcam_present {
+            return Err(EngineError::WebcamMissing);
+        }
+        self.scene = Some(s.name.clone());
+        Ok(())
+    }
+
+    fn start_stream(&mut self, cfg: StreamConfig) -> Result<(), EngineError> {
+        if self.streaming {
+            return Err(EngineError::AlreadyStreaming);
+        }
+        cfg.validate()?;
+        self.streaming = true;
+        Ok(())
+    }
+
+    fn stop_stream(&mut self) {
+        self.streaming = false;
+    }
+
+    fn set_volume(&mut self, ch: AudioChannel, v: f32) {
+        let v = clamp_volume(v);
+        match ch {
+            AudioChannel::Mic => self.mic = v,
+            AudioChannel::Desktop => self.desktop = v,
+        }
+    }
+
+    fn volume(&self, ch: AudioChannel) -> f32 {
+        match ch {
+            AudioChannel::Mic => self.mic,
+            AudioChannel::Desktop => self.desktop,
+        }
+    }
+
+    fn stats(&self) -> EngineStats {
+        if self.streaming {
+            FAKE_STATS
+        } else {
+            EngineStats::default()
+        }
+    }
+}

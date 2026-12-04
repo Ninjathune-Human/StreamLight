@@ -1,0 +1,234 @@
+use studio_core::scene::{default_scenes, ItemKind, Scene, SceneItem, Transform};
+use studio_engine::{
+    AudioChannel, EngineError, EngineStats, FakeEngine, StreamConfig, StreamEngine,
+};
+
+fn scene_named(name: &str) -> Scene {
+    default_scenes().into_iter().find(|s| s.name == name).expect("scène par défaut")
+}
+
+fn valid_config() -> StreamConfig {
+    StreamConfig {
+        rtmp_url: "rtmp://live.twitch.tv/app".into(),
+        stream_key: "live_secret_key_123".into(),
+        bitrate_kbps: 6000,
+    }
+}
+
+#[test]
+fn webcam_absente_renvoie_webcam_missing_sans_panique() {
+    let mut e = FakeEngine::without_webcam();
+    assert_eq!(e.apply_scene(&scene_named("Webcam")), Err(EngineError::WebcamMissing));
+    assert_eq!(e.apply_scene(&scene_named("Jeu + Webcam")), Err(EngineError::WebcamMissing));
+}
+
+#[test]
+fn scene_jeu_reste_applicable_sans_webcam() {
+    let mut e = FakeEngine::without_webcam();
+    assert_eq!(e.apply_scene(&scene_named("Jeu")), Ok(()));
+    assert_eq!(e.applied_scene(), Some("Jeu"));
+}
+
+#[test]
+fn webcam_presente_toutes_les_scenes_par_defaut_sont_applicables() {
+    let mut e = FakeEngine::new();
+    for s in default_scenes() {
+        assert_eq!(e.apply_scene(&s), Ok(()), "scène {}", s.name);
+        assert_eq!(e.applied_scene(), Some(s.name.as_str()));
+    }
+}
+
+#[test]
+fn echec_apply_scene_conserve_la_scene_precedente() {
+    let mut e = FakeEngine::without_webcam();
+    e.apply_scene(&scene_named("Jeu")).unwrap();
+    assert!(e.apply_scene(&scene_named("Webcam")).is_err());
+    assert_eq!(e.applied_scene(), Some("Jeu"));
+}
+
+#[test]
+fn aucune_scene_appliquee_au_depart() {
+    assert_eq!(FakeEngine::new().applied_scene(), None);
+}
+
+#[test]
+fn scene_avec_element_webcam_construit_a_la_main() {
+    let mut e = FakeEngine::without_webcam();
+    let s = Scene {
+        name: "Perso".into(),
+        items: vec![SceneItem { kind: ItemKind::Webcam, transform: Transform::FULL }],
+    };
+    assert_eq!(e.apply_scene(&s), Err(EngineError::WebcamMissing));
+}
+
+#[test]
+fn volume_borne_a_un() {
+    let mut e = FakeEngine::new();
+    e.set_volume(AudioChannel::Mic, 1.5);
+    assert_eq!(e.volume(AudioChannel::Mic), 1.0);
+}
+
+#[test]
+fn volume_negatif_borne_a_zero() {
+    let mut e = FakeEngine::new();
+    e.set_volume(AudioChannel::Desktop, -0.3);
+    assert_eq!(e.volume(AudioChannel::Desktop), 0.0);
+}
+
+#[test]
+fn volume_nan_traite_comme_zero() {
+    let mut e = FakeEngine::new();
+    e.set_volume(AudioChannel::Mic, 0.7);
+    e.set_volume(AudioChannel::Mic, f32::NAN);
+    assert_eq!(e.volume(AudioChannel::Mic), 0.0);
+}
+
+#[test]
+fn volume_infini_est_borne() {
+    let mut e = FakeEngine::new();
+    e.set_volume(AudioChannel::Mic, f32::INFINITY);
+    assert_eq!(e.volume(AudioChannel::Mic), 1.0);
+    e.set_volume(AudioChannel::Mic, f32::NEG_INFINITY);
+    assert_eq!(e.volume(AudioChannel::Mic), 0.0);
+}
+
+#[test]
+fn volumes_independants_par_canal() {
+    let mut e = FakeEngine::new();
+    e.set_volume(AudioChannel::Mic, 0.25);
+    e.set_volume(AudioChannel::Desktop, 0.75);
+    assert_eq!(e.volume(AudioChannel::Mic), 0.25);
+    assert_eq!(e.volume(AudioChannel::Desktop), 0.75);
+}
+
+#[test]
+fn stats_a_zero_avant_le_demarrage() {
+    let e = FakeEngine::new();
+    assert_eq!(e.stats(), EngineStats::default());
+    assert_eq!(e.stats().bitrate_kbps, 0);
+    assert_eq!(e.stats().dropped_frames, 0);
+    assert_eq!(e.stats().fps, 0.0);
+    assert_eq!(e.stats().cpu_pct, 0.0);
+    assert_eq!(e.stats().gpu_pct, 0.0);
+}
+
+#[test]
+fn stats_non_nulles_pendant_la_diffusion_puis_zero_apres_arret() {
+    let mut e = FakeEngine::new();
+    e.start_stream(valid_config()).unwrap();
+    assert!(e.is_streaming());
+    let s = e.stats();
+    assert!(s.bitrate_kbps > 0 && s.fps > 0.0);
+    e.stop_stream();
+    assert!(!e.is_streaming());
+    assert_eq!(e.stats(), EngineStats::default());
+}
+
+#[test]
+fn demarrage_double_renvoie_une_erreur() {
+    let mut e = FakeEngine::new();
+    e.start_stream(valid_config()).unwrap();
+    assert_eq!(e.start_stream(valid_config()), Err(EngineError::AlreadyStreaming));
+    assert!(e.is_streaming());
+}
+
+#[test]
+fn arret_sans_diffusion_est_sans_effet() {
+    let mut e = FakeEngine::new();
+    e.stop_stream();
+    assert!(!e.is_streaming());
+    e.start_stream(valid_config()).unwrap();
+    e.stop_stream();
+    e.stop_stream();
+    assert!(!e.is_streaming());
+}
+
+#[test]
+fn redemarrage_possible_apres_arret() {
+    let mut e = FakeEngine::new();
+    e.start_stream(valid_config()).unwrap();
+    e.stop_stream();
+    assert_eq!(e.start_stream(valid_config()), Ok(()));
+}
+
+fn is_invalid(r: Result<(), EngineError>) -> bool {
+    matches!(r, Err(EngineError::InvalidConfig(_)))
+}
+
+#[test]
+fn configuration_invalide_url() {
+    let mut e = FakeEngine::new();
+    for url in ["", "http://live.twitch.tv/app", "twitch.tv", "rtmpx://a"] {
+        let mut c = valid_config();
+        c.rtmp_url = url.into();
+        assert!(is_invalid(e.start_stream(c)), "url {url:?}");
+    }
+    assert!(!e.is_streaming());
+}
+
+#[test]
+fn urls_rtmp_et_rtmps_acceptees() {
+    for url in ["rtmp://a/b", "rtmps://a:443/b"] {
+        let mut e = FakeEngine::new();
+        let mut c = valid_config();
+        c.rtmp_url = url.into();
+        assert_eq!(e.start_stream(c), Ok(()), "url {url}");
+    }
+}
+
+#[test]
+fn configuration_invalide_cle_vide() {
+    let mut e = FakeEngine::new();
+    let mut c = valid_config();
+    c.stream_key = String::new();
+    assert!(is_invalid(e.start_stream(c)));
+    let mut c = valid_config();
+    c.stream_key = "   ".into();
+    assert!(is_invalid(e.start_stream(c)));
+}
+
+#[test]
+fn configuration_invalide_debit_hors_bornes() {
+    let mut e = FakeEngine::new();
+    for kbps in [0, 499, 20001, u32::MAX] {
+        let mut c = valid_config();
+        c.bitrate_kbps = kbps;
+        assert!(is_invalid(e.start_stream(c)), "débit {kbps}");
+    }
+    for kbps in [500, 20000] {
+        let mut e = FakeEngine::new();
+        let mut c = valid_config();
+        c.bitrate_kbps = kbps;
+        assert_eq!(e.start_stream(c), Ok(()), "débit {kbps}");
+    }
+}
+
+#[test]
+fn messages_d_erreur_en_francais_sans_la_cle() {
+    let mut e = FakeEngine::new();
+    let mut c = valid_config();
+    c.bitrate_kbps = 10;
+    let err = e.start_stream(c).unwrap_err();
+    let msg = err.to_string();
+    assert!(msg.contains("débit"), "{msg}");
+    assert!(!msg.contains("live_secret_key_123"));
+    assert!(EngineError::WebcamMissing.to_string().contains("webcam"));
+}
+
+#[test]
+fn debug_de_stream_config_masque_la_cle() {
+    let c = valid_config();
+    let d = format!("{c:?} {c:#?}");
+    assert!(!d.contains("live_secret_key_123"), "{d}");
+    assert!(d.contains("rtmp://live.twitch.tv/app"));
+    assert!(d.contains("6000"));
+}
+
+#[test]
+fn le_moteur_s_utilise_via_le_trait() {
+    let mut e: Box<dyn StreamEngine> = Box::new(FakeEngine::new());
+    e.apply_scene(&scene_named("Jeu")).unwrap();
+    e.set_volume(AudioChannel::Mic, 0.5);
+    assert_eq!(e.volume(AudioChannel::Mic), 0.5);
+    assert_eq!(e.stats(), EngineStats::default());
+}

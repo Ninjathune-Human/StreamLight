@@ -1,0 +1,123 @@
+//! Moteur de diffusion : applique les scènes, règle l'audio et pilote le flux RTMP.
+//!
+//! `StreamEngine` est l'interface commune. `FakeEngine` sert aux tests et au développement
+//! sans libobs ; `ObsEngine` (Windows uniquement) s'appuie sur libobs.
+
+mod fake;
+#[cfg(windows)]
+mod obs;
+
+use std::fmt;
+
+use studio_core::scene::Scene;
+
+pub use fake::FakeEngine;
+#[cfg(windows)]
+pub use obs::ObsEngine;
+
+/// Débit vidéo minimal accepté, en kbit/s.
+pub const MIN_BITRATE_KBPS: u32 = 500;
+/// Débit vidéo maximal accepté, en kbit/s.
+pub const MAX_BITRATE_KBPS: u32 = 20_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AudioChannel {
+    Mic,
+    Desktop,
+}
+
+/// Paramètres de diffusion. `Debug` est écrit à la main : la clé de diffusion ne doit jamais
+/// apparaître dans les journaux.
+#[derive(Clone, PartialEq, Eq)]
+pub struct StreamConfig {
+    pub rtmp_url: String,
+    pub stream_key: String,
+    pub bitrate_kbps: u32,
+}
+
+impl fmt::Debug for StreamConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StreamConfig")
+            .field("rtmp_url", &self.rtmp_url)
+            .field("stream_key", &"<masquée>")
+            .field("bitrate_kbps", &self.bitrate_kbps)
+            .finish()
+    }
+}
+
+impl StreamConfig {
+    /// Vérifie l'adresse, la clé et le débit. Les messages ne contiennent jamais la clé.
+    pub fn validate(&self) -> Result<(), EngineError> {
+        if !(self.rtmp_url.starts_with("rtmp://") || self.rtmp_url.starts_with("rtmps://")) {
+            return Err(EngineError::InvalidConfig(
+                "l'adresse du serveur doit commencer par rtmp:// ou rtmps://".into(),
+            ));
+        }
+        if self.stream_key.trim().is_empty() {
+            return Err(EngineError::InvalidConfig("la clé de diffusion est vide".into()));
+        }
+        if !(MIN_BITRATE_KBPS..=MAX_BITRATE_KBPS).contains(&self.bitrate_kbps) {
+            return Err(EngineError::InvalidConfig(format!(
+                "le débit doit être compris entre {MIN_BITRATE_KBPS} et {MAX_BITRATE_KBPS} kbit/s"
+            )));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct EngineStats {
+    pub bitrate_kbps: u32,
+    pub dropped_frames: u32,
+    pub fps: f32,
+    pub cpu_pct: f32,
+    pub gpu_pct: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EngineError {
+    /// La scène contient une webcam mais aucune n'est disponible.
+    WebcamMissing,
+    AlreadyStreaming,
+    InvalidConfig(String),
+    /// Erreur renvoyée par le moteur sous-jacent (libobs).
+    Backend(String),
+}
+
+impl fmt::Display for EngineError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            EngineError::WebcamMissing => write!(f, "aucune webcam disponible"),
+            EngineError::AlreadyStreaming => write!(f, "la diffusion est déjà en cours"),
+            EngineError::InvalidConfig(m) => write!(f, "configuration de diffusion invalide : {m}"),
+            EngineError::Backend(m) => write!(f, "erreur du moteur de diffusion : {m}"),
+        }
+    }
+}
+
+impl std::error::Error for EngineError {}
+
+pub trait StreamEngine {
+    /// Applique la scène. En cas d'échec, la scène précédemment appliquée reste active.
+    fn apply_scene(&mut self, s: &Scene) -> Result<(), EngineError>;
+    /// Démarre la diffusion après validation de la configuration ; une seconde demande renvoie
+    /// `AlreadyStreaming`.
+    fn start_stream(&mut self, cfg: StreamConfig) -> Result<(), EngineError>;
+    /// Arrête la diffusion ; sans effet si elle n'est pas en cours.
+    fn stop_stream(&mut self);
+    /// Règle le volume d'un canal, borné à 0.0..=1.0 (NaN devient 0.0).
+    fn set_volume(&mut self, ch: AudioChannel, v: f32);
+    /// Volume courant du canal, entre 0.0 et 1.0.
+    fn volume(&self, ch: AudioChannel) -> f32;
+    /// Mesures courantes ; des zéros hors diffusion.
+    fn stats(&self) -> EngineStats;
+}
+
+/// Borne un volume à 0.0..=1.0 ; NaN devient 0.0.
+pub fn clamp_volume(v: f32) -> f32 {
+    if v.is_nan() {
+        0.0
+    } else {
+        v.clamp(0.0, 1.0)
+    }
+}
