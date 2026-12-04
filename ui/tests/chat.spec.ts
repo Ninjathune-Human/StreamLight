@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { backoffDelay } from '../src/chat/net';
 import { MockBackend, msg, type ChatMsg } from './mock-backend';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -49,7 +50,8 @@ async function connect(page: Page): Promise<void> {
   await page.goto(be.url());
   await expect(page.locator('#etat')).toContainText('Connecté');
   await expect.poll(() => be.socketCount).toBeGreaterThan(0);
-  await expect.poll(() => be.actions('hide_bots').length).toBeGreaterThan(0);
+  // Le catalogue de badges est demandé à chaque ouverture : la page est prête.
+  await expect.poll(() => be.badgeRequests).toBeGreaterThan(0);
 }
 
 async function pushAll(page: Page, list: ChatMsg[]): Promise<void> {
@@ -100,6 +102,11 @@ async function watchPointerType(page: Page): Promise<void> {
 }
 
 const sheet = (page: Page) => page.getByRole('dialog');
+/** Attend la fin des animations de l'élément (état observable, sans délai fixe). */
+async function settled(l: Locator): Promise<void> {
+  await l.evaluate((e) => Promise.all(e.getAnimations({ subtree: true }).map((a) => a.finished)).then(() => undefined));
+}
+
 const btn = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 
 // ---------------------------------------------------------------------------
@@ -143,7 +150,7 @@ test('un identifiant d\'emote invalide reste du texte', async ({ page }) => {
   await expect(r.locator('img')).toHaveCount(0);
 });
 
-test('un appui long (tactile) ouvre la feuille Bannir / Modérateur / Masquer', async ({ page }) => {
+test('un appui long (tactile) ouvre la feuille Bannir / Modérateur / Masquer @paysage', async ({ page }) => {
   await connect(page);
   await pushAll(page, [msg('alice', 'salut tout le monde')]);
   await watchPointerType(page);
@@ -208,7 +215,7 @@ test('Bannir demande une confirmation puis affiche le résultat', async ({ page 
   await pushAll(page, [msg('alice', 'salut')]);
   await press(page, row(page, 'salut'), 'touch', 800);
   await expect(sheet(page)).toBeVisible();
-  await page.waitForTimeout(500);
+  await settled(sheet(page));
   const bannir = btn(page, 'Bannir');
   const before = await bannir.boundingBox();
   await bannir.click();
@@ -247,33 +254,52 @@ test('les trois commandes gardent leur place d\'un message à l\'autre', async (
   const pos = async () => [await btn(page, 'Bannir').boundingBox(), await btn(page, 'Modérateur').boundingBox(), await btn(page, 'Masquer').boundingBox()];
   await press(page, row(page, 'salut'), 'touch', 800);
   await expect(sheet(page)).toBeVisible();
-  await page.waitForTimeout(500);
+  await settled(sheet(page));
   const a = await pos();
   await btn(page, 'Fermer').click();
   await press(page, row(page, 'coucou'), 'touch', 800);
   await expect(sheet(page)).toBeVisible();
-  await page.waitForTimeout(500);
+  await settled(sheet(page));
   expect(await pos()).toEqual(a);
 });
 
 test('l\'interrupteur de bots envoie hide_bots et mémorise son état', async ({ page }) => {
   await connect(page);
-  expect(be.actions('hide_bots')[0]).toEqual({ action: 'hide_bots', hide: false });
+  // Une page neuve ne touche pas au réglage de l'application PC.
+  await page.waitForTimeout(300);
+  expect(be.actions('hide_bots')).toEqual([]);
   await btn(page, 'Options').click();
   const sw = page.getByRole('switch', { name: 'Masquer les bots' });
   await expect(sw).toHaveAttribute('aria-checked', 'false');
   await sw.click();
   await expect(sw).toHaveAttribute('aria-checked', 'true');
-  await expect.poll(() => be.actions('hide_bots').at(-1)).toEqual({ action: 'hide_bots', hide: true });
-  // Après rechargement, l'état mémorisé est renvoyé à la connexion.
-  const n = be.actions('hide_bots').length;
+  await expect.poll(() => be.actions('hide_bots')).toEqual([{ action: 'hide_bots', hide: true }]);
+  // Après rechargement, le choix mémorisé est renvoyé à la connexion et l'interrupteur le montre.
   await page.reload();
   await expect(page.locator('#etat')).toContainText('Connecté');
-  await expect.poll(() => be.actions('hide_bots').length).toBeGreaterThan(n);
+  await expect.poll(() => be.actions('hide_bots').length).toBe(2);
   expect(be.actions('hide_bots').at(-1)).toEqual({ action: 'hide_bots', hide: true });
   await btn(page, 'Options').click();
-  await page.getByRole('switch', { name: 'Masquer les bots' }).click();
+  const sw2 = page.getByRole('switch', { name: 'Masquer les bots' });
+  await expect(sw2).toHaveAttribute('aria-checked', 'true');
+  await sw2.click();
   await expect.poll(() => be.actions('hide_bots').at(-1)).toEqual({ action: 'hide_bots', hide: false });
+});
+
+test('après un choix, hide_bots est renvoyé à chaque reconnexion', async ({ page }) => {
+  await connect(page);
+  await btn(page, 'Options').click();
+  await page.getByRole('switch', { name: 'Masquer les bots' }).click();
+  await expect.poll(() => be.actions('hide_bots').length).toBe(1);
+  be.closeAll();
+  await expect(page.locator('#etat')).toContainText('Reconnexion');
+  await expect(page.locator('#etat')).toContainText('Connecté', { timeout: 10_000 });
+  await expect.poll(() => be.actions('hide_bots').length).toBe(2);
+  be.closeAll();
+  await expect(page.locator('#etat')).toContainText('Reconnexion');
+  await expect(page.locator('#etat')).toContainText('Connecté', { timeout: 10_000 });
+  await expect.poll(() => be.actions('hide_bots').length).toBe(3);
+  expect(be.actions('hide_bots').every((f) => f.hide === true)).toBe(true);
 });
 
 for (const type of ['touch', 'pen', 'mouse'] as const) {
@@ -286,7 +312,7 @@ for (const type of ['touch', 'pen', 'mouse'] as const) {
   });
 }
 
-test('le menu Options a une encoche qui change d\'état', async ({ page }) => {
+test('le menu Options a une encoche qui change d\'état @paysage', async ({ page }) => {
   await connect(page);
   const b = btn(page, 'Options');
   const notch = b.locator('.encoche');
@@ -310,7 +336,7 @@ test('la commande Options garde sa place quand le menu se déplie', async ({ pag
   expect(await btn(page, 'Options').boundingBox()).toEqual(before);
 });
 
-test('chaque cible interactive fait au moins 44 px', async ({ page }) => {
+test('chaque cible interactive fait au moins 44 px @paysage', async ({ page }) => {
   await connect(page);
   await pushAll(page, [msg('alice', 'salut'), msg('bob', 'coucou')]);
   const audit = async (label: string) => {
@@ -385,7 +411,6 @@ test('reconnexion automatique après une coupure', async ({ page }) => {
   await expect(page.locator('#etat')).toContainText('Reconnexion');
   await expect(page.locator('#etat')).toContainText('Connecté', { timeout: 10_000 });
   expect(be.connections).toBe(2);
-  await expect.poll(() => be.actions('hide_bots').length).toBeGreaterThanOrEqual(2);
   be.push(msg('alice', 'de retour'));
   await expect(row(page, 'de retour')).toBeVisible();
   // Le catalogue de badges est relu à chaque connexion.
@@ -577,4 +602,143 @@ test('captures pour le critique de design @paysage', async ({ page }, info) => {
   await expect(page.locator('#nouveaux')).toBeVisible();
   await page.waitForTimeout(300);
   await page.screenshot({ path: `${shots}/${tag}-nouveaux-messages.png` });
+});
+
+// ---------------------------------------------------------------------------
+// Garde-fous : confirmation du bannissement, requêtes uniques, cible figée
+// ---------------------------------------------------------------------------
+
+test('deux appuis rapides sur Bannir n\'envoient aucun bannissement', async ({ page }) => {
+  await connect(page);
+  await pushAll(page, [msg('alice', 'salut')]);
+  await press(page, row(page, 'salut'), 'touch', 800);
+  await expect(sheet(page)).toBeVisible();
+  await settled(sheet(page));
+  const bannir = btn(page, 'Bannir');
+  const before = await bannir.boundingBox();
+  await bannir.dblclick();
+  const confirm = btn(page, 'Confirmer le bannissement');
+  await expect(confirm).toBeVisible();
+  // Armé : visiblement inactif, même place, même taille.
+  await expect(confirm).toHaveAttribute('aria-disabled', 'true');
+  expect(await confirm.boundingBox()).toEqual(before);
+  await confirm.click({ force: true });
+  // Le délai de lecture s'achève : le bouton redevient actif, et aucun bannissement n'est parti.
+  await expect(confirm).not.toHaveAttribute('aria-disabled', 'true');
+  expect(be.actions('ban')).toEqual([]);
+  expect(await confirm.boundingBox()).toEqual(before);
+  // Un appui après le délai envoie exactement un bannissement.
+  await confirm.click();
+  await expect.poll(() => be.actions('ban').length).toBe(1);
+  await expect(sheet(page).getByRole('status')).toHaveText('Utilisateur banni');
+  expect(be.actions('ban').length).toBe(1);
+});
+
+test('la confirmation du bannissement s\'annule d\'elle-même après 8 s', async ({ page }) => {
+  await connect(page);
+  await pushAll(page, [msg('alice', 'salut')]);
+  await press(page, row(page, 'salut'), 'touch', 800);
+  await btn(page, 'Bannir').click();
+  await expect(btn(page, 'Confirmer le bannissement')).toBeVisible();
+  await expect(btn(page, 'Bannir')).toBeVisible({ timeout: 12_000 });
+  await expect(btn(page, 'Bannir')).not.toHaveAttribute('aria-disabled', 'true');
+  expect(be.actions('ban')).toEqual([]);
+});
+
+test('deux Entrée, ou Entrée puis Envoyer, ne postent le message qu\'une fois', async ({ page }) => {
+  await connect(page);
+  be.replyDelayMs = 600;
+  const input = page.locator('#saisie');
+  await input.fill('un seul message');
+  await input.press('Enter');
+  await input.press('Enter');
+  await btn(page, 'Envoyer').click({ force: true });
+  await expect(input).toHaveValue('');
+  await page.waitForTimeout(800);
+  expect(be.actions('send')).toEqual([{ action: 'send', text: 'un seul message' }]);
+});
+
+test('deux appuis sur Modérateur n\'envoient qu\'une action et gardent le succès', async ({ page }) => {
+  await connect(page);
+  be.replyDelayMs = 500;
+  let n = 0;
+  be.responder = (f) => (f.action === 'mod' && ++n > 1 ? { ok: false, error: 'deuxième appel' } : { ok: true });
+  await pushAll(page, [msg('alice', 'salut')]);
+  await press(page, row(page, 'salut'), 'touch', 800);
+  await settled(sheet(page));
+  await btn(page, 'Modérateur').dblclick();
+  await expect(sheet(page).getByRole('status')).toHaveText('Modérateur ajouté');
+  await page.waitForTimeout(800);
+  expect(be.actions('mod').length).toBe(1);
+  await expect(sheet(page).getByRole('status')).toHaveText('Modérateur ajouté');
+});
+
+test('Masquer ne retire jamais une autre ligne si la feuille a changé de message', async ({ page }) => {
+  await connect(page);
+  be.replyDelayMs = 2000;
+  await pushAll(page, [msg('alice', 'ligne alice'), msg('bob', 'ligne bob')]);
+  await press(page, row(page, 'ligne alice'), 'touch', 800);
+  await settled(sheet(page));
+  await btn(page, 'Masquer').click();
+  await btn(page, 'Fermer').click();
+  await expect(sheet(page)).toHaveCount(0);
+  await press(page, row(page, 'ligne bob'), 'touch', 800);
+  await expect(sheet(page)).toBeVisible();
+  await expect(sheet(page)).toContainText('bob');
+  await expect(page.locator('.m', { hasText: 'ligne alice' })).toHaveCount(0, { timeout: 5000 });
+  await expect(row(page, 'ligne bob')).toBeVisible();
+  // La feuille ouverte sur Bob n'affiche pas le résultat d'Alice.
+  await expect(sheet(page).getByRole('status')).toHaveText('');
+});
+
+// ---------------------------------------------------------------------------
+// Reconnexion, trames mal formées, envoi hors ligne
+// ---------------------------------------------------------------------------
+
+test('attente de reconnexion : 500 ms doublée, plafonnée à 8 s', () => {
+  expect([0, 1, 2, 3, 4, 5, 6, 20].map(backoffDelay)).toEqual([500, 1000, 2000, 4000, 8000, 8000, 8000, 8000]);
+});
+
+test('l\'attente grandit quand la connexion retombe aussitôt', async ({ page }) => {
+  be.closeOnAccept = true;
+  await page.goto(be.url());
+  await expect.poll(() => be.connectTimes.length, { timeout: 15_000 }).toBeGreaterThanOrEqual(4);
+  const t = be.connectTimes;
+  const gaps = [t[1] - t[0], t[2] - t[1], t[3] - t[2]];
+  // Sans remise à zéro prématurée : ~500, ~1000, ~2000 ms.
+  expect(gaps[1]).toBeGreaterThan(gaps[0] * 1.5);
+  expect(gaps[2]).toBeGreaterThan(gaps[1] * 1.5);
+});
+
+test('les trames mal formées du serveur sont ignorées sans casser le fil', async ({ page }) => {
+  await connect(page);
+  for (const raw of ['pas du json', '[]', 'null', '42', '"texte"', '{}', '{"login":5}', '{"ok":"oui"}', '{"ok":true}', '{"ok":false,"error":"x"}']) {
+    be.pushRaw(raw);
+  }
+  be.push(msg('alice', 'valide'));
+  // Champs internes de travers : le message s'affiche au mieux, sans erreur.
+  be.pushRaw('{"login":"zed","badges":"non","fragments":[1,null,{"Emote":null},{"Mention":3}]}');
+  be.push(msg('bob', 'toujours là'));
+  await expect(page.locator('.m')).toHaveCount(3);
+  await expect(row(page, 'valide')).toBeVisible();
+  await expect(row(page, 'toujours là')).toBeVisible();
+  expect(consoleErrors).toEqual([]);
+  // Les réponses parasites n'ont pas dérangé l'appariement des réponses : un envoi marche.
+  await page.locator('#saisie').fill('ok');
+  await btn(page, 'Envoyer').click();
+  await expect(page.locator('#saisie')).toHaveValue('');
+});
+
+test('envoi hors connexion : message d\'erreur, rien n\'est envoyé', async ({ page }) => {
+  await connect(page);
+  be.refuseUpgrades = true;
+  be.closeAll();
+  await expect(page.locator('#etat')).toContainText('Reconnexion');
+  const before = be.received.length;
+  await page.locator('#saisie').fill('perdu');
+  await btn(page, 'Envoyer').click();
+  await expect(page.getByRole('alert')).toHaveText('Pas de connexion au serveur');
+  await expect(page.locator('#saisie')).toHaveValue('perdu');
+  expect(be.received.length).toBe(before);
+  expect(be.actions('send')).toEqual([]);
 });

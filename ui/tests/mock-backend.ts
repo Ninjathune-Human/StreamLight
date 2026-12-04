@@ -45,6 +45,14 @@ export class MockBackend {
   readonly received: Frame[] = [];
   badges: Record<string, string> = {};
   connections = 0;
+  /** Horodatage (ms) de chaque connexion acceptée. */
+  connectTimes: number[] = [];
+  /** Délai avant chaque réponse à une action (simule un serveur lent). */
+  replyDelayMs = 0;
+  /** Ferme chaque connexion dès qu'elle est acceptée. */
+  closeOnAccept = false;
+  /** Refuse les mises à niveau WebSocket (401), pour garder la page déconnectée. */
+  refuseUpgrades = false;
   badgeRequests = 0;
   pageRequests: string[] = [];
   /** Réponse à une action ; par défaut `{ok:true}`. */
@@ -59,7 +67,7 @@ export class MockBackend {
     this.wss = new WebSocketServer({ noServer: true });
     this.http.on('upgrade', (req, socket, head) => {
       const url = new URL(req.url ?? '/', 'http://x');
-      if (url.pathname !== '/ws' || url.searchParams.get('t') !== TOKEN) {
+      if (this.refuseUpgrades || url.pathname !== '/ws' || url.searchParams.get('t') !== TOKEN) {
         socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
         socket.destroy();
         return;
@@ -101,12 +109,19 @@ export class MockBackend {
 
   private accept(ws: WebSocket) {
     this.connections += 1;
+    this.connectTimes.push(Date.now());
+    if (this.closeOnAccept) {
+      ws.close(1012);
+      return;
+    }
     this.sockets.add(ws);
     ws.on('close', () => this.sockets.delete(ws));
     ws.on('message', (data) => {
       const frame = JSON.parse(data.toString()) as Frame;
       this.received.push(frame);
-      ws.send(JSON.stringify(this.responder(frame)));
+      const reply = JSON.stringify(this.responder(frame));
+      if (this.replyDelayMs > 0) setTimeout(() => ws.readyState === ws.OPEN && ws.send(reply), this.replyDelayMs);
+      else ws.send(reply);
     });
   }
 
@@ -121,6 +136,11 @@ export class MockBackend {
 
   push(m: ChatMsg): void {
     const text = JSON.stringify(m);
+    for (const s of this.sockets) s.send(text);
+  }
+
+  /** Envoie un texte brut tel quel (trame mal formée). */
+  pushRaw(text: string): void {
     for (const s of this.sockets) s.send(text);
   }
 

@@ -22,12 +22,20 @@ export interface NetHandlers {
 const BACKOFF_FIRST_MS = 500;
 const BACKOFF_MAX_MS = 8000;
 const REPLY_TIMEOUT_MS = 10_000;
+/** Durée d'ouverture continue avant de considérer la connexion stable et de repartir de la petite attente. */
+const STABLE_AFTER_MS = 5000;
+
+/** Attente avant la tentative `attempt` (0, 1, 2...) : 500 ms, doublée à chaque échec, plafonnée à 8 s. */
+export function backoffDelay(attempt: number): number {
+  return Math.min(BACKOFF_FIRST_MS * 2 ** attempt, BACKOFF_MAX_MS);
+}
 
 export class Connection {
   private ws: WebSocket | null = null;
   private pending: Pending[] = [];
   private attempt = 0;
   private timer: number | undefined;
+  private stableTimer: number | undefined;
 
   constructor(
     private readonly token: string,
@@ -70,7 +78,11 @@ export class Connection {
     const ws = new WebSocket(`${proto}${location.host}/ws?t=${encodeURIComponent(this.token)}`);
     this.ws = ws;
     ws.onopen = () => {
-      this.attempt = 0;
+      // Une connexion qui retombe aussitôt ne remet pas l'attente à zéro.
+      window.clearTimeout(this.stableTimer);
+      this.stableTimer = window.setTimeout(() => {
+        this.attempt = 0;
+      }, STABLE_AFTER_MS);
       this.h.onState('connecte');
       this.h.onOpen();
     };
@@ -97,6 +109,7 @@ export class Connection {
     ws.onclose = () => {
       if (this.ws !== ws) return;
       this.ws = null;
+      window.clearTimeout(this.stableTimer);
       for (const p of this.pending.splice(0)) {
         if (!p.done) {
           p.done = true;
@@ -104,7 +117,7 @@ export class Connection {
         }
       }
       this.h.onState('reconnexion');
-      const delay = Math.min(BACKOFF_FIRST_MS * 2 ** this.attempt, BACKOFF_MAX_MS);
+      const delay = backoffDelay(this.attempt);
       this.attempt += 1;
       this.timer = window.setTimeout(() => this.open(), delay);
     };

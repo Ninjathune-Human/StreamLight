@@ -7,6 +7,10 @@ const LONG_PRESS_MS = 500;
 const MOVE_SLOP_PX = 10;
 const BOTTOM_SLOP_PX = 48;
 const STORE_KEY = 'tchat.masquer-bots';
+/** Délai pendant lequel le bouton de confirmation du bannissement ignore les appuis. */
+const CONFIRM_DELAY_MS = 600;
+/** Au-delà, la confirmation en attente est annulée. */
+const CONFIRM_EXPIRY_MS = 8000;
 
 const $ = <T extends HTMLElement>(id: string): T => {
   const e = document.getElementById(id);
@@ -32,14 +36,19 @@ function main(): void {
 
   // ---------------------------------------------------------------- connexion
 
-  const loadStoredBots = (): boolean => {
+  // La page ne touche au réglage de l'application PC qu'après un choix explicite sur cet appareil :
+  // la clé n'existe qu'une fois l'interrupteur actionné (valeur '1' ou '0').
+  const loadStoredBots = (): boolean | null => {
     try {
-      return localStorage.getItem(STORE_KEY) === '1';
+      const v = localStorage.getItem(STORE_KEY);
+      return v === null ? null : v === '1';
     } catch {
-      return false;
+      return null;
     }
   };
-  let hideBots = loadStoredBots();
+  const storedBots = loadStoredBots();
+  let hideBots = storedBots === true;
+  let botsTouched = storedBots !== null;
 
   const labels: Record<ConnState, string> = {
     connexion: 'Connexion…',
@@ -58,7 +67,7 @@ function main(): void {
       if (m) addMessage(renderMessage(m, catalog, stickIfFollowing));
     },
     onOpen() {
-      void conn.send({ action: 'hide_bots', hide: hideBots });
+      if (botsTouched) void conn.send({ action: 'hide_bots', hide: hideBots });
       void fetchBadgeCatalog(token).then((c) => {
         catalog = c;
         upgradeBadges(fil, c);
@@ -132,6 +141,7 @@ function main(): void {
   paintBots();
   bots.addEventListener('click', () => {
     hideBots = !hideBots;
+    botsTouched = true;
     paintBots();
     try {
       localStorage.setItem(STORE_KEY, hideBots ? '1' : '0');
@@ -163,13 +173,17 @@ function main(): void {
   });
   updateSendState();
 
+  let sending = false;
   form.addEventListener('submit', (e) => {
     e.preventDefault();
-    if (envoyer.getAttribute('aria-disabled') === 'true') return;
+    // Une seule requête à la fois : Entrée répétée ou Entrée puis Envoyer ne postent qu'une fois.
+    if (sending || envoyer.getAttribute('aria-disabled') === 'true') return;
     const text = saisie.value;
     retour.textContent = '';
+    sending = true;
     envoyer.setAttribute('aria-busy', 'true');
     void conn.send({ action: 'send', text }).then((r) => {
+      sending = false;
       envoyer.removeAttribute('aria-busy');
       if (r.ok) {
         // Ne vide que si le champ n'a pas changé pendant l'envoi.
@@ -198,6 +212,9 @@ function main(): void {
   let retourFocus: HTMLElement | null = null;
   let ouvertA = 0;
   let confirmation = false;
+  let confirmReadyTimer: number | undefined;
+  let confirmExpiryTimer: number | undefined;
+  let actionInFlight = false;
 
   function setResultat(text: string, etatRes: '' | 'ok' | 'erreur' = ''): void {
     resultat.textContent = text;
@@ -206,9 +223,22 @@ function main(): void {
   }
   function setConfirmation(on: boolean): void {
     confirmation = on;
+    window.clearTimeout(confirmReadyTimer);
+    window.clearTimeout(confirmExpiryTimer);
     const label = bannir.querySelector('span');
     if (label) label.textContent = on ? 'Confirmer le bannissement' : 'Bannir';
-    if (on) setResultat('Le bannissement est difficilement réversible. Touchez de nouveau pour confirmer.');
+    if (on) {
+      setResultat('Le bannissement est difficilement réversible. Touchez de nouveau pour confirmer.');
+      // Armé : appuis ignorés (bouton visiblement grisé, même place) le temps de lire, puis annulation à terme.
+      bannir.setAttribute('aria-disabled', 'true');
+      confirmReadyTimer = window.setTimeout(() => bannir.removeAttribute('aria-disabled'), CONFIRM_DELAY_MS);
+      confirmExpiryTimer = window.setTimeout(() => {
+        setConfirmation(false);
+        setResultat('');
+      }, CONFIRM_EXPIRY_MS);
+    } else {
+      bannir.removeAttribute('aria-disabled');
+    }
   }
 
   function openSheet(row: HTMLElement): void {
@@ -234,17 +264,25 @@ function main(): void {
     if (restoreFocus) retourFocus?.focus({ preventScroll: true });
   }
 
-  async function run(button: HTMLElement, frame: Record<string, unknown>, ok: string): Promise<boolean> {
+  /** Une seule action à la fois pour la feuille ; rend `null` si une requête est déjà en cours. */
+  async function run(button: HTMLElement, frame: Record<string, unknown>, ok: string): Promise<boolean | null> {
+    if (actionInFlight) return null;
+    actionInFlight = true;
+    const target = cible;
     button.setAttribute('aria-busy', 'true');
     const r = await conn.send(frame);
     button.removeAttribute('aria-busy');
-    if (r.ok) setResultat(ok, 'ok');
-    else setResultat(r.error ?? 'Échec de l\'action', 'erreur');
+    actionInFlight = false;
+    // La feuille a pu être rouverte sur un autre message pendant l'attente : on n'y écrit pas.
+    if (cible === target) {
+      if (r.ok) setResultat(ok, 'ok');
+      else setResultat(r.error ?? 'Échec de l\'action', 'erreur');
+    }
     return r.ok;
   }
 
   bannir.addEventListener('click', () => {
-    if (!cible) return;
+    if (!cible || bannir.getAttribute('aria-disabled') === 'true' || actionInFlight) return;
     if (!confirmation) {
       setConfirmation(true);
       return;
@@ -254,21 +292,23 @@ function main(): void {
     void run(bannir, { action: 'ban', user_id: userId, reason: '' }, 'Utilisateur banni');
   });
   moderateur.addEventListener('click', () => {
-    if (!cible) return;
+    if (!cible || actionInFlight) return;
     setConfirmation(false);
     void run(moderateur, { action: 'mod', user_id: cible.dataset.userId ?? '' }, 'Modérateur ajouté');
   });
   masquer.addEventListener('click', () => {
-    if (!cible) return;
+    if (!cible || actionInFlight) return;
     setConfirmation(false);
-    const login = cible.dataset.login ?? '';
-    const name = cible.dataset.name ?? login;
+    // Cible figée avant l'appel asynchrone : la réponse ne retire jamais une autre ligne.
+    const row = cible;
+    const login = row.dataset.login ?? '';
+    const name = row.dataset.name ?? login;
     void run(masquer, { action: 'hide_user', login }, `Messages de ${name} masqués`).then((ok) => {
       if (!ok) return;
       for (const m of fil.querySelectorAll<HTMLElement>('.m')) {
-        if (m.dataset.login === login && m !== cible) m.remove();
+        if (m.dataset.login === login) m.remove();
       }
-      cible?.remove();
+      row.remove();
       stickIfFollowing();
     });
   });
