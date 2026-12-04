@@ -1,5 +1,6 @@
 //! Client Twitch (modération, envoi de messages, réception du tchat, images).
 
+pub mod auth;
 pub mod catalog;
 pub mod client;
 pub mod eventsub;

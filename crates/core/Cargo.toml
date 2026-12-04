@@ -8,7 +8,6 @@ license.workspace = true
 name = "studio_core"
 
 [dependencies]
+dirs = "7.0.0"
 serde = { version = "1", features = ["derive"] }
-
-[dev-dependencies]
 serde_json = "1"

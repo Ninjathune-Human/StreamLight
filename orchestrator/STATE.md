@@ -1,10 +1,10 @@
 # État
 
-Généré par orchestrator/run-checks.sh le 2026-12-04T21:05:54Z.
+Généré par orchestrator/run-checks.sh le 2026-12-04T21:11:50Z.
 
 ## Critères
 
-Résultat : 11 réussis sur 11.
+Résultat : 13 réussis sur 13.
 
 | Id | Description | État |
 |---|---|---|
@@ -19,6 +19,8 @@ Résultat : 11 réussis sur 11.
 | C09 | Serveur de tchat | réussi |
 | C10 | Moteur de diffusion (FakeEngine, validation, volumes, stats) | réussi |
 | C11 | Statistiques (durée, spectateurs, mesures du moteur) | réussi |
+| C12 | Authentification Twitch (flux par code d'appareil, coffre, jeton jamais exposé) | réussi |
+| C13 | Configuration (fichier JSON atomique, sans jeton) | réussi |
 
 ## Tâches
 
