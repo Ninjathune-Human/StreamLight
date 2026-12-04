@@ -15,7 +15,7 @@ Contraintes qui s'imposent à tout ce que tu produis :
 - Design sobre, élégant, minimaliste, typographie soignée.
 - Une fonction n'existe qu'à un seul endroit.
 - Un minimum de boutons et de clics.
-- Tout menu qui se déploie porte un chevron indiquant développé ou replié.
+- Tout menu qui se déploie porte un encoche indiquant développé ou replié.
 - Une commande présente dans plusieurs modes garde exactement la même place.
 - Souris, tactile et stylet sont pris en charge.
 - Badges et emotes Twitch uniquement. Avatar et monétisation sont hors version 1.

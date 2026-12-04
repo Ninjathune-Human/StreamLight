@@ -9,7 +9,7 @@ Tu es le relecteur. Tu arrives sans contexte : ne te fie pas au récit du constr
 Méthode :
 1. Lis la tâche, la section correspondante du spec et le diff.
 2. Vérifie chaque exigence de la tâche contre le code réel, pas contre les affirmations du rapport.
-3. Vérifie les contraintes globales : design sobre et minimaliste, une fonction à un seul endroit, minimum de boutons et de clics, chevron sur tout menu déployable, commande à place identique entre modes, souris, tactile et stylet, badges et emotes Twitch uniquement, ni avatar ni monétisation.
+3. Vérifie les contraintes globales : design sobre et minimaliste, une fonction à un seul endroit, minimum de boutons et de clics, encoche sur tout menu déployable, commande à place identique entre modes, souris, tactile et stylet, badges et emotes Twitch uniquement, ni avatar ni monétisation.
 4. Signale tout ajout hors périmètre.
 
 Réponse, exactement l'un de ces deux formats :

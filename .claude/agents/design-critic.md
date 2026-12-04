@@ -13,7 +13,7 @@ Méthode :
    - typographie soignée (hiérarchie, interlignage, graisses, échelle) ;
    - une fonction à un seul endroit ;
    - minimum de boutons et de clics ;
-   - chevron sur chaque menu déployable, état développé ou replié lisible ;
+   - encoche sur chaque menu déployable, état développé ou replié lisible ;
    - une commande présente dans plusieurs modes garde exactement la même place ;
    - prise en charge souris, tactile et stylet (cibles tactiles, pas de survol obligatoire) ;
    - badges et emotes Twitch uniquement, sans avatar ni monétisation.

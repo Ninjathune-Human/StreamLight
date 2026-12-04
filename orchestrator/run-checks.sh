@@ -8,16 +8,19 @@ crit=orchestrator/criteria.md
 total=0; failed=0
 rows=""
 
-while IFS= read -r line; do
-  id=$(printf '%s' "$line" | awk -F'|' '{gsub(/^[ \t]+|[ \t]+$/,"",$1); print $1}')
-  desc=$(printf '%s' "$line" | awk -F'|' '{gsub(/^[ \t]+|[ \t]+$/,"",$2); print $2}')
-  cmd=$(printf '%s' "$line" | awk -F'|' '{gsub(/^[ \t]+|[ \t]+$/,"",$3); print $3}')
+while IFS= read -r line || [ -n "$line" ]; do
+  line=${line%$'\r'}
+  [[ "$line" =~ ^C[0-9]+\ \|\  ]] || continue
+  IFS='|' read -r id desc cmd _ <<< "$line"
+  trim() { local v="$1"; v="${v#"${v%%[![:space:]]*}"}"; printf '%s' "${v%"${v##*[![:space:]]}"}"; }
+  id=$(trim "$id"); desc=$(trim "$desc"); cmd=$(trim "$cmd")
   total=$((total + 1))
   if [ -z "$cmd" ]; then status="ÉCHEC"; failed=$((failed + 1))
-  elif bash -c "$cmd" >/dev/null 2>&1; then status="réussi"
+  elif bash -c "$cmd" </dev/null >/dev/null 2>&1; then status="réussi"
   else status="ÉCHEC"; failed=$((failed + 1)); fi
   rows="${rows}| ${id} | ${desc} | ${status} |"$'\n'
-done < <(grep -E '^C[0-9]+[[:space:]]*\|' "$crit")
+done < "$crit"
+[ "$total" -ge 1 ] || { echo "aucun critère dans $crit"; exit 1; }
 
 # Conserve la section « Tâches » existante (tout ce qui suit le marqueur).
 tasks=""
