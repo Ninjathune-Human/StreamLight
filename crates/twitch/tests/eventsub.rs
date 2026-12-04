@@ -350,7 +350,7 @@ async fn un_message_est_livre_une_fois_et_l_abonnement_utilise_la_session() {
         until_closed(&mut ws).await;
     });
     let sub = RecSub::new();
-    let mut stream = ChatStream::connect_with_config(url, sub.clone(), fast()).await;
+    let mut stream = ChatStream::connect_with_config(url, sub.clone(), fast());
     let m = next_msg(&mut stream).await;
     assert_eq!(m.id, "m1");
     assert_eq!(m.text, "bonjour");
@@ -369,7 +369,7 @@ async fn le_meme_identifiant_envoye_deux_fois_est_livre_une_fois() {
         send(&mut ws, chat_notification("autre", "b")).await;
         until_closed(&mut ws).await;
     });
-    let mut stream = ChatStream::connect_with_config(url, RecSub::new(), fast()).await;
+    let mut stream = ChatStream::connect_with_config(url, RecSub::new(), fast());
     assert_eq!(next_msg(&mut stream).await.id, "dup");
     assert_eq!(next_msg(&mut stream).await.id, "autre");
     assert_silent(&mut stream).await;
@@ -398,7 +398,7 @@ async fn un_session_reconnect_ne_perd_ni_ne_duplique() {
         until_closed(&mut ws).await;
     });
 
-    let mut stream = ChatStream::connect_with_config(url1, sub.clone(), fast()).await;
+    let mut stream = ChatStream::connect_with_config(url1, sub.clone(), fast());
     let ids = [
         next_msg(&mut stream).await.id,
         next_msg(&mut stream).await.id,
@@ -431,7 +431,7 @@ async fn le_silence_au_dela_du_keepalive_declenche_une_reconnexion() {
         drop(silent);
     });
     let started = Instant::now();
-    let mut stream = ChatStream::connect_with_config(url, sub.clone(), fast()).await;
+    let mut stream = ChatStream::connect_with_config(url, sub.clone(), fast());
     let m = next_msg(&mut stream).await;
     assert_eq!(m.id, "m1");
     // keepalive 1 s + grâce 300 ms : la reconnexion ne peut pas être plus rapide.
@@ -457,7 +457,7 @@ async fn une_connexion_coupee_est_retentee_avec_un_delai_croissant() {
         send(&mut ws, chat_notification("m1", "enfin")).await;
         until_closed(&mut ws).await;
     });
-    let mut stream = ChatStream::connect_with_config(url, RecSub::new(), fast()).await;
+    let mut stream = ChatStream::connect_with_config(url, RecSub::new(), fast());
     assert_eq!(next_msg(&mut stream).await.id, "m1");
     let t = times.lock().unwrap().clone();
     assert_eq!(t.len(), 4);
@@ -482,7 +482,7 @@ async fn une_coupure_apres_l_accueil_reprend_et_se_reabonne() {
         send(&mut second, chat_notification("m2", "deux")).await;
         until_closed(&mut second).await;
     });
-    let mut stream = ChatStream::connect_with_config(url, sub.clone(), fast()).await;
+    let mut stream = ChatStream::connect_with_config(url, sub.clone(), fast());
     assert_eq!(next_msg(&mut stream).await.id, "m1");
     assert_eq!(next_msg(&mut stream).await.id, "m2");
     assert_eq!(sub.calls(), vec!["S1".to_string(), "S2".to_string()]);
@@ -496,7 +496,187 @@ async fn next_rend_none_quand_le_flux_est_ferme() {
         send(&mut ws, welcome("S", 10)).await;
         until_closed(&mut ws).await;
     });
-    let mut stream = ChatStream::connect_with_config(url, RecSub::new(), fast()).await;
+    let mut stream = ChatStream::connect_with_config(url, RecSub::new(), fast());
     stream.close();
     assert!(tokio::time::timeout(Duration::from_secs(10), stream.next()).await.unwrap().is_none());
+}
+
+// ---------- Attente entre tentatives, robustesse ----------
+
+struct FlakySub {
+    fail_first: usize,
+    calls: Mutex<usize>,
+}
+
+#[async_trait]
+impl ChatSubscriber for FlakySub {
+    async fn subscribe_chat(&self, _session_id: &str) -> Result<(), TwitchError> {
+        let mut n = self.calls.lock().unwrap();
+        *n += 1;
+        if *n <= self.fail_first {
+            Err(TwitchError::Unauthorized)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+fn gaps(t: &[Instant]) -> Vec<Duration> {
+    t.windows(2).map(|w| w[1] - w[0]).collect()
+}
+
+#[tokio::test]
+async fn un_abonnement_qui_echoue_toujours_allonge_l_attente() {
+    let (l, url) = bind().await;
+    let times = Arc::new(Mutex::new(Vec::<Instant>::new()));
+    let t2 = times.clone();
+    tokio::spawn(async move {
+        loop {
+            let mut ws = accept(&l).await;
+            t2.lock().unwrap().push(Instant::now());
+            send(&mut ws, welcome("S", 10)).await;
+            tokio::spawn(async move { until_closed(&mut ws).await });
+        }
+    });
+    let cfg = StreamConfig {
+        backoff_base: Duration::from_millis(50),
+        backoff_max: Duration::from_secs(5),
+        ..fast()
+    };
+    let sub = Arc::new(FlakySub { fail_first: usize::MAX, calls: Mutex::new(0) });
+    let _stream = ChatStream::connect_with_config(url, sub, cfg);
+    for _ in 0..100 {
+        if times.lock().unwrap().len() >= 5 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let t = times.lock().unwrap().clone();
+    assert!(t.len() >= 5, "pas assez de tentatives : {}", t.len());
+    let g = gaps(&t);
+    // Attentes minimales 50, 100, 200, 400 ms (bornes basses) et croissance nette.
+    for (i, min) in [50u64, 100, 200, 400].iter().enumerate() {
+        assert!(g[i] >= Duration::from_millis(*min), "écart {i} : {:?}", g[i]);
+    }
+    assert!(g[2] >= g[0] * 2, "{g:?}");
+    assert!(g[3] >= g[1], "{g:?}");
+}
+
+#[tokio::test]
+async fn l_attente_repart_de_la_base_apres_un_abonnement_reussi() {
+    let (l, url) = bind().await;
+    let times = Arc::new(Mutex::new(Vec::<Instant>::new()));
+    let t2 = times.clone();
+    tokio::spawn(async move {
+        // Connexions 1 et 2 : abonnement refusé. Connexion 3 : réussi puis coupure.
+        for i in 0..3 {
+            let mut ws = accept(&l).await;
+            t2.lock().unwrap().push(Instant::now());
+            send(&mut ws, welcome("S", 10)).await;
+            if i < 2 {
+                tokio::spawn(async move { until_closed(&mut ws).await });
+            } else {
+                send(&mut ws, chat_notification("m1", "ok")).await;
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                drop(ws);
+            }
+        }
+        let mut ws = accept(&l).await;
+        t2.lock().unwrap().push(Instant::now());
+        send(&mut ws, welcome("S", 10)).await;
+        until_closed(&mut ws).await;
+    });
+    let cfg = StreamConfig {
+        backoff_base: Duration::from_millis(200),
+        backoff_max: Duration::from_secs(10),
+        ..fast()
+    };
+    let sub = Arc::new(FlakySub { fail_first: 2, calls: Mutex::new(0) });
+    let mut stream = ChatStream::connect_with_config(url, sub, cfg);
+    assert_eq!(next_msg(&mut stream).await.id, "m1");
+    for _ in 0..100 {
+        if times.lock().unwrap().len() >= 4 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let g = gaps(&times.lock().unwrap());
+    assert_eq!(g.len(), 3, "{g:?}");
+    assert!(g[0] >= Duration::from_millis(200) && g[1] >= Duration::from_millis(400), "{g:?}");
+    // Sans remise à zéro l'attente serait de 800 ms ; avec, elle repart de 200 ms
+    // (la connexion 3 reste ouverte 100 ms avant la coupure).
+    assert!(g[2] >= Duration::from_millis(200), "{g:?}");
+    assert!(g[2] < Duration::from_millis(700), "attente non remise à zéro : {g:?}");
+}
+
+#[tokio::test]
+async fn des_revocations_repetees_allongent_l_attente() {
+    let (l, url) = bind().await;
+    let times = Arc::new(Mutex::new(Vec::<Instant>::new()));
+    let t2 = times.clone();
+    tokio::spawn(async move {
+        loop {
+            let mut ws = accept(&l).await;
+            t2.lock().unwrap().push(Instant::now());
+            send(&mut ws, welcome("S", 10)).await;
+            send(&mut ws, envelope("revocation", json!({"subscription": {"status": "authorization_revoked"}}))).await;
+            tokio::spawn(async move { until_closed(&mut ws).await });
+        }
+    });
+    let cfg = StreamConfig {
+        backoff_base: Duration::from_millis(50),
+        backoff_max: Duration::from_secs(5),
+        ..fast()
+    };
+    let _stream = ChatStream::connect_with_config(url, RecSub::new(), cfg);
+    for _ in 0..100 {
+        if times.lock().unwrap().len() >= 5 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let t = times.lock().unwrap().clone();
+    assert!(t.len() >= 5, "pas assez de tentatives : {}", t.len());
+    let g = gaps(&t);
+    for (i, min) in [50u64, 100, 200, 400].iter().enumerate() {
+        assert!(g[i] >= Duration::from_millis(*min), "écart {i} : {:?}", g[i]);
+    }
+    assert!(g[2] >= g[0] * 2, "{g:?}");
+}
+
+#[tokio::test]
+async fn un_keepalive_absurde_ne_provoque_pas_de_panique() {
+    let (l, url) = bind().await;
+    tokio::spawn(async move {
+        let mut ws = accept(&l).await;
+        send(&mut ws, welcome("S", u64::MAX)).await;
+        send(&mut ws, chat_notification("m1", "vivant")).await;
+        until_closed(&mut ws).await;
+    });
+    let mut stream = ChatStream::connect_with_config(url, RecSub::new(), fast());
+    assert_eq!(next_msg(&mut stream).await.id, "m1");
+}
+
+#[test]
+fn une_emote_sans_detail_devient_du_texte() {
+    let frags = json!([
+        {"type": "emote", "text": "Kappa", "cheermote": null, "emote": null, "mention": null},
+        {"type": "mention", "text": "@Bob", "cheermote": null, "emote": null, "mention": null}
+    ]);
+    let msg = parse_chat_event(&payload_with_fragments(frags)).unwrap();
+    assert_eq!(msg.fragments, vec![Fragment::Text("Kappa".into()), Fragment::Text("@Bob".into())]);
+}
+
+#[tokio::test]
+async fn une_connexion_wss_vers_un_port_ferme_est_retentee_sans_panique() {
+    // Port libéré aussitôt : la connexion est refusée, la tâche doit réessayer.
+    let port = {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        l.local_addr().unwrap().port()
+    };
+    let mut stream = ChatStream::connect_with_config(format!("wss://127.0.0.1:{port}"), RecSub::new(), fast());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(800), stream.next()).await.is_err(),
+        "le flux devrait rester vivant et silencieux"
+    );
 }

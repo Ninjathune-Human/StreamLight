@@ -68,15 +68,14 @@ fn string_at(v: &Value, path: &[&str]) -> Result<String, ParseError> {
 fn fragment_from(f: &Value) -> Result<Fragment, ParseError> {
     let text = string_at(f, &["text"]).map_err(|_| ParseError::MissingField("fragment.text".into()))?;
     match str_at(f, &["type"]).unwrap_or("text") {
-        "emote" => Ok(Fragment::Emote {
-            id: string_at(f, &["emote", "id"])
-                .map_err(|_| ParseError::MissingField("fragment.emote.id".into()))?,
-            name: text,
+        // Emote ou mention sans détail (`null`) : dégradé en texte, le message reste lisible.
+        "emote" => Ok(match string_at(f, &["emote", "id"]) {
+            Ok(id) => Fragment::Emote { id, name: text },
+            Err(_) => Fragment::Text(text),
         }),
-        "mention" => Ok(Fragment::Mention {
-            login: string_at(f, &["mention", "user_login"])
-                .map_err(|_| ParseError::MissingField("fragment.mention.user_login".into()))?,
-            text,
+        "mention" => Ok(match string_at(f, &["mention", "user_login"]) {
+            Ok(login) => Fragment::Mention { login, text },
+            Err(_) => Fragment::Text(text),
         }),
         // texte, cheermote et types inconnus : conservés comme texte
         _ => Ok(Fragment::Text(text)),
@@ -245,11 +244,14 @@ pub struct ChatStream {
 
 impl ChatStream {
     /// Démarre le flux vers `ws_url` (en production : [`EVENTSUB_WS_URL`]).
-    pub async fn connect(ws_url: String, subscriber: Arc<dyn ChatSubscriber>) -> ChatStream {
-        Self::connect_with_config(ws_url, subscriber, StreamConfig::default()).await
+    ///
+    /// Doit être appelé depuis un runtime Tokio (la tâche de fond est lancée avec `tokio::spawn`).
+    pub fn connect(ws_url: String, subscriber: Arc<dyn ChatSubscriber>) -> ChatStream {
+        Self::connect_with_config(ws_url, subscriber, StreamConfig::default())
     }
 
-    pub async fn connect_with_config(
+    /// Comme `connect`, avec des réglages explicites. Même exigence de runtime Tokio.
+    pub fn connect_with_config(
         ws_url: String,
         subscriber: Arc<dyn ChatSubscriber>,
         config: StreamConfig,
@@ -337,7 +339,8 @@ impl Conn {
                         Err(_) => WsEvent::Ignored,
                     };
                     if let WsEvent::Welcome { keepalive_secs, .. } = &event {
-                        self.keepalive = Duration::from_secs(*keepalive_secs);
+                        // Borné pour que `Instant + Duration` ne déborde jamais.
+                        self.keepalive = Duration::from_secs((*keepalive_secs).clamp(1, 300));
                     }
                     self.deadline = Instant::now() + self.keepalive + cfg.grace;
                     if event != WsEvent::Ignored {
@@ -364,8 +367,10 @@ async fn open(url: &str, cfg: &StreamConfig) -> Option<Ws> {
 enum End {
     /// Le consommateur a disparu : la tâche s'arrête.
     ReceiverGone,
-    /// Connexion perdue : nouvelle tentative.
-    Lost,
+    /// Connexion perdue : nouvelle tentative. `healthy` est vrai si l'abonnement
+    /// avait réussi et que la session n'a pas été révoquée : l'attente repart alors
+    /// de sa valeur de base. Sinon l'attente double (échec d'abonnement, révocation).
+    Lost { healthy: bool },
 }
 
 async fn run(
@@ -382,9 +387,13 @@ async fn run(
         }
         if let Some(ws) = open(&ws_url, &cfg).await {
             let conn = Conn::new(ws, false, &cfg);
-            match session(conn, &subscriber, &cfg, &tx, &mut dedup, &mut backoff).await {
+            match session(conn, &subscriber, &cfg, &tx, &mut dedup).await {
                 End::ReceiverGone => return,
-                End::Lost => {}
+                End::Lost { healthy } => {
+                    if healthy {
+                        backoff = cfg.backoff_base;
+                    }
+                }
             }
         }
         tokio::time::sleep(backoff).await;
@@ -406,8 +415,8 @@ async fn session(
     cfg: &StreamConfig,
     tx: &mpsc::Sender<ChatMessage>,
     dedup: &mut Dedup,
-    backoff: &mut Duration,
 ) -> End {
+    let mut healthy = false;
     let mut cur = first;
     let mut pending: Option<Conn> = None;
     loop {
@@ -422,16 +431,16 @@ async fn session(
                 Recv::Dead => match pending.take() {
                     // L'ancienne connexion est morte pendant un reconnect : on passe à la nouvelle.
                     Some(p) => cur = p,
-                    None => return End::Lost,
+                    None => return End::Lost { healthy },
                 },
                 Recv::Event(WsEvent::Welcome { session_id, .. }) => {
-                    *backoff = cfg.backoff_base;
                     if !cur.subscribed {
                         if subscriber.subscribe_chat(&session_id).await.is_err() {
-                            return End::Lost;
+                            return End::Lost { healthy: false };
                         }
                         cur.subscribed = true;
                     }
+                    healthy = true;
                 }
                 Recv::Event(WsEvent::Chat(msg)) => {
                     if !forward(msg, dedup, tx).await {
@@ -445,13 +454,13 @@ async fn session(
                         }
                     }
                 }
-                Recv::Event(WsEvent::Revoked) => return End::Lost,
+                Recv::Event(WsEvent::Revoked) => return End::Lost { healthy: false },
                 Recv::Event(_) => {}
             },
             r = pending_recv => match r {
                 Recv::Dead => pending = None,
                 Recv::Event(WsEvent::Welcome { .. }) => {
-                    *backoff = cfg.backoff_base;
+                    healthy = true;
                     if let Some(new) = pending.take() {
                         // Nouvelle connexion accueillie : on vide l'ancienne puis on la ferme.
                         let mut old = std::mem::replace(&mut cur, new);
