@@ -1,5 +1,12 @@
-//! Client Twitch (modération et envoi de messages).
+//! Client Twitch (modération, envoi de messages, réception du tchat, images).
 
+pub mod catalog;
 pub mod client;
+pub mod eventsub;
 
+pub use catalog::ImageCatalog;
 pub use client::{HttpTwitch, TwitchApi, TwitchError};
+pub use eventsub::{
+    parse_chat_event, parse_ws_message, ChatStream, ChatSubscriber, ParseError, StreamConfig,
+    WsEvent, EVENTSUB_WS_URL,
+};

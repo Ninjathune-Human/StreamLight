@@ -51,8 +51,8 @@ pub struct HttpTwitch {
     base_url: String,
     client_id: String,
     token: String,
-    broadcaster_id: String,
-    user_id: String,
+    pub(crate) broadcaster_id: String,
+    pub(crate) user_id: String,
 }
 
 impl HttpTwitch {
@@ -100,7 +100,18 @@ impl HttpTwitch {
         }
     }
 
-    fn post(&self, path: &str) -> Result<reqwest::RequestBuilder, TwitchError> {
+    pub(crate) fn get(&self, path: &str) -> Result<reqwest::RequestBuilder, TwitchError> {
+        let http = self
+            .http
+            .as_ref()
+            .map_err(|e| TwitchError::Other(format!("client HTTP indisponible: {e}")))?;
+        Ok(http
+            .get(format!("{}{}", self.base_url, path))
+            .bearer_auth(&self.token)
+            .header("Client-Id", &self.client_id))
+    }
+
+    pub(crate) fn post(&self, path: &str) -> Result<reqwest::RequestBuilder, TwitchError> {
         let http = self
             .http
             .as_ref()
@@ -111,7 +122,7 @@ impl HttpTwitch {
             .header("Client-Id", &self.client_id))
     }
 
-    async fn send(&self, req: reqwest::RequestBuilder) -> Result<String, TwitchError> {
+    pub(crate) async fn send(&self, req: reqwest::RequestBuilder) -> Result<String, TwitchError> {
         let resp = req
             .send()
             .await

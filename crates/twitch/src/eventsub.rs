@@ -1,0 +1,495 @@
+//! Réception du tchat Twitch par EventSub (WebSocket) : analyse des messages
+//! et flux avec reconnexion automatique.
+
+use std::collections::{HashSet, VecDeque};
+use std::fmt;
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use futures_util::StreamExt;
+use serde_json::{json, Value};
+use studio_core::chat::{Badge, ChatMessage, Fragment};
+use tokio::net::TcpStream;
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+use tokio::time::Instant;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+
+use crate::client::{HttpTwitch, TwitchError};
+
+/// Adresse de production du serveur EventSub WebSocket.
+pub const EVENTSUB_WS_URL: &str = "wss://eventsub.wss.twitch.tv/ws";
+
+const CHAT_TYPE: &str = "channel.chat.message";
+
+// ---------------------------------------------------------------------------
+// Analyse
+// ---------------------------------------------------------------------------
+
+/// Erreur d'analyse d'un message EventSub.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ParseError {
+    InvalidJson(String),
+    MissingField(String),
+}
+
+impl fmt::Display for ParseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ParseError::InvalidJson(m) => write!(f, "JSON invalide : {m}"),
+            ParseError::MissingField(n) => write!(f, "champ manquant : {n}"),
+        }
+    }
+}
+
+impl std::error::Error for ParseError {}
+
+fn parse_json(json: &str) -> Result<Value, ParseError> {
+    serde_json::from_str(json).map_err(|e| ParseError::InvalidJson(e.to_string()))
+}
+
+fn str_at<'a>(v: &'a Value, path: &[&str]) -> Result<&'a str, ParseError> {
+    let mut cur = v;
+    for key in path {
+        cur = cur
+            .get(key)
+            .ok_or_else(|| ParseError::MissingField(path.join(".")))?;
+    }
+    cur.as_str()
+        .ok_or_else(|| ParseError::MissingField(path.join(".")))
+}
+
+fn string_at(v: &Value, path: &[&str]) -> Result<String, ParseError> {
+    str_at(v, path).map(str::to_string)
+}
+
+fn fragment_from(f: &Value) -> Result<Fragment, ParseError> {
+    let text = string_at(f, &["text"]).map_err(|_| ParseError::MissingField("fragment.text".into()))?;
+    match str_at(f, &["type"]).unwrap_or("text") {
+        "emote" => Ok(Fragment::Emote {
+            id: string_at(f, &["emote", "id"])
+                .map_err(|_| ParseError::MissingField("fragment.emote.id".into()))?,
+            name: text,
+        }),
+        "mention" => Ok(Fragment::Mention {
+            login: string_at(f, &["mention", "user_login"])
+                .map_err(|_| ParseError::MissingField("fragment.mention.user_login".into()))?,
+            text,
+        }),
+        // texte, cheermote et types inconnus : conservés comme texte
+        _ => Ok(Fragment::Text(text)),
+    }
+}
+
+/// Analyse la charge utile (`payload`) d'une notification `channel.chat.message`.
+pub fn parse_chat_event(json: &str) -> Result<ChatMessage, ParseError> {
+    chat_from_value(&parse_json(json)?)
+}
+
+fn chat_from_value(payload: &Value) -> Result<ChatMessage, ParseError> {
+    let ev = payload
+        .get("event")
+        .ok_or_else(|| ParseError::MissingField("event".into()))?;
+    let id = string_at(ev, &["message_id"]).map_err(|_| ParseError::MissingField("event.message_id".into()))?;
+    let user_id = string_at(ev, &["chatter_user_id"])
+        .map_err(|_| ParseError::MissingField("event.chatter_user_id".into()))?;
+    let login = string_at(ev, &["chatter_user_login"])
+        .map_err(|_| ParseError::MissingField("event.chatter_user_login".into()))?;
+    let display_name = string_at(ev, &["chatter_user_name"])
+        .map_err(|_| ParseError::MissingField("event.chatter_user_name".into()))?;
+    let text = string_at(ev, &["message", "text"])
+        .map_err(|_| ParseError::MissingField("event.message.text".into()))?;
+
+    let mut badges = Vec::new();
+    if let Some(list) = ev.get("badges").and_then(Value::as_array) {
+        for b in list {
+            badges.push(Badge {
+                set_id: string_at(b, &["set_id"])
+                    .map_err(|_| ParseError::MissingField("event.badges.set_id".into()))?,
+                id: string_at(b, &["id"])
+                    .map_err(|_| ParseError::MissingField("event.badges.id".into()))?,
+                info: str_at(b, &["info"]).unwrap_or("").to_string(),
+            });
+        }
+    }
+
+    let mut fragments = Vec::new();
+    if let Some(list) = ev
+        .get("message")
+        .and_then(|m| m.get("fragments"))
+        .and_then(Value::as_array)
+    {
+        for f in list {
+            fragments.push(fragment_from(f)?);
+        }
+    }
+
+    Ok(ChatMessage { id, user_id, login, display_name, text, badges, fragments })
+}
+
+/// Message de l'enveloppe WebSocket EventSub.
+#[derive(Debug, Clone, PartialEq)]
+pub enum WsEvent {
+    Welcome { session_id: String, keepalive_secs: u64 },
+    Keepalive,
+    Chat(ChatMessage),
+    Reconnect { url: String },
+    Revoked,
+    Ignored,
+}
+
+/// Analyse une enveloppe `{ "metadata": {...}, "payload": {...} }`.
+pub fn parse_ws_message(json: &str) -> Result<WsEvent, ParseError> {
+    let v = parse_json(json)?;
+    let kind = string_at(&v, &["metadata", "message_type"])?;
+    let payload = v.get("payload").unwrap_or(&Value::Null);
+    match kind.as_str() {
+        "session_welcome" => Ok(WsEvent::Welcome {
+            session_id: string_at(payload, &["session", "id"])
+                .map_err(|_| ParseError::MissingField("payload.session.id".into()))?,
+            keepalive_secs: payload
+                .get("session")
+                .and_then(|s| s.get("keepalive_timeout_seconds"))
+                .and_then(Value::as_u64)
+                .unwrap_or(10),
+        }),
+        "session_keepalive" => Ok(WsEvent::Keepalive),
+        "session_reconnect" => Ok(WsEvent::Reconnect {
+            url: string_at(payload, &["session", "reconnect_url"])
+                .map_err(|_| ParseError::MissingField("payload.session.reconnect_url".into()))?,
+        }),
+        "revocation" => Ok(WsEvent::Revoked),
+        "notification" => {
+            if str_at(payload, &["subscription", "type"]) == Ok(CHAT_TYPE) {
+                Ok(WsEvent::Chat(chat_from_value(payload)?))
+            } else {
+                Ok(WsEvent::Ignored)
+            }
+        }
+        _ => Ok(WsEvent::Ignored),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Abonnement
+// ---------------------------------------------------------------------------
+
+/// Crée l'abonnement `channel.chat.message` pour une session WebSocket.
+#[async_trait]
+pub trait ChatSubscriber: Send + Sync {
+    async fn subscribe_chat(&self, session_id: &str) -> Result<(), TwitchError>;
+}
+
+#[async_trait]
+impl ChatSubscriber for HttpTwitch {
+    /// Scopes requis : `user:read:chat` (jeton utilisateur du compte `user_id`).
+    async fn subscribe_chat(&self, session_id: &str) -> Result<(), TwitchError> {
+        let req = self.post("/helix/eventsub/subscriptions")?.json(&json!({
+            "type": CHAT_TYPE,
+            "version": "1",
+            "condition": {
+                "broadcaster_user_id": self.broadcaster_id,
+                "user_id": self.user_id,
+            },
+            "transport": {"method": "websocket", "session_id": session_id},
+        }));
+        self.send(req).await.map(|_| ())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Flux
+// ---------------------------------------------------------------------------
+
+/// Réglages du flux ; les valeurs par défaut sont celles de la production.
+#[derive(Debug, Clone)]
+pub struct StreamConfig {
+    /// Marge ajoutée au délai de keepalive avant de déclarer la connexion morte.
+    pub grace: Duration,
+    /// Première attente avant une nouvelle tentative (doublée à chaque échec).
+    pub backoff_base: Duration,
+    /// Plafond de l'attente entre deux tentatives.
+    pub backoff_max: Duration,
+    /// Après un reconnect : durée de silence qui termine la lecture de l'ancienne connexion.
+    pub drain_idle: Duration,
+    /// Capacité du canal vers le consommateur.
+    pub channel_capacity: usize,
+    /// Nombre d'identifiants récents retenus pour la déduplication.
+    pub dedup_window: usize,
+    /// Délai maximal pour établir une connexion WebSocket.
+    pub connect_timeout: Duration,
+}
+
+impl Default for StreamConfig {
+    fn default() -> Self {
+        Self {
+            grace: Duration::from_secs(5),
+            backoff_base: Duration::from_secs(1),
+            backoff_max: Duration::from_secs(30),
+            drain_idle: Duration::from_millis(500),
+            channel_capacity: 256,
+            dedup_window: 512,
+            connect_timeout: Duration::from_secs(10),
+        }
+    }
+}
+
+/// Flux de messages du tchat. Se reconnecte seul ; `next` ne rend `None`
+/// que si le flux a été fermé.
+pub struct ChatStream {
+    rx: mpsc::Receiver<ChatMessage>,
+    task: JoinHandle<()>,
+}
+
+impl ChatStream {
+    /// Démarre le flux vers `ws_url` (en production : [`EVENTSUB_WS_URL`]).
+    pub async fn connect(ws_url: String, subscriber: Arc<dyn ChatSubscriber>) -> ChatStream {
+        Self::connect_with_config(ws_url, subscriber, StreamConfig::default()).await
+    }
+
+    pub async fn connect_with_config(
+        ws_url: String,
+        subscriber: Arc<dyn ChatSubscriber>,
+        config: StreamConfig,
+    ) -> ChatStream {
+        let (tx, rx) = mpsc::channel(config.channel_capacity.max(1));
+        let task = tokio::spawn(run(ws_url, subscriber, config, tx));
+        ChatStream { rx, task }
+    }
+
+    /// Prochain message, ou `None` si le flux est fermé.
+    pub async fn next(&mut self) -> Option<ChatMessage> {
+        self.rx.recv().await
+    }
+
+    /// Arrête la réception ; `next` rendra `None` une fois les messages en attente lus.
+    pub fn close(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl Drop for ChatStream {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+struct Dedup {
+    order: VecDeque<String>,
+    seen: HashSet<String>,
+    cap: usize,
+}
+
+impl Dedup {
+    fn new(cap: usize) -> Self {
+        Self { order: VecDeque::new(), seen: HashSet::new(), cap: cap.max(1) }
+    }
+
+    /// Vrai si l'identifiant est nouveau.
+    fn insert(&mut self, id: &str) -> bool {
+        if self.seen.contains(id) {
+            return false;
+        }
+        if self.order.len() >= self.cap {
+            if let Some(old) = self.order.pop_front() {
+                self.seen.remove(&old);
+            }
+        }
+        self.order.push_back(id.to_string());
+        self.seen.insert(id.to_string());
+        true
+    }
+}
+
+struct Conn {
+    ws: Ws,
+    keepalive: Duration,
+    deadline: Instant,
+    /// Vrai quand l'abonnement existe déjà (connexion issue d'un reconnect).
+    subscribed: bool,
+}
+
+enum Recv {
+    Event(WsEvent),
+    Dead,
+}
+
+impl Conn {
+    fn new(ws: Ws, subscribed: bool, cfg: &StreamConfig) -> Self {
+        let keepalive = Duration::from_secs(10);
+        Self { ws, keepalive, deadline: Instant::now() + keepalive + cfg.grace, subscribed }
+    }
+
+    /// Lit jusqu'au prochain message utile ; `Dead` si la connexion est fermée,
+    /// en erreur ou silencieuse au-delà de keepalive + grâce.
+    async fn recv(&mut self, cfg: &StreamConfig) -> Recv {
+        loop {
+            match tokio::time::timeout_at(self.deadline, self.ws.next()).await {
+                Err(_) | Ok(None) | Ok(Some(Err(_))) => return Recv::Dead,
+                Ok(Some(Ok(Message::Close(_)))) => return Recv::Dead,
+                Ok(Some(Ok(Message::Text(t)))) => {
+                    let event = match parse_ws_message(t.as_str()) {
+                        Ok(e) => e,
+                        Err(_) => WsEvent::Ignored,
+                    };
+                    if let WsEvent::Welcome { keepalive_secs, .. } = &event {
+                        self.keepalive = Duration::from_secs(*keepalive_secs);
+                    }
+                    self.deadline = Instant::now() + self.keepalive + cfg.grace;
+                    if event != WsEvent::Ignored {
+                        return Recv::Event(event);
+                    }
+                }
+                Ok(Some(Ok(_))) => {} // ping, pong, binaire : sans effet sur le délai
+            }
+        }
+    }
+
+    async fn close(mut self) {
+        let _ = tokio::time::timeout(Duration::from_secs(2), self.ws.close(None)).await;
+    }
+}
+
+async fn open(url: &str, cfg: &StreamConfig) -> Option<Ws> {
+    match tokio::time::timeout(cfg.connect_timeout, tokio_tungstenite::connect_async(url)).await {
+        Ok(Ok((ws, _))) => Some(ws),
+        _ => None,
+    }
+}
+
+enum End {
+    /// Le consommateur a disparu : la tâche s'arrête.
+    ReceiverGone,
+    /// Connexion perdue : nouvelle tentative.
+    Lost,
+}
+
+async fn run(
+    ws_url: String,
+    subscriber: Arc<dyn ChatSubscriber>,
+    cfg: StreamConfig,
+    tx: mpsc::Sender<ChatMessage>,
+) {
+    let mut dedup = Dedup::new(cfg.dedup_window);
+    let mut backoff = cfg.backoff_base;
+    loop {
+        if tx.is_closed() {
+            return;
+        }
+        if let Some(ws) = open(&ws_url, &cfg).await {
+            let conn = Conn::new(ws, false, &cfg);
+            match session(conn, &subscriber, &cfg, &tx, &mut dedup, &mut backoff).await {
+                End::ReceiverGone => return,
+                End::Lost => {}
+            }
+        }
+        tokio::time::sleep(backoff).await;
+        backoff = (backoff * 2).min(cfg.backoff_max);
+    }
+}
+
+/// Transmet un message au consommateur ; faux si celui-ci a disparu.
+async fn forward(msg: ChatMessage, dedup: &mut Dedup, tx: &mpsc::Sender<ChatMessage>) -> bool {
+    if dedup.insert(&msg.id) {
+        return tx.send(msg).await.is_ok();
+    }
+    true
+}
+
+async fn session(
+    first: Conn,
+    subscriber: &Arc<dyn ChatSubscriber>,
+    cfg: &StreamConfig,
+    tx: &mpsc::Sender<ChatMessage>,
+    dedup: &mut Dedup,
+    backoff: &mut Duration,
+) -> End {
+    let mut cur = first;
+    let mut pending: Option<Conn> = None;
+    loop {
+        let pending_recv = async {
+            match pending.as_mut() {
+                Some(p) => p.recv(cfg).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            r = cur.recv(cfg) => match r {
+                Recv::Dead => match pending.take() {
+                    // L'ancienne connexion est morte pendant un reconnect : on passe à la nouvelle.
+                    Some(p) => cur = p,
+                    None => return End::Lost,
+                },
+                Recv::Event(WsEvent::Welcome { session_id, .. }) => {
+                    *backoff = cfg.backoff_base;
+                    if !cur.subscribed {
+                        if subscriber.subscribe_chat(&session_id).await.is_err() {
+                            return End::Lost;
+                        }
+                        cur.subscribed = true;
+                    }
+                }
+                Recv::Event(WsEvent::Chat(msg)) => {
+                    if !forward(msg, dedup, tx).await {
+                        return End::ReceiverGone;
+                    }
+                }
+                Recv::Event(WsEvent::Reconnect { url }) => {
+                    if pending.is_none() {
+                        if let Some(ws) = open(&url, cfg).await {
+                            pending = Some(Conn::new(ws, true, cfg));
+                        }
+                    }
+                }
+                Recv::Event(WsEvent::Revoked) => return End::Lost,
+                Recv::Event(_) => {}
+            },
+            r = pending_recv => match r {
+                Recv::Dead => pending = None,
+                Recv::Event(WsEvent::Welcome { .. }) => {
+                    *backoff = cfg.backoff_base;
+                    if let Some(new) = pending.take() {
+                        // Nouvelle connexion accueillie : on vide l'ancienne puis on la ferme.
+                        let mut old = std::mem::replace(&mut cur, new);
+                        if !drain(&mut old, cfg, dedup, tx).await {
+                            return End::ReceiverGone;
+                        }
+                        old.close().await;
+                    }
+                }
+                Recv::Event(WsEvent::Chat(msg)) => {
+                    if !forward(msg, dedup, tx).await {
+                        return End::ReceiverGone;
+                    }
+                }
+                Recv::Event(_) => {}
+            },
+        }
+    }
+}
+
+/// Lit ce qui reste sur l'ancienne connexion jusqu'à sa fermeture ou à un silence.
+async fn drain(
+    old: &mut Conn,
+    cfg: &StreamConfig,
+    dedup: &mut Dedup,
+    tx: &mpsc::Sender<ChatMessage>,
+) -> bool {
+    loop {
+        match tokio::time::timeout(cfg.drain_idle, old.ws.next()).await {
+            Ok(Some(Ok(Message::Text(t)))) => {
+                if let Ok(WsEvent::Chat(msg)) = parse_ws_message(t.as_str()) {
+                    if !forward(msg, dedup, tx).await {
+                        return false;
+                    }
+                }
+            }
+            Ok(Some(Ok(Message::Close(_)))) | Ok(None) | Ok(Some(Err(_))) | Err(_) => return true,
+            Ok(Some(Ok(_))) => {}
+        }
+    }
+}

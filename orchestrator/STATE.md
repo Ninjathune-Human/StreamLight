@@ -1,10 +1,10 @@
 # État
 
-Généré par orchestrator/run-checks.sh le 2026-12-04T20:39:16Z.
+Généré par orchestrator/run-checks.sh le 2026-12-04T20:45:38Z.
 
 ## Critères
 
-Résultat : 6 réussis sur 6.
+Résultat : 8 réussis sur 8.
 
 | Id | Description | État |
 |---|---|---|
@@ -14,6 +14,8 @@ Résultat : 6 réussis sur 6.
 | C04 | Filtre de bots | réussi |
 | C05 | Modèle de tchat | réussi |
 | C06 | Client Twitch | réussi |
+| C07 | Réception du tchat EventSub | réussi |
+| C08 | Catalogue de badges et emotes | réussi |
 
 ## Tâches
 

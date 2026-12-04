@@ -16,3 +16,5 @@ C03 | Compte à rebours | cargo test -p studio-core --test countdown | 11 tests 
 C04 | Filtre de bots | cargo test -p studio-core --test bots | tous les tests passent
 C05 | Modèle de tchat | cargo test -p studio-core --test chat | tous les tests passent
 C06 | Client Twitch | cargo test -p studio-twitch --test client | tous les tests passent
+C07 | Réception du tchat EventSub | cargo test -p studio-twitch --test eventsub | tous les tests passent
+C08 | Catalogue de badges et emotes | cargo test -p studio-twitch --test catalog | tous les tests passent
