@@ -9,7 +9,7 @@ mod obs;
 
 use std::fmt;
 
-use studio_core::scene::Scene;
+use studio_core::scene::{Scene, Transform};
 
 pub use fake::FakeEngine;
 #[cfg(windows)]
@@ -111,6 +111,14 @@ pub trait StreamEngine {
     fn volume(&self, ch: AudioChannel) -> f32;
     /// Mesures courantes ; des zéros hors diffusion.
     fn stats(&self) -> EngineStats;
+}
+
+/// Rectangle (x, y, largeur, hauteur) en pixels d'un `Transform` normalisé sur un canevas.
+/// Le transform est d'abord borné à l'image, puis chaque valeur est arrondie au pixel entier.
+pub fn to_canvas_rect(t: Transform, canvas_w: u32, canvas_h: u32) -> (f32, f32, f32, f32) {
+    let t = t.clamped();
+    let (w, h) = (canvas_w as f32, canvas_h as f32);
+    ((t.x * w).round(), (t.y * h).round(), (t.w * w).round(), (t.h * h).round())
 }
 
 /// Borne un volume à 0.0..=1.0 ; NaN devient 0.0.

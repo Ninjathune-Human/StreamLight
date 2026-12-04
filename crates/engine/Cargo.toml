@@ -2,7 +2,9 @@
 name = "studio-engine"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+# Les crates libobs sont sous GPL-3.0 : le moteur ne peut pas rester MIT ni être publié sur crates.io.
+license = "GPL-3.0-only"
+publish = false
 
 [lib]
 name = "studio_engine"

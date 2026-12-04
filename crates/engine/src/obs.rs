@@ -26,7 +26,7 @@ use libobs_wrapper::utils::{ObsError, SourceInfo};
 use studio_core::countdown::Countdown;
 use studio_core::scene::{ItemKind, Scene, SceneItem};
 
-use crate::{clamp_volume, AudioChannel, EngineError, EngineStats, StreamConfig, StreamEngine};
+use crate::{clamp_volume, to_canvas_rect, AudioChannel, EngineError, EngineStats, StreamConfig, StreamEngine};
 
 /// Taille du canevas de sortie.
 const CANVAS_W: u32 = 1920;
@@ -35,6 +35,8 @@ const CANVAS_FPS: u32 = 60;
 /// Canal de sortie libobs qui porte la scène active.
 const SCENE_CHANNEL: u32 = 0;
 
+// La CI de la tâche 12 doit vérifier la création des sources à l'exécution (ids dshow_input,
+// text_gdiplus, wasapi_* ; clés text et device_id), pas seulement `cargo check`.
 // TODO(gate-windows) : identifiants de sources OBS et clés de réglages non confirmés par les
 // crates (seul "monitor_capture" apparaît dans libobs-simple). Valeurs issues du fonctionnement
 // habituel d'OBS Studio sous Windows ; à vérifier à l'exécution.
@@ -155,11 +157,10 @@ impl ObsEngine {
     }
 
     fn place(&self, item: &SourceItem, t: &studio_core::scene::Transform) -> Result<(), EngineError> {
-        let t = t.clamped();
-        let (w, h) = (CANVAS_W as f32, CANVAS_H as f32);
+        let (x, y, w, h) = to_canvas_rect(*t, CANVAS_W, CANVAS_H);
         let info = ObsTransformInfoBuilder::new()
-            .set_pos(Vec2::new(t.x * w, t.y * h))
-            .set_bounds(Vec2::new(t.w * w, t.h * h))
+            .set_pos(Vec2::new(x, y))
+            .set_bounds(Vec2::new(w, h))
             .set_bounds_type(ObsBoundsType::ScaleInner)
             .set_alignment(ObsAlignment::LEFT | ObsAlignment::TOP)
             .build(CANVAS_W, CANVAS_H);
@@ -208,11 +209,13 @@ impl ObsEngine {
                 self.place(&item, &it.transform)
             }
             ItemKind::Webcam => {
-                // TODO(gate-windows) : la création de "dshow_input" réussit peut-être même sans
-                // périphérique ; il faudra lister les périphériques pour détecter l'absence.
+                // TODO(gate-windows) : la bibliothèque n'expose aucune erreur « périphérique
+                // introuvable » (seulement `SourceNotFound`, autre sens). La création de
+                // "dshow_input" réussit peut-être même sans caméra : la vraie détection de
+                // `WebcamMissing` est à confirmer sur une machine sans caméra.
                 let item = self
                     .add_source(&mut slot.scene, SRC_WEBCAM, name, None)
-                    .map_err(|_| EngineError::WebcamMissing)?;
+                    .map_err(backend)?;
                 self.place(&item, &it.transform)
             }
             ItemKind::Text(text) => {

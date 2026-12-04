@@ -1,6 +1,6 @@
 use studio_core::scene::{default_scenes, ItemKind, Scene, SceneItem, Transform};
 use studio_engine::{
-    AudioChannel, EngineError, EngineStats, FakeEngine, StreamConfig, StreamEngine,
+    to_canvas_rect, AudioChannel, EngineError, EngineStats, FakeEngine, StreamConfig, StreamEngine,
 };
 
 fn scene_named(name: &str) -> Scene {
@@ -231,4 +231,27 @@ fn le_moteur_s_utilise_via_le_trait() {
     e.set_volume(AudioChannel::Mic, 0.5);
     assert_eq!(e.volume(AudioChannel::Mic), 0.5);
     assert_eq!(e.stats(), EngineStats::default());
+}
+
+#[test]
+fn canevas_transform_plein_ecran() {
+    assert_eq!(to_canvas_rect(Transform::FULL, 1920, 1080), (0.0, 0.0, 1920.0, 1080.0));
+}
+
+#[test]
+fn canevas_element_dans_le_coin_bas_droit() {
+    let t = Transform { x: 0.75, y: 0.75, w: 0.25, h: 0.25 };
+    assert_eq!(to_canvas_rect(t, 1920, 1080), (1440.0, 810.0, 480.0, 270.0));
+}
+
+#[test]
+fn canevas_element_demi_largeur() {
+    let t = Transform { x: 0.5, y: 0.0, w: 0.5, h: 1.0 };
+    assert_eq!(to_canvas_rect(t, 1920, 1080), (960.0, 0.0, 960.0, 1080.0));
+}
+
+#[test]
+fn canevas_transform_hors_bornes_est_borne_et_arrondi() {
+    let t = Transform { x: 0.9, y: -0.5, w: 2.0, h: 0.3333 };
+    assert_eq!(to_canvas_rect(t, 1920, 1080), (0.0, 0.0, 1920.0, 360.0));
 }
