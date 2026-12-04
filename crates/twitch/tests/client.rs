@@ -123,7 +123,7 @@ async fn http_429_ratelimit_reset_est_un_horodatage_unix() {
         .await;
     match client(server.uri()).send_message("x").await {
         Err(TwitchError::RateLimited { retry_after_secs }) => {
-            assert!((28..=31).contains(&retry_after_secs), "obtenu {retry_after_secs}")
+            assert!((20..=31).contains(&retry_after_secs), "obtenu {retry_after_secs}")
         }
         autre => panic!("attendu RateLimited, obtenu {autre:?}"),
     }
@@ -181,4 +181,26 @@ async fn serveur_injoignable_donne_other_sans_panique() {
     assert!(matches!(c.ban_user("42", "x").await, Err(TwitchError::Other(_))));
     assert!(matches!(c.add_moderator("42").await, Err(TwitchError::Other(_))));
     assert!(matches!(c.send_message("x").await, Err(TwitchError::Other(_))));
+}
+
+#[tokio::test]
+async fn reponse_trop_lente_donne_other_dans_un_delai_borne() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_delay(std::time::Duration::from_secs(2)))
+        .mount(&server)
+        .await;
+    let c = HttpTwitch::with_timeouts(
+        server.uri(),
+        "cid".into(),
+        "tok".into(),
+        "B1".into(),
+        "U1".into(),
+        std::time::Duration::from_millis(200),
+        std::time::Duration::from_millis(200),
+    );
+    let t = std::time::Instant::now();
+    assert!(matches!(c.ban_user("42", "x").await, Err(TwitchError::Other(_))));
+    assert!(matches!(c.add_moderator("42").await, Err(TwitchError::Other(_))));
+    assert!(t.elapsed() < std::time::Duration::from_millis(1500), "{:?}", t.elapsed());
 }

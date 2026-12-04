@@ -1,5 +1,5 @@
 use std::fmt;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use reqwest::header::HeaderMap;
@@ -47,7 +47,7 @@ pub trait TwitchApi: Send + Sync {
 /// `user_id` est le propriétaire du jeton : `moderator_id` pour les bannissements,
 /// `sender_id` pour les messages.
 pub struct HttpTwitch {
-    http: reqwest::Client,
+    http: Result<reqwest::Client, String>,
     base_url: String,
     client_id: String,
     token: String,
@@ -63,8 +63,35 @@ impl HttpTwitch {
         broadcaster_id: String,
         user_id: String,
     ) -> Self {
+        Self::with_timeouts(
+            base_url,
+            client_id,
+            token,
+            broadcaster_id,
+            user_id,
+            Duration::from_secs(10),
+            Duration::from_secs(5),
+        )
+    }
+
+    /// Comme `new`, avec des délais d'attente réglables (total et connexion).
+    /// Un dépassement de délai donne `TwitchError::Other`.
+    pub fn with_timeouts(
+        base_url: String,
+        client_id: String,
+        token: String,
+        broadcaster_id: String,
+        user_id: String,
+        timeout: Duration,
+        connect_timeout: Duration,
+    ) -> Self {
+        let http = reqwest::Client::builder()
+            .timeout(timeout)
+            .connect_timeout(connect_timeout)
+            .build()
+            .map_err(|e| e.to_string());
         Self {
-            http: reqwest::Client::new(),
+            http,
             base_url: base_url.trim_end_matches('/').to_string(),
             client_id,
             token,
@@ -73,11 +100,15 @@ impl HttpTwitch {
         }
     }
 
-    fn post(&self, path: &str) -> reqwest::RequestBuilder {
-        self.http
+    fn post(&self, path: &str) -> Result<reqwest::RequestBuilder, TwitchError> {
+        let http = self
+            .http
+            .as_ref()
+            .map_err(|e| TwitchError::Other(format!("client HTTP indisponible: {e}")))?;
+        Ok(http
             .post(format!("{}{}", self.base_url, path))
             .bearer_auth(&self.token)
-            .header("Client-Id", &self.client_id)
+            .header("Client-Id", &self.client_id))
     }
 
     async fn send(&self, req: reqwest::RequestBuilder) -> Result<String, TwitchError> {
@@ -102,7 +133,7 @@ impl HttpTwitch {
     }
 }
 
-/// `Retry-After` (secondes) si présent ; sinon `Ratelimit-Reset`, horodatage Unix
+/// `Retry-After` (secondes) si présent (la forme date HTTP est ignorée et donne 1) ; sinon `Ratelimit-Reset`, horodatage Unix
 /// (doc Twitch, guide de l'API) converti en secondes d'attente ; sinon 1.
 fn retry_after(h: &HeaderMap) -> u64 {
     let get = |name: &str| {
@@ -148,7 +179,7 @@ struct DropReason {
 impl TwitchApi for HttpTwitch {
     async fn ban_user(&self, user_id: &str, reason: &str) -> Result<(), TwitchError> {
         let req = self
-            .post("/helix/moderation/bans")
+            .post("/helix/moderation/bans")?
             .query(&[
                 ("broadcaster_id", self.broadcaster_id.as_str()),
                 ("moderator_id", self.user_id.as_str()),
@@ -158,7 +189,7 @@ impl TwitchApi for HttpTwitch {
     }
 
     async fn add_moderator(&self, user_id: &str) -> Result<(), TwitchError> {
-        let req = self.post("/helix/moderation/moderators").query(&[
+        let req = self.post("/helix/moderation/moderators")?.query(&[
             ("broadcaster_id", self.broadcaster_id.as_str()),
             ("user_id", user_id),
         ]);
@@ -166,7 +197,7 @@ impl TwitchApi for HttpTwitch {
     }
 
     async fn send_message(&self, text: &str) -> Result<(), TwitchError> {
-        let req = self.post("/helix/chat/messages").json(&json!({
+        let req = self.post("/helix/chat/messages")?.json(&json!({
             "broadcaster_id": self.broadcaster_id,
             "sender_id": self.user_id,
             "message": text,
