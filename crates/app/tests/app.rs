@@ -1,0 +1,1123 @@
+//! Tests du coeur de l'application : tout contre des faux (moteur, API Twitch, coffre), jamais de
+//! réseau externe. Les appels d'authentification passent par un faux serveur local (wiremock).
+
+use serde_json::{json, Value};
+use studio_app::dto::*;
+use studio_core::countdown::Countdown;
+use studio_core::scene::{default_scenes, ItemKind, Scene, SceneItem, Transform};
+
+// ---------------------------------------------------------------------------------------------
+// DTO de scène
+
+const FIXTURE: &str = include_str!("fixtures/scenes.json");
+
+/// Remplace chaque nombre par sa valeur `f64` (`0` et `0.0` deviennent identiques).
+fn norm(v: &Value) -> Value {
+    match v {
+        Value::Number(n) => json!(n.as_f64().unwrap()),
+        Value::Array(a) => Value::Array(a.iter().map(norm).collect()),
+        Value::Object(o) => Value::Object(o.iter().map(|(k, v)| (k.clone(), norm(v))).collect()),
+        other => other.clone(),
+    }
+}
+
+#[test]
+fn le_json_de_reference_du_contrat_typescript_fait_l_aller_retour() {
+    // Le fichier fixtures/scenes.json est copié des types de ui/src/main/api.ts (defaultScenes).
+    let dtos: Vec<SceneDto> = serde_json::from_str(FIXTURE).unwrap();
+    assert_eq!(dtos.len(), 5);
+    let scenes: Vec<Scene> = dtos.into_iter().map(|d| d.into_scene().unwrap()).collect();
+    validate_scene_list(&scenes).unwrap();
+    let back: Vec<SceneDto> = scenes.iter().map(SceneDto::from).collect();
+    let out = serde_json::to_value(&back).unwrap();
+    assert_eq!(norm(&out), norm(&serde_json::from_str::<Value>(FIXTURE).unwrap()));
+    // Les noms de champs et la balise `type` sont ceux du TypeScript, nombres entiers pour l'échéance.
+    let first = &out[0]["items"][0]["kind"];
+    assert_eq!(first["type"], "Countdown");
+    assert_eq!(first["targetUnixSecs"], json!(1_796_400_000u64));
+    assert!(out[1]["items"][0]["kind"].as_object().unwrap().len() == 1);
+}
+
+#[test]
+fn les_scenes_par_defaut_font_l_aller_retour_sans_bruit_decimal() {
+    let defaults = default_scenes();
+    let json = serde_json::to_string(&defaults.iter().map(SceneDto::from).collect::<Vec<_>>()).unwrap();
+    assert!(json.contains("\"x\":0.72"), "{json}");
+    let back: Vec<Scene> = serde_json::from_str::<Vec<SceneDto>>(&json)
+        .unwrap()
+        .into_iter()
+        .map(|d| d.into_scene().unwrap())
+        .collect();
+    assert_eq!(back, defaults);
+}
+
+fn dto_with(kind: ItemKindDto, t: [f64; 4]) -> SceneDto {
+    SceneDto {
+        name: "S".into(),
+        items: vec![SceneItemDto { kind, transform: TransformDto { x: t[0], y: t[1], w: t[2], h: t[3] } }],
+    }
+}
+
+#[test]
+fn les_transforms_hors_image_sont_bornes() {
+    let s = dto_with(ItemKindDto::Screen, [0.9, -3.0, 0.5, 7.0]).into_scene().unwrap();
+    let t = s.items[0].transform;
+    assert_eq!(t, Transform { x: 0.5, y: 0.0, w: 0.5, h: 1.0 });
+    let s = dto_with(ItemKindDto::Screen, [1e300, -1e300, -2.0, 1e300]).into_scene().unwrap();
+    assert_eq!(s.items[0].transform, Transform { x: 1.0, y: 0.0, w: 0.0, h: 1.0 });
+}
+
+#[test]
+fn nan_et_infini_dans_un_transform_sont_refuses_sans_panique() {
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        for i in 0..4 {
+            let mut t = [0.1, 0.1, 0.5, 0.5];
+            t[i] = bad;
+            assert!(dto_with(ItemKindDto::Screen, t).into_scene().is_err(), "{bad} en {i}");
+        }
+    }
+}
+
+#[test]
+fn echeances_hostiles_du_compte_a_rebours() {
+    let kind = |secs: &str| format!(r#"{{"name":"S","items":[{{"kind":{{"type":"Countdown","targetUnixSecs":{secs}}},"transform":{{"x":0,"y":0,"w":1,"h":1}}}}]}}"#);
+    for ok in ["0", "1796400000", "1796400000.9", "253402300799"] {
+        let d: SceneDto = serde_json::from_str(&kind(ok)).unwrap();
+        assert!(d.into_scene().is_ok(), "{ok}");
+    }
+    for bad in ["-1", "-9223372036854775808", "1e30", "253402300800", "18446744073709551616", "1e400", "\"12\"", "null"] {
+        let parsed = serde_json::from_str::<SceneDto>(&kind(bad));
+        assert!(parsed.is_err(), "{bad} aurait dû être refusé");
+    }
+    // Construit à la main (hors JSON) : le même plafond s'applique.
+    for huge in [u64::MAX, MAX_TARGET_UNIX_SECS + 1] {
+        let r = dto_with(ItemKindDto::Countdown { target_unix_secs: huge }, [0.0, 0.0, 1.0, 1.0]).into_scene();
+        assert!(r.is_err(), "{huge}");
+    }
+    // Sens inverse : une échéance avant 1970 donne 0, jamais de panique.
+    let before = std::time::UNIX_EPOCH - std::time::Duration::from_secs(10);
+    let s = Scene {
+        name: "S".into(),
+        items: vec![SceneItem { kind: ItemKind::Countdown(Countdown { target: before }), transform: Transform::FULL }],
+    };
+    assert_eq!(
+        SceneDto::from(&s).items[0].kind,
+        ItemKindDto::Countdown { target_unix_secs: 0 }
+    );
+}
+
+#[test]
+fn validation_des_noms_du_texte_et_du_nombre_d_elements() {
+    let item = || SceneItemDto { kind: ItemKindDto::Screen, transform: TransformDto { x: 0.0, y: 0.0, w: 1.0, h: 1.0 } };
+    let named = |n: &str| SceneDto { name: n.into(), items: vec![] };
+    assert!(named("").into_scene().is_err());
+    assert!(named("   ").into_scene().is_err());
+    assert!(named(&"é".repeat(MAX_NAME_CHARS)).into_scene().is_ok());
+    assert!(named(&"é".repeat(MAX_NAME_CHARS + 1)).into_scene().is_err());
+
+    let mut d = named("S");
+    d.items = (0..MAX_ITEMS).map(|_| item()).collect();
+    assert!(d.clone().into_scene().is_ok());
+    d.items.push(item());
+    let e = d.into_scene().unwrap_err();
+    assert!(e.to_string().contains("50"), "{e}");
+
+    let text = |n: usize| dto_with(ItemKindDto::Text { text: "é".repeat(n) }, [0.0, 0.0, 1.0, 1.0]);
+    assert!(text(MAX_TEXT_CHARS).into_scene().is_ok(), "500 caractères (pas octets)");
+    assert!(text(MAX_TEXT_CHARS + 1).into_scene().is_err());
+}
+
+#[test]
+fn liste_de_scenes_noms_vides_ou_en_double_refuses() {
+    let s = |n: &str| Scene { name: n.into(), items: vec![] };
+    assert!(validate_scene_list(&[s("A"), s("B")]).is_ok());
+    assert!(validate_scene_list(&[s("A"), s("A")]).is_err());
+    assert!(validate_scene_list(&[s("A"), s(" ")]).is_err());
+    let many: Vec<Scene> = (0..=MAX_SCENES).map(|i| s(&format!("S{i}"))).collect();
+    assert!(validate_scene_list(&many).is_err());
+}
+
+#[test]
+fn json_malforme_ou_de_mauvais_type_est_une_erreur_pas_une_panique() {
+    for bad in [
+        r#"{"name":"S"}"#,
+        r#"{"name":1,"items":[]}"#,
+        r#"{"name":"S","items":[{"kind":{"type":"Inconnu"},"transform":{"x":0,"y":0,"w":1,"h":1}}]}"#,
+        r#"{"name":"S","items":[{"kind":{"type":"Text"},"transform":{"x":0,"y":0,"w":1,"h":1}}]}"#,
+        r#"{"name":"S","items":[{"kind":{"type":"Screen"},"transform":{"x":"a","y":0,"w":1,"h":1}}]}"#,
+        r#"{"name":"S","items":[{"kind":{"type":"Screen"},"transform":{"x":1e999,"y":0,"w":1,"h":1}}]}"#,
+    ] {
+        assert!(serde_json::from_str::<SceneDto>(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn les_formes_de_sortie_ont_les_noms_du_contrat() {
+    let stats = StatsDto {
+        viewers: None,
+        uptime_secs: 5,
+        engine: EngineStatsDto { bitrate_kbps: 1, dropped_frames: 2, fps: 3.0, cpu_pct: 4.0, gpu_pct: 5.0 },
+    };
+    assert_eq!(
+        serde_json::to_value(&stats).unwrap(),
+        json!({"viewers": null, "uptimeSecs": 5, "engine": {"bitrateKbps":1,"droppedFrames":2,"fps":3.0,"cpuPct":4.0,"gpuPct":5.0}})
+    );
+    let status = StatusDto { streaming: false, webcam_present: true, logged_in: false, current_scene: None, warning: None };
+    assert_eq!(
+        serde_json::to_value(&status).unwrap(),
+        json!({"streaming": false, "webcamPresent": true, "loggedIn": false, "currentScene": null})
+    );
+    assert_eq!(serde_json::to_value(LoginPollDto { state: LoginState::Pending }).unwrap(), json!({"state":"pending"}));
+    assert_eq!(serde_json::to_value(LoginPollDto { state: LoginState::Denied }).unwrap(), json!({"state":"denied"}));
+    assert_eq!(
+        serde_json::to_value(DeviceCodeDto { user_code: "A".into(), verification_uri: "u".into() }).unwrap(),
+        json!({"userCode":"A","verificationUri":"u"})
+    );
+    assert_eq!(serde_json::from_str::<ChannelDto>("\"Mic\"").unwrap(), ChannelDto::Mic);
+    assert!(serde_json::from_str::<ChannelDto>("\"mic\"").is_err());
+}
+
+// ---------------------------------------------------------------------------------------------
+// Faux et outils pour AppCore
+
+use std::collections::HashMap;
+use std::net::{IpAddr, Ipv4Addr};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use async_trait::async_trait;
+use studio_app::{
+    lan_address, AppCore, AppDeps, ChatBackend, Clock, CommandError, SceneFile, DEFAULT_INGEST_URL,
+};
+use studio_core::config::Config;
+use studio_engine::{
+    AudioChannel, EngineError, EngineStats, FakeEngine, StreamConfig, StreamEngine,
+};
+use studio_twitch::auth::{MemoryStore, Token, TokenStore};
+use studio_twitch::{ChatStream, StreamKey, TwitchApi, TwitchError, TwitchUser};
+use wiremock::matchers::{body_string_contains, method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+const SECRET_KEY: &str = "live_424242_TOPSECRETSTREAMKEY";
+const ACCESS: &str = "ACCESSTOKEN-abcdef";
+const REFRESH: &str = "REFRESHTOKEN-ghijkl";
+
+/// Moteur qui enveloppe `FakeEngine` et mémorise la configuration reçue.
+struct RecEngine {
+    inner: FakeEngine,
+    started: Arc<Mutex<Option<StreamConfig>>>,
+    fail_start: Option<EngineError>,
+}
+
+impl StreamEngine for RecEngine {
+    fn apply_scene(&mut self, s: &Scene) -> Result<(), EngineError> {
+        self.inner.apply_scene(s)
+    }
+    fn start_stream(&mut self, cfg: StreamConfig) -> Result<(), EngineError> {
+        if let Some(e) = &self.fail_start {
+            return Err(e.clone());
+        }
+        *self.started.lock().unwrap() = Some(cfg.clone());
+        self.inner.start_stream(cfg)
+    }
+    fn stop_stream(&mut self) {
+        self.inner.stop_stream()
+    }
+    fn set_volume(&mut self, ch: AudioChannel, v: f32) {
+        self.inner.set_volume(ch, v)
+    }
+    fn volume(&self, ch: AudioChannel) -> f32 {
+        self.inner.volume(ch)
+    }
+    fn stats(&self) -> EngineStats {
+        self.inner.stats()
+    }
+    fn webcam_present(&self) -> bool {
+        self.inner.webcam_present()
+    }
+}
+
+#[derive(Default)]
+struct FakeTwitch {
+    key_calls: AtomicUsize,
+    viewer_calls: AtomicUsize,
+    user_calls: AtomicUsize,
+    key_delay: Mutex<Duration>,
+    key_error: Mutex<Option<TwitchError>>,
+    viewers: Mutex<Option<Result<Option<u32>, TwitchError>>>,
+    user: Mutex<Option<TwitchUser>>,
+    sessions: Mutex<Vec<(String, String)>>,
+}
+
+impl FakeTwitch {
+    fn new() -> Arc<Self> {
+        let f = Self::default();
+        *f.user.lock().unwrap() = Some(TwitchUser { id: "777".into(), login: "moncanal".into() });
+        Arc::new(f)
+    }
+}
+
+#[async_trait]
+impl TwitchApi for FakeTwitch {
+    async fn ban_user(&self, _: &str, _: &str) -> Result<(), TwitchError> {
+        Ok(())
+    }
+    async fn add_moderator(&self, _: &str) -> Result<(), TwitchError> {
+        Ok(())
+    }
+    async fn send_message(&self, _: &str) -> Result<(), TwitchError> {
+        Ok(())
+    }
+    async fn get_stream_key(&self) -> Result<StreamKey, TwitchError> {
+        self.key_calls.fetch_add(1, Ordering::SeqCst);
+        let d = *self.key_delay.lock().unwrap();
+        if !d.is_zero() {
+            tokio::time::sleep(d).await;
+        }
+        if let Some(e) = self.key_error.lock().unwrap().clone() {
+            return Err(e);
+        }
+        Ok(StreamKey::new(SECRET_KEY.to_string()))
+    }
+    async fn get_viewer_count(&self) -> Result<Option<u32>, TwitchError> {
+        self.viewer_calls.fetch_add(1, Ordering::SeqCst);
+        self.viewers.lock().unwrap().clone().unwrap_or(Ok(None))
+    }
+    async fn get_user(&self) -> Result<TwitchUser, TwitchError> {
+        self.user_calls.fetch_add(1, Ordering::SeqCst);
+        self.user.lock().unwrap().clone().ok_or(TwitchError::Unauthorized)
+    }
+    fn set_session(&self, access_token: &str, user_id: &str) {
+        self.sessions.lock().unwrap().push((access_token.to_string(), user_id.to_string()));
+    }
+}
+
+struct FakeChat {
+    catalog: Mutex<Result<HashMap<String, String>, TwitchError>>,
+}
+
+#[async_trait]
+impl ChatBackend for FakeChat {
+    async fn badge_catalog(&self) -> Result<HashMap<String, String>, TwitchError> {
+        self.catalog.lock().unwrap().clone()
+    }
+    fn open_stream(&self) -> ChatStream {
+        // Aucun serveur ne répond ici : le flux réessaie en silence jusqu'à sa fermeture.
+        struct NoSub;
+        #[async_trait]
+        impl studio_twitch::ChatSubscriber for NoSub {
+            async fn subscribe_chat(&self, _: &str) -> Result<(), TwitchError> {
+                Ok(())
+            }
+        }
+        ChatStream::connect("ws://127.0.0.1:1/".into(), Arc::new(NoSub))
+    }
+}
+
+static DIR_COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+fn temp_dir() -> PathBuf {
+    let n = DIR_COUNTER.fetch_add(1, Ordering::SeqCst);
+    let d = std::env::temp_dir().join(format!("obs-leger-app-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn t0() -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(1_800_000_000)
+}
+
+#[derive(Clone)]
+struct TestClock(Arc<Mutex<SystemTime>>);
+
+impl TestClock {
+    fn new() -> Self {
+        Self(Arc::new(Mutex::new(t0())))
+    }
+    fn advance(&self, d: Duration) {
+        let mut g = self.0.lock().unwrap();
+        *g += d;
+    }
+    fn clock(&self) -> Clock {
+        let c = self.0.clone();
+        Arc::new(move || *c.lock().unwrap())
+    }
+}
+
+struct Env {
+    app: Arc<AppCore>,
+    twitch: Arc<FakeTwitch>,
+    store: Arc<MemoryStore>,
+    clock: TestClock,
+    started: Arc<Mutex<Option<StreamConfig>>>,
+    dir: PathBuf,
+}
+
+struct Opts {
+    webcam: bool,
+    logged_in: bool,
+    channel: &'static str,
+    auth_url: String,
+    fail_start: Option<EngineError>,
+    expires_in: Duration,
+}
+
+impl Default for Opts {
+    fn default() -> Self {
+        Opts {
+            webcam: true,
+            logged_in: true,
+            channel: "moncanal",
+            auth_url: "http://127.0.0.1:1".into(),
+            fail_start: None,
+            expires_in: Duration::from_secs(3 * 3600),
+        }
+    }
+}
+
+fn token(clock: &TestClock, expires_in: Duration) -> Token {
+    Token { access_token: ACCESS.into(), refresh_token: REFRESH.into(), expires_at: *clock.0.lock().unwrap() + expires_in }
+}
+
+fn env(o: Opts) -> Env {
+    let dir = temp_dir();
+    let clock = TestClock::new();
+    let twitch = FakeTwitch::new();
+    let store = Arc::new(MemoryStore::default());
+    if o.logged_in {
+        store.store_token(&token(&clock, o.expires_in)).unwrap();
+    }
+    let started = Arc::new(Mutex::new(None));
+    let inner = if o.webcam { FakeEngine::new() } else { FakeEngine::without_webcam() };
+    let engine = RecEngine { inner, started: started.clone(), fail_start: o.fail_start };
+    let chat = Arc::new(FakeChat { catalog: Mutex::new(Ok(HashMap::new())) });
+    let mut deps = AppDeps::new(
+        Box::new(engine),
+        twitch.clone(),
+        chat,
+        store.clone(),
+        Config { client_id: "cid".into(), channel_login: o.channel.into() },
+        dir.join("scenes.json"),
+    );
+    deps.auth_url = o.auth_url;
+    deps.clock = clock.clock();
+    deps.settings.chat_host = Some(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    deps.settings.chat_port = 0;
+    Env { app: Arc::new(AppCore::new(deps)), twitch, store, clock, started, dir }
+}
+
+fn scene_dto(name: &str) -> SceneDto {
+    SceneDto {
+        name: name.into(),
+        items: vec![SceneItemDto { kind: ItemKindDto::Screen, transform: TransformDto { x: 0.0, y: 0.0, w: 1.0, h: 1.0 } }],
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Scènes
+
+#[tokio::test]
+async fn list_scenes_donne_les_scenes_par_defaut_au_premier_lancement() {
+    let e = env(Opts::default());
+    let list = e.app.list_scenes();
+    let names: Vec<&str> = list.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["Démarrage", "Jeu", "Jeu + Webcam", "Webcam", "Fin"]);
+    assert!(e.app.get_status().await.warning.is_none());
+}
+
+#[tokio::test]
+async fn apply_scene_met_la_scene_a_l_antenne_et_get_status_la_rapporte() {
+    let e = env(Opts::default());
+    assert_eq!(e.app.get_status().await.current_scene, None);
+    e.app.apply_scene("Jeu + Webcam").unwrap();
+    assert_eq!(e.app.get_status().await.current_scene.as_deref(), Some("Jeu + Webcam"));
+}
+
+#[tokio::test]
+async fn apply_scene_inconnue_est_refusee_et_ne_change_rien() {
+    let e = env(Opts::default());
+    e.app.apply_scene("Jeu").unwrap();
+    let err = e.app.apply_scene("Nexiste pas").unwrap_err();
+    assert_eq!(err.code, "scene_inconnue");
+    assert_eq!(e.app.get_status().await.current_scene.as_deref(), Some("Jeu"));
+}
+
+#[tokio::test]
+async fn webcam_absente_garde_la_scene_precedente_et_donne_un_code_typé() {
+    let e = env(Opts { webcam: false, ..Opts::default() });
+    e.app.apply_scene("Jeu").unwrap();
+    let err = e.app.apply_scene("Webcam").unwrap_err();
+    assert_eq!(err.code, "webcam_absente");
+    assert_eq!(err, CommandError::webcam_absente());
+    let st = e.app.get_status().await;
+    assert_eq!(st.current_scene.as_deref(), Some("Jeu"));
+    assert!(!st.webcam_present);
+    let json = serde_json::to_value(&err).unwrap();
+    assert_eq!(json["code"], "webcam_absente");
+    assert!(json["message"].as_str().unwrap().contains("webcam"));
+}
+
+#[tokio::test]
+async fn save_scene_remplace_persiste_et_reapplique_si_active() {
+    let e = env(Opts::default());
+    e.app.apply_scene("Jeu").unwrap();
+    let mut s = scene_dto("Jeu");
+    s.items.push(SceneItemDto { kind: ItemKindDto::Text { text: "Salut".into() }, transform: TransformDto { x: 0.1, y: 0.1, w: 0.5, h: 0.2 } });
+    e.app.save_scene(s.clone()).unwrap();
+    let got = e.app.list_scenes().into_iter().find(|x| x.name == "Jeu").unwrap();
+    assert_eq!(got, s);
+    assert_eq!(e.app.list_scenes().len(), 5, "remplacement, pas d'ajout");
+    // Nouvelle scène : ajoutée à la fin.
+    e.app.save_scene(scene_dto("Nouvelle")).unwrap();
+    assert_eq!(e.app.list_scenes().last().unwrap().name, "Nouvelle");
+    // Le fichier a été écrit : un nouveau coeur relit les mêmes scènes.
+    let from_disk = SceneFile::new(e.dir.join("scenes.json")).load();
+    assert!(from_disk.warning.is_none());
+    assert_eq!(from_disk.scenes.len(), 6);
+}
+
+#[tokio::test]
+async fn save_scene_refuse_les_scenes_invalides_sans_rien_changer() {
+    let e = env(Opts::default());
+    let before = e.app.list_scenes();
+    let mut too_many = scene_dto("Trop");
+    too_many.items = (0..51).map(|_| scene_dto("x").items.remove(0)).collect();
+    let long_text = SceneDto {
+        name: "Texte".into(),
+        items: vec![SceneItemDto { kind: ItemKindDto::Text { text: "a".repeat(501) }, transform: TransformDto { x: 0.0, y: 0.0, w: 1.0, h: 1.0 } }],
+    };
+    let nan = SceneDto {
+        name: "Nan".into(),
+        items: vec![SceneItemDto { kind: ItemKindDto::Screen, transform: TransformDto { x: f64::NAN, y: 0.0, w: 1.0, h: 1.0 } }],
+    };
+    for bad in [scene_dto(""), scene_dto("   "), too_many, long_text, nan] {
+        let err = e.app.save_scene(bad).unwrap_err();
+        assert_eq!(err.code, "scene_invalide", "{err}");
+        assert!(!err.message.is_empty());
+    }
+    assert_eq!(e.app.list_scenes(), before);
+    assert!(!e.dir.join("scenes.json").exists(), "rien d'écrit sur le disque");
+}
+
+#[tokio::test]
+async fn save_scene_reapplique_et_signale_la_webcam_absente() {
+    let e = env(Opts { webcam: false, ..Opts::default() });
+    e.app.apply_scene("Jeu").unwrap();
+    let mut s = scene_dto("Jeu");
+    s.items.push(SceneItemDto { kind: ItemKindDto::Webcam, transform: TransformDto { x: 0.7, y: 0.7, w: 0.2, h: 0.2 } });
+    let err = e.app.save_scene(s).unwrap_err();
+    assert_eq!(err.code, "webcam_absente");
+    // La scène est enregistrée ; la scène à l'antenne ne change pas.
+    assert_eq!(e.app.get_status().await.current_scene.as_deref(), Some("Jeu"));
+}
+
+#[tokio::test]
+async fn les_scenes_enregistrees_survivent_a_un_redemarrage() {
+    let e = env(Opts::default());
+    e.app.save_scene(scene_dto("Ma scène")).unwrap();
+    let e2 = {
+        // Même dossier, nouveau coeur.
+        let mut deps = AppDeps::new(
+            Box::new(FakeEngine::new()),
+            FakeTwitch::new(),
+            Arc::new(FakeChat { catalog: Mutex::new(Ok(HashMap::new())) }),
+            Arc::new(MemoryStore::default()),
+            Config { client_id: "cid".into(), channel_login: "c".into() },
+            e.dir.join("scenes.json"),
+        );
+        deps.clock = e.clock.clock();
+        AppCore::new(deps)
+    };
+    assert!(e2.list_scenes().iter().any(|s| s.name == "Ma scène"));
+}
+
+#[tokio::test]
+async fn fichier_de_scenes_corrompu_retombe_sur_les_defauts_avec_avertissement() {
+    let dir = temp_dir();
+    let path = dir.join("scenes.json");
+    for bad in ["{pas du json", "", r#"{"version":9,"scenes":[]}"#, r#"{"version":1,"scenes":[{"name":"A","items":[]},{"name":"A","items":[]}]}"#] {
+        std::fs::write(&path, bad).unwrap();
+        let loaded = SceneFile::new(path.clone()).load();
+        assert_eq!(loaded.scenes.len(), 5, "{bad}");
+        let w = loaded.warning.expect("avertissement");
+        assert!(w.contains("illisible"), "{w}");
+        assert!(dir.join("scenes.json.illisible").exists(), "ancien fichier conservé");
+        assert!(!path.exists());
+        std::fs::remove_file(dir.join("scenes.json.illisible")).unwrap();
+    }
+    // Et get_status porte l'avertissement.
+    std::fs::write(&path, "n'importe quoi").unwrap();
+    let mut deps = AppDeps::new(
+        Box::new(FakeEngine::new()),
+        FakeTwitch::new(),
+        Arc::new(FakeChat { catalog: Mutex::new(Ok(HashMap::new())) }),
+        Arc::new(MemoryStore::default()),
+        Config { client_id: "cid".into(), channel_login: "c".into() },
+        path,
+    );
+    deps.clock = TestClock::new().clock();
+    let app = AppCore::new(deps);
+    let st = app.get_status().await;
+    assert!(st.warning.unwrap().contains("illisible"));
+    assert_eq!(app.list_scenes().len(), 5);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Volume
+
+#[tokio::test]
+async fn volumes_par_canal_et_bornes() {
+    let e = env(Opts::default());
+    assert_eq!(e.app.get_volume(ChannelDto::Mic), 1.0);
+    e.app.set_volume(ChannelDto::Mic, 0.25);
+    e.app.set_volume(ChannelDto::Desktop, 7.0);
+    assert_eq!(e.app.get_volume(ChannelDto::Mic), 0.25);
+    assert_eq!(e.app.get_volume(ChannelDto::Desktop), 1.0);
+    e.app.set_volume(ChannelDto::Mic, f32::NAN);
+    assert_eq!(e.app.get_volume(ChannelDto::Mic), 0.0);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Diffusion
+
+#[tokio::test]
+async fn demarrer_sans_etre_connecte_est_refuse_en_francais() {
+    let e = env(Opts { logged_in: false, ..Opts::default() });
+    let err = e.app.start_stream().await.unwrap_err();
+    assert_eq!(err.code, "non_connecte");
+    assert!(err.message.contains("Connexion à Twitch"), "{err}");
+    assert_eq!(e.twitch.key_calls.load(Ordering::SeqCst), 0, "aucune clé demandée");
+    assert!(e.started.lock().unwrap().is_none());
+    assert!(!e.app.get_status().await.streaming);
+}
+
+#[tokio::test]
+async fn demarrer_sans_chaine_configuree_est_refuse() {
+    let e = env(Opts { channel: "  ", ..Opts::default() });
+    let err = e.app.start_stream().await.unwrap_err();
+    assert_eq!(err.code, "chaine_absente");
+    assert_eq!(e.twitch.key_calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn demarrer_construit_la_bonne_configuration_de_diffusion() {
+    let e = env(Opts::default());
+    e.app.start_stream().await.unwrap();
+    let cfg = e.started.lock().unwrap().clone().expect("moteur démarré");
+    assert_eq!(cfg.rtmp_url, "rtmps://ingest.global-contribute.live-video.net/app");
+    assert_eq!(cfg.rtmp_url, DEFAULT_INGEST_URL);
+    assert_eq!(cfg.stream_key, SECRET_KEY);
+    assert_eq!(cfg.bitrate_kbps, 6000);
+    assert!(cfg.validate().is_ok());
+    assert!(e.app.get_status().await.streaming);
+    // Le jeton et l'identifiant de l'utilisateur ont été remis au client Twitch.
+    let sessions = e.twitch.sessions.lock().unwrap().clone();
+    assert!(sessions.contains(&(ACCESS.to_string(), "777".to_string())), "{sessions:?}");
+    // Un second démarrage est refusé sans redemander la clé.
+    let calls = e.twitch.key_calls.load(Ordering::SeqCst);
+    let err = e.app.start_stream().await.unwrap_err();
+    assert_eq!(err.code, "deja_en_cours");
+    assert_eq!(e.twitch.key_calls.load(Ordering::SeqCst), calls);
+    e.app.stop_stream();
+    assert!(!e.app.get_status().await.streaming);
+    e.app.start_stream().await.expect("redémarrage possible");
+}
+
+#[tokio::test]
+async fn erreurs_de_cle_de_diffusion_donnent_des_messages_sobres() {
+    for (twitch_err, code) in [
+        (TwitchError::Unauthorized, "non_connecte"),
+        (TwitchError::RateLimited { retry_after_secs: 9 }, "limite_twitch"),
+        (TwitchError::Other(format!("HTTP 500 : corps brut {SECRET_KEY}")), "twitch"),
+    ] {
+        let e = env(Opts::default());
+        *e.twitch.key_error.lock().unwrap() = Some(twitch_err);
+        let err = e.app.start_stream().await.unwrap_err();
+        assert_eq!(err.code, code);
+        assert!(!err.message.contains("HTTP"), "{err}");
+        assert!(!err.message.contains("SECRET"), "{err}");
+        assert!(!e.app.get_status().await.streaming);
+    }
+}
+
+#[tokio::test]
+async fn erreur_du_moteur_au_demarrage_ne_laisse_aucune_diffusion_et_ne_fuit_pas_la_cle() {
+    let leaky = EngineError::Backend(format!("échec de connexion rtmps://x/app/{SECRET_KEY}"));
+    let e = env(Opts { fail_start: Some(leaky), ..Opts::default() });
+    let err = e.app.start_stream().await.unwrap_err();
+    assert_eq!(err.code, "moteur");
+    assert!(!err.message.contains(SECRET_KEY), "{err}");
+    assert!(!e.app.get_status().await.streaming);
+    assert_eq!(e.app.get_stats().uptime_secs, 0);
+}
+
+#[tokio::test]
+async fn la_cle_de_diffusion_n_apparait_dans_aucune_sortie_de_l_interface() {
+    let e = env(Opts::default());
+    e.app.start_stream().await.unwrap();
+    let mut seen = vec![];
+    seen.push(serde_json::to_string(&e.app.get_status().await).unwrap());
+    seen.push(serde_json::to_string(&e.app.get_stats()).unwrap());
+    seen.push(serde_json::to_string(&e.app.list_scenes()).unwrap());
+    seen.push(format!("{:?}", e.app.get_status().await));
+    seen.push(format!("{:?}", e.app.get_stats()));
+    // Erreurs de toutes sortes : démarrage double, scène inconnue, webcam.
+    for r in [e.app.start_stream().await.map(|_| ()), e.app.apply_scene("zzz")] {
+        let err = r.unwrap_err();
+        seen.push(format!("{err:?} {err} {}", serde_json::to_string(&err).unwrap()));
+    }
+    // Les structures Twitch et moteur masquent la clé.
+    let key = StreamKey::new(SECRET_KEY.into());
+    seen.push(format!("{key:?}"));
+    seen.push(format!(
+        "{:?}",
+        StreamConfig { rtmp_url: DEFAULT_INGEST_URL.into(), stream_key: SECRET_KEY.into(), bitrate_kbps: 6000 }
+    ));
+    for s in &seen {
+        assert!(!s.contains("SECRET"), "fuite dans : {s}");
+        assert!(!s.contains(ACCESS) && !s.contains(REFRESH), "fuite du jeton dans : {s}");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Statistiques
+
+#[tokio::test]
+async fn get_stats_uptime_et_mesures_du_moteur() {
+    let e = env(Opts::default());
+    let idle = e.app.get_stats();
+    assert_eq!(idle.uptime_secs, 0);
+    assert_eq!(idle.viewers, None);
+    assert_eq!(idle.engine.bitrate_kbps, 0);
+    e.app.start_stream().await.unwrap();
+    e.clock.advance(Duration::from_secs(125));
+    let s = e.app.get_stats();
+    assert_eq!(s.uptime_secs, 125);
+    assert_eq!(s.engine.bitrate_kbps, 6000);
+    assert_eq!(s.engine.fps, 60.0);
+    e.app.stop_stream();
+    assert_eq!(e.app.get_stats().uptime_secs, 0);
+}
+
+#[tokio::test]
+async fn spectateurs_mis_en_cache_none_si_inconnu_ou_en_erreur() {
+    let e = env(Opts::default());
+    e.app.start_stream().await.unwrap();
+    assert_eq!(e.app.get_stats().viewers, None, "pas encore interrogé");
+    *e.twitch.viewers.lock().unwrap() = Some(Ok(Some(87)));
+    e.app.refresh_viewers().await;
+    assert_eq!(e.app.get_stats().viewers, Some(87));
+    // La valeur est lue dans le cache : get_stats ne fait aucun appel réseau.
+    let n = e.twitch.viewer_calls.load(Ordering::SeqCst);
+    e.app.get_stats();
+    e.app.get_stats();
+    assert_eq!(e.twitch.viewer_calls.load(Ordering::SeqCst), n);
+    // Échec : la valeur redevient inconnue (pas de chiffre périmé).
+    *e.twitch.viewers.lock().unwrap() = Some(Err(TwitchError::Other("panne".into())));
+    e.app.refresh_viewers().await;
+    assert_eq!(e.app.get_stats().viewers, None);
+    *e.twitch.viewers.lock().unwrap() = Some(Err(TwitchError::RateLimited { retry_after_secs: 3 }));
+    e.app.refresh_viewers().await;
+    assert_eq!(e.app.get_stats().viewers, None);
+    // Chaîne hors ligne : inconnu, distinct de zéro.
+    *e.twitch.viewers.lock().unwrap() = Some(Ok(None));
+    e.app.refresh_viewers().await;
+    assert_eq!(e.app.get_stats().viewers, None);
+    *e.twitch.viewers.lock().unwrap() = Some(Ok(Some(0)));
+    e.app.refresh_viewers().await;
+    assert_eq!(e.app.get_stats().viewers, Some(0));
+    // Plus de diffusion : inconnu.
+    e.app.stop_stream();
+    assert_eq!(e.app.get_stats().viewers, None);
+}
+
+#[tokio::test]
+async fn refresh_viewers_n_interroge_pas_twitch_hors_diffusion_ou_hors_connexion() {
+    let e = env(Opts::default());
+    e.app.refresh_viewers().await;
+    assert_eq!(e.twitch.viewer_calls.load(Ordering::SeqCst), 0);
+    let e = env(Opts { logged_in: false, ..Opts::default() });
+    e.app.refresh_viewers().await;
+    assert_eq!(e.twitch.viewer_calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn la_tache_de_fond_interroge_les_spectateurs_a_intervalle_regulier() {
+    let e = env(Opts::default());
+    *e.twitch.viewers.lock().unwrap() = Some(Ok(Some(12)));
+    e.app.start_stream().await.unwrap();
+    let handle = e.app.spawn_viewer_poll(Duration::from_millis(20));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while e.app.get_stats().viewers != Some(12) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("spectateurs relevés par la tâche de fond");
+    handle.abort();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Jeton et connexion
+
+async fn auth_server(refresh_status: u16) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/oauth2/device"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "device_code": "DEVICESECRET", "user_code": "ABCD-EFGH",
+            "verification_uri": "https://www.twitch.tv/activate", "interval": 5, "expires_in": 600
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/oauth2/token"))
+        .and(body_string_contains("grant_type=refresh_token"))
+        .respond_with(if refresh_status == 200 {
+            ResponseTemplate::new(200).set_body_json(json!({
+                "access_token": "NEWACCESS", "refresh_token": "NEWREFRESH", "expires_in": 14400
+            }))
+        } else {
+            ResponseTemplate::new(refresh_status).set_body_json(json!({"status": refresh_status, "message": "Invalid refresh token"}))
+        })
+        .mount(&server)
+        .await;
+    server
+}
+
+#[tokio::test]
+async fn jeton_proche_de_l_expiration_est_renouvele_avant_l_appel() {
+    let server = auth_server(200).await;
+    let e = env(Opts { auth_url: server.uri(), expires_in: Duration::from_secs(60), ..Opts::default() });
+    e.app.start_stream().await.unwrap();
+    let stored = e.store.load_token().unwrap().unwrap();
+    assert_eq!(stored.access_token, "NEWACCESS");
+    let sessions = e.twitch.sessions.lock().unwrap().clone();
+    assert!(sessions.iter().any(|(a, _)| a == "NEWACCESS"), "{sessions:?}");
+    assert!(!sessions.iter().any(|(a, _)| a == ACCESS), "l'ancien jeton n'est pas réutilisé");
+}
+
+#[tokio::test]
+async fn jeton_valide_n_est_pas_renouvele() {
+    let server = auth_server(200).await;
+    let e = env(Opts { auth_url: server.uri(), ..Opts::default() });
+    assert!(e.app.get_status().await.logged_in);
+    assert_eq!(server.received_requests().await.unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn get_status_apres_renouvellement_refuse_donne_non_connecte() {
+    let server = auth_server(400).await;
+    let e = env(Opts { auth_url: server.uri(), expires_in: Duration::from_secs(30), ..Opts::default() });
+    let st = e.app.get_status().await;
+    assert!(!st.logged_in);
+    let err = e.app.start_stream().await.unwrap_err();
+    assert_eq!(err.code, "non_connecte");
+    assert!(!err.message.contains("REFRESH"));
+    // L'ancien jeton n'est pas effacé en silence (c'est la reconnexion qui le remplace).
+    assert!(e.store.load_token().unwrap().is_some());
+}
+
+#[tokio::test]
+async fn get_status_sans_jeton_donne_non_connecte() {
+    let e = env(Opts { logged_in: false, ..Opts::default() });
+    assert!(!e.app.get_status().await.logged_in);
+}
+
+#[tokio::test]
+async fn panne_reseau_au_renouvellement_ne_deconnecte_pas() {
+    // Le serveur d'authentification est injoignable : on garde l'état connecté.
+    let e = env(Opts { expires_in: Duration::from_secs(30), ..Opts::default() });
+    assert!(e.app.get_status().await.logged_in);
+    let err = e.app.start_stream().await.unwrap_err();
+    assert_eq!(err.code, "reseau");
+}
+
+#[tokio::test]
+async fn jeton_refuse_par_twitch_a_la_resolution_de_l_utilisateur_donne_non_connecte() {
+    let e = env(Opts::default());
+    *e.twitch.user.lock().unwrap() = None;
+    assert!(!e.app.get_status().await.logged_in);
+}
+
+#[tokio::test]
+async fn connexion_complete_par_code_d_appareil() {
+    let server = auth_server(200).await;
+    Mock::given(method("POST"))
+        .and(path("/oauth2/token"))
+        .and(body_string_contains("device_code=DEVICESECRET"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({"status":400,"message":"authorization_pending"})))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let e = env(Opts { auth_url: server.uri(), logged_in: false, ..Opts::default() });
+    let dc = e.app.login_start().await.unwrap();
+    assert_eq!(dc.user_code, "ABCD-EFGH");
+    assert_eq!(dc.verification_uri, "https://www.twitch.tv/activate");
+    let json = serde_json::to_string(&dc).unwrap();
+    assert!(!json.contains("DEVICESECRET"), "le code d'appareil ne sort pas du coeur");
+    // Interrogation trop tôt : réponse « en attente » sans appel réseau.
+    let before = server.received_requests().await.unwrap().len();
+    assert_eq!(e.app.login_poll().await.unwrap().state, LoginState::Pending);
+    assert_eq!(server.received_requests().await.unwrap().len(), before);
+    // Après l'intervalle : première réponse d'attente, puis l'autorisation.
+    e.clock.advance(Duration::from_secs(6));
+    assert_eq!(e.app.login_poll().await.unwrap().state, LoginState::Pending);
+    assert!(!e.app.get_status().await.logged_in);
+    Mock::given(method("POST"))
+        .and(path("/oauth2/token"))
+        .and(body_string_contains("device_code=DEVICESECRET"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "access_token": "GRANTED", "refresh_token": "GRANTEDREFRESH", "expires_in": 14400
+        })))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    e.clock.advance(Duration::from_secs(6));
+    assert_eq!(e.app.login_poll().await.unwrap().state, LoginState::Done);
+    assert_eq!(e.store.load_token().unwrap().unwrap().access_token, "GRANTED");
+    assert!(e.app.get_status().await.logged_in);
+    let sessions = e.twitch.sessions.lock().unwrap().clone();
+    assert!(sessions.contains(&("GRANTED".to_string(), "777".to_string())), "{sessions:?}");
+    // Plus de connexion en cours.
+    assert_eq!(e.app.login_poll().await.unwrap().state, LoginState::Expired);
+}
+
+#[tokio::test]
+async fn connexion_refusee_ou_expiree() {
+    for (body, expected) in [
+        (json!({"status":400,"message":"access_denied"}), LoginState::Denied),
+        (json!({"status":400,"message":"expired_token"}), LoginState::Expired),
+    ] {
+        let server = auth_server(200).await;
+        Mock::given(method("POST"))
+            .and(path("/oauth2/token"))
+            .and(body_string_contains("device_code="))
+            .respond_with(ResponseTemplate::new(400).set_body_json(body))
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        let e = env(Opts { auth_url: server.uri(), logged_in: false, ..Opts::default() });
+        e.app.login_start().await.unwrap();
+        e.clock.advance(Duration::from_secs(6));
+        assert_eq!(e.app.login_poll().await.unwrap().state, expected);
+        assert!(e.store.load_token().unwrap().is_none());
+        assert_eq!(e.app.login_poll().await.unwrap().state, LoginState::Expired, "plus rien à interroger");
+    }
+}
+
+#[tokio::test]
+async fn code_d_appareil_expire_localement_sans_appel_reseau() {
+    let server = auth_server(200).await;
+    let e = env(Opts { auth_url: server.uri(), logged_in: false, ..Opts::default() });
+    e.app.login_start().await.unwrap();
+    e.clock.advance(Duration::from_secs(601));
+    let n = server.received_requests().await.unwrap().len();
+    assert_eq!(e.app.login_poll().await.unwrap().state, LoginState::Expired);
+    assert_eq!(server.received_requests().await.unwrap().len(), n);
+}
+
+#[tokio::test]
+async fn connexion_avec_un_autre_compte_que_la_chaine_configuree_est_refusee() {
+    let server = auth_server(200).await;
+    Mock::given(method("POST"))
+        .and(path("/oauth2/token"))
+        .and(body_string_contains("device_code="))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "access_token": "GRANTED", "refresh_token": "GR", "expires_in": 14400
+        })))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let e = env(Opts { auth_url: server.uri(), logged_in: false, channel: "autrecanal", ..Opts::default() });
+    e.app.login_start().await.unwrap();
+    e.clock.advance(Duration::from_secs(6));
+    let err = e.app.login_poll().await.unwrap_err();
+    assert_eq!(err.code, "compte_different");
+    assert!(err.message.contains("moncanal") && err.message.contains("autrecanal"), "{err}");
+    assert!(e.store.load_token().unwrap().is_none(), "le jeton du mauvais compte est effacé");
+    assert!(!e.app.get_status().await.logged_in);
+}
+
+#[tokio::test]
+async fn login_start_sans_identifiant_client_ou_serveur_injoignable() {
+    let e = env(Opts { logged_in: false, ..Opts::default() });
+    let err = e.app.login_start().await.unwrap_err();
+    assert_eq!(err.code, "reseau");
+    assert!(!err.message.contains("127.0.0.1"), "{err}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tchat
+
+async fn http_get(addr: std::net::SocketAddr, path_and_query: &str) -> (u16, String) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+    s.write_all(format!("GET {path_and_query} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").as_bytes())
+        .await
+        .unwrap();
+    let mut buf = Vec::new();
+    s.read_to_end(&mut buf).await.unwrap();
+    let text = String::from_utf8_lossy(&buf).into_owned();
+    let status = text.split_whitespace().nth(1).unwrap().parse().unwrap();
+    (status, text)
+}
+
+fn addr_of(url: &str) -> std::net::SocketAddr {
+    let rest = url.strip_prefix("http://").unwrap();
+    rest.split('/').next().unwrap().parse().unwrap()
+}
+
+#[tokio::test]
+async fn le_tchat_est_servi_avec_jeton_et_le_jumelage_est_fourni() {
+    let e = env(Opts::default());
+    assert_eq!(e.app.chat_pairing().unwrap_err().code, "tchat_inactif");
+    let p = e.app.start_chat().await.unwrap();
+    assert!(p.url.starts_with("http://127.0.0.1:"), "{}", p.url);
+    assert!(p.qr_svg.starts_with("<?xml") || p.qr_svg.contains("<svg"), "{}", &p.qr_svg[..40.min(p.qr_svg.len())]);
+    let (base, query) = p.url.split_once("/?t=").unwrap();
+    assert_eq!(query.len(), 32);
+    let _ = base;
+    let addr = addr_of(&p.url);
+    let (status, _) = http_get(addr, &format!("/?t={query}")).await;
+    assert_eq!(status, 200);
+    let (status, _) = http_get(addr, "/").await;
+    assert_eq!(status, 401);
+    let (status, _) = http_get(addr, "/?t=mauvais").await;
+    assert_eq!(status, 401);
+    // Idempotent : même jumelage, même jeton, pas de second serveur.
+    let again = e.app.start_chat().await.unwrap();
+    assert_eq!(again, p);
+    assert_eq!(e.app.chat_pairing().unwrap(), p);
+}
+
+#[tokio::test]
+async fn le_jeton_de_jumelage_change_a_chaque_lancement() {
+    let a = env(Opts::default()).app.start_chat().await.unwrap();
+    let b = env(Opts::default()).app.start_chat().await.unwrap();
+    assert_ne!(a.url.split("?t=").nth(1), b.url.split("?t=").nth(1));
+}
+
+#[tokio::test]
+async fn le_catalogue_de_badges_est_charge_et_son_echec_n_est_pas_fatal() {
+    let mut deps_env = env(Opts::default());
+    // Succès : la route /badges sert le catalogue.
+    let chat = Arc::new(FakeChat {
+        catalog: Mutex::new(Ok(HashMap::from([("moderator/1".to_string(), "https://static-cdn.jtvnw.net/b".to_string())]))),
+    });
+    let mut deps = AppDeps::new(
+        Box::new(FakeEngine::new()),
+        deps_env.twitch.clone(),
+        chat,
+        deps_env.store.clone(),
+        Config { client_id: "cid".into(), channel_login: "moncanal".into() },
+        deps_env.dir.join("s2.json"),
+    );
+    deps.clock = deps_env.clock.clock();
+    deps.settings.chat_host = Some(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    deps.settings.chat_port = 0;
+    let app = AppCore::new(deps);
+    let p = app.start_chat().await.unwrap();
+    let t = p.url.split("?t=").nth(1).unwrap().to_string();
+    let (status, body) = http_get(addr_of(&p.url), &format!("/badges?t={t}")).await;
+    assert_eq!(status, 200);
+    assert!(body.contains("moderator/1"), "{body}");
+
+    // Échec : catalogue vide, le tchat démarre quand même.
+    let chat = Arc::new(FakeChat { catalog: Mutex::new(Err(TwitchError::Other("panne".into()))) });
+    let mut deps = AppDeps::new(
+        Box::new(FakeEngine::new()),
+        deps_env.twitch.clone(),
+        chat,
+        deps_env.store.clone(),
+        Config { client_id: "cid".into(), channel_login: "moncanal".into() },
+        deps_env.dir.join("s3.json"),
+    );
+    deps.clock = deps_env.clock.clock();
+    deps.settings.chat_host = Some(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    deps.settings.chat_port = 0;
+    deps_env.app = Arc::new(AppCore::new(deps));
+    let p = deps_env.app.start_chat().await.unwrap();
+    let t = p.url.split("?t=").nth(1).unwrap().to_string();
+    let (status, body) = http_get(addr_of(&p.url), &format!("/badges?t={t}")).await;
+    assert_eq!(status, 200);
+    assert!(body.ends_with("{}"), "{body}");
+}
+
+#[tokio::test]
+async fn le_tchat_exige_la_connexion_et_un_port_libre() {
+    let e = env(Opts { logged_in: false, ..Opts::default() });
+    assert_eq!(e.app.start_chat().await.unwrap_err().code, "non_connecte");
+    // Port déjà pris : erreur française, pas de panique.
+    let busy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = busy.local_addr().unwrap().port();
+    let e = env(Opts::default());
+    let mut deps = AppDeps::new(
+        Box::new(FakeEngine::new()),
+        e.twitch.clone(),
+        Arc::new(FakeChat { catalog: Mutex::new(Ok(HashMap::new())) }),
+        e.store.clone(),
+        Config { client_id: "cid".into(), channel_login: "moncanal".into() },
+        e.dir.join("s4.json"),
+    );
+    deps.clock = e.clock.clock();
+    deps.settings.chat_host = Some(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    deps.settings.chat_port = port;
+    let app = AppCore::new(deps);
+    let err = app.start_chat().await.unwrap_err();
+    assert_eq!(err.code, "tchat_port");
+    assert!(err.message.contains(&port.to_string()), "{err}");
+}
+
+#[test]
+fn adresse_du_reseau_local_est_ecartee_si_inutilisable() {
+    use std::net::Ipv6Addr;
+    use studio_app::net::usable;
+    assert_eq!(usable("192.168.1.20".parse().unwrap()), Some("192.168.1.20".parse().unwrap()));
+    for bad in ["0.0.0.0", "127.0.0.1", "169.254.3.4", "::", "::1", "fe80::1"] {
+        assert_eq!(usable(bad.parse().unwrap()), None, "{bad}");
+    }
+    assert!(usable(IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1))).is_some());
+    // Dans cet environnement il peut ne pas y avoir de réseau : seule l'absence de panique compte.
+    let _ = lan_address();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Concurrence
+
+#[tokio::test]
+async fn deux_commandes_simultanees_ne_se_bloquent_pas() {
+    let e = env(Opts::default());
+    *e.twitch.key_delay.lock().unwrap() = Duration::from_millis(300);
+    let a = e.app.clone();
+    let start = tokio::spawn(async move { a.start_stream().await });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    // Pendant que la clé est demandée (attente réseau), les autres commandes répondent.
+    let res = tokio::time::timeout(Duration::from_secs(2), async {
+        e.app.apply_scene("Jeu").unwrap();
+        e.app.set_volume(ChannelDto::Mic, 0.5);
+        let st = e.app.get_status().await;
+        let _ = e.app.get_stats();
+        (st.streaming, e.app.list_scenes().len())
+    })
+    .await
+    .expect("aucun blocage pendant start_stream");
+    assert_eq!(res, (false, 5));
+    tokio::time::timeout(Duration::from_secs(5), start).await.expect("fin de start_stream").unwrap().unwrap();
+    assert!(e.app.get_status().await.streaming);
+
+    // Deux démarrages simultanés : un seul réussit, l'autre est refusé proprement.
+    e.app.stop_stream();
+    let (a, b) = (e.app.clone(), e.app.clone());
+    let r = tokio::time::timeout(Duration::from_secs(5), async move {
+        tokio::join!(a.start_stream(), b.start_stream())
+    })
+    .await
+    .expect("pas d'interblocage");
+    let oks = [r.0.is_ok(), r.1.is_ok()].iter().filter(|x| **x).count();
+    assert_eq!(oks, 1, "{r:?}");
+}

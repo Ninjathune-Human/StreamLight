@@ -1,0 +1,22 @@
+//! Coeur de l'application (sans Tauri) : relie le moteur, le client Twitch, le serveur de tchat
+//! et la persistance. L'enveloppe Tauri (tâche 12b) n'est qu'un appel à `AppCore`, une commande
+//! pour une méthode, avec les arguments et les sorties JSON de `dto`.
+//!
+//! Licence GPL-3.0-only : cette crate lie `studio-engine` (libobs).
+
+pub mod chat;
+mod core;
+pub mod dto;
+pub mod error;
+pub mod net;
+pub mod persist;
+
+pub use crate::core::{
+    AppCore, AppDeps, AppSettings, Clock, DEFAULT_BITRATE_KBPS, DEFAULT_CHAT_PORT, DEFAULT_INGEST_URL,
+    DEFAULT_VIEWER_POLL,
+};
+pub use chat::{ChatBackend, HttpChatBackend};
+pub use dto::*;
+pub use error::CommandError;
+pub use net::lan_address;
+pub use persist::{default_scenes_path, Loaded, SceneFile};

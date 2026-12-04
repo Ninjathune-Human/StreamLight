@@ -1,0 +1,679 @@
+//! `AppCore` : une méthode par commande de l'interface (voir `ui/src/main/api.ts`).
+//!
+//! Règles de concurrence : aucun verrou `std` n'est tenu pendant un `await`. Le moteur a son
+//! verrou ; l'ordre est toujours moteur puis carnet de scènes, jamais l'inverse.
+
+use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::time::{Duration, SystemTime};
+
+use studio_chat_server::{generate_token, pairing_url, pump, qr_svg, serve_listener, AppState};
+use studio_core::bots::BotFilter;
+use studio_core::config::Config;
+use studio_core::scene::Scene;
+use studio_engine::{snapshot, EngineError, StreamConfig, StreamEngine};
+use studio_twitch::auth::{
+    http_client, poll_device_flow, refresh_and_store, start_device_flow, AuthError, DeviceCode,
+    PollResult, Token, TokenStore, TWITCH_ID_URL,
+};
+use studio_twitch::{TwitchApi, TwitchError};
+use tokio::task::JoinHandle;
+
+use crate::chat::{ChatBackend, ChatRuntime};
+use crate::dto::{
+    validate_scene_list, ChannelDto, ChatPairingDto, DeviceCodeDto, LoginPollDto, LoginState,
+    SceneDto, StatsDto, StatusDto, MAX_SCENES,
+};
+use crate::error::CommandError;
+use crate::net::lan_address;
+use crate::persist::SceneFile;
+
+/// Adresse de diffusion : variante sécurisée `url_template_secure` de l'entrée « Default » de
+/// https://ingest.twitch.tv/ingests, sans la clé (elle est transmise à part).
+pub const DEFAULT_INGEST_URL: &str = "rtmps://ingest.global-contribute.live-video.net/app";
+/// Débit vidéo par défaut, en kbit/s (maximum conseillé par Twitch pour la plupart des chaînes).
+pub const DEFAULT_BITRATE_KBPS: u32 = 6000;
+/// Port par défaut du serveur de tchat de l'iPad.
+pub const DEFAULT_CHAT_PORT: u16 = 7878;
+/// Intervalle d'interrogation des spectateurs (choix documenté : 30 s, voir DECISIONS.md).
+pub const DEFAULT_VIEWER_POLL: Duration = Duration::from_secs(30);
+
+/// Comptes connus pour être des bots, masqués à la demande de l'iPad.
+const COMMUNITY_BOTS: &[&str] =
+    &["nightbot", "streamelements", "streamlabs", "moobot", "fossabot", "wizebot", "sery_bot"];
+
+/// Horloge injectable.
+pub type Clock = Arc<dyn Fn() -> SystemTime + Send + Sync>;
+
+/// Réglages de l'application (valeurs par défaut de la production).
+#[derive(Debug, Clone)]
+pub struct AppSettings {
+    pub ingest_url: String,
+    pub bitrate_kbps: u32,
+    /// Adresse d'écoute du tchat ; `None` : adresse du poste sur le réseau local.
+    pub chat_host: Option<IpAddr>,
+    /// Port d'écoute ; 0 laisse le système choisir (tests).
+    pub chat_port: u16,
+    pub viewer_poll_interval: Duration,
+    /// Un jeton qui expire dans moins que cette durée est renouvelé avant usage.
+    pub token_margin: Duration,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            ingest_url: DEFAULT_INGEST_URL.to_string(),
+            bitrate_kbps: DEFAULT_BITRATE_KBPS,
+            chat_host: None,
+            chat_port: DEFAULT_CHAT_PORT,
+            viewer_poll_interval: DEFAULT_VIEWER_POLL,
+            token_margin: Duration::from_secs(300),
+        }
+    }
+}
+
+/// Dépendances injectées (aucune variable globale).
+pub struct AppDeps {
+    pub engine: Box<dyn StreamEngine + Send>,
+    pub twitch: Arc<dyn TwitchApi>,
+    pub chat: Arc<dyn ChatBackend>,
+    pub store: Arc<dyn TokenStore>,
+    pub config: Config,
+    pub scenes_path: PathBuf,
+    /// Serveur d'authentification (production : `TWITCH_ID_URL`).
+    pub auth_url: String,
+    pub clock: Clock,
+    pub settings: AppSettings,
+}
+
+impl AppDeps {
+    /// Dépendances avec l'horloge système, les réglages et le serveur d'authentification de production.
+    pub fn new(
+        engine: Box<dyn StreamEngine + Send>,
+        twitch: Arc<dyn TwitchApi>,
+        chat: Arc<dyn ChatBackend>,
+        store: Arc<dyn TokenStore>,
+        config: Config,
+        scenes_path: PathBuf,
+    ) -> Self {
+        Self {
+            engine,
+            twitch,
+            chat,
+            store,
+            config,
+            scenes_path,
+            auth_url: TWITCH_ID_URL.to_string(),
+            clock: Arc::new(SystemTime::now),
+            settings: AppSettings::default(),
+        }
+    }
+}
+
+struct SceneBook {
+    scenes: Vec<Scene>,
+    current: Option<String>,
+    warning: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+enum Phase {
+    Idle,
+    Starting,
+    Live(SystemTime),
+}
+
+struct PendingLogin {
+    device: DeviceCode,
+    deadline: SystemTime,
+    next_poll_at: SystemTime,
+    interval: Duration,
+    polling: bool,
+}
+
+enum Settled {
+    Granted(Token),
+    Reply(Result<LoginPollDto, CommandError>),
+}
+
+enum SessionError {
+    NotLoggedIn,
+    Failed(CommandError),
+}
+
+pub struct AppCore {
+    engine: Mutex<Box<dyn StreamEngine + Send>>,
+    book: Mutex<SceneBook>,
+    scene_file: SceneFile,
+    twitch: Arc<dyn TwitchApi>,
+    chat_backend: Arc<dyn ChatBackend>,
+    store: Arc<dyn TokenStore>,
+    config: Config,
+    auth_url: String,
+    http: Option<reqwest::Client>,
+    clock: Clock,
+    settings: AppSettings,
+    phase: Mutex<Phase>,
+    viewers: Mutex<Option<u32>>,
+    user_id: Mutex<Option<String>>,
+    login: Mutex<Option<PendingLogin>>,
+    chat_state: AppState,
+    chat_runtime: tokio::sync::Mutex<Option<ChatRuntime>>,
+    pairing: Mutex<Option<ChatPairingDto>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Remplace la clé de diffusion par `***` dans un message (défense en profondeur) et le tronque.
+fn scrub(msg: &str, secret: Option<&str>) -> String {
+    let mut out = msg.to_string();
+    if let Some(s) = secret {
+        if !s.is_empty() {
+            out = out.replace(s, "***");
+        }
+    }
+    out.chars().take(300).collect()
+}
+
+fn engine_error(e: &EngineError, secret: Option<&str>) -> CommandError {
+    match e {
+        EngineError::WebcamMissing => CommandError::webcam_absente(),
+        EngineError::AlreadyStreaming => CommandError::new("deja_en_cours", "La diffusion est déjà en cours."),
+        EngineError::InvalidConfig(m) => CommandError::new(
+            "moteur",
+            format!("Configuration de diffusion invalide : {}", scrub(m, secret)),
+        ),
+        EngineError::Backend(m) => CommandError::new(
+            "moteur",
+            format!("Le moteur de diffusion a signalé une erreur : {}", scrub(m, secret)),
+        ),
+    }
+}
+
+fn twitch_error(e: &TwitchError) -> CommandError {
+    match e {
+        TwitchError::Unauthorized => CommandError::new(
+            "non_connecte",
+            "Twitch a refusé le jeton : reconnectez-vous.",
+        ),
+        TwitchError::RateLimited { retry_after_secs } => CommandError::new(
+            "limite_twitch",
+            format!("Twitch limite les requêtes : réessayez dans {retry_after_secs} s."),
+        ),
+        // Le corps de la réponse n'est jamais montré.
+        TwitchError::Other(_) => {
+            CommandError::new("twitch", "Twitch a renvoyé une erreur : réessayez dans un instant.")
+        }
+    }
+}
+
+fn auth_error(e: &AuthError) -> CommandError {
+    match e {
+        AuthError::Network(_) => CommandError::reseau(),
+        AuthError::Store(_) | AuthError::StoreAfterRefresh(_) => CommandError::new(
+            "coffre",
+            "Impossible d'enregistrer la connexion dans le coffre du système.",
+        ),
+        AuthError::RefreshRejected | AuthError::NoStoredToken => CommandError::non_connecte(),
+        AuthError::Denied => CommandError::new("connexion_refusee", "Autorisation refusée sur Twitch."),
+        AuthError::Expired => {
+            CommandError::new("connexion_expiree", "Le code de connexion a expiré : recommencez.")
+        }
+        AuthError::BadResponse(_) => {
+            CommandError::new("twitch", "Twitch a répondu de façon inattendue : réessayez dans un instant.")
+        }
+    }
+}
+
+/// Remet la phase à `Idle` si le démarrage est abandonné (erreur ou annulation de la commande).
+struct StartGuard<'a> {
+    phase: &'a Mutex<Phase>,
+    committed: bool,
+}
+
+impl Drop for StartGuard<'_> {
+    fn drop(&mut self) {
+        if !self.committed {
+            *lock(self.phase) = Phase::Idle;
+        }
+    }
+}
+
+impl AppCore {
+    pub fn new(deps: AppDeps) -> Self {
+        let scene_file = SceneFile::new(deps.scenes_path);
+        let loaded = scene_file.load();
+        let filter = Arc::new(Mutex::new(BotFilter::new(
+            COMMUNITY_BOTS.iter().map(|s| s.to_string()).collect(),
+            vec![],
+        )));
+        let chat_state = AppState::new(deps.twitch.clone(), filter);
+        Self {
+            engine: Mutex::new(deps.engine),
+            book: Mutex::new(SceneBook { scenes: loaded.scenes, current: None, warning: loaded.warning }),
+            scene_file,
+            twitch: deps.twitch,
+            chat_backend: deps.chat,
+            store: deps.store,
+            config: deps.config,
+            auth_url: deps.auth_url,
+            http: http_client().ok(),
+            clock: deps.clock,
+            settings: deps.settings,
+            phase: Mutex::new(Phase::Idle),
+            viewers: Mutex::new(None),
+            user_id: Mutex::new(None),
+            login: Mutex::new(None),
+            chat_state,
+            chat_runtime: tokio::sync::Mutex::new(None),
+            pairing: Mutex::new(None),
+        }
+    }
+
+    pub fn settings(&self) -> &AppSettings {
+        &self.settings
+    }
+
+    fn now(&self) -> SystemTime {
+        (self.clock)()
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Scènes
+
+    /// Commande `list_scenes`.
+    pub fn list_scenes(&self) -> Vec<SceneDto> {
+        lock(&self.book).scenes.iter().map(SceneDto::from).collect()
+    }
+
+    /// Commande `apply_scene { name }`. En cas d'échec la scène à l'antenne ne change pas.
+    pub fn apply_scene(&self, name: &str) -> Result<(), CommandError> {
+        let scene = lock(&self.book)
+            .scenes
+            .iter()
+            .find(|s| s.name == name)
+            .cloned()
+            .ok_or_else(|| CommandError::new("scene_inconnue", "Cette scène n'existe pas."))?;
+        let mut engine = lock(&self.engine);
+        engine.apply_scene(&scene).map_err(|e| engine_error(&e, None))?;
+        lock(&self.book).current = Some(scene.name);
+        Ok(())
+    }
+
+    /// Commande `save_scene { scene }` : valide, enregistre sur le disque, puis ré-applique la
+    /// scène si elle est à l'antenne (une webcam absente est alors signalée, la scène reste
+    /// enregistrée).
+    pub fn save_scene(&self, dto: SceneDto) -> Result<(), CommandError> {
+        let scene = dto
+            .into_scene()
+            .map_err(|e| CommandError::new("scene_invalide", e.to_string()))?;
+        let active = {
+            let mut book = lock(&self.book);
+            let mut list = book.scenes.clone();
+            match list.iter_mut().find(|s| s.name == scene.name) {
+                Some(slot) => *slot = scene.clone(),
+                None => {
+                    if list.len() >= MAX_SCENES {
+                        return Err(CommandError::new(
+                            "scene_invalide",
+                            format!("Il ne peut pas y avoir plus de {MAX_SCENES} scènes."),
+                        ));
+                    }
+                    list.push(scene.clone());
+                }
+            }
+            validate_scene_list(&list).map_err(|e| CommandError::new("scene_invalide", e.to_string()))?;
+            self.scene_file.save(&list)?;
+            book.scenes = list;
+            book.warning = None;
+            book.current.as_deref() == Some(scene.name.as_str())
+        };
+        if active {
+            lock(&self.engine).apply_scene(&scene).map_err(|e| engine_error(&e, None))?;
+        }
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Audio
+
+    /// Commande `get_volume { channel }`.
+    pub fn get_volume(&self, channel: ChannelDto) -> f32 {
+        lock(&self.engine).volume(channel.into())
+    }
+
+    /// Commande `set_volume { channel, v }` (borné à 0..1 par le moteur).
+    pub fn set_volume(&self, channel: ChannelDto, v: f32) {
+        lock(&self.engine).set_volume(channel.into(), v);
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Session Twitch
+
+    /// Vérifie le jeton, le renouvelle s'il est proche de son échéance, résout l'utilisateur et
+    /// remet le tout au client Twitch.
+    async fn ensure_session(&self) -> Result<(), SessionError> {
+        let mut token: Token = match self.store.load_token() {
+            Ok(Some(t)) => t,
+            // Pas de jeton, ou coffre illisible : l'utilisateur doit se reconnecter.
+            Ok(None) | Err(_) => return Err(SessionError::NotLoggedIn),
+        };
+        let soon = self.now().checked_add(self.settings.token_margin).unwrap_or_else(|| self.now());
+        if token.expires_at <= soon {
+            let http = self.http.as_ref().ok_or(SessionError::Failed(CommandError::reseau()))?;
+            token = match refresh_and_store(&*self.store, http, &self.auth_url, &self.config.client_id).await {
+                Ok(t) => t,
+                Err(AuthError::RefreshRejected | AuthError::NoStoredToken) => {
+                    return Err(SessionError::NotLoggedIn)
+                }
+                Err(AuthError::StoreAfterRefresh(t)) => {
+                    // Le jeton de renouvellement est à usage unique : on retente l'enregistrement.
+                    let _ = self.store.store_token(&t);
+                    t
+                }
+                Err(e) => return Err(SessionError::Failed(auth_error(&e))),
+            };
+        }
+        let cached = lock(&self.user_id).clone();
+        match cached {
+            Some(id) => self.twitch.set_session(&token.access_token, &id),
+            None => {
+                self.twitch.set_session(&token.access_token, "");
+                match self.twitch.get_user().await {
+                    Ok(u) => {
+                        *lock(&self.user_id) = Some(u.id.clone());
+                        self.twitch.set_session(&token.access_token, &u.id);
+                    }
+                    Err(TwitchError::Unauthorized) => return Err(SessionError::NotLoggedIn),
+                    Err(e) => return Err(SessionError::Failed(twitch_error(&e))),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn session_to_command(e: SessionError) -> CommandError {
+        match e {
+            SessionError::NotLoggedIn => CommandError::non_connecte(),
+            SessionError::Failed(c) => c,
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Diffusion
+
+    /// Commande `start_stream`.
+    pub async fn start_stream(&self) -> Result<(), CommandError> {
+        if self.config.channel_login.trim().is_empty() {
+            return Err(CommandError::new(
+                "chaine_absente",
+                "Aucune chaîne Twitch n'est configurée : renseignez-la dans la configuration.",
+            ));
+        }
+        {
+            let mut phase = lock(&self.phase);
+            if !matches!(*phase, Phase::Idle) {
+                return Err(CommandError::new("deja_en_cours", "La diffusion est déjà en cours."));
+            }
+            *phase = Phase::Starting;
+        }
+        let mut guard = StartGuard { phase: &self.phase, committed: false };
+        self.ensure_session().await.map_err(Self::session_to_command)?;
+        let key = self.twitch.get_stream_key().await.map_err(|e| twitch_error(&e))?;
+        let cfg = StreamConfig {
+            rtmp_url: self.settings.ingest_url.clone(),
+            stream_key: key.expose().to_string(),
+            bitrate_kbps: self.settings.bitrate_kbps,
+        };
+        let secret = cfg.stream_key.clone();
+        lock(&self.engine).start_stream(cfg).map_err(|e| engine_error(&e, Some(&secret)))?;
+        *lock(&self.phase) = Phase::Live(self.now());
+        guard.committed = true;
+        Ok(())
+    }
+
+    /// Commande `stop_stream`.
+    pub fn stop_stream(&self) {
+        lock(&self.engine).stop_stream();
+        *lock(&self.phase) = Phase::Idle;
+        *lock(&self.viewers) = None;
+    }
+
+    /// Commande `get_stats` : lit le cache des spectateurs, sans aucun appel réseau.
+    pub fn get_stats(&self) -> StatsDto {
+        let engine = lock(&self.engine).stats();
+        let started = match *lock(&self.phase) {
+            Phase::Live(t) => Some(t),
+            _ => None,
+        };
+        let viewers = if started.is_some() { *lock(&self.viewers) } else { None };
+        snapshot(engine, viewers, started, self.now()).into()
+    }
+
+    /// Interroge Twitch et met le nombre de spectateurs en cache ; `None` hors diffusion, hors
+    /// connexion ou en cas d'échec (jamais de chiffre périmé).
+    pub async fn refresh_viewers(&self) {
+        let live = matches!(*lock(&self.phase), Phase::Live(_));
+        let value = if live && self.ensure_session().await.is_ok() {
+            self.twitch.get_viewer_count().await.ok().flatten()
+        } else {
+            None
+        };
+        *lock(&self.viewers) = value;
+    }
+
+    /// Lance l'interrogation périodique des spectateurs (production : toutes les 30 s). La tâche
+    /// s'arrête d'elle-même quand le coeur est abandonné. À appeler depuis un runtime Tokio.
+    pub fn spawn_viewer_poll(self: &Arc<Self>, every: Duration) -> JoinHandle<()> {
+        let weak: Weak<AppCore> = Arc::downgrade(self);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(every).await;
+                let Some(app) = weak.upgrade() else { break };
+                app.refresh_viewers().await;
+            }
+        })
+    }
+
+    /// Commande `get_status`. `loggedIn` vaut faux sans jeton ou si le renouvellement est refusé ;
+    /// une panne réseau passagère ne déconnecte pas.
+    pub async fn get_status(&self) -> StatusDto {
+        let logged_in = match self.ensure_session().await {
+            Ok(()) => true,
+            Err(SessionError::NotLoggedIn) => false,
+            Err(SessionError::Failed(_)) => true,
+        };
+        let webcam_present = lock(&self.engine).webcam_present();
+        let streaming = matches!(*lock(&self.phase), Phase::Live(_));
+        let book = lock(&self.book);
+        StatusDto {
+            streaming,
+            webcam_present,
+            logged_in,
+            current_scene: book.current.clone(),
+            warning: book.warning.clone(),
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Connexion par code d'appareil
+
+    /// Commande `login_start`.
+    pub async fn login_start(&self) -> Result<DeviceCodeDto, CommandError> {
+        if self.config.client_id.trim().is_empty() {
+            return Err(CommandError::new(
+                "configuration",
+                "L'identifiant client Twitch est manquant dans la configuration.",
+            ));
+        }
+        let http = self.http.as_ref().ok_or_else(CommandError::reseau)?;
+        let device = start_device_flow(http, &self.auth_url, &self.config.client_id)
+            .await
+            .map_err(|e| auth_error(&e))?;
+        let now = self.now();
+        let interval = Duration::from_secs(device.interval_secs.max(1));
+        let dto = DeviceCodeDto {
+            user_code: device.user_code.clone(),
+            verification_uri: device.verification_uri.clone(),
+        };
+        *lock(&self.login) = Some(PendingLogin {
+            deadline: now.checked_add(Duration::from_secs(device.expires_in_secs)).unwrap_or(now),
+            next_poll_at: now.checked_add(interval).unwrap_or(now),
+            interval,
+            polling: false,
+            device,
+        });
+        Ok(dto)
+    }
+
+    /// Commande `login_poll`. L'intervalle de Twitch est respecté : une interrogation trop
+    /// précoce répond `pending` sans appel réseau. Sans connexion en cours : `expired`.
+    pub async fn login_poll(&self) -> Result<LoginPollDto, CommandError> {
+        let poll = |state| Ok(LoginPollDto { state });
+        let device = {
+            let mut guard = lock(&self.login);
+            let now = self.now();
+            let Some(p) = guard.as_mut() else { return poll(LoginState::Expired) };
+            if now >= p.deadline {
+                *guard = None;
+                return poll(LoginState::Expired);
+            }
+            if now < p.next_poll_at || p.polling {
+                return poll(LoginState::Pending);
+            }
+            p.polling = true;
+            p.device.clone()
+        };
+        let http = self.http.as_ref().ok_or_else(CommandError::reseau)?;
+        let result = poll_device_flow(http, &self.auth_url, &self.config.client_id, &device).await;
+        match self.settle_poll(result) {
+            Settled::Granted(token) => {
+                self.complete_login(token).await?;
+                Ok(LoginPollDto { state: LoginState::Done })
+            }
+            Settled::Reply(r) => r,
+        }
+    }
+
+    /// Met à jour la connexion en cours après un sondage (sans `await`, le verrou n'est pas tenu
+    /// pendant l'attente réseau).
+    fn settle_poll(&self, result: Result<PollResult, AuthError>) -> Settled {
+        let reply = |state| Settled::Reply(Ok(LoginPollDto { state }));
+        let now = self.now();
+        let mut guard = lock(&self.login);
+        match result {
+            Ok(PollResult::Granted(token)) => {
+                *guard = None;
+                Settled::Granted(token)
+            }
+            Ok(r @ (PollResult::Pending | PollResult::SlowDown)) => {
+                if let Some(p) = guard.as_mut() {
+                    if matches!(r, PollResult::SlowDown) {
+                        p.interval += Duration::from_secs(5);
+                    }
+                    p.polling = false;
+                    p.next_poll_at = now.checked_add(p.interval).unwrap_or(now);
+                }
+                reply(LoginState::Pending)
+            }
+            Ok(PollResult::Denied) => {
+                *guard = None;
+                reply(LoginState::Denied)
+            }
+            Ok(PollResult::Expired) => {
+                *guard = None;
+                reply(LoginState::Expired)
+            }
+            Err(e) => {
+                if let Some(p) = guard.as_mut() {
+                    p.polling = false;
+                    p.next_poll_at = now.checked_add(p.interval).unwrap_or(now);
+                }
+                Settled::Reply(Err(auth_error(&e)))
+            }
+        }
+    }
+
+    async fn complete_login(&self, token: Token) -> Result<(), CommandError> {
+        self.store.store_token(&token).map_err(|e| auth_error(&e))?;
+        self.twitch.set_session(&token.access_token, "");
+        let user = match self.twitch.get_user().await {
+            Ok(u) => u,
+            Err(e) => {
+                let _ = self.store.clear_token();
+                return Err(twitch_error(&e));
+            }
+        };
+        let wanted = self.config.channel_login.trim().to_lowercase();
+        if !wanted.is_empty() && wanted != user.login {
+            // Ne jamais diffuser sur une autre chaîne que celle de la configuration.
+            let _ = self.store.clear_token();
+            *lock(&self.user_id) = None;
+            return Err(CommandError::new(
+                "compte_different",
+                format!(
+                    "Le compte connecté ({}) n'est pas la chaîne configurée ({wanted}) : reconnectez-vous avec le bon compte.",
+                    user.login
+                ),
+            ));
+        }
+        *lock(&self.user_id) = Some(user.id.clone());
+        self.twitch.set_session(&token.access_token, &user.id);
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Tchat
+
+    /// Démarre le tchat de l'iPad (idempotent) : serveur sur l'adresse du réseau local, jeton de
+    /// jumelage neuf à chaque lancement, catalogue de badges (son échec n'est pas fatal) et flux
+    /// des messages. Renvoie l'adresse à ouvrir et son code QR.
+    pub async fn start_chat(&self) -> Result<ChatPairingDto, CommandError> {
+        let mut runtime = self.chat_runtime.lock().await;
+        if runtime.is_some() {
+            return self.chat_pairing();
+        }
+        self.ensure_session().await.map_err(Self::session_to_command)?;
+        let host = self.settings.chat_host.or_else(lan_address).ok_or_else(|| {
+            CommandError::new(
+                "tchat_reseau",
+                "Aucune adresse sur le réseau local : connectez le poste au même réseau que l'iPad.",
+            )
+        })?;
+        let addr = SocketAddr::new(host, self.settings.chat_port);
+        let listener = tokio::net::TcpListener::bind(addr).await.map_err(|_| {
+            CommandError::new(
+                "tchat_port",
+                format!("Le port {} est déjà utilisé : fermez l'autre programme.", self.settings.chat_port),
+            )
+        })?;
+        let port = listener.local_addr().map(|a| a.port()).unwrap_or(self.settings.chat_port);
+        let token = generate_token();
+        // Catalogue de badges : un échec laisse un catalogue vide, le tchat marche sans images.
+        let catalog = self.chat_backend.badge_catalog().await.unwrap_or_default();
+        self.chat_state.set_badge_catalog(catalog);
+        let url = pairing_url(&host.to_string(), port, &token);
+        let pairing = ChatPairingDto { qr_svg: qr_svg(&url), url };
+        let state = self.chat_state.clone();
+        let serve = tokio::spawn({
+            let state = state.clone();
+            async move {
+                let _ = serve_listener(listener, state, token).await;
+            }
+        });
+        let pump = tokio::spawn(pump(self.chat_backend.open_stream(), state));
+        *runtime = Some(ChatRuntime { serve, pump });
+        *lock(&self.pairing) = Some(pairing.clone());
+        Ok(pairing)
+    }
+
+    /// Commande `chat_pairing` : adresse et code QR, une fois le tchat démarré.
+    pub fn chat_pairing(&self) -> Result<ChatPairingDto, CommandError> {
+        lock(&self.pairing)
+            .clone()
+            .ok_or_else(|| CommandError::new("tchat_inactif", "Le tchat de l'iPad n'est pas démarré."))
+    }
+}

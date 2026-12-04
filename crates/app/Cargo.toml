@@ -1,0 +1,25 @@
+[package]
+name = "studio-app"
+version.workspace = true
+edition.workspace = true
+# Lie `studio-engine` (GPL-3.0-only, libobs) : la crate ne peut ni rester MIT ni être publiée.
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+name = "studio_app"
+
+[dependencies]
+async-trait = "0.1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+studio-chat-server = { version = "0.1.0", path = "../chat-server" }
+studio-core = { version = "0.1.0", path = "../core" }
+studio-engine = { version = "0.1.0", path = "../engine" }
+studio-twitch = { version = "0.1.0", path = "../twitch" }
+tokio = { version = "1", features = ["rt", "macros", "sync", "time", "net"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time", "io-util"] }
+wiremock = "0.6"

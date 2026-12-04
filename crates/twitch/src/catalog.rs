@@ -64,6 +64,11 @@ impl ImageCatalog {
         self.badges.get(&(set_id.to_string(), id.to_string())).cloned()
     }
 
+    /// Tous les badges, clés `"<set_id>/<id>"` (forme attendue par le serveur de tchat).
+    pub fn badge_map(&self) -> HashMap<String, String> {
+        self.badges.iter().map(|((set, id), url)| (format!("{set}/{id}"), url.clone())).collect()
+    }
+
     /// URL d'une emote ; `None` si l'identifiant est vide ou contient un
     /// caractère hors `[A-Za-z0-9_]` (les identifiants Twitch n'en ont pas).
     pub fn emote_url(&self, emote_id: &str) -> Option<String> {

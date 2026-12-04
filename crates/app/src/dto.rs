@@ -1,0 +1,300 @@
+//! Formes JSON échangées avec la fenêtre principale (voir `ui/src/main/api.ts`), et leur
+//! conversion vers les types de `studio-core` (qui n'ont pas de serde).
+//!
+//! Les noms de champs suivent exactement le TypeScript : `type`, `text`, `targetUnixSecs`, `x`,
+//! `y`, `w`, `h`, `bitrateKbps`, etc. Aucune valeur de l'interface n'est crue : tout est borné ou
+//! refusé avec un message français.
+
+use std::fmt;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Deserializer, Serialize};
+use studio_core::countdown::Countdown;
+use studio_core::scene::{ItemKind, Scene, SceneItem, Transform};
+use studio_engine::{AudioChannel, EngineStats, StatsSnapshot};
+
+/// Longueur maximale d'un texte, en caractères.
+pub const MAX_TEXT_CHARS: usize = 500;
+/// Nombre maximal d'éléments par scène.
+pub const MAX_ITEMS: usize = 50;
+/// Longueur maximale du nom d'une scène, en caractères.
+pub const MAX_NAME_CHARS: usize = 100;
+/// Nombre maximal de scènes.
+pub const MAX_SCENES: usize = 100;
+/// Plus grande échéance acceptée : 9999-12-31T23:59:59Z, en secondes Unix.
+pub const MAX_TARGET_UNIX_SECS: u64 = 253_402_300_799;
+
+/// Scène ou liste de scènes refusée ; le message est affichable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidationError(pub String);
+
+impl fmt::Display for ValidationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ValidationError {}
+
+fn invalid<T>(msg: impl Into<String>) -> Result<T, ValidationError> {
+    Err(ValidationError(msg.into()))
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TransformDto {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// `targetUnixSecs` : 0 = non définie. Les nombres décimaux sont tronqués ; les valeurs négatives,
+/// non finies ou au-delà de l'an 9999 sont refusées à la lecture.
+fn de_unix_secs<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    let v = f64::deserialize(d)?;
+    if !v.is_finite() || v < 0.0 || v > MAX_TARGET_UNIX_SECS as f64 {
+        return Err(serde::de::Error::custom("échéance du compte à rebours hors limites"));
+    }
+    Ok(v.floor() as u64)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum ItemKindDto {
+    Screen,
+    Webcam,
+    Text {
+        text: String,
+    },
+    Countdown {
+        #[serde(rename = "targetUnixSecs", deserialize_with = "de_unix_secs")]
+        target_unix_secs: u64,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SceneItemDto {
+    pub kind: ItemKindDto,
+    pub transform: TransformDto,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SceneDto {
+    pub name: String,
+    pub items: Vec<SceneItemDto>,
+}
+
+/// Arrondi à six décimales : évite d'afficher `0.7200000286102295` après le passage par `f32`.
+fn round6(v: f32) -> f64 {
+    (f64::from(v) * 1e6).round() / 1e6
+}
+
+impl From<&Transform> for TransformDto {
+    fn from(t: &Transform) -> Self {
+        Self { x: round6(t.x), y: round6(t.y), w: round6(t.w), h: round6(t.h) }
+    }
+}
+
+impl From<&Scene> for SceneDto {
+    fn from(s: &Scene) -> Self {
+        SceneDto {
+            name: s.name.clone(),
+            items: s
+                .items
+                .iter()
+                .map(|i| SceneItemDto {
+                    kind: match &i.kind {
+                        ItemKind::Screen => ItemKindDto::Screen,
+                        ItemKind::Webcam => ItemKindDto::Webcam,
+                        ItemKind::Text(t) => ItemKindDto::Text { text: t.clone() },
+                        ItemKind::Countdown(c) => ItemKindDto::Countdown {
+                            // Avant 1970 : « non définie ».
+                            target_unix_secs: c
+                                .target
+                                .duration_since(UNIX_EPOCH)
+                                .map(|d| d.as_secs().min(MAX_TARGET_UNIX_SECS))
+                                .unwrap_or(0),
+                        },
+                    },
+                    transform: TransformDto::from(&i.transform),
+                })
+                .collect(),
+        }
+    }
+}
+
+fn to_f32(name: &str, v: f64) -> Result<f32, ValidationError> {
+    if !v.is_finite() {
+        return invalid(format!("La valeur « {name} » d'un élément n'est pas un nombre valide."));
+    }
+    // Un très grand nombre devient infini en `f32` : `Transform::clamped` le ramène dans l'image.
+    Ok(v as f32)
+}
+
+impl SceneDto {
+    /// Valide et convertit. Les transforms sont bornés à l'image par `Transform::clamped`.
+    pub fn into_scene(self) -> Result<Scene, ValidationError> {
+        if self.name.trim().is_empty() {
+            return invalid("Le nom de la scène ne peut pas être vide.");
+        }
+        if self.name.chars().count() > MAX_NAME_CHARS {
+            return invalid(format!("Le nom de la scène dépasse {MAX_NAME_CHARS} caractères."));
+        }
+        if self.items.len() > MAX_ITEMS {
+            return invalid(format!("Une scène ne peut pas contenir plus de {MAX_ITEMS} éléments."));
+        }
+        let mut items = Vec::with_capacity(self.items.len());
+        for it in self.items {
+            let kind = match it.kind {
+                ItemKindDto::Screen => ItemKind::Screen,
+                ItemKindDto::Webcam => ItemKind::Webcam,
+                ItemKindDto::Text { text } => {
+                    if text.chars().count() > MAX_TEXT_CHARS {
+                        return invalid(format!("Un texte ne peut pas dépasser {MAX_TEXT_CHARS} caractères."));
+                    }
+                    ItemKind::Text(text)
+                }
+                ItemKindDto::Countdown { target_unix_secs } => {
+                    if target_unix_secs > MAX_TARGET_UNIX_SECS {
+                        return invalid("L'échéance du compte à rebours est hors limites.");
+                    }
+                    let target = UNIX_EPOCH
+                        .checked_add(Duration::from_secs(target_unix_secs))
+                        .ok_or_else(|| ValidationError("L'échéance du compte à rebours est hors limites.".into()))?;
+                    ItemKind::Countdown(Countdown { target })
+                }
+            };
+            let t = it.transform;
+            let transform = Transform {
+                x: to_f32("x", t.x)?,
+                y: to_f32("y", t.y)?,
+                w: to_f32("w", t.w)?,
+                h: to_f32("h", t.h)?,
+            }
+            .clamped();
+            items.push(SceneItem { kind, transform });
+        }
+        Ok(Scene { name: self.name, items })
+    }
+}
+
+/// Vérifie une liste de scènes (lecture du fichier) : taille et noms uniques non vides.
+pub fn validate_scene_list(scenes: &[Scene]) -> Result<(), ValidationError> {
+    if scenes.len() > MAX_SCENES {
+        return invalid(format!("Il ne peut pas y avoir plus de {MAX_SCENES} scènes."));
+    }
+    for (i, s) in scenes.iter().enumerate() {
+        if s.name.trim().is_empty() {
+            return invalid("Le nom de la scène ne peut pas être vide.");
+        }
+        if scenes[..i].iter().any(|o| o.name == s.name) {
+            return invalid(format!("Deux scènes portent le même nom : « {} ».", s.name));
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Autres formes du contrat
+
+/// Canal audio : `'Mic' | 'Desktop'`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChannelDto {
+    Mic,
+    Desktop,
+}
+
+impl From<ChannelDto> for AudioChannel {
+    fn from(c: ChannelDto) -> Self {
+        match c {
+            ChannelDto::Mic => AudioChannel::Mic,
+            ChannelDto::Desktop => AudioChannel::Desktop,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineStatsDto {
+    pub bitrate_kbps: u32,
+    pub dropped_frames: u32,
+    pub fps: f32,
+    pub cpu_pct: f32,
+    pub gpu_pct: f32,
+}
+
+impl From<EngineStats> for EngineStatsDto {
+    fn from(e: EngineStats) -> Self {
+        Self {
+            bitrate_kbps: e.bitrate_kbps,
+            dropped_frames: e.dropped_frames,
+            fps: e.fps,
+            cpu_pct: e.cpu_pct,
+            gpu_pct: e.gpu_pct,
+        }
+    }
+}
+
+/// `get_stats` : `viewers` vaut `null` quand le nombre est inconnu.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatsDto {
+    pub viewers: Option<u32>,
+    pub uptime_secs: u64,
+    pub engine: EngineStatsDto,
+}
+
+impl From<StatsSnapshot> for StatsDto {
+    fn from(s: StatsSnapshot) -> Self {
+        Self { viewers: s.viewers, uptime_secs: s.uptime_secs, engine: s.engine.into() }
+    }
+}
+
+/// `get_status`. `warning` (hors contrat TypeScript d'origine, ignoré par l'interface actuelle)
+/// porte un avertissement affichable, par exemple un fichier de scènes illisible remplacé.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatusDto {
+    pub streaming: bool,
+    pub webcam_present: bool,
+    pub logged_in: bool,
+    pub current_scene: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+}
+
+/// `login_start` : aucun secret, seulement ce qui s'affiche à l'utilisateur.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceCodeDto {
+    pub user_code: String,
+    pub verification_uri: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LoginState {
+    Pending,
+    Done,
+    Expired,
+    Denied,
+}
+
+/// `login_poll`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct LoginPollDto {
+    pub state: LoginState,
+}
+
+/// `chat_pairing` : adresse à ouvrir sur l'iPad et son code QR (SVG).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatPairingDto {
+    pub url: String,
+    pub qr_svg: String,
+}
+
+/// Convertit un instant en secondes Unix (0 avant 1970), utile aux tests et à la persistance.
+pub fn unix_secs(t: SystemTime) -> u64 {
+    t.duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}

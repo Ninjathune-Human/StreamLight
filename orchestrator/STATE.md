@@ -1,10 +1,10 @@
 # État
 
-Généré par orchestrator/run-checks.sh le 2026-12-04T22:30:11Z.
+Généré par orchestrator/run-checks.sh le 2026-12-04T22:46:23Z.
 
 ## Critères
 
-Résultat : 19 réussis sur 19.
+Résultat : 20 réussis sur 20.
 
 | Id | Description | État |
 |---|---|---|
@@ -27,6 +27,7 @@ Résultat : 19 réussis sur 19.
 | C17 | Fenêtre principale : logique pure (aimantation, bornes de Transform::clamped, compte à rebours, réducteur de scènes) | réussi |
 | C18 | Fenêtre principale : suite Playwright (bureau et iPad : positions des boutons, encoches, cibles de 44 px, glisser et redimensionner souris, tactile et stylet, ajout, édition, suppression, mixeur, direct, stats, webcam absente, connexion, XSS, CSP) | réussi |
 | C19 | Fenêtre principale : la construction de production réussit, sans mock (aucune chaîne __mock) et avec une CSP stricte (aucune origine distante hors ipc) | réussi |
+| C20 | Coeur de l'application (commandes, scènes JSON et persistance, connexion, clé de diffusion jamais exposée, jumelage du tchat, concurrence) | réussi |
 
 ## Tâches
 

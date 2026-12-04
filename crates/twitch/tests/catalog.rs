@@ -127,3 +127,14 @@ async fn fetch_image_catalog_traduit_les_erreurs() {
         .await;
     assert!(matches!(twitch(&server).fetch_image_catalog().await.unwrap_err(), TwitchError::Other(_)));
 }
+
+#[test]
+fn badge_map_donne_la_forme_attendue_par_le_serveur_de_tchat() {
+    let global = badges_json(&[("moderator", "1", "https://cdn/mod2")]);
+    let channel = badges_json(&[("subscriber", "12", "https://cdn/sub12")]);
+    let m = ImageCatalog::from_json(&global, &channel).unwrap().badge_map();
+    assert_eq!(m.len(), 2);
+    assert_eq!(m.get("moderator/1").map(String::as_str), Some("https://cdn/mod2"));
+    assert_eq!(m.get("subscriber/12").map(String::as_str), Some("https://cdn/sub12"));
+    assert!(ImageCatalog::default().badge_map().is_empty());
+}
