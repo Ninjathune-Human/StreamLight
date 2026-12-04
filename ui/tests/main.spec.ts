@@ -1575,3 +1575,152 @@ test('la confirmation de fermeture s\'annule seule après 8 s', async ({ page })
   await expect(page.getByRole('alertdialog')).toBeHidden();
   expect((await calls(page, 'quit_after_stop')).length).toBe(0);
 });
+
+// ---------------------------------------------------------------------------
+// Passe de design 1 : menu Ajouter, en-tête iPhone, poignées tactiles
+
+async function insideViewport(page: Page, l: Locator, label: string): Promise<void> {
+  const b = await box(l);
+  const vp = page.viewportSize()!;
+  expect(b.x, `${label} : bord gauche`).toBeGreaterThanOrEqual(0);
+  expect(b.y, `${label} : bord haut`).toBeGreaterThanOrEqual(0);
+  expect(b.x + b.width, `${label} : bord droit`).toBeLessThanOrEqual(vp.width);
+  expect(b.y + b.height, `${label} : bord bas`).toBeLessThanOrEqual(vp.height);
+}
+
+test('menu Ajouter : encoche, panneau entièrement dans la fenêtre, trois entrées cliquables, curseurs libres', async ({ page }) => {
+  await open(page);
+  const bouton = page.getByRole('button', { name: 'Ajouter' });
+  await bouton.click();
+  const menu = page.locator('#ajouter-menu');
+  await expect(menu).toBeVisible();
+  await settled(bouton);
+  await insideViewport(page, menu, 'menu Ajouter');
+  // Encoche : triangle porté par le panneau, ancré au bouton.
+  const notch = await menu.evaluate((e) => {
+    const b = getComputedStyle(e, '::before');
+    return { content: b.content, clip: b.clipPath, w: parseFloat(b.width), h: parseFloat(b.height) };
+  });
+  expect(notch.content).not.toBe('none');
+  expect(notch.clip).toContain('polygon');
+  expect(notch.w).toBeGreaterThan(0);
+  expect(notch.h).toBeGreaterThan(0);
+  // Le panneau reste au-dessus du bouton : il ne recouvre ni le mixeur ni les statistiques.
+  const m = await box(menu);
+  const bb = await box(bouton);
+  expect(m.y + m.height).toBeLessThanOrEqual(bb.y);
+  const mixeur = await box(page.locator('#vol-mic'));
+  const overlap = m.x < mixeur.x + mixeur.width && mixeur.x < m.x + m.width && m.y < mixeur.y + mixeur.height && mixeur.y < m.y + m.height;
+  expect(overlap, 'le panneau recouvre le curseur').toBe(false);
+  // Entrées entièrement visibles (texte non coupé) et cliquables.
+  const entrees = menu.locator('.btn');
+  await expect(entrees).toHaveCount(2);
+  for (const e of await entrees.all()) {
+    await insideViewport(page, e, 'entrée du menu');
+    const fits = await e.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
+    expect(fits, 'texte coupé').toBe(true);
+    const bx = await box(e);
+    expect(bx.height).toBeGreaterThanOrEqual(44);
+  }
+  await page.locator('#ajouter-chrono').click();
+  await expect(item(page, 'countdown')).toHaveCount(2);
+  mkdirSync(shots, { recursive: true });
+  await bouton.click();
+  await page.screenshot({ path: `${shots}/${test.info().project.name}-menu-ajouter-encoche.png` });
+});
+
+test('en-tête iPhone : titre, état Twitch et direct sur une ligne, direct à la même place dans tous les modes', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  const titre = await box(page.locator('.titre'));
+  const twitch = await box(page.locator('#twitch-etat'));
+  const d = await box(direct(page));
+  // Une seule ligne : mêmes centres verticaux, ordre titre, état, direct.
+  for (const b of [titre, twitch]) expect(Math.abs(b.y + b.height / 2 - (d.y + d.height / 2))).toBeLessThanOrEqual(2);
+  expect(titre.x + titre.width).toBeLessThanOrEqual(twitch.x + 1);
+  expect(twitch.x + twitch.width).toBeLessThanOrEqual(d.x + 1);
+  expect(titre.height).toBeLessThan(40);
+  expect(d.x + d.width).toBeLessThanOrEqual(390);
+  expect(d.width).toBeLessThan(250);
+  // Mêmes bords droit et haut que sur PC et iPad : le bouton ferme la ligne à droite.
+  expect(Math.round(390 - (d.x + d.width))).toBe(12);
+  // L'état Twitch est une pastille (texte masqué), pas un menu.
+  expect(twitch.width).toBeLessThanOrEqual(48);
+  await expect(page.locator('#connexion-bouton')).toBeHidden();
+
+  await sceneBtn(page, 'Jeu + Webcam').click();
+  await selectItem(page, 'webcam');
+  expect(await box(direct(page))).toEqual(d);
+  await direct(page).click();
+  expect(await box(direct(page))).toEqual(d);
+  await direct(page).click();
+  await expect(direct(page)).toHaveAttribute('data-etat', 'arme');
+  expect(await box(direct(page))).toEqual(d);
+  expect(await box(page.locator('.titre'))).toEqual(titre);
+  mkdirSync(shots, { recursive: true });
+  await page.screenshot({ path: `${shots}/iphone-entete.png`, clip: { x: 0, y: 0, width: 390, height: 140 } });
+});
+
+test('en-tête iPhone non connecté : le bouton de connexion garde la place de l\'état, sur la même ligne', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, '?login=0');
+  const c = await box(page.locator('#connexion-bouton'));
+  const d = await box(direct(page));
+  expect(Math.abs(c.y + c.height / 2 - (d.y + d.height / 2))).toBeLessThanOrEqual(2);
+  expect(c.x + c.width).toBeLessThanOrEqual(d.x + 1);
+  expect(c.width).toBeGreaterThanOrEqual(44);
+  expect(c.width).toBeLessThanOrEqual(80);
+  const ov = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(ov).toBeLessThanOrEqual(0);
+  await expect(page.getByRole('button', { name: 'Se connecter à Twitch' })).toBeVisible();
+});
+
+test('poignées iPhone : dans la fenêtre et dans l\'aperçu, zone de toucher de 44 px', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  await sceneBtn(page, 'Jeu + Webcam').click();
+  await selectItem(page, 'webcam');
+  const cam = item(page, 'webcam');
+  await expect(cam).toHaveAttribute('data-petit', 'true');
+  const hs = cam.locator('.poignee');
+  await expect(hs).toHaveCount(8);
+  const zone = await box(page.locator('#scene-zone'));
+  for (const h of await hs.all()) {
+    const name = await h.getAttribute('data-handle');
+    const b = await box(h);
+    const touch = await h.evaluate((e) => {
+      const s = getComputedStyle(e, '::before');
+      return { w: parseFloat(s.width), h: parseFloat(s.height) };
+    });
+    expect(touch.w, `${name} : zone de toucher`).toBeGreaterThanOrEqual(43.9);
+    expect(touch.h, `${name} : zone de toucher`).toBeGreaterThanOrEqual(43.9);
+    expect(b.width).toBeLessThanOrEqual(32.1);
+    // La zone de toucher (44 px centrés sur la poignée) reste dans la fenêtre et dans l'aperçu.
+    const cx = b.x + b.width / 2;
+    const cy = b.y + b.height / 2;
+    for (const [v, lo, hi, what] of [
+      [cx - 22, Math.max(0, zone.x), 0, 'gauche'],
+      [cy - 22, Math.max(0, zone.y), 0, 'haut'],
+    ] as const) expect(v, `${name} : bord ${what}`).toBeGreaterThanOrEqual(lo - 0.5 + hi);
+    expect(cx + 22, `${name} : bord droit`).toBeLessThanOrEqual(Math.min(390, zone.x + zone.width) + 0.5);
+    expect(cy + 22, `${name} : bord bas`).toBeLessThanOrEqual(zone.y + zone.height + 0.5);
+  }
+});
+
+test('menu Ajouter sur iPhone : dans la fenêtre, au-dessus du bouton, sans déborder', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  const bouton = page.getByRole('button', { name: 'Ajouter' });
+  await bouton.click();
+  const menu = page.locator('#ajouter-menu');
+  await expect(menu).toBeVisible();
+  await settled(bouton);
+  await insideViewport(page, menu, 'menu Ajouter iPhone');
+  const m = await box(menu);
+  const bb = await box(bouton);
+  expect(m.y + m.height).toBeLessThanOrEqual(bb.y);
+  const ov = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(ov).toBeLessThanOrEqual(0);
+  mkdirSync(shots, { recursive: true });
+  await page.screenshot({ path: `${shots}/iphone-menu-ajouter.png` });
+});
