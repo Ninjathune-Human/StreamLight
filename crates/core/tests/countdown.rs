@@ -50,7 +50,7 @@ fn clock_before_epoch_does_not_panic() {
 }
 
 #[test]
-fn clock_going_backwards_gives_full_remaining() {
+fn now_before_target_gives_remaining() {
     let c = at(now(), 90);
     assert_eq!(c.display(now() - Duration::from_secs(10)), "01:40");
 }
@@ -59,4 +59,16 @@ fn clock_going_backwards_gives_full_remaining() {
 fn sub_second_rounds_up() {
     let c = Countdown { target: now() + Duration::from_millis(500) };
     assert_eq!(c.display(now()), "00:01");
+}
+
+#[test]
+fn just_under_one_hour_rounds_up_to_hour() {
+    let c = Countdown { target: now() + Duration::from_millis(3_599_500) };
+    assert_eq!(c.display(now()), "01:00:00");
+}
+
+#[test]
+fn just_under_one_minute_rounds_up_to_minute() {
+    let c = Countdown { target: now() + Duration::from_millis(59_500) };
+    assert_eq!(c.display(now()), "01:00");
 }

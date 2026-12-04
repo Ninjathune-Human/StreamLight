@@ -11,4 +11,4 @@
 
 C01 | Fichiers de l'orchestrateur valides | bash orchestrator/check-orchestrator.sh | affiche OK
 C02 | Scènes par défaut et transform | cargo test -p studio-core | tous les tests passent
-C03 | Compte à rebours | cargo test -p studio-core countdown | tous les tests passent
+C03 | Compte à rebours | cargo test -p studio-core --test countdown | 11 tests passent
