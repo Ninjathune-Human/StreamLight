@@ -1,0 +1,262 @@
+// Contrat entre la fenêtre principale et le backend (Tauri, tâche 12).
+//
+// La fenêtre ne parle au backend que par l'interface `Api`. Deux implémentations :
+//  - `mockApi` : en mémoire, utilisée par les tests et par l'aperçu `npm run dev:main` ;
+//  - `tauriApi` : appelle `window.__TAURI__.core.invoke(<commande>, <arguments>)`.
+//    NON VÉRIFIÉE contre un vrai Tauri avant la tâche 12 : les noms de commandes et les
+//    formes JSON ci-dessous sont le contrat que la tâche 12 doit implémenter en Rust.
+//
+// Les types de scène reflètent crates/core/src/scene.rs (coordonnées normalisées 0..1).
+// Côté Rust ils n'ont pas encore de serde : la tâche 12 fait la correspondance
+// (ItemKind::Countdown(Countdown { target: SystemTime }) <-> { type: 'Countdown', targetUnixSecs }).
+
+export type Channel = 'Mic' | 'Desktop';
+
+export interface Transform {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export type ItemKind =
+  | { type: 'Screen' }
+  | { type: 'Webcam' }
+  | { type: 'Text'; text: string }
+  /** `targetUnixSecs` 0 = non définie (UNIX_EPOCH côté Rust) : affichée 00:00. */
+  | { type: 'Countdown'; targetUnixSecs: number };
+
+export interface SceneItem {
+  kind: ItemKind;
+  transform: Transform;
+}
+
+export interface Scene {
+  name: string;
+  items: SceneItem[];
+}
+
+export interface EngineStats {
+  bitrateKbps: number;
+  droppedFrames: number;
+  fps: number;
+  cpuPct: number;
+  gpuPct: number;
+}
+
+export interface StatsSnapshot {
+  /** `null` quand Twitch ne le donne pas : affiché « inconnu ». */
+  viewers: number | null;
+  uptimeSecs: number;
+  engine: EngineStats;
+}
+
+export interface Status {
+  streaming: boolean;
+  webcamPresent: boolean;
+  loggedIn: boolean;
+}
+
+/** Flux d'autorisation par code d'appareil de Twitch (aucun secret dans l'interface). */
+export interface DeviceCode {
+  userCode: string;
+  verificationUri: string;
+}
+
+/** `pending` : continuer d'interroger ; `done` : connecté ; `expired` et `denied` : recommencer. */
+export interface LoginPoll {
+  state: 'pending' | 'done' | 'expired' | 'denied';
+}
+
+export interface Api {
+  /** Commande `list_scenes` -> Scene[] */
+  listScenes(): Promise<Scene[]>;
+  /** Commande `apply_scene { name }` : met la scène à l'antenne. */
+  applyScene(name: string): Promise<void>;
+  /** Commande `save_scene { scene }` : enregistre la scène modifiée (et la ré-applique si elle est active). */
+  saveScene(scene: Scene): Promise<void>;
+  /** Commande `get_volume { channel }` -> 0..1 */
+  getVolume(channel: Channel): Promise<number>;
+  /** Commande `set_volume { channel, v }` avec v dans 0..1 */
+  setVolume(channel: Channel, v: number): Promise<void>;
+  /** Commande `start_stream` */
+  startStream(): Promise<void>;
+  /** Commande `stop_stream` */
+  stopStream(): Promise<void>;
+  /** Commande `get_stats` -> StatsSnapshot */
+  getStats(): Promise<StatsSnapshot>;
+  /** Commande `get_status` -> Status */
+  getStatus(): Promise<Status>;
+  /** Commande `login_start` -> DeviceCode */
+  loginStart(): Promise<DeviceCode>;
+  /** Commande `login_poll` -> LoginPoll */
+  loginPoll(): Promise<LoginPoll>;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tauri (NON VÉRIFIÉ avant la tâche 12)
+
+interface TauriGlobal {
+  core: { invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> };
+}
+
+/** Appelle `window.__TAURI__.core.invoke`, présent si `app.withGlobalTauri` vaut true. */
+export function tauriApi(tauri: TauriGlobal): Api {
+  const call = <T>(cmd: string, args?: Record<string, unknown>) => tauri.core.invoke<T>(cmd, args);
+  return {
+    listScenes: () => call('list_scenes'),
+    applyScene: (name) => call('apply_scene', { name }),
+    saveScene: (scene) => call('save_scene', { scene }),
+    getVolume: (channel) => call('get_volume', { channel }),
+    setVolume: (channel, v) => call('set_volume', { channel, v }),
+    startStream: () => call('start_stream'),
+    stopStream: () => call('stop_stream'),
+    getStats: () => call('get_stats'),
+    getStatus: () => call('get_status'),
+    loginStart: () => call('login_start'),
+    loginPoll: () => call('login_poll'),
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Mock
+
+export interface MockCall {
+  cmd: string;
+  args: unknown;
+}
+
+export interface MockOptions {
+  webcamPresent?: boolean;
+  loggedIn?: boolean;
+  /** `null` : viewers inconnus. */
+  viewers?: number | null;
+  /** Nombre d'interrogations `login_poll` avant `done`. */
+  pollsBeforeDone?: number;
+}
+
+export interface MockApi extends Api {
+  calls: MockCall[];
+  /** Pour les tests : change l'état simulé du matériel. */
+  setWebcamPresent(v: boolean): void;
+}
+
+const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+
+function defaultScenes(nowSecs: number): Scene[] {
+  const full = { x: 0, y: 0, w: 1, h: 1 };
+  return [
+    {
+      name: 'Démarrage',
+      items: [
+        { kind: { type: 'Countdown', targetUnixSecs: nowSecs + 300 }, transform: { x: 0.25, y: 0.4, w: 0.5, h: 0.2 } },
+        { kind: { type: 'Text', text: 'La session commence bientôt' }, transform: { x: 0.1, y: 0.2, w: 0.8, h: 0.15 } },
+      ],
+    },
+    { name: 'Jeu', items: [{ kind: { type: 'Screen' }, transform: full }] },
+    {
+      name: 'Jeu + Webcam',
+      items: [
+        { kind: { type: 'Screen' }, transform: full },
+        { kind: { type: 'Webcam' }, transform: { x: 0.72, y: 0.7, w: 0.26, h: 0.26 } },
+      ],
+    },
+    { name: 'Webcam', items: [{ kind: { type: 'Webcam' }, transform: full }] },
+    {
+      name: 'Fin',
+      items: [{ kind: { type: 'Text', text: "Merci d'avoir regardé" }, transform: { x: 0.1, y: 0.4, w: 0.8, h: 0.2 } }],
+    },
+  ];
+}
+
+export function createMockApi(opts: MockOptions = {}): MockApi {
+  const o = { webcamPresent: true, loggedIn: true, viewers: 42 as number | null, pollsBeforeDone: 2, ...opts };
+  let scenes = defaultScenes(Math.floor(Date.now() / 1000));
+  const volumes: Record<Channel, number> = { Mic: 0.8, Desktop: 0.6 };
+  let streaming = false;
+  let startedAt = 0;
+  let polls = 0;
+  let loggedIn = o.loggedIn;
+  let webcam = o.webcamPresent;
+  const calls: MockCall[] = [];
+  const log = (cmd: string, args?: unknown) => calls.push({ cmd, args: args === undefined ? null : clone(args) });
+
+  return {
+    calls,
+    setWebcamPresent: (v) => {
+      webcam = v;
+    },
+    async listScenes() {
+      log('list_scenes');
+      return clone(scenes);
+    },
+    async applyScene(name) {
+      log('apply_scene', { name });
+    },
+    async saveScene(scene) {
+      log('save_scene', { scene });
+      scenes = scenes.map((s) => (s.name === scene.name ? clone(scene) : s));
+    },
+    async getVolume(channel) {
+      log('get_volume', { channel });
+      return volumes[channel];
+    },
+    async setVolume(channel, v) {
+      log('set_volume', { channel, v });
+      volumes[channel] = v;
+    },
+    async startStream() {
+      log('start_stream');
+      streaming = true;
+      startedAt = Date.now();
+    },
+    async stopStream() {
+      log('stop_stream');
+      streaming = false;
+    },
+    async getStats() {
+      log('get_stats');
+      return {
+        viewers: o.viewers,
+        uptimeSecs: streaming ? Math.floor((Date.now() - startedAt) / 1000) : 0,
+        engine: streaming
+          ? { bitrateKbps: 6000, droppedFrames: 3, fps: 60, cpuPct: 18, gpuPct: 32 }
+          : { bitrateKbps: 0, droppedFrames: 0, fps: 0, cpuPct: 4, gpuPct: 2 },
+      };
+    },
+    async getStatus() {
+      log('get_status');
+      return { streaming, webcamPresent: webcam, loggedIn };
+    },
+    async loginStart() {
+      log('login_start');
+      polls = 0;
+      return { userCode: 'ABCD-EFGH', verificationUri: 'https://www.twitch.tv/activate' };
+    },
+    async loginPoll() {
+      log('login_poll');
+      polls += 1;
+      if (polls >= o.pollsBeforeDone) {
+        loggedIn = true;
+        return { state: 'done' };
+      }
+      return { state: 'pending' };
+    },
+  };
+}
+
+/** Choisit l'implémentation : Tauri si `window.__TAURI__` existe, sinon le mock (options lues dans l'URL). */
+export function selectApi(): Api {
+  const tauri = (window as unknown as { __TAURI__?: TauriGlobal }).__TAURI__;
+  if (tauri?.core?.invoke) return tauriApi(tauri);
+  const q = new URLSearchParams(location.search);
+  const viewers = q.get('viewers');
+  const mock = createMockApi({
+    webcamPresent: q.get('webcam') !== '0',
+    loggedIn: q.get('login') !== '0',
+    viewers: viewers === 'null' ? null : viewers ? Number(viewers) : 42,
+  });
+  // Observation par les tests et l'aperçu : journal des appels et réglages du faux matériel.
+  (window as unknown as { __mock: MockApi }).__mock = mock;
+  return mock;
+}

@@ -18,6 +18,21 @@ function ipad(name: 'iPad Pro 11' | 'iPad Pro 11 landscape') {
   };
 }
 
+function desktop() {
+  const { defaultBrowserType: _ignored, ...device } = devices['Desktop Chrome'];
+  return {
+    ...device,
+    browserName: 'chromium' as const,
+    viewport: { width: 1440, height: 900 },
+    colorScheme: 'light' as const,
+    locale: 'fr-FR',
+    launchOptions: { executablePath },
+  };
+}
+
+// Fenêtre principale : construite puis servie en statique (mock de l'API, aucun Tauri).
+const MAIN_PORT = 4391;
+
 export default defineConfig({
   testDir: './tests',
   fullyParallel: true,
@@ -26,9 +41,23 @@ export default defineConfig({
   workers: 4,
   reporter: [['list']],
   outputDir: './test-results',
-  use: { trace: 'off' },
+  use: { trace: 'off', baseURL: `http://127.0.0.1:${MAIN_PORT}` },
+  webServer: {
+    command: 'node build-main.mjs && node serve-main.mjs',
+    url: `http://127.0.0.1:${MAIN_PORT}/`,
+    reuseExistingServer: false,
+    timeout: 60_000,
+    env: { MAIN_PORT: String(MAIN_PORT) },
+  },
   projects: [
-    { name: 'ipad-portrait', use: ipad('iPad Pro 11') },
-    { name: 'ipad-paysage', use: ipad('iPad Pro 11 landscape'), grep: /@paysage/ },
+    // Page de tchat (tâche 11a)
+    { name: 'ipad-portrait', testMatch: /chat\.spec\.ts/, use: ipad('iPad Pro 11') },
+    { name: 'ipad-paysage', testMatch: /chat\.spec\.ts/, use: ipad('iPad Pro 11 landscape'), grep: /@paysage/ },
+    // Fenêtre principale (tâche 11b)
+    { name: 'main-desktop', testMatch: /(^|\/)main\.spec\.ts$/, use: desktop() },
+    { name: 'main-ipad', testMatch: /(^|\/)main\.spec\.ts$/, use: ipad('iPad Pro 11') },
+    { name: 'main-ipad-paysage', testMatch: /(^|\/)main\.spec\.ts$/, use: ipad('iPad Pro 11 landscape'), grep: /@paysage/ },
+    // Logique pure
+    { name: 'unit', testMatch: /unit-main\.spec\.ts/ },
   ],
 });

@@ -1,0 +1,940 @@
+// Fenêtre principale (tâche 11b) : l'API est simulée par `mockApi` (window.__mock), page servie en statique.
+import { mkdirSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const shots = resolve(here, '../screenshots/main');
+
+type Pointer = 'touch' | 'pen' | 'mouse';
+interface Call { cmd: string; args: any }
+interface Box { x: number; y: number; width: number; height: number }
+
+const SCENES = ['Démarrage', 'Jeu', 'Jeu + Webcam', 'Webcam', 'Fin'];
+
+let violations: string[];
+let consoleErrors: string[];
+
+test.beforeEach(async ({ page }) => {
+  violations = [];
+  consoleErrors = [];
+  page.on('console', (m) => {
+    if (m.type() === 'error') consoleErrors.push(m.text());
+  });
+  page.on('pageerror', (e) => consoleErrors.push(String(e)));
+  page.on('requestfailed', (r) => consoleErrors.push(`requête échouée ${r.url()}`));
+  await page.addInitScript(() => {
+    document.addEventListener('securitypolicyviolation', (e) => {
+      ((window as unknown as { __csp: string[] }).__csp ??= []).push(`${e.violatedDirective} ${e.blockedURI}`);
+    });
+  });
+});
+
+test.afterEach(async ({ page }) => {
+  const v = await page.evaluate(() => (window as unknown as { __csp?: string[] }).__csp ?? []).catch(() => []);
+  violations.push(...v);
+  expect(violations, 'violations de la politique CSP').toEqual([]);
+  expect(consoleErrors, 'erreurs de console').toEqual([]);
+});
+
+async function open(page: Page, query = ''): Promise<void> {
+  await page.goto('/' + query);
+  await expect(page.locator('#scenes .scene-btn')).toHaveCount(5);
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+}
+
+const calls = (page: Page, cmd?: string): Promise<Call[]> =>
+  page.evaluate((c) => {
+    const all = (window as unknown as { __mock: { calls: Call[] } }).__mock.calls;
+    return c ? all.filter((x) => x.cmd === c) : all.slice();
+  }, cmd);
+
+const lastSaved = async (page: Page) => (await calls(page, 'save_scene')).at(-1)!.args.scene as {
+  name: string;
+  items: { kind: { type: string; text?: string; targetUnixSecs?: number }; transform: { x: number; y: number; w: number; h: number } }[];
+};
+
+const sceneBtn = (page: Page, name: string) => page.locator('#scenes .scene-btn', { hasText: new RegExp(`^${name.replace('+', '\\+')}$`) });
+const frame = (page: Page) => page.locator('#cadre');
+const item = (page: Page, kind: string) => page.locator(`#cadre .item[data-kind="${kind}"]`);
+const direct = (page: Page) => page.locator('#direct');
+
+const T0 = new Date('2026-12-04T10:00:00Z');
+/** Horloge simulée puis figée : les minuteries n'avancent que par `page.clock.runFor`. */
+async function openFrozen(page: Page, query = ''): Promise<void> {
+  await page.clock.install({ time: T0 });
+  await open(page, query);
+  await page.clock.pauseAt(new Date(T0.getTime() + 60_000));
+}
+
+async function box(l: Locator): Promise<Box> {
+  const b = await l.boundingBox();
+  if (!b) throw new Error('élément invisible');
+  return b;
+}
+
+async function sceneBoxes(page: Page): Promise<Box[]> {
+  const out: Box[] = [];
+  for (const b of await page.locator('#scenes .scene-btn').all()) out.push(await box(b));
+  return out;
+}
+
+/** Attend la fin des animations (état observable, sans délai fixe). */
+async function settled(l: Locator): Promise<void> {
+  await l.evaluate((e) => Promise.all(e.getAnimations({ subtree: true }).map((a) => a.finished)).then(() => undefined));
+}
+
+/** Session de pointeur : événements réels (souris, tactile et stylet via CDP). */
+async function pointer(page: Page, type: Pointer) {
+  const cdp = type === 'mouse' ? null : await page.context().newCDPSession(page);
+  let last = { x: 0, y: 0 };
+  return {
+    async down(x: number, y: number) {
+      last = { x, y };
+      if (type === 'touch') await cdp!.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+      else if (type === 'pen') {
+        await cdp!.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, pointerType: 'pen' });
+        await cdp!.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1, pointerType: 'pen' });
+      } else {
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+      }
+    },
+    async move(x: number, y: number, steps = 6) {
+      const from = last;
+      for (let i = 1; i <= steps; i++) {
+        const px = from.x + ((x - from.x) * i) / steps;
+        const py = from.y + ((y - from.y) * i) / steps;
+        if (type === 'touch') await cdp!.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: px, y: py }] });
+        else if (type === 'pen') await cdp!.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: px, y: py, button: 'left', buttons: 1, pointerType: 'pen' });
+        else await page.mouse.move(px, py);
+      }
+      last = { x, y };
+    },
+    async up() {
+      if (type === 'touch') await cdp!.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      else if (type === 'pen') await cdp!.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: last.x, y: last.y, button: 'left', buttons: 0, clickCount: 1, pointerType: 'pen' });
+      else await page.mouse.up();
+    },
+    async detach() {
+      await cdp?.detach();
+    },
+  };
+}
+
+async function watchPointerType(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const w = window as unknown as { __pt: string[] };
+    w.__pt = [];
+    document.addEventListener('pointerdown', (e) => w.__pt.push(e.pointerType), true);
+  });
+}
+const pointerTypes = (page: Page) => page.evaluate(() => (window as unknown as { __pt: string[] }).__pt);
+
+/** Sélectionne un élément en touchant un point de lui qui n'est pas recouvert par un autre. */
+async function selectItem(page: Page, kind: string): Promise<void> {
+  const l = item(page, kind);
+  const b = await box(l);
+  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+  await expect(l).toHaveAttribute('data-selected', 'true');
+}
+
+async function audit44(page: Page, label: string): Promise<void> {
+  const small = await page.evaluate(() => {
+    const sel = 'button, input, textarea, select, a[href], [role="switch"], [role="button"], [tabindex]:not([tabindex="-1"])';
+    const out: string[] = [];
+    for (const el of document.querySelectorAll<HTMLElement>(sel)) {
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) continue;
+      if (el.classList.contains('item')) {
+        // Contenu de l'aperçu : le dessin garde la géométrie du flux, la zone d'appui (::before) s'étend à 44 px.
+        const b = getComputedStyle(el, '::before');
+        if (parseFloat(b.width) < 43.9 || parseFloat(b.height) < 43.9) out.push(`ITEM zone d'appui ${b.width}x${b.height}`);
+        continue;
+      }
+      if (r.width < 43.99 || r.height < 43.99) out.push(`${el.tagName}#${el.id}.${el.className} ${r.width}x${r.height}`);
+    }
+    return out;
+  });
+  expect(small, label).toEqual([]);
+}
+
+// ---------------------------------------------------------------------------
+// Chargement et scènes
+
+test('affiche les cinq scènes par défaut et applique la première au démarrage', async ({ page }) => {
+  await open(page);
+  const names = await page.locator('#scenes .scene-btn').allInnerTexts();
+  expect(names.map((n) => n.trim())).toEqual(SCENES);
+  await expect(sceneBtn(page, 'Démarrage')).toHaveAttribute('aria-pressed', 'true');
+  const cmds = (await calls(page)).map((c) => c.cmd);
+  expect(cmds.indexOf('list_scenes')).toBeGreaterThanOrEqual(0);
+  const applied = await calls(page, 'apply_scene');
+  expect(applied[0]!.args).toEqual({ name: 'Démarrage' });
+  await expect(page.locator('html')).toHaveAttribute('lang', 'fr');
+});
+
+test('choisir une scène change l\'aperçu et appelle apply_scene', async ({ page }) => {
+  await open(page);
+  await sceneBtn(page, 'Jeu + Webcam').click();
+  await expect(sceneBtn(page, 'Jeu + Webcam')).toHaveAttribute('aria-pressed', 'true');
+  await expect(sceneBtn(page, 'Démarrage')).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('#cadre .item')).toHaveCount(2);
+  await expect(item(page, 'screen')).toContainText('Écran');
+  await expect(item(page, 'webcam')).toContainText('Webcam');
+  expect((await calls(page, 'apply_scene')).at(-1)!.args).toEqual({ name: 'Jeu + Webcam' });
+});
+
+test('barre de scènes au clavier : flèches, Début, Fin, Entrée', async ({ page }) => {
+  await open(page);
+  await sceneBtn(page, 'Démarrage').focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(sceneBtn(page, 'Jeu')).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(sceneBtn(page, 'Fin')).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(sceneBtn(page, 'Démarrage')).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await expect(sceneBtn(page, 'Fin')).toBeFocused();
+  await page.keyboard.press('Home');
+  await expect(sceneBtn(page, 'Démarrage')).toBeFocused();
+  // Les flèches ne changent pas la scène : seule Entrée ou Espace l'applique.
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  expect((await calls(page, 'apply_scene')).length).toBe(1);
+  await page.keyboard.press('Enter');
+  await expect(sceneBtn(page, 'Jeu + Webcam')).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Space');
+  await expect(sceneBtn(page, 'Webcam')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('les boutons de scène gardent exactement leur place au repos, en édition et en direct @paysage', async ({ page }) => {
+  await open(page);
+  const idle = await sceneBoxes(page);
+  const startBox = await box(direct(page));
+  expect(idle).toHaveLength(5);
+  await expect(page.locator('#app')).toHaveAttribute('data-mode', 'idle');
+
+  await sceneBtn(page, 'Jeu + Webcam').click();
+  await selectItem(page, 'webcam');
+  await expect(page.locator('#app')).toHaveAttribute('data-mode', 'editing');
+  expect(await sceneBoxes(page)).toEqual(idle);
+  expect(await box(direct(page))).toEqual(startBox);
+
+  await direct(page).click();
+  await expect(page.locator('#app')).toHaveAttribute('data-mode', 'streaming');
+  expect(await sceneBoxes(page)).toEqual(idle);
+  expect(await box(direct(page))).toEqual(startBox);
+
+  // En direct, avec un élément sélectionné ou non, après changement de scène.
+  await sceneBtn(page, 'Fin').click();
+  expect(await sceneBoxes(page)).toEqual(idle);
+  await sceneBtn(page, 'Jeu + Webcam').click();
+  await selectItem(page, 'webcam');
+  expect(await sceneBoxes(page)).toEqual(idle);
+
+  // Ouvrir les menus ne déplace rien non plus.
+  await page.getByRole('button', { name: 'Ajouter' }).click();
+  await page.getByRole('button', { name: 'Statistiques' }).click();
+  expect(await sceneBoxes(page)).toEqual(idle);
+  expect(await box(direct(page))).toEqual(startBox);
+});
+
+test('la barre de scènes ne bouge pas quand la webcam est absente', async ({ page }) => {
+  await open(page);
+  const present = await sceneBoxes(page);
+  await open(page, '?webcam=0');
+  expect(await sceneBoxes(page)).toEqual(present);
+});
+
+test('le compte à rebours de la scène Démarrage affiche MM:SS et défile', async ({ page }) => {
+  await openFrozen(page);
+  const cd = item(page, 'countdown');
+  await expect(cd).toHaveText(/^0[45]:\d\d$/);
+  const before = (await cd.innerText()).trim();
+  await page.clock.runFor(3000);
+  const after = (await cd.innerText()).trim();
+  expect(after).not.toBe(before);
+  const secs = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+  expect(secs(before) - secs(after)).toBe(3);
+});
+
+// ---------------------------------------------------------------------------
+// Aperçu : glisser et redimensionner
+
+for (const type of ['mouse', 'touch', 'pen'] as const) {
+  test(`glisser un élément avec ${type} : suit le pointeur au pixel près puis se dépose @paysage`, async ({ page }) => {
+    await open(page);
+    await sceneBtn(page, 'Jeu + Webcam').click();
+    const cam = item(page, 'webcam');
+    const f = await box(frame(page));
+    const b0 = await box(cam);
+    await watchPointerType(page);
+    const p = await pointer(page, type);
+    const sx = b0.x + b0.width / 2;
+    const sy = b0.y + b0.height / 2;
+    // Déplacement hors de toute ligne d'aimantation : -0,1 en x, -0,1 en y.
+    const dx = -0.1 * f.width;
+    const dy = -0.1 * f.height;
+    await p.down(sx, sy);
+    await p.move(sx + dx, sy + dy);
+    // En cours de glissement : l'élément est soulevé et suit le pointeur à 1 px près, sans aimantation.
+    await expect(cam).toHaveAttribute('data-leve', 'true');
+    // Les évènements de pointeur tactiles sont alignés sur l'image : on attend le dernier déplacement.
+    await expect.poll(async () => Math.abs((await box(cam)).x - (b0.x + dx))).toBeLessThanOrEqual(1);
+    await expect.poll(async () => Math.abs((await box(cam)).y - (b0.y + dy))).toBeLessThanOrEqual(1);
+    await p.up();
+    await p.detach();
+    await expect(cam).not.toHaveAttribute('data-leve', 'true');
+    expect((await pointerTypes(page))[0]).toBe(type);
+    const saved = (await lastSaved(page)).items[1]!;
+    expect(saved.kind.type).toBe('Webcam');
+    expect(saved.transform.x).toBeCloseTo(0.72 - 0.1, 2);
+    expect(saved.transform.y).toBeCloseTo(0.7 - 0.1, 2);
+    expect(saved.transform.w).toBeCloseTo(0.26, 9);
+    expect(saved.transform.h).toBeCloseTo(0.26, 9);
+    // Le rendu final correspond à la valeur enregistrée.
+    await settled(cam);
+    const fin = await box(cam);
+    expect(Math.abs(fin.x - (f.x + saved.transform.x * f.width))).toBeLessThanOrEqual(1);
+    expect(Math.abs(fin.y - (f.y + saved.transform.y * f.height))).toBeLessThanOrEqual(1);
+  });
+
+  test(`glisser hors du cadre avec ${type} : le résultat reste dans le cadre`, async ({ page }) => {
+    await open(page);
+    await sceneBtn(page, 'Jeu + Webcam').click();
+    const f = await box(frame(page));
+    const b0 = await box(item(page, 'webcam'));
+    const p = await pointer(page, type);
+    await p.down(b0.x + b0.width / 2, b0.y + b0.height / 2);
+    await p.move(f.x + f.width + 200, f.y + f.height + 200);
+    await p.up();
+    await p.detach();
+    const t = (await lastSaved(page)).items[1]!.transform;
+    expect(t.x + t.w).toBeLessThanOrEqual(1 + 1e-9);
+    expect(t.y + t.h).toBeLessThanOrEqual(1 + 1e-9);
+    expect(t.x + t.w).toBeCloseTo(1, 6);
+    expect(t.y + t.h).toBeCloseTo(1, 6);
+    const p2 = await pointer(page, type);
+    const b1 = await box(item(page, 'webcam'));
+    await p2.down(b1.x + b1.width / 2, b1.y + b1.height / 2);
+    await p2.move(f.x - 300, f.y - 300);
+    await p2.up();
+    await p2.detach();
+    const t2 = (await lastSaved(page)).items[1]!.transform;
+    expect(t2.x).toBeCloseTo(0, 6);
+    expect(t2.y).toBeCloseTo(0, 6);
+    expect(t2.w).toBeCloseTo(0.26, 9);
+  });
+
+  test(`redimensionner avec ${type} par la poignée sud-est puis nord-ouest, borné au cadre`, async ({ page }) => {
+    await open(page);
+    await sceneBtn(page, 'Jeu + Webcam').click();
+    await selectItem(page, 'webcam');
+    const f = await box(frame(page));
+    const cam = item(page, 'webcam');
+    const se = cam.locator('.poignee[data-handle="se"]');
+    const hb = await box(se);
+    const p = await pointer(page, type);
+    await p.down(hb.x + hb.width / 2, hb.y + hb.height / 2);
+    await p.move(hb.x + hb.width / 2 - 0.08 * f.width, hb.y + hb.height / 2 - 0.08 * f.height);
+    await p.up();
+    let t = (await lastSaved(page)).items[1]!.transform;
+    expect(t.x).toBeCloseTo(0.72, 3);
+    expect(t.y).toBeCloseTo(0.7, 3);
+    expect(t.w).toBeCloseTo(0.26 - 0.08, 2);
+    expect(t.h).toBeCloseTo(0.26 - 0.08, 2);
+    // Nord-ouest tiré très loin hors du cadre : le bord opposé reste, le coin se cale sur le cadre.
+    const nw = cam.locator('.poignee[data-handle="nw"]');
+    const nb = await box(nw);
+    await p.down(nb.x + nb.width / 2, nb.y + nb.height / 2);
+    await p.move(f.x - 400, f.y - 400);
+    await p.up();
+    await p.detach();
+    const t2 = (await lastSaved(page)).items[1]!.transform;
+    expect(t2.x).toBeCloseTo(0, 6);
+    expect(t2.y).toBeCloseTo(0, 6);
+    expect(t2.x + t2.w).toBeCloseTo(t.x + t.w, 6);
+    expect(t2.y + t2.h).toBeCloseTo(t.y + t.h, 6);
+  });
+}
+
+test('les huit poignées existent avec une zone d\'appui d\'au moins 44 px, et l\'élément ne défile pas au toucher', async ({ page }) => {
+  await open(page);
+  await sceneBtn(page, 'Jeu + Webcam').click();
+  await selectItem(page, 'webcam');
+  const cam = item(page, 'webcam');
+  const hs = cam.locator('.poignee');
+  await expect(hs).toHaveCount(8);
+  for (const h of await hs.all()) {
+    const b = await box(h);
+    expect(b.width).toBeGreaterThanOrEqual(44);
+    expect(b.height).toBeGreaterThanOrEqual(44);
+    expect(await h.evaluate((e) => getComputedStyle(e).touchAction)).toBe('none');
+  }
+  expect(await cam.evaluate((e) => getComputedStyle(e).touchAction)).toBe('none');
+  // Les poignées ne sont visibles que sur l'élément sélectionné.
+  await expect(item(page, 'screen').locator('.poignee')).toHaveCount(0);
+});
+
+test('aimantation : guides visibles pendant le glissement, calage au dépôt', async ({ page }) => {
+  await open(page);
+  await sceneBtn(page, 'Jeu + Webcam').click();
+  const f = await box(frame(page));
+  const cam = item(page, 'webcam');
+  const b0 = await box(cam);
+  const p = await pointer(page, 'mouse');
+  const cx = b0.x + b0.width / 2;
+  const cy = b0.y + b0.height / 2;
+  // Le centre de l'élément visé à 3 px à droite du milieu du cadre.
+  const targetCx = f.x + f.width / 2 + 3;
+  await p.down(cx, cy);
+  await p.move(targetCx, cy - 0.1 * f.height);
+  await expect(page.locator('#cadre .guide[data-axe="x"]:not([hidden])')).toHaveCount(1);
+  await expect.poll(async () => { const m = await box(cam); return Math.abs(m.x + m.width / 2 - targetCx); }).toBeLessThanOrEqual(1);
+  await p.up();
+  await p.detach();
+  await expect(page.locator('#cadre .guide:not([hidden])')).toHaveCount(0);
+  const t = (await lastSaved(page)).items[1]!.transform;
+  expect(t.x + t.w / 2).toBeCloseTo(0.5, 9);
+  // Hors de portée : pas de guide.
+  const p2 = await pointer(page, 'mouse');
+  const b1 = await box(cam);
+  await p2.down(b1.x + b1.width / 2, b1.y + b1.height / 2);
+  await p2.move(b1.x + b1.width / 2 - 0.2 * f.width, b1.y + b1.height / 2 - 0.05 * f.height);
+  await expect(page.locator('#cadre .guide:not([hidden])')).toHaveCount(0);
+  await p2.up();
+  await p2.detach();
+});
+
+test('le clavier déplace l\'élément sélectionné (flèches : 1 %, Maj : 5 %) et borne au cadre', async ({ page }) => {
+  await open(page);
+  await sceneBtn(page, 'Jeu + Webcam').click();
+  const cam = item(page, 'webcam');
+  await cam.focus();
+  await page.keyboard.press('Enter');
+  await expect(cam).toHaveAttribute('data-selected', 'true');
+  await page.keyboard.press('ArrowLeft');
+  let t = (await lastSaved(page)).items[1]!.transform;
+  expect(t.x).toBeCloseTo(0.71, 9);
+  await page.keyboard.press('Shift+ArrowUp');
+  t = (await lastSaved(page)).items[1]!.transform;
+  expect(t.y).toBeCloseTo(0.65, 9);
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Shift+ArrowRight');
+  t = (await lastSaved(page)).items[1]!.transform;
+  expect(t.x + t.w).toBeCloseTo(1, 9);
+});
+
+test('toucher le fond de l\'aperçu désélectionne', async ({ page }) => {
+  await open(page);
+  await sceneBtn(page, 'Fin').click();
+  await selectItem(page, 'text');
+  await expect(page.locator('#app')).toHaveAttribute('data-mode', 'editing');
+  const f = await box(frame(page));
+  await page.mouse.click(f.x + 6, f.y + 6);
+  await expect(page.locator('#app')).toHaveAttribute('data-mode', 'idle');
+  await expect(item(page, 'text')).not.toHaveAttribute('data-selected', 'true');
+});
+
+// ---------------------------------------------------------------------------
+// Ajout, édition, suppression
+
+test('le menu Ajouter a une encoche qui change d\'état, ouvre Texte et Compte à rebours', async ({ page }) => {
+  await open(page);
+  const bouton = page.getByRole('button', { name: 'Ajouter' });
+  const notch = bouton.locator('.encoche');
+  await expect(bouton).toHaveAttribute('aria-expanded', 'false');
+  expect(await notch.evaluate((e) => getComputedStyle(e).rotate)).toMatch(/^(none|0deg)$/);
+  await bouton.click();
+  await expect(bouton).toHaveAttribute('aria-expanded', 'true');
+  await settled(bouton);
+  expect(await notch.evaluate((e) => getComputedStyle(e).rotate)).toBe('180deg');
+  const menu = page.locator('#ajouter-menu');
+  await expect(menu.getByRole('button')).toHaveText(['Texte', 'Compte à rebours']);
+  await page.keyboard.press('Escape');
+  await expect(bouton).toHaveAttribute('aria-expanded', 'false');
+  await expect(menu).toBeHidden();
+  await bouton.click();
+  await page.mouse.click(5, 5);
+  await expect(bouton).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('ajouter un texte dans la scène courante, le sélectionner, l\'enregistrer', async ({ page }) => {
+  await open(page);
+  await sceneBtn(page, 'Jeu').click();
+  await page.getByRole('button', { name: 'Ajouter' }).click();
+  await page.locator('#ajouter-menu').getByRole('button', { name: 'Texte' }).click();
+  await expect(page.getByRole('button', { name: 'Ajouter' })).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#cadre .item')).toHaveCount(2);
+  const txt = item(page, 'text');
+  await expect(txt).toHaveText('Texte');
+  await expect(txt).toHaveAttribute('data-selected', 'true');
+  await expect(page.locator('#app')).toHaveAttribute('data-mode', 'editing');
+  const saved = await lastSaved(page);
+  expect(saved.name).toBe('Jeu');
+  expect(saved.items).toHaveLength(2);
+  expect(saved.items[1]!.kind).toEqual({ type: 'Text', text: 'Texte' });
+  // Les autres scènes ne sont pas touchées.
+  await sceneBtn(page, 'Fin').click();
+  await expect(page.locator('#cadre .item')).toHaveCount(1);
+});
+
+test('ajouter un compte à rebours : 5 minutes par défaut', async ({ page }) => {
+  await open(page);
+  await sceneBtn(page, 'Jeu').click();
+  await page.getByRole('button', { name: 'Ajouter' }).click();
+  await page.locator('#ajouter-menu').getByRole('button', { name: 'Compte à rebours' }).click();
+  const cd = item(page, 'countdown');
+  await expect(cd).toHaveText(/^0[45]:\d\d$/);
+  const saved = await lastSaved(page);
+  const k = saved.items[1]!.kind;
+  expect(k.type).toBe('Countdown');
+  const now = Math.floor(Date.now() / 1000);
+  expect(Math.abs(k.targetUnixSecs! - (now + 300))).toBeLessThanOrEqual(5);
+  await expect(page.locator('#outil-champ')).toHaveValue('5');
+});
+
+test('modifier la durée du compte à rebours : un seul champ, minutes à partir de maintenant', async ({ page }) => {
+  await open(page);
+  await selectItem(page, 'countdown');
+  const champ = page.locator('#outil-champ');
+  await expect(champ).toHaveAccessibleName('Durée en minutes');
+  await champ.fill('12');
+  await champ.press('Enter');
+  const k = (await lastSaved(page)).items[0]!.kind;
+  const now = Math.floor(Date.now() / 1000);
+  expect(Math.abs(k.targetUnixSecs! - (now + 720))).toBeLessThanOrEqual(5);
+  await expect(item(page, 'countdown')).toHaveText(/^1[12]:\d\d$/);
+  // Valeur invalide : refusée, l'ancienne cible est conservée et le champ revient à la durée restante.
+  const before = (await calls(page, 'save_scene')).length;
+  await champ.fill('abc');
+  await champ.press('Enter');
+  expect((await calls(page, 'save_scene')).length).toBe(before);
+  await expect(champ).toHaveValue(/^1[23]$/);
+});
+
+test('éditer un texte : saisie immédiate dans l\'aperçu, enregistrée à la validation', async ({ page }) => {
+  await open(page);
+  await sceneBtn(page, 'Fin').click();
+  await selectItem(page, 'text');
+  const champ = page.locator('#outil-champ');
+  await expect(champ).toHaveAccessibleName('Texte');
+  await expect(champ).toHaveValue("Merci d'avoir regardé");
+  await champ.fill('À bientôt');
+  await expect(item(page, 'text')).toHaveText('À bientôt');
+  await champ.press('Enter');
+  expect((await lastSaved(page)).items[0]!.kind).toEqual({ type: 'Text', text: 'À bientôt' });
+});
+
+test('supprimer : bouton de la barre d\'outils, touches Suppr et Retour arrière', async ({ page }) => {
+  await open(page);
+  await sceneBtn(page, 'Démarrage').click();
+  await expect(page.locator('#cadre .item')).toHaveCount(2);
+  await selectItem(page, 'text');
+  await page.getByRole('button', { name: 'Supprimer' }).click();
+  await expect(page.locator('#cadre .item')).toHaveCount(1);
+  expect((await lastSaved(page)).items).toHaveLength(1);
+  await expect(page.locator('#app')).toHaveAttribute('data-mode', 'idle');
+  await selectItem(page, 'countdown');
+  await page.keyboard.press('Delete');
+  await expect(page.locator('#cadre .item')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Ajouter' }).click();
+  await page.locator('#ajouter-menu').getByRole('button', { name: 'Texte' }).click();
+  await expect(item(page, 'text')).toBeVisible();
+  await page.locator('#cadre').focus();
+  await item(page, 'text').focus();
+  await page.keyboard.press('Backspace');
+  await expect(page.locator('#cadre .item')).toHaveCount(0);
+});
+
+test('Suppr et Retour arrière dans le champ de saisie n\'effacent pas l\'élément', async ({ page }) => {
+  await open(page);
+  await sceneBtn(page, 'Fin').click();
+  await selectItem(page, 'text');
+  const champ = page.locator('#outil-champ');
+  await champ.focus();
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Delete');
+  await expect(page.locator('#cadre .item')).toHaveCount(1);
+  await expect(champ).toHaveValue("Merci d'avoir regardé".slice(0, -1));
+});
+
+test('un texte contenant du HTML reste du texte (XSS)', async ({ page }) => {
+  await open(page);
+  await sceneBtn(page, 'Fin').click();
+  await selectItem(page, 'text');
+  const payload = '<img src=x onerror="window.__xss=1"><script>window.__xss=2</script>';
+  await page.locator('#outil-champ').fill(payload);
+  await page.locator('#outil-champ').press('Enter');
+  const txt = item(page, 'text');
+  await expect(txt).toHaveText(payload);
+  await expect(txt.locator('img, script')).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { __xss?: number }).__xss)).toBeUndefined();
+  // Aussi dans le nom accessible et après rechargement de la scène.
+  await sceneBtn(page, 'Jeu').click();
+  await sceneBtn(page, 'Fin').click();
+  await expect(item(page, 'text')).toHaveText(payload);
+  await expect(page.locator('#cadre img, #cadre script')).toHaveCount(0);
+});
+
+test('un texte très long est rogné dans son cadre sans agrandir l\'élément', async ({ page }) => {
+  await open(page);
+  await sceneBtn(page, 'Fin').click();
+  const txt = item(page, 'text');
+  const before = await box(txt);
+  await selectItem(page, 'text');
+  await page.locator('#outil-champ').fill('Mot'.repeat(60) + ' ' + 'phrase très longue '.repeat(10));
+  const after = await box(txt);
+  expect(after).toEqual(before);
+  const contenu = txt.locator('.item-contenu');
+  expect(await contenu.evaluate((e) => getComputedStyle(e).overflow)).toBe('hidden');
+  const inner = await contenu.evaluate((e) => ({ sw: e.scrollWidth, cw: e.clientWidth }));
+  expect(inner.sw).toBeLessThanOrEqual(inner.cw + 1);
+});
+
+// ---------------------------------------------------------------------------
+// Mixeur
+
+test('le mixeur a exactement deux curseurs 0 à 100 et transmet le volume par l\'API', async ({ page }) => {
+  await open(page);
+  const sliders = page.locator('input[type="range"]');
+  await expect(sliders).toHaveCount(2);
+  const mic = page.getByLabel('Micro');
+  const bureau = page.getByLabel('Bureau');
+  for (const s of [mic, bureau]) {
+    await expect(s).toHaveAttribute('min', '0');
+    await expect(s).toHaveAttribute('max', '100');
+    expect((await box(s)).height).toBeGreaterThanOrEqual(44);
+  }
+  // Valeurs initiales lues par get_volume.
+  await expect(mic).toHaveValue('80');
+  await expect(page.locator('#vol-mic-val')).toHaveText('80');
+  await expect(bureau).toHaveValue('60');
+  await mic.fill('35');
+  await expect(page.locator('#vol-mic-val')).toHaveText('35');
+  await expect.poll(async () => (await calls(page, 'set_volume')).at(-1)?.args).toEqual({ channel: 'Mic', v: 0.35 });
+  await bureau.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#vol-bureau-val')).toHaveText('61');
+  await expect.poll(async () => (await calls(page, 'set_volume')).at(-1)?.args).toEqual({ channel: 'Desktop', v: 0.61 });
+  await page.keyboard.press('End');
+  await expect(page.locator('#vol-bureau-val')).toHaveText('100');
+  await expect.poll(async () => (await calls(page, 'set_volume')).at(-1)?.args).toEqual({ channel: 'Desktop', v: 1 });
+  await page.keyboard.press('Home');
+  await expect.poll(async () => (await calls(page, 'set_volume')).at(-1)?.args).toEqual({ channel: 'Desktop', v: 0 });
+  expect(await mic.evaluate((e) => parseInt(getComputedStyle(e, '::-webkit-slider-thumb').height, 10))).toBeGreaterThanOrEqual(44);
+});
+
+test('un glissement rapide du curseur n\'inonde pas l\'API mais envoie la valeur finale', async ({ page }) => {
+  await open(page);
+  const mic = page.getByLabel('Micro');
+  const b = await box(mic);
+  await page.mouse.move(b.x + 30, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width - 30, b.y + b.height / 2, { steps: 60 });
+  await page.mouse.up();
+  const v = Number(await mic.inputValue());
+  expect(v).toBeGreaterThan(80);
+  await expect.poll(async () => (await calls(page, 'set_volume')).at(-1)?.args).toEqual({ channel: 'Mic', v: v / 100 });
+  expect((await calls(page, 'set_volume')).length).toBeLessThan(40);
+});
+
+// ---------------------------------------------------------------------------
+// Direct
+
+test('le bouton de direct garde sa boîte ; l\'arrêt demande une confirmation armée', async ({ page }) => {
+  await openFrozen(page);
+  const b0 = await box(direct(page));
+  await expect(direct(page)).toHaveText('Démarrer le direct');
+  await direct(page).click();
+  await expect(direct(page)).toHaveText('Arrêter le direct');
+  await expect(page.locator('#app')).toHaveAttribute('data-mode', 'streaming');
+  expect((await calls(page, 'start_stream')).length).toBe(1);
+  expect(await box(direct(page))).toEqual(b0);
+  // Double appui : le premier arme, le second (dans les 600 ms) est ignoré.
+  await direct(page).dblclick();
+  await expect(direct(page)).toHaveText("Confirmer l'arrêt");
+  expect((await calls(page, 'stop_stream')).length).toBe(0);
+  expect(await box(direct(page))).toEqual(b0);
+  await expect(direct(page)).toHaveAttribute('aria-disabled', 'true');
+  // Après le délai d'armement, le bouton répond.
+  await page.clock.runFor(650);
+  await expect(direct(page)).not.toHaveAttribute('aria-disabled', 'true');
+  await direct(page).click();
+  await expect(direct(page)).toHaveText('Démarrer le direct');
+  await expect(page.locator('#app')).toHaveAttribute('data-mode', 'idle');
+  expect((await calls(page, 'stop_stream')).length).toBe(1);
+  expect(await box(direct(page))).toEqual(b0);
+});
+
+test('la confirmation d\'arrêt s\'annule seule après 8 s et ne démarre jamais deux fois', async ({ page }) => {
+  await openFrozen(page);
+  await direct(page).click();
+  await expect(direct(page)).toHaveText('Arrêter le direct');
+  expect((await calls(page, 'start_stream')).length).toBe(1);
+  await direct(page).click();
+  await expect(direct(page)).toHaveText("Confirmer l'arrêt");
+  await page.clock.runFor(500);
+  await direct(page).click({ force: true });
+  expect((await calls(page, 'stop_stream')).length).toBe(0);
+  await page.clock.runFor(8100);
+  await expect(direct(page)).toHaveText('Arrêter le direct');
+  expect((await calls(page, 'stop_stream')).length).toBe(0);
+  expect(await direct(page).getAttribute('aria-disabled')).toBeNull();
+});
+
+test('une erreur du backend est annoncée sans bloquer l\'interface', async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => {
+    const m = (window as unknown as { __mock: { startStream: () => Promise<void> } }).__mock;
+    m.startStream = () => Promise.reject(new Error('Twitch refuse'));
+  });
+  await direct(page).click();
+  await expect(page.getByRole('alert')).toContainText('Twitch refuse');
+  await expect(direct(page)).toHaveText('Démarrer le direct');
+  await expect(direct(page)).not.toHaveAttribute('aria-busy', 'true');
+});
+
+// ---------------------------------------------------------------------------
+// Statistiques
+
+test('le panneau de statistiques s\'ouvre avec une encoche et affiche les mesures', async ({ page }) => {
+  await open(page);
+  await direct(page).click();
+  await expect(direct(page)).toHaveText('Arrêter le direct');
+  const bouton = page.getByRole('button', { name: 'Statistiques' });
+  const notch = bouton.locator('.encoche');
+  await expect(bouton).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#stats-panneau')).toBeHidden();
+  expect(await notch.evaluate((e) => getComputedStyle(e).rotate)).toMatch(/^(none|0deg)$/);
+  await bouton.click();
+  await expect(bouton).toHaveAttribute('aria-expanded', 'true');
+  await settled(bouton);
+  expect(await notch.evaluate((e) => getComputedStyle(e).rotate)).toBe('180deg');
+  const stat = (k: string) => page.locator(`#stats-panneau [data-stat="${k}"]`);
+  await expect(stat('viewers')).toHaveText('42');
+  await expect(stat('uptime')).toHaveText(/^00:00:0\d$/);
+  await expect(stat('bitrate')).toHaveText(/^6\s?000 kb\/s$/);
+  await expect(stat('fps')).toHaveText('60');
+  await expect(stat('dropped')).toHaveText('3');
+  await expect(stat('cpu')).toHaveText('18 %');
+  await expect(stat('gpu')).toHaveText('32 %');
+  // La durée avance (sondage une fois par seconde tant que le panneau est ouvert).
+  await expect(stat('uptime')).toHaveText(/^00:00:0[1-9]$/, { timeout: 5000 });
+  await bouton.click();
+  await expect(bouton).toHaveAttribute('aria-expanded', 'false');
+  const n = (await calls(page, 'get_stats')).length;
+  await page.waitForTimeout(1600);
+  expect((await calls(page, 'get_stats')).length).toBe(n);
+});
+
+test('spectateurs inconnus : « inconnu »', async ({ page }) => {
+  await open(page, '?viewers=null');
+  await page.getByRole('button', { name: 'Statistiques' }).click();
+  await expect(page.locator('#stats-panneau [data-stat="viewers"]')).toHaveText('inconnu');
+  await expect(page.locator('#stats-panneau [data-stat="uptime"]')).toHaveText('00:00:00');
+});
+
+// ---------------------------------------------------------------------------
+// Webcam absente, connexion
+
+test('webcam absente : état explicite dans l\'aperçu, avertissement discret sur les scènes concernées, scènes sélectionnables', async ({ page }) => {
+  await open(page, '?webcam=0');
+  await expect(sceneBtn(page, 'Jeu + Webcam').locator('.avert')).toHaveCount(1);
+  await expect(sceneBtn(page, 'Webcam').locator('.avert')).toHaveCount(1);
+  for (const n of ['Démarrage', 'Jeu', 'Fin']) await expect(sceneBtn(page, n).locator('.avert')).toHaveCount(0);
+  await expect(sceneBtn(page, 'Webcam')).toHaveAccessibleName(/webcam absente/i);
+  await sceneBtn(page, 'Webcam').click();
+  await expect(sceneBtn(page, 'Webcam')).toHaveAttribute('aria-pressed', 'true');
+  const cam = item(page, 'webcam');
+  await expect(cam).toContainText('Webcam absente');
+  await expect(cam).toHaveAttribute('data-absente', 'true');
+  expect((await calls(page, 'apply_scene')).at(-1)!.args).toEqual({ name: 'Webcam' });
+});
+
+test('webcam présente : pas d\'avertissement, image simulée étiquetée', async ({ page }) => {
+  await open(page);
+  await expect(page.locator('.avert')).toHaveCount(0);
+  await sceneBtn(page, 'Webcam').click();
+  await expect(item(page, 'webcam')).not.toContainText('absente');
+  await expect(item(page, 'webcam')).toContainText('Webcam');
+});
+
+test('la webcam branchée à chaud met l\'aperçu à jour', async ({ page }) => {
+  await openFrozen(page, '?webcam=0');
+  await sceneBtn(page, 'Webcam').click();
+  await expect(item(page, 'webcam')).toContainText('Webcam absente');
+  await page.evaluate(() => (window as unknown as { __mock: { setWebcamPresent(v: boolean): void } }).__mock.setWebcamPresent(true));
+  await page.clock.runFor(4000);
+  await expect(item(page, 'webcam')).not.toContainText('absente');
+  await expect(page.locator('.avert')).toHaveCount(0);
+});
+
+test('connecté : aucun bouton de connexion', async ({ page }) => {
+  await open(page);
+  await expect(page.getByRole('button', { name: 'Se connecter à Twitch' })).toHaveCount(0);
+  await expect(page.locator('#twitch-etat')).toHaveText('Twitch connecté');
+});
+
+test('non connecté : un seul parcours, code et lien affichés, puis connecté', async ({ page }) => {
+  await openFrozen(page, '?login=0');
+  const bouton = page.getByRole('button', { name: 'Se connecter à Twitch' });
+  await expect(bouton).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#connexion-panneau')).toBeHidden();
+  await bouton.click();
+  await expect(bouton).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('#connexion-code')).toHaveText('ABCD-EFGH');
+  const lien = page.locator('#connexion-lien');
+  await expect(lien).toHaveText('twitch.tv/activate');
+  await expect(lien).toHaveAttribute('href', 'https://www.twitch.tv/activate');
+  await expect(lien).toHaveAttribute('rel', /noopener/);
+  await expect(page.locator('#connexion-etat')).toHaveText('En attente de validation…');
+  expect((await calls(page, 'login_start')).length).toBe(1);
+  await page.clock.runFor(2100);
+  expect((await calls(page, 'login_poll')).length).toBe(1);
+  await page.clock.runFor(2100);
+  await expect(page.locator('#twitch-etat')).toHaveText('Twitch connecté');
+  await expect(page.locator('#connexion-panneau')).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Se connecter à Twitch' })).toHaveCount(0);
+  const n = (await calls(page, 'login_poll')).length;
+  await page.clock.runFor(6000);
+  expect((await calls(page, 'login_poll')).length).toBe(n);
+});
+
+test('fermer le panneau de connexion arrête le sondage', async ({ page }) => {
+  await openFrozen(page, '?login=0');
+  const bouton = page.getByRole('button', { name: 'Se connecter à Twitch' });
+  await bouton.click();
+  await expect(page.locator('#connexion-code')).toHaveText('ABCD-EFGH');
+  await bouton.click();
+  await expect(bouton).toHaveAttribute('aria-expanded', 'false');
+  const n = (await calls(page, 'login_poll')).length;
+  await page.clock.runFor(10000);
+  expect((await calls(page, 'login_poll')).length).toBe(n);
+  // Rouvrir redemande un code.
+  await bouton.click();
+  expect((await calls(page, 'login_start')).length).toBe(2);
+});
+
+// ---------------------------------------------------------------------------
+// Qualité transverse
+
+test('chaque cible interactive fait au moins 44 px dans tous les états @paysage', async ({ page }) => {
+  await open(page, '?login=0');
+  await audit44(page, 'repos');
+  await sceneBtn(page, 'Jeu + Webcam').click();
+  await selectItem(page, 'webcam');
+  await audit44(page, 'élément sélectionné');
+  await sceneBtn(page, 'Fin').click();
+  await selectItem(page, 'text');
+  await audit44(page, 'texte sélectionné');
+  await page.getByRole('button', { name: 'Ajouter' }).click();
+  await audit44(page, 'menu ajouter');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Statistiques' }).click();
+  await audit44(page, 'statistiques');
+  await page.getByRole('button', { name: 'Se connecter à Twitch' }).click();
+  await audit44(page, 'connexion');
+  await direct(page).click();
+  await direct(page).click();
+  await audit44(page, 'confirmation d\'arrêt');
+});
+
+test('menus : un seul menu ouvert à la fois ; la touche Échap ferme et rend le focus', async ({ page }) => {
+  await open(page, '?login=0');
+  const ajouter = page.getByRole('button', { name: 'Ajouter' });
+  const connexion = page.getByRole('button', { name: 'Se connecter à Twitch' });
+  await ajouter.click();
+  await connexion.click();
+  await expect(ajouter).toHaveAttribute('aria-expanded', 'false');
+  await expect(connexion).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Escape');
+  await expect(connexion).toHaveAttribute('aria-expanded', 'false');
+  await expect(connexion).toBeFocused();
+});
+
+test('contrôles nommés et en français, focus visible', async ({ page }) => {
+  await open(page);
+  const unnamed = await page.evaluate(() => {
+    const out: string[] = [];
+    for (const el of document.querySelectorAll<HTMLElement>('button, input, [role="button"], a[href]')) {
+      const r = el.getBoundingClientRect();
+      if (!r.width) continue;
+      const name = el.getAttribute('aria-label') || el.getAttribute('aria-labelledby') || (el as HTMLInputElement).labels?.[0]?.textContent?.trim() || el.textContent?.trim();
+      if (!name) out.push(`${el.tagName}#${el.id}`);
+    }
+    return out;
+  });
+  expect(unnamed).toEqual([]);
+  await sceneBtn(page, 'Jeu').focus();
+  await page.keyboard.press('Tab');
+  const outline = await page.evaluate(() => getComputedStyle(document.activeElement!).outlineStyle);
+  expect(outline).not.toBe('none');
+});
+
+test('largeur iPhone : aucun défilement horizontal, cibles de 44 px', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, '?login=0');
+  const ov = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(ov).toBeLessThanOrEqual(0);
+  await audit44(page, 'iPhone');
+  await sceneBtn(page, 'Jeu + Webcam').click();
+  await selectItem(page, 'webcam');
+  await audit44(page, 'iPhone, sélection');
+  const f = await box(frame(page));
+  expect(f.width).toBeGreaterThan(250);
+  expect(Math.abs(f.width / f.height - 16 / 9)).toBeLessThan(0.02);
+  // Toutes les scènes restent atteignables (la barre défile ou se replie, rien n'est coupé).
+  for (const name of SCENES) {
+    await sceneBtn(page, name).scrollIntoViewIfNeeded();
+    await expect(sceneBtn(page, name)).toBeVisible();
+  }
+  mkdirSync(shots, { recursive: true });
+  await page.screenshot({ path: `${shots}/iphone-selection.png`, fullPage: true });
+});
+
+test('aucun appel réseau : la page ne charge que ses propres fichiers', async ({ page }) => {
+  const hosts = new Set<string>();
+  page.on('request', (r) => {
+    const u = new URL(r.url());
+    if (u.protocol.startsWith('http')) hosts.add(u.host);
+  });
+  await open(page);
+  expect([...hosts]).toEqual(['127.0.0.1:4391']);
+  const csp = await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content');
+  expect(csp).toContain("default-src 'self'");
+  expect(csp).not.toMatch(/unsafe-eval|unsafe-inline/);
+  expect(csp).not.toMatch(/https?:\/\/(?!ipc\.localhost)/);
+});
+
+test('captures pour le critique de design @paysage', async ({ page }, info) => {
+  mkdirSync(shots, { recursive: true });
+  const tag = info.project.name;
+  const snap = (name: string) => page.screenshot({ path: `${shots}/${tag}-${name}.png` });
+  await open(page);
+  await snap('repos');
+  await sceneBtn(page, 'Jeu + Webcam').click();
+  await selectItem(page, 'webcam');
+  await snap('edition');
+  await page.getByRole('button', { name: 'Ajouter' }).click();
+  await settled(page.getByRole('button', { name: 'Ajouter' }));
+  await snap('menu-ajouter');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Statistiques' }).click();
+  await direct(page).click();
+  await expect(direct(page)).toHaveText('Arrêter le direct');
+  await expect(page.locator('#stats-panneau [data-stat="uptime"]')).toHaveText(/^00:00:0\d$/);
+  await settled(page.getByRole('button', { name: 'Statistiques' }));
+  await snap('direct-stats');
+  await direct(page).click();
+  await snap('direct-arret-arme');
+  await page.reload();
+  await expect(page.locator('#scenes .scene-btn')).toHaveCount(5);
+  await open(page, '?webcam=0&login=0');
+  await sceneBtn(page, 'Jeu + Webcam').click();
+  await page.getByRole('button', { name: 'Se connecter à Twitch' }).click();
+  await expect(page.locator('#connexion-code')).toHaveText('ABCD-EFGH');
+  await snap('webcam-absente-connexion');
+});

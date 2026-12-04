@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>OBS léger</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="main.css">
+<script src="main.js" defer></script>
+</head>
+<body>
+<div id="app" data-mode="idle">
+  <header class="entete">
+    <h1 class="titre">OBS léger</h1>
+    <div class="ancre ancre-twitch">
+      <span id="twitch-etat" class="etat-twitch" hidden><span class="pastille" aria-hidden="true"></span>Twitch connecté</span>
+      <button id="connexion-bouton" class="btn" data-variant="discret" type="button" aria-expanded="false" aria-controls="connexion-panneau" hidden><span>Se connecter à Twitch</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+      <section id="connexion-panneau" class="popover popover-droite" hidden aria-label="Connexion à Twitch">
+        <p class="legende">Sur un autre appareil, ouvrez</p>
+        <a id="connexion-lien" class="lien" href="about:blank" target="_blank" rel="noopener noreferrer"></a>
+        <p class="legende">puis saisissez le code</p>
+        <p id="connexion-code" class="code" aria-live="polite"></p>
+        <p id="connexion-etat" class="legende" role="status"></p>
+      </section>
+    </div>
+    <button id="direct" class="btn btn-direct" type="button"><span id="direct-texte">Démarrer le direct</span></button>
+  </header>
+  <div class="corps">
+    <main class="principal">
+      <nav id="scenes" class="scenes" role="toolbar" aria-label="Scènes"></nav>
+      <div class="scene-zone">
+        <div id="cadre" class="cadre" role="group" aria-label="Aperçu de la scène"></div>
+        <span id="badge-direct" class="badge-direct" hidden><span class="pastille" aria-hidden="true"></span>En direct</span>
+      </div>
+      <div class="outils">
+        <div class="ancre">
+          <button id="ajouter-bouton" class="btn" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="ajouter-menu"><span>Ajouter</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+          <div id="ajouter-menu" class="popover" hidden>
+            <button id="ajouter-texte" class="btn" data-variant="discret" type="button"><span>Texte</span></button>
+            <button id="ajouter-chrono" class="btn" data-variant="discret" type="button"><span>Compte à rebours</span></button>
+          </div>
+        </div>
+        <p id="outils-aide" class="aide">Touchez un élément pour le déplacer ou le modifier.</p>
+        <div id="outils-actif" class="outils-actif" hidden>
+          <label id="outil-label" class="outil-label" for="outil-champ"></label>
+          <input id="outil-champ" class="champ" type="text" autocomplete="off" spellcheck="false" maxlength="200">
+          <button id="outil-supprimer" class="btn" data-variant="discret" type="button"><span>Supprimer</span></button>
+        </div>
+      </div>
+    </main>
+    <aside class="lateral">
+      <section class="mixeur" aria-labelledby="mixeur-titre">
+        <h2 id="mixeur-titre" class="rubrique">Mixeur</h2>
+        <div class="curseur">
+          <label for="vol-mic">Micro</label>
+          <output id="vol-mic-val" for="vol-mic" class="valeur">0</output>
+          <input id="vol-mic" type="range" min="0" max="100" step="1" value="0">
+        </div>
+        <div class="curseur">
+          <label for="vol-bureau">Bureau</label>
+          <output id="vol-bureau-val" for="vol-bureau" class="valeur">0</output>
+          <input id="vol-bureau" type="range" min="0" max="100" step="1" value="0">
+        </div>
+      </section>
+      <section class="stats">
+        <button id="stats-bouton" class="btn" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="stats-panneau"><span>Statistiques</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+        <dl id="stats-panneau" class="stats-liste" hidden>
+          <div><dt>Spectateurs</dt><dd data-stat="viewers"></dd></div>
+          <div><dt>Durée</dt><dd data-stat="uptime"></dd></div>
+          <div><dt>Débit</dt><dd data-stat="bitrate"></dd></div>
+          <div><dt>Images par seconde</dt><dd data-stat="fps"></dd></div>
+          <div><dt>Images perdues</dt><dd data-stat="dropped"></dd></div>
+          <div><dt>Processeur</dt><dd data-stat="cpu"></dd></div>
+          <div><dt>Carte graphique</dt><dd data-stat="gpu"></dd></div>
+        </dl>
+      </section>
+    </aside>
+  </div>
+  <div id="alerte" class="alerte" role="alert" hidden></div>
+</div>
+</body>
+</html>

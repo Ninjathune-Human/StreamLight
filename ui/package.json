@@ -3,13 +3,17 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Interfaces web de OBS léger : page de tchat de l'iPad (sources TypeScript, sortie page.html unique).",
+  "description": "Interfaces web de OBS léger : page de tchat de l'iPad (sortie page.html unique) et fenêtre principale (dossier dist/main).",
   "license": "UNLICENSED",
   "scripts": {
     "build:chat": "node build-chat.mjs",
     "check:chat": "node build-chat.mjs --check",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "playwright test"
+    "test": "playwright test",
+    "build:main": "node build-main.mjs",
+    "dev:main": "node build-main.mjs && node serve-main.mjs",
+    "test:main": "playwright test --project=main-desktop --project=main-ipad",
+    "test:unit": "playwright test --project=unit"
   },
   "devDependencies": {
     "@fontsource/fraunces": "5.3.0",

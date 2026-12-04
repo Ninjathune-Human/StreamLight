@@ -1,0 +1,285 @@
+// Tests unitaires de la logique pure de la fenêtre principale (aucun navigateur).
+import { expect, test } from '@playwright/test';
+import {
+  MIN_SIZE,
+  SNAP_PX,
+  clampTransform,
+  moveRect,
+  resizeRect,
+  snapMove,
+  snapResize,
+  type Handle,
+} from '../src/main/geometry';
+import { formatCountdown, formatDuration, minutesFromTarget, parseMinutes, targetFromMinutes } from '../src/main/clock';
+import { initialState, reduce, currentScene, type State } from '../src/main/scenes';
+import type { Scene } from '../src/main/api';
+
+const inside = (r: { x: number; y: number; w: number; h: number }) => {
+  expect(r.w).toBeGreaterThanOrEqual(0);
+  expect(r.h).toBeGreaterThanOrEqual(0);
+  expect(r.x).toBeGreaterThanOrEqual(0);
+  expect(r.y).toBeGreaterThanOrEqual(0);
+  expect(r.x + r.w).toBeLessThanOrEqual(1 + 1e-9);
+  expect(r.y + r.h).toBeLessThanOrEqual(1 + 1e-9);
+};
+
+test.describe('geometrie : regles de Transform::clamped', () => {
+  test('un rectangle valide ne change pas', () => {
+    expect(clampTransform({ x: 0.1, y: 0.2, w: 0.3, h: 0.4 })).toEqual({ x: 0.1, y: 0.2, w: 0.3, h: 0.4 });
+  });
+  test('les tailles sont ramenees dans 0..1 puis la position pour que x+w <= 1', () => {
+    expect(clampTransform({ x: 0.9, y: 0.9, w: 2, h: 0.5 })).toEqual({ x: 0, y: 0.5, w: 1, h: 0.5 });
+    expect(clampTransform({ x: -3, y: 5, w: 0.2, h: -1 })).toEqual({ x: 0, y: 1, w: 0.2, h: 0 });
+    expect(clampTransform({ x: 0.9, y: 0, w: 0.3, h: 0.1 })).toEqual({ x: 0.7, y: 0, w: 0.3, h: 0.1 });
+  });
+  test('les valeurs non finies deviennent 0 (jamais de NaN transmis au moteur)', () => {
+    const r = clampTransform({ x: NaN, y: Infinity, w: NaN, h: 0.5 });
+    for (const v of Object.values(r)) expect(Number.isFinite(v)).toBe(true);
+    inside(r);
+  });
+  test('proprietes : toujours dans le cadre, idempotent', () => {
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648) * 4 - 1.5;
+    for (let i = 0; i < 500; i++) {
+      const r = clampTransform({ x: rnd(), y: rnd(), w: rnd(), h: rnd() });
+      inside(r);
+      expect(clampTransform(r)).toEqual(r);
+    }
+  });
+});
+
+test.describe('geometrie : deplacement', () => {
+  const start = { x: 0.72, y: 0.7, w: 0.26, h: 0.26 };
+  test('deplace d\'un delta normalise', () => {
+    const r = moveRect(start, -0.1, -0.2);
+    expect(r.x).toBeCloseTo(0.62, 9);
+    expect(r.y).toBeCloseTo(0.5, 9);
+    expect(r.w).toBe(0.26);
+  });
+  test('reste dans le cadre quelle que soit la distance', () => {
+    expect(moveRect(start, 5, 5)).toEqual({ x: 0.74, y: 0.74, w: 0.26, h: 0.26 });
+    expect(moveRect(start, -5, -5)).toEqual({ x: 0, y: 0, w: 0.26, h: 0.26 });
+  });
+});
+
+test.describe('geometrie : redimensionnement', () => {
+  const start = { x: 0.4, y: 0.4, w: 0.2, h: 0.2 };
+  const cases: [Handle, number, number, { x: number; y: number; w: number; h: number }][] = [
+    ['e', 0.1, 0.5, { x: 0.4, y: 0.4, w: 0.3, h: 0.2 }],
+    ['w', -0.1, 0.5, { x: 0.3, y: 0.4, w: 0.3, h: 0.2 }],
+    ['s', 0.5, 0.1, { x: 0.4, y: 0.4, w: 0.2, h: 0.3 }],
+    ['n', 0.5, -0.1, { x: 0.4, y: 0.3, w: 0.2, h: 0.3 }],
+    ['se', 0.1, 0.1, { x: 0.4, y: 0.4, w: 0.3, h: 0.3 }],
+    ['nw', -0.1, -0.1, { x: 0.3, y: 0.3, w: 0.3, h: 0.3 }],
+    ['ne', 0.1, -0.1, { x: 0.4, y: 0.3, w: 0.3, h: 0.3 }],
+    ['sw', -0.1, 0.1, { x: 0.3, y: 0.4, w: 0.3, h: 0.3 }],
+  ];
+  for (const [h, dx, dy, want] of cases) {
+    test(`poignee ${h}`, () => {
+      const r = resizeRect(start, h, dx, dy);
+      expect(r.x).toBeCloseTo(want.x, 9);
+      expect(r.y).toBeCloseTo(want.y, 9);
+      expect(r.w).toBeCloseTo(want.w, 9);
+      expect(r.h).toBeCloseTo(want.h, 9);
+    });
+  }
+  test('ne sort jamais du cadre', () => {
+    expect(resizeRect(start, 'se', 5, 5)).toEqual({ x: 0.4, y: 0.4, w: 0.6, h: 0.6 });
+    const nw = resizeRect(start, 'nw', -5, -5);
+    expect([nw.x, nw.y]).toEqual([0, 0]);
+    expect(nw.w).toBeCloseTo(0.6, 9);
+    expect(nw.h).toBeCloseTo(0.6, 9);
+  });
+  test('taille minimale, bord opposé fixe, sans inversion', () => {
+    const r = resizeRect(start, 'e', -5, 0);
+    expect(r.x).toBe(0.4);
+    expect(r.w).toBeCloseTo(MIN_SIZE, 9);
+    const l = resizeRect(start, 'w', 5, 0);
+    expect(l.x + l.w).toBeCloseTo(0.6, 9);
+    expect(l.w).toBeCloseTo(MIN_SIZE, 9);
+  });
+  test('proprietes : toujours dans le cadre', () => {
+    let seed = 3;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648) * 3 - 1.5;
+    const hs: Handle[] = ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw'];
+    for (let i = 0; i < 400; i++) {
+      const r = resizeRect(start, hs[i % 8]!, rnd(), rnd());
+      inside(r);
+      expect(r.w).toBeGreaterThanOrEqual(MIN_SIZE - 1e-9);
+      expect(r.h).toBeGreaterThanOrEqual(MIN_SIZE - 1e-9);
+    }
+  });
+});
+
+test.describe('geometrie : aimantation', () => {
+  const tol = SNAP_PX / 800; // cadre de 800 px de large
+  test('le seuil par defaut est de 8 px', () => expect(SNAP_PX).toBe(8));
+  test('le centre se cale sur 0,5 dans le seuil', () => {
+    const s = snapMove({ x: 0.5 - 0.1 + 0.005, y: 0.1, w: 0.2, h: 0.2 }, tol, tol);
+    expect(s.rect.x + s.rect.w / 2).toBeCloseTo(0.5, 9);
+    expect(s.guidesX).toEqual([0.5]);
+  });
+  test('un bord se cale sur le bord du cadre', () => {
+    const s = snapMove({ x: 0.006, y: 0.3, w: 0.2, h: 0.2 }, tol, tol);
+    expect(s.rect.x).toBe(0);
+    expect(s.guidesX).toEqual([0]);
+    const e = snapMove({ x: 0.794 - 0.0, y: 0.3, w: 0.2, h: 0.2 }, tol, tol);
+    expect(e.rect.x + e.rect.w).toBeCloseTo(1, 9);
+    expect(e.guidesX).toEqual([1]);
+  });
+  test('hors seuil rien ne bouge et aucun guide', () => {
+    const r = { x: 0.2, y: 0.2, w: 0.2, h: 0.2 };
+    const s = snapMove(r, tol, tol);
+    expect(s.rect).toEqual(r);
+    expect(s.guidesX).toEqual([]);
+    expect(s.guidesY).toEqual([]);
+  });
+  test('juste au-dela du seuil : pas d\'aimantation', () => {
+    const s = snapMove({ x: tol + 1e-6, y: 0.3, w: 0.2, h: 0.2 }, tol, tol);
+    expect(s.rect.x).toBeCloseTo(tol + 1e-6, 9);
+  });
+  test('les deux axes sont independants', () => {
+    const s = snapMove({ x: 0.004, y: 0.7 + 0.004, w: 0.2, h: 0.3 - 0.004 }, tol, tol);
+    expect(s.rect.x).toBe(0);
+    expect(s.guidesY).toEqual([1]);
+    inside(s.rect);
+  });
+  test('le redimensionnement cale seulement les bords mobiles', () => {
+    const s = snapResize({ x: 0.2, y: 0.2, w: 0.3 + 0.004, h: 0.2 }, 'e', tol, tol);
+    expect(s.rect.x).toBe(0.2);
+    expect(s.rect.x + s.rect.w).toBeCloseTo(0.5, 9);
+    expect(s.guidesX).toEqual([0.5]);
+    const n = snapResize({ x: 0.2, y: 0.003, w: 0.3, h: 0.3 }, 'e', tol, tol);
+    expect(n.rect.y).toBe(0.003);
+  });
+  test('le redimensionnement cale sur le bord du cadre sans passer sous la taille minimale', () => {
+    const s = snapResize({ x: 0.3, y: 0.3, w: 0.2, h: 0.2 }, 'w', 0.5, 0.5);
+    expect(s.rect.w).toBeGreaterThanOrEqual(MIN_SIZE - 1e-9);
+    inside(s.rect);
+  });
+});
+
+test.describe('horloge', () => {
+  const now = 1_000_000_000_000;
+  const t = (s: number) => Math.floor(now / 1000) + s;
+  test('MM:SS sous une heure, HH:MM:SS au-dela', () => {
+    expect(formatCountdown(t(300), now)).toBe('05:00');
+    expect(formatCountdown(t(59), now)).toBe('00:59');
+    expect(formatCountdown(t(3599), now)).toBe('59:59');
+    expect(formatCountdown(t(3600), now)).toBe('01:00:00');
+    expect(formatCountdown(t(3725), now)).toBe('01:02:05');
+  });
+  test('les fractions de seconde sont arrondies au-dessus (jamais 00:00 avant la fin)', () => {
+    expect(formatCountdown(t(10), now - 500)).toBe('00:11');
+    expect(formatCountdown(Math.floor(now / 1000) + 1, now + 500)).toBe('00:01');
+  });
+  test('cible passee ou non definie (epoque) : 00:00', () => {
+    expect(formatCountdown(t(-5), now)).toBe('00:00');
+    expect(formatCountdown(0, now)).toBe('00:00');
+    expect(formatCountdown(Number.NaN, now)).toBe('00:00');
+  });
+  test('duree HH:MM:SS', () => {
+    expect(formatDuration(0)).toBe('00:00:00');
+    expect(formatDuration(3725)).toBe('01:02:05');
+    expect(formatDuration(360000)).toBe('100:00:00');
+    expect(formatDuration(-4)).toBe('00:00:00');
+    expect(formatDuration(59.9)).toBe('00:00:59');
+  });
+  test('minutes : analyse, bornes, cible', () => {
+    expect(parseMinutes('5')).toBe(5);
+    expect(parseMinutes(' 12 ')).toBe(12);
+    expect(parseMinutes('0')).toBeNull();
+    expect(parseMinutes('-3')).toBeNull();
+    expect(parseMinutes('abc')).toBeNull();
+    expect(parseMinutes('')).toBeNull();
+    expect(parseMinutes('1441')).toBeNull();
+    expect(parseMinutes('1440')).toBe(1440);
+    expect(parseMinutes('2,5')).toBeNull();
+    expect(targetFromMinutes(5, now)).toBe(t(300));
+    expect(minutesFromTarget(t(300), now)).toBe(5);
+    expect(minutesFromTarget(t(301), now)).toBe(6);
+    expect(minutesFromTarget(t(-10), now)).toBe(5);
+    expect(minutesFromTarget(0, now)).toBe(5);
+  });
+});
+
+test.describe('reducteur de scenes', () => {
+  const base: Scene[] = [
+    { name: 'A', items: [{ kind: { type: 'Screen' }, transform: { x: 0, y: 0, w: 1, h: 1 } }] },
+    { name: 'B', items: [] },
+  ];
+  const loaded = (): State => reduce(initialState(), { type: 'load', scenes: base });
+  test('charge et choisit la premiere scene', () => {
+    const s = loaded();
+    expect(s.current).toBe('A');
+    expect(s.selected).toBeNull();
+    expect(currentScene(s)?.items).toHaveLength(1);
+  });
+  test('changer de scene efface la selection ; nom inconnu ignore', () => {
+    let s = reduce(loaded(), { type: 'selectItem', index: 0 });
+    expect(s.selected).toBe(0);
+    s = reduce(s, { type: 'selectScene', name: 'B' });
+    expect(s.current).toBe('B');
+    expect(s.selected).toBeNull();
+    expect(reduce(s, { type: 'selectScene', name: 'Z' })).toBe(s);
+  });
+  test('selection hors limites ignoree', () => {
+    const s = loaded();
+    expect(reduce(s, { type: 'selectItem', index: 4 })).toBe(s);
+    expect(reduce(s, { type: 'selectItem', index: -1 })).toBe(s);
+  });
+  test('ajout de texte et de compte a rebours : dans la scene courante, selectionnes, transform valide', () => {
+    let s = reduce(loaded(), { type: 'addText' });
+    expect(currentScene(s)?.items).toHaveLength(2);
+    expect(s.selected).toBe(1);
+    const it = currentScene(s)!.items[1]!;
+    expect(it.kind).toEqual({ type: 'Text', text: 'Texte' });
+    inside(it.transform);
+    s = reduce(s, { type: 'addCountdown', targetUnixSecs: 1234 });
+    const c = currentScene(s)!.items[2]!;
+    expect(c.kind).toEqual({ type: 'Countdown', targetUnixSecs: 1234 });
+    expect(s.selected).toBe(2);
+    expect(s.scenes[1]!.items).toHaveLength(0);
+  });
+  test('le reducteur est pur : l\'etat precedent n\'est pas modifie', () => {
+    const s = loaded();
+    const snap = JSON.stringify(s);
+    reduce(s, { type: 'addText' });
+    reduce(s, { type: 'setTransform', index: 0, transform: { x: 0.5, y: 0.5, w: 0.1, h: 0.1 } });
+    expect(JSON.stringify(s)).toBe(snap);
+  });
+  test('setTransform borne toujours le rectangle', () => {
+    const s = reduce(loaded(), { type: 'setTransform', index: 0, transform: { x: 0.9, y: -4, w: 0.5, h: 3 } });
+    expect(currentScene(s)!.items[0]!.transform).toEqual({ x: 0.5, y: 0, w: 0.5, h: 1 });
+  });
+  test('setText seulement sur un texte, longueur bornee', () => {
+    let s = reduce(loaded(), { type: 'addText' });
+    s = reduce(s, { type: 'setText', index: 1, text: 'Bonjour' });
+    expect(currentScene(s)!.items[1]!.kind).toEqual({ type: 'Text', text: 'Bonjour' });
+    const same = reduce(s, { type: 'setText', index: 0, text: 'x' });
+    expect(same).toBe(s);
+    s = reduce(s, { type: 'setText', index: 1, text: 'x'.repeat(500) });
+    const k = currentScene(s)!.items[1]!.kind;
+    expect(k.type === 'Text' && k.text.length).toBe(200);
+  });
+  test('setCountdown seulement sur un compte a rebours', () => {
+    let s = reduce(loaded(), { type: 'addCountdown', targetUnixSecs: 10 });
+    s = reduce(s, { type: 'setCountdown', index: 1, targetUnixSecs: 99 });
+    expect(currentScene(s)!.items[1]!.kind).toEqual({ type: 'Countdown', targetUnixSecs: 99 });
+    expect(reduce(s, { type: 'setCountdown', index: 0, targetUnixSecs: 1 })).toBe(s);
+  });
+  test('suppression : retire l\'element et efface la selection', () => {
+    let s = reduce(loaded(), { type: 'addText' });
+    s = reduce(s, { type: 'deleteItem', index: 1 });
+    expect(currentScene(s)!.items).toHaveLength(1);
+    expect(s.selected).toBeNull();
+    expect(reduce(s, { type: 'deleteItem', index: 9 })).toBe(s);
+  });
+  test('supprimer un element avant l\'element selectionne conserve la selection sur le meme element', () => {
+    let s = reduce(loaded(), { type: 'addText' });
+    s = reduce(s, { type: 'addText' });
+    expect(s.selected).toBe(2);
+    s = reduce(s, { type: 'deleteItem', index: 0 });
+    expect(s.selected).toBe(1);
+  });
+});

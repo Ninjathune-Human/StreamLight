@@ -1,0 +1,809 @@
+import { selectApi, type Api, type Channel, type Scene, type SceneItem, type StatsSnapshot, type Status } from './api';
+import { formatCountdown, formatDuration, minutesFromTarget, parseMinutes, targetFromMinutes, DEFAULT_MINUTES } from './clock';
+import { ArmedConfirm } from './confirm';
+import { HANDLES, SNAP_PX, moveRect, resizeRect, snapMove, snapResize, type Handle, type Rect } from './geometry';
+import { currentScene, initialState, reduce, MAX_TEXT, type Action, type State } from './scenes';
+
+const STATUS_POLL_MS = 2000;
+const STATS_POLL_MS = 1000;
+const LOGIN_POLL_MS = 2000;
+const VOLUME_THROTTLE_MS = 50;
+const ALERT_MS = 6000;
+/** Au-delà de ce déplacement (px), un appui devient un glissement. */
+const DRAG_SLOP_PX = 3;
+/** Pas des flèches du clavier, en fraction du cadre (Maj : pas large). */
+const NUDGE = 0.01;
+const NUDGE_LARGE = 0.05;
+
+const $ = <T extends HTMLElement>(id: string): T => {
+  const e = document.getElementById(id);
+  if (!e) throw new Error(`élément manquant : ${id}`);
+  return e as T;
+};
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+const kindKey = (it: SceneItem): 'screen' | 'webcam' | 'text' | 'countdown' => it.kind.type.toLowerCase() as 'screen';
+const pct = (v: number): string => `${(v * 100).toFixed(4)}%`;
+
+function main(): void {
+  const api: Api = selectApi();
+  let state: State = initialState();
+  let status: Status = { streaming: false, webcamPresent: true, loggedIn: true };
+  let statusKnown = false;
+
+  const app = $('app');
+  const scenesNav = $('scenes');
+  const cadre = $('cadre');
+  const direct = $('direct');
+  const directTexte = $('direct-texte');
+  const badgeDirect = $('badge-direct');
+
+  // ---------------------------------------------------------------- annonces d'erreur
+
+  const alerte = $('alerte');
+  let alerteTimer: number | undefined;
+  function showError(e: unknown): void {
+    const msg = e instanceof Error ? e.message : typeof e === 'string' ? e : 'Une erreur est survenue';
+    alerte.textContent = msg || 'Une erreur est survenue';
+    alerte.hidden = false;
+    window.clearTimeout(alerteTimer);
+    alerteTimer = window.setTimeout(() => (alerte.hidden = true), ALERT_MS);
+  }
+
+  // ---------------------------------------------------------------- enregistrement des scènes
+
+  // Les enregistrements partent dans l'ordre, un à la fois.
+  let saving: Promise<void> = Promise.resolve();
+  function persist(): void {
+    const scene = currentScene(state);
+    if (!scene) return;
+    const copy: Scene = JSON.parse(JSON.stringify(scene)) as Scene;
+    saving = saving.then(() => api.saveScene(copy)).catch(showError);
+  }
+
+  function dispatch(a: Action): void {
+    state = reduce(state, a);
+  }
+
+  // ---------------------------------------------------------------- mode
+
+  function renderMode(): void {
+    const mode = status.streaming ? 'streaming' : state.selected !== null ? 'editing' : 'idle';
+    app.dataset.mode = mode;
+    badgeDirect.hidden = !status.streaming;
+  }
+
+  // ---------------------------------------------------------------- barre de scènes
+
+  const needsWebcam = (s: Scene): boolean => s.items.some((i) => i.kind.type === 'Webcam');
+
+  function buildSceneBar(): void {
+    scenesNav.replaceChildren();
+    for (const s of state.scenes) {
+      const b = el('button', 'scene-btn');
+      b.type = 'button';
+      b.dataset.scene = s.name;
+      b.append(el('span', undefined, s.name));
+      b.addEventListener('click', () => chooseScene(s.name));
+      scenesNav.append(b);
+    }
+    syncSceneBar();
+  }
+
+  function syncSceneBar(): void {
+    for (const b of scenesNav.querySelectorAll<HTMLButtonElement>('.scene-btn')) {
+      const name = b.dataset.scene ?? '';
+      const scene = state.scenes.find((s) => s.name === name);
+      const current = name === state.current;
+      b.setAttribute('aria-pressed', String(current));
+      b.tabIndex = current ? 0 : -1;
+      const warn = !!scene && needsWebcam(scene) && statusKnown && !status.webcamPresent;
+      const mark = b.querySelector('.avert');
+      if (warn && !mark) {
+        const m = el('span', 'avert');
+        m.setAttribute('aria-hidden', 'true');
+        b.append(m);
+      } else if (!warn && mark) {
+        mark.remove();
+      }
+      if (warn) b.setAttribute('aria-label', `${name}, webcam absente`);
+      else b.removeAttribute('aria-label');
+    }
+  }
+
+  scenesNav.addEventListener('keydown', (e) => {
+    const buttons = [...scenesNav.querySelectorAll<HTMLButtonElement>('.scene-btn')];
+    const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    if (i < 0) return;
+    let to = -1;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') to = (i + 1) % buttons.length;
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') to = (i - 1 + buttons.length) % buttons.length;
+    else if (e.key === 'Home') to = 0;
+    else if (e.key === 'End') to = buttons.length - 1;
+    if (to < 0) return;
+    e.preventDefault();
+    buttons[to]!.focus();
+  });
+
+  function chooseScene(name: string): void {
+    if (name === state.current) return;
+    dispatch({ type: 'selectScene', name });
+    syncSceneBar();
+    renderItems();
+    renderTools(true);
+    renderMode();
+    void api.applyScene(name).catch(showError);
+  }
+
+  // ---------------------------------------------------------------- aperçu
+
+  const itemEls = (): HTMLElement[] => [...cadre.querySelectorAll<HTMLElement>(':scope > .item')];
+  const itemAt = (i: number): HTMLElement | undefined => itemEls()[i];
+
+  function setGeometry(e: HTMLElement, t: Rect): void {
+    e.style.setProperty('left', pct(t.x));
+    e.style.setProperty('top', pct(t.y));
+    e.style.setProperty('width', pct(t.w));
+    e.style.setProperty('height', pct(t.h));
+  }
+
+  function itemLabel(it: SceneItem): string {
+    switch (it.kind.type) {
+      case 'Screen': return 'Écran';
+      case 'Webcam': return 'Webcam';
+      case 'Text': return `Texte : ${it.kind.text.slice(0, 40)}`;
+      case 'Countdown': return 'Compte à rebours';
+    }
+  }
+
+  /** Remplit le contenu d'un élément avec des nœuds de texte seulement (jamais de HTML). */
+  function paintContent(e: HTMLElement, it: SceneItem): void {
+    const inner = e.querySelector('.item-contenu')!;
+    e.setAttribute('aria-label', itemLabel(it));
+    switch (it.kind.type) {
+      case 'Screen':
+        inner.replaceChildren(el('span', 'etiquette', 'Écran'));
+        break;
+      case 'Webcam': {
+        const absent = statusKnown && !status.webcamPresent;
+        e.dataset.absente = String(absent);
+        inner.replaceChildren(el('span', 'etiquette', absent ? 'Webcam absente' : 'Webcam'));
+        break;
+      }
+      case 'Text': {
+        let t = inner.querySelector<HTMLElement>('.texte');
+        if (!t) {
+          t = el('span', 'texte');
+          inner.replaceChildren(t);
+        }
+        t.textContent = it.kind.text;
+        break;
+      }
+      case 'Countdown': {
+        let t = inner.querySelector<HTMLElement>('.chrono');
+        if (!t) {
+          t = el('span', 'chrono');
+          inner.replaceChildren(t);
+        }
+        t.textContent = formatCountdown(it.kind.targetUnixSecs, Date.now());
+        break;
+      }
+    }
+  }
+
+  function renderItems(): void {
+    for (const e of itemEls()) e.remove();
+    const scene = currentScene(state);
+    (scene?.items ?? []).forEach((it, i) => {
+      const e = el('div', 'item');
+      e.dataset.kind = kindKey(it);
+      e.dataset.index = String(i);
+      e.tabIndex = 0;
+      e.setAttribute('role', 'button');
+      e.append(el('div', 'item-contenu'));
+      setGeometry(e, it.transform);
+      paintContent(e, it);
+      cadre.append(e);
+    });
+    syncSelection();
+  }
+
+  /** Poignées et état de sélection, sans recréer les éléments (le geste en cours doit survivre). */
+  function syncSelection(): void {
+    itemEls().forEach((e, i) => {
+      const sel = i === state.selected;
+      e.dataset.selected = String(sel);
+      e.setAttribute('aria-pressed', String(sel));
+      const has = e.querySelector('.poignee') !== null;
+      if (sel && !has) {
+        for (const h of HANDLES) {
+          const p = el('div', 'poignee');
+          p.dataset.handle = h;
+          e.append(p);
+        }
+      } else if (!sel && has) {
+        for (const p of e.querySelectorAll('.poignee')) p.remove();
+      }
+    });
+  }
+
+  function select(index: number | null): void {
+    dispatch({ type: 'selectItem', index });
+    syncSelection();
+    renderTools(true);
+    renderMode();
+  }
+
+  // Glisser et redimensionner (Pointer Events : souris, doigt et stylet)
+
+  interface Drag {
+    id: number;
+    target: HTMLElement;
+    index: number;
+    op: 'move' | Handle;
+    sx: number;
+    sy: number;
+    start: Rect;
+    fw: number;
+    fh: number;
+    moved: boolean;
+    raw: Rect;
+  }
+  let drag: Drag | null = null;
+
+  function showGuides(xs: number[], ys: number[]): void {
+    for (const g of cadre.querySelectorAll('.guide')) g.remove();
+    for (const x of xs) {
+      const g = el('div', 'guide');
+      g.dataset.axe = 'x';
+      g.style.setProperty('left', pct(x));
+      cadre.append(g);
+    }
+    for (const y of ys) {
+      const g = el('div', 'guide');
+      g.dataset.axe = 'y';
+      g.style.setProperty('top', pct(y));
+      cadre.append(g);
+    }
+  }
+
+  function endDrag(): void {
+    if (!drag) return;
+    const d = drag;
+    drag = null;
+    const e = itemAt(d.index);
+    if (e) {
+      delete e.dataset.leve;
+      if (d.target.hasPointerCapture(d.id)) d.target.releasePointerCapture(d.id);
+    }
+    showGuides([], []);
+  }
+
+  cadre.addEventListener('pointerdown', (ev) => {
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+    if (drag) return;
+    const target = ev.target as Element;
+    const itemEl = target.closest<HTMLElement>('.item');
+    if (!itemEl) {
+      if (state.selected !== null) select(null);
+      return;
+    }
+    const index = Number(itemEl.dataset.index);
+    const handle = target.closest<HTMLElement>('.poignee')?.dataset.handle as Handle | undefined;
+    if (state.selected !== index) select(index);
+    const scene = currentScene(state);
+    const start = scene?.items[index]?.transform;
+    if (!start) return;
+    const f = cadre.getBoundingClientRect();
+    const holder = (handle ? (target.closest('.poignee') as HTMLElement) : itemEl);
+    holder.setPointerCapture(ev.pointerId);
+    drag = {
+      id: ev.pointerId, target: holder, index, op: handle ?? 'move',
+      sx: ev.clientX, sy: ev.clientY, start: { ...start }, fw: f.width, fh: f.height, moved: false, raw: { ...start },
+    };
+  });
+
+  cadre.addEventListener('pointermove', (ev) => {
+    const d = drag;
+    if (!d || ev.pointerId !== d.id) return;
+    const dx = ev.clientX - d.sx;
+    const dy = ev.clientY - d.sy;
+    if (!d.moved && Math.hypot(dx, dy) < DRAG_SLOP_PX) return;
+    const e = itemAt(d.index);
+    if (!e) return;
+    d.moved = true;
+    e.dataset.leve = 'true';
+    e.classList.remove('depose');
+    // L'élément suit le pointeur au pixel, sans aimantation ; les guides annoncent le calage du dépôt.
+    const ndx = dx / d.fw;
+    const ndy = dy / d.fh;
+    d.raw = d.op === 'move' ? moveRect(d.start, ndx, ndy) : resizeRect(d.start, d.op, ndx, ndy);
+    setGeometry(e, d.raw);
+    const tolX = SNAP_PX / d.fw;
+    const tolY = SNAP_PX / d.fh;
+    const snap = d.op === 'move' ? snapMove(d.raw, tolX, tolY) : snapResize(d.raw, d.op, tolX, tolY);
+    showGuides(snap.guidesX, snap.guidesY);
+  });
+
+  cadre.addEventListener('pointerup', (ev) => {
+    const d = drag;
+    if (!d || ev.pointerId !== d.id) return;
+    const e = itemAt(d.index);
+    if (d.moved && e) {
+      const tolX = SNAP_PX / d.fw;
+      const tolY = SNAP_PX / d.fh;
+      const snap = d.op === 'move' ? snapMove(d.raw, tolX, tolY) : snapResize(d.raw, d.op, tolX, tolY);
+      dispatch({ type: 'setTransform', index: d.index, transform: snap.rect });
+      const final = currentScene(state)!.items[d.index]!.transform;
+      const changes = Math.abs(final.x - d.raw.x) + Math.abs(final.y - d.raw.y) + Math.abs(final.w - d.raw.w) + Math.abs(final.h - d.raw.h) > 1e-6;
+      e.classList.toggle('depose', changes);
+      setGeometry(e, final);
+      persist();
+    }
+    endDrag();
+  });
+
+  const abort = (ev: PointerEvent): void => {
+    const d = drag;
+    if (!d || ev.pointerId !== d.id) return;
+    const e = itemAt(d.index);
+    const original = currentScene(state)?.items[d.index]?.transform;
+    if (e && original) setGeometry(e, original);
+    endDrag();
+  };
+  cadre.addEventListener('pointercancel', abort);
+  cadre.addEventListener('lostpointercapture', abort);
+
+  cadre.addEventListener('keydown', (ev) => {
+    const e = (ev.target as Element).closest<HTMLElement>('.item');
+    if (!e || ev.target !== e) return;
+    const index = Number(e.dataset.index);
+    if (ev.key === 'Enter' || ev.key === ' ') {
+      ev.preventDefault();
+      if (state.selected !== index) select(index);
+      return;
+    }
+    if (ev.key === 'Escape' && state.selected !== null) {
+      select(null);
+      return;
+    }
+    const arrows: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    const dir = arrows[ev.key];
+    if (!dir || state.selected !== index) return;
+    ev.preventDefault();
+    const step = ev.shiftKey ? NUDGE_LARGE : NUDGE;
+    const t = currentScene(state)!.items[index]!.transform;
+    dispatch({ type: 'setTransform', index, transform: moveRect(t, dir[0] * step, dir[1] * step) });
+    setGeometry(e, currentScene(state)!.items[index]!.transform);
+    persist();
+  });
+
+  // Les comptes à rebours défilent une fois par seconde.
+  window.setInterval(() => {
+    const scene = currentScene(state);
+    if (!scene) return;
+    itemEls().forEach((e, i) => {
+      const it = scene.items[i];
+      if (it?.kind.type === 'Countdown') {
+        const t = e.querySelector('.chrono');
+        const text = formatCountdown(it.kind.targetUnixSecs, Date.now());
+        if (t && t.textContent !== text) t.textContent = text;
+      }
+    });
+  }, 1000);
+
+  // ---------------------------------------------------------------- barre d'outils de l'élément
+
+  const outilsAide = $('outils-aide');
+  const outilsActif = $('outils-actif');
+  const outilLabel = $('outil-label');
+  const outilChamp = $<HTMLInputElement>('outil-champ');
+  const outilSupprimer = $('outil-supprimer');
+
+  function selectedItem(): SceneItem | undefined {
+    return state.selected === null ? undefined : currentScene(state)?.items[state.selected];
+  }
+
+  /** `refill` : recopie la valeur du champ (changement de sélection) ; sinon on ne touche pas à la saisie en cours. */
+  function renderTools(refill: boolean): void {
+    const it = selectedItem();
+    outilsAide.hidden = !!it;
+    outilsActif.hidden = !it;
+    if (!it) return;
+    const k = it.kind;
+    const editable = k.type === 'Text' || k.type === 'Countdown';
+    outilChamp.hidden = !editable;
+    outilLabel.textContent = k.type === 'Text' ? 'Texte' : k.type === 'Countdown' ? 'Durée en minutes' : k.type === 'Screen' ? 'Écran' : 'Webcam';
+    if (k.type === 'Text') {
+      outilChamp.inputMode = 'text';
+      if (refill) outilChamp.value = k.text;
+    } else if (k.type === 'Countdown') {
+      outilChamp.inputMode = 'numeric';
+      if (refill) outilChamp.value = String(minutesFromTarget(k.targetUnixSecs, Date.now()));
+    }
+  }
+
+  outilChamp.addEventListener('input', () => {
+    const it = selectedItem();
+    if (state.selected === null || it?.kind.type !== 'Text') return;
+    if (outilChamp.value.length > MAX_TEXT) outilChamp.value = outilChamp.value.slice(0, MAX_TEXT);
+    dispatch({ type: 'setText', index: state.selected, text: outilChamp.value });
+    const e = itemAt(state.selected);
+    const now = selectedItem();
+    if (e && now) paintContent(e, now);
+  });
+
+  outilChamp.addEventListener('change', () => {
+    const it = selectedItem();
+    const index = state.selected;
+    if (index === null || !it) return;
+    if (it.kind.type === 'Text') {
+      persist();
+    } else if (it.kind.type === 'Countdown') {
+      const minutes = parseMinutes(outilChamp.value);
+      if (minutes === null) {
+        // Valeur refusée : on garde la cible et on réaffiche la durée restante.
+        outilChamp.value = String(minutesFromTarget(it.kind.targetUnixSecs, Date.now()));
+        return;
+      }
+      dispatch({ type: 'setCountdown', index, targetUnixSecs: targetFromMinutes(minutes, Date.now()) });
+      const e = itemAt(index);
+      const now = selectedItem();
+      if (e && now) paintContent(e, now);
+      persist();
+    }
+  });
+  outilChamp.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') outilChamp.blur();
+  });
+
+  function deleteSelected(): void {
+    if (state.selected === null) return;
+    dispatch({ type: 'deleteItem', index: state.selected });
+    renderItems();
+    renderTools(true);
+    renderMode();
+    persist();
+  }
+  outilSupprimer.addEventListener('click', deleteSelected);
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Delete' && ev.key !== 'Backspace') return;
+    if (state.selected === null) return;
+    const a = document.activeElement;
+    const inField = a instanceof HTMLInputElement || a instanceof HTMLTextAreaElement || a instanceof HTMLSelectElement || (a as HTMLElement | null)?.isContentEditable;
+    if (inField) return;
+    if (a && a !== document.body && !cadre.contains(a)) return;
+    ev.preventDefault();
+    deleteSelected();
+  });
+
+  // ---------------------------------------------------------------- menus déployables
+
+  interface Menu {
+    button: HTMLElement;
+    panel: HTMLElement;
+    onOpen?: () => void;
+    onClose?: () => void;
+  }
+  const menus: Menu[] = [];
+  function isOpen(m: Menu): boolean {
+    return m.button.getAttribute('aria-expanded') === 'true';
+  }
+  function closeMenu(m: Menu, refocus = false): void {
+    if (!isOpen(m)) return;
+    m.button.setAttribute('aria-expanded', 'false');
+    m.panel.hidden = true;
+    m.onClose?.();
+    if (refocus) m.button.focus();
+  }
+  function openMenu(m: Menu): void {
+    for (const o of menus) if (o !== m && o.panel.classList.contains('popover')) closeMenu(o);
+    m.button.setAttribute('aria-expanded', 'true');
+    m.panel.hidden = false;
+    m.onOpen?.();
+  }
+  function toggle(m: Menu): void {
+    if (isOpen(m)) closeMenu(m);
+    else openMenu(m);
+  }
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Escape') return;
+    const open = menus.find((m) => m.panel.classList.contains('popover') && isOpen(m));
+    if (!open) return;
+    ev.preventDefault();
+    closeMenu(open, true);
+  });
+  document.addEventListener('pointerdown', (ev) => {
+    const t = ev.target as Node;
+    for (const m of menus) {
+      if (m.panel.classList.contains('popover') && isOpen(m) && !m.panel.contains(t) && !m.button.contains(t)) closeMenu(m);
+    }
+  }, true);
+
+  // Ajouter
+
+  const ajouter: Menu = { button: $('ajouter-bouton'), panel: $('ajouter-menu') };
+  menus.push(ajouter);
+  ajouter.button.addEventListener('click', () => toggle(ajouter));
+  const afterAdd = (): void => {
+    closeMenu(ajouter);
+    renderItems();
+    renderTools(true);
+    renderMode();
+    persist();
+  };
+  $('ajouter-texte').addEventListener('click', () => {
+    dispatch({ type: 'addText' });
+    afterAdd();
+  });
+  $('ajouter-chrono').addEventListener('click', () => {
+    dispatch({ type: 'addCountdown', targetUnixSecs: targetFromMinutes(DEFAULT_MINUTES, Date.now()) });
+    afterAdd();
+  });
+
+  // Statistiques
+
+  const statsMenu: Menu = {
+    button: $('stats-bouton'),
+    panel: $('stats-panneau'),
+    onOpen: () => {
+      void refreshStats();
+      statsTimer = window.setInterval(() => void refreshStats(), STATS_POLL_MS);
+    },
+    onClose: () => window.clearInterval(statsTimer),
+  };
+  let statsTimer: number | undefined;
+  menus.push(statsMenu);
+  statsMenu.button.addEventListener('click', () => toggle(statsMenu));
+
+  const fmt = new Intl.NumberFormat('fr-FR');
+  function paintStats(s: StatsSnapshot): void {
+    const set = (k: string, v: string) => {
+      const d = statsMenu.panel.querySelector<HTMLElement>(`[data-stat="${k}"]`);
+      if (d) d.textContent = v;
+    };
+    set('viewers', s.viewers === null ? 'inconnu' : fmt.format(s.viewers));
+    set('uptime', formatDuration(s.uptimeSecs));
+    set('bitrate', `${fmt.format(Math.round(s.engine.bitrateKbps))} kb/s`);
+    set('fps', fmt.format(Math.round(s.engine.fps)));
+    set('dropped', fmt.format(s.engine.droppedFrames));
+    set('cpu', `${Math.round(s.engine.cpuPct)} %`);
+    set('gpu', `${Math.round(s.engine.gpuPct)} %`);
+  }
+  let statsBusy = false;
+  async function refreshStats(): Promise<void> {
+    if (statsBusy) return;
+    statsBusy = true;
+    try {
+      const s = await api.getStats();
+      if (isOpen(statsMenu)) paintStats(s);
+    } catch (e) {
+      showError(e);
+    } finally {
+      statsBusy = false;
+    }
+  }
+
+  // ---------------------------------------------------------------- connexion Twitch
+
+  const twitchEtat = $('twitch-etat');
+  const connexionBouton = $('connexion-bouton');
+  const connexionPanneau = $('connexion-panneau');
+  const connexionCode = $('connexion-code');
+  const connexionLien = $<HTMLAnchorElement>('connexion-lien');
+  const connexionEtat = $('connexion-etat');
+  let loginGen = 0;
+  let loginTimer: number | undefined;
+
+  const stopLogin = (): void => {
+    loginGen += 1;
+    window.clearTimeout(loginTimer);
+  };
+
+  function showVerification(uri: string): void {
+    let shown = uri;
+    let safe = false;
+    try {
+      const u = new URL(uri);
+      safe = u.protocol === 'https:';
+      shown = `${u.host.replace(/^www\./, '')}${u.pathname === '/' ? '' : u.pathname}`;
+    } catch {
+      // Adresse illisible : affichée telle quelle, sans lien.
+    }
+    connexionLien.textContent = shown;
+    if (safe) connexionLien.href = uri;
+    else connexionLien.removeAttribute('href');
+  }
+
+  async function startLogin(): Promise<void> {
+    stopLogin();
+    const gen = loginGen;
+    connexionCode.textContent = '';
+    connexionLien.textContent = '';
+    connexionEtat.textContent = 'Demande du code…';
+    try {
+      const dc = await api.loginStart();
+      if (gen !== loginGen) return;
+      connexionCode.textContent = dc.userCode;
+      showVerification(dc.verificationUri);
+      connexionEtat.textContent = 'En attente de validation…';
+      const poll = async (): Promise<void> => {
+        try {
+          const r = await api.loginPoll();
+          if (gen !== loginGen) return;
+          if (r.state === 'done') {
+            status = { ...status, loggedIn: true };
+            closeMenu(login);
+            renderStatus();
+            return;
+          }
+          if (r.state === 'pending') {
+            loginTimer = window.setTimeout(() => void poll(), LOGIN_POLL_MS);
+            return;
+          }
+          connexionEtat.textContent = r.state === 'expired'
+            ? 'Le code a expiré. Fermez puis rouvrez ce panneau pour en obtenir un nouveau.'
+            : 'La connexion a été refusée.';
+        } catch (e) {
+          if (gen === loginGen) {
+            connexionEtat.textContent = 'La vérification a échoué.';
+            showError(e);
+          }
+        }
+      };
+      loginTimer = window.setTimeout(() => void poll(), LOGIN_POLL_MS);
+    } catch (e) {
+      if (gen !== loginGen) return;
+      connexionEtat.textContent = 'Impossible d\'obtenir un code.';
+      showError(e);
+    }
+  }
+
+  const login: Menu = { button: connexionBouton, panel: connexionPanneau, onOpen: () => void startLogin(), onClose: stopLogin };
+  menus.push(login);
+  connexionBouton.addEventListener('click', () => toggle(login));
+
+  // ---------------------------------------------------------------- état du backend
+
+  function renderStatus(): void {
+    twitchEtat.hidden = !(statusKnown && status.loggedIn);
+    connexionBouton.hidden = !(statusKnown && !status.loggedIn);
+    if (status.loggedIn) closeMenu(login);
+    syncSceneBar();
+    for (const [i, e] of itemEls().entries()) {
+      const it = currentScene(state)?.items[i];
+      if (it?.kind.type === 'Webcam') paintContent(e, it);
+    }
+    renderDirect();
+    renderMode();
+  }
+
+  let statusBusy = false;
+  async function refreshStatus(): Promise<void> {
+    if (statusBusy || directBusy) return;
+    statusBusy = true;
+    try {
+      status = await api.getStatus();
+      statusKnown = true;
+      if (!status.streaming) armedStop.disarm();
+      renderStatus();
+    } catch (e) {
+      showError(e);
+    } finally {
+      statusBusy = false;
+    }
+  }
+
+  // ---------------------------------------------------------------- direct
+
+  let directBusy = false;
+  const armedStop = new ArmedConfirm(() => renderDirect());
+
+  function renderDirect(): void {
+    const label = status.streaming ? (armedStop.armed ? "Confirmer l'arrêt" : 'Arrêter le direct') : 'Démarrer le direct';
+    directTexte.textContent = label;
+    direct.dataset.etat = status.streaming ? (armedStop.armed ? 'arme' : 'direct') : 'repos';
+    if (armedStop.armed && !armedStop.ready) direct.setAttribute('aria-disabled', 'true');
+    else direct.removeAttribute('aria-disabled');
+    if (directBusy) direct.setAttribute('aria-busy', 'true');
+    else direct.removeAttribute('aria-busy');
+  }
+
+  direct.addEventListener('click', async () => {
+    if (directBusy || direct.getAttribute('aria-disabled') === 'true') return;
+    if (!status.streaming) {
+      directBusy = true;
+      renderDirect();
+      try {
+        await api.startStream();
+        status = { ...status, streaming: true };
+      } catch (e) {
+        showError(e);
+      }
+      directBusy = false;
+    } else if (!armedStop.armed) {
+      armedStop.arm();
+      return;
+    } else {
+      armedStop.disarm();
+      directBusy = true;
+      renderDirect();
+      try {
+        await api.stopStream();
+        status = { ...status, streaming: false };
+      } catch (e) {
+        showError(e);
+      }
+      directBusy = false;
+    }
+    renderDirect();
+    renderMode();
+  });
+
+  // ---------------------------------------------------------------- mixeur
+
+  function setupSlider(id: string, valId: string, channel: Channel): void {
+    const input = $<HTMLInputElement>(id);
+    const out = $(valId);
+    let last = -1;
+    let pending: number | null = null;
+    let timer: number | undefined;
+    const paint = (): void => {
+      out.textContent = input.value;
+      input.setAttribute('aria-valuetext', `${input.value} %`);
+      input.style.setProperty('--pct', `${input.value}%`);
+    };
+    const send = (v: number): void => {
+      last = v;
+      void api.setVolume(channel, v / 100).catch(showError);
+    };
+    input.addEventListener('input', () => {
+      paint();
+      const v = Number(input.value);
+      // Au plus un envoi toutes les 50 ms, avec toujours la dernière valeur à la fin du geste.
+      if (timer === undefined) {
+        send(v);
+        timer = window.setTimeout(() => {
+          timer = undefined;
+          if (pending !== null && pending !== last) send(pending);
+          pending = null;
+        }, VOLUME_THROTTLE_MS);
+      } else {
+        pending = v;
+      }
+    });
+    paint();
+    void api.getVolume(channel).then((v) => {
+      input.value = String(Math.round(Math.min(1, Math.max(0, v)) * 100));
+      paint();
+    }).catch(showError);
+  }
+  setupSlider('vol-mic', 'vol-mic-val', 'Mic');
+  setupSlider('vol-bureau', 'vol-bureau-val', 'Desktop');
+
+  // ---------------------------------------------------------------- démarrage
+
+  renderDirect();
+  void (async () => {
+    try {
+      const scenes = await api.listScenes();
+      dispatch({ type: 'load', scenes });
+      buildSceneBar();
+      renderItems();
+      renderTools(true);
+      if (state.current) await api.applyScene(state.current);
+    } catch (e) {
+      showError(e);
+    }
+    await refreshStatus();
+    window.setInterval(() => void refreshStatus(), STATUS_POLL_MS);
+  })();
+}
+
+main();
