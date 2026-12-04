@@ -43,45 +43,82 @@ fn fallback(warning: &str) -> Loaded {
     Loaded { scenes: default_scenes(), warning: Some(warning.to_string()) }
 }
 
+const ACCESS_WARNING: &str =
+    "Le fichier des scènes n'a pas pu être lu : les scènes par défaut sont utilisées, le fichier est conservé.";
 const CORRUPT_WARNING: &str =
     "Le fichier des scènes était illisible : les scènes par défaut ont été rétablies.";
 
-fn read(path: &Path) -> Result<Vec<Scene>, ()> {
-    let meta = fs::metadata(path).map_err(|_| ())?;
+/// Pourquoi la lecture a échoué : une erreur d'accès (peut être passagère, le fichier reste en
+/// place) ou un contenu inutilisable (le fichier est mis de côté).
+enum ReadError {
+    Io,
+    Corrupt,
+}
+
+fn corrupt<E>(_: E) -> ReadError {
+    ReadError::Corrupt
+}
+
+fn read(path: &Path) -> Result<Vec<Scene>, ReadError> {
+    let meta = fs::metadata(path).map_err(|_| ReadError::Io)?;
     if meta.len() > MAX_FILE_BYTES {
-        return Err(());
+        return Err(ReadError::Corrupt);
     }
-    let text = fs::read_to_string(path).map_err(|_| ())?;
-    let file: FileFormat = serde_json::from_str(&text).map_err(|_| ())?;
+    let text = fs::read_to_string(path).map_err(|e| match e.kind() {
+        // Contenu non UTF-8 : le fichier lui-même est mauvais.
+        std::io::ErrorKind::InvalidData => ReadError::Corrupt,
+        _ => ReadError::Io,
+    })?;
+    let file: FileFormat = serde_json::from_str(&text).map_err(corrupt)?;
     if file.version != FORMAT_VERSION {
-        return Err(());
+        return Err(ReadError::Corrupt);
     }
     let scenes = file
         .scenes
         .into_iter()
         .map(SceneDto::into_scene)
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| ())?;
-    validate_scene_list(&scenes).map_err(|_| ())?;
+        .map_err(corrupt)?;
+    validate_scene_list(&scenes).map_err(corrupt)?;
     Ok(scenes)
 }
 
+/// Nom de sauvegarde `<fichier>.illisible-<secondes Unix>` (suffixe numérique si déjà pris) :
+/// une seconde corruption n'écrase jamais la première.
+fn backup_path(path: &Path) -> PathBuf {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let mut n = 0u32;
+    loop {
+        let suffix = if n == 0 { String::new() } else { format!("-{n}") };
+        let candidate = path.with_file_name(format!("{name}.illisible-{secs}{suffix}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+        n += 1;
+    }
+}
+
 /// Lit les scènes. Fichier absent : scènes par défaut sans avertissement (premier lancement).
-/// Fichier illisible : scènes par défaut avec avertissement ; l'ancien fichier est mis de côté
-/// (`.illisible`) sans jamais être supprimé.
+/// Contenu inutilisable : défauts avec avertissement, l'ancien fichier est mis de côté
+/// (`.illisible-<horodatage>`) sans jamais être supprimé. Erreur d'accès : défauts avec
+/// avertissement, le fichier n'est pas touché.
 pub fn load_scenes(path: &Path) -> Loaded {
     match fs::metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return Loaded { scenes: default_scenes(), warning: None }
         }
-        Err(_) => return fallback(CORRUPT_WARNING),
+        Err(_) => return fallback(ACCESS_WARNING),
         Ok(_) => {}
     }
     match read(path) {
         Ok(scenes) => Loaded { scenes, warning: None },
-        Err(()) => {
-            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let _ = fs::rename(path, path.with_file_name(format!("{name}.illisible")));
+        Err(ReadError::Io) => fallback(ACCESS_WARNING),
+        Err(ReadError::Corrupt) => {
+            let _ = fs::rename(path, backup_path(path));
             fallback(CORRUPT_WARNING)
         }
     }

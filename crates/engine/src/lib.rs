@@ -121,6 +121,14 @@ pub trait StreamEngine {
     fn webcam_present(&self) -> bool;
 }
 
+/// Échoue à la compilation sous Windows si `ObsEngine` n'est pas `Send` : `studio-app` le range dans
+/// `Box<dyn StreamEngine + Send>`. L'erreur désigne donc exactement l'endroit où `Send` casse.
+#[cfg(windows)]
+const _: fn() = || {
+    fn assert_send<T: Send>() {}
+    assert_send::<ObsEngine>();
+};
+
 /// Rectangle (x, y, largeur, hauteur) en pixels d'un `Transform` normalisé sur un canevas.
 /// Le transform est d'abord borné à l'image, puis chaque valeur est arrondie au pixel entier.
 pub fn to_canvas_rect(t: Transform, canvas_w: u32, canvas_h: u32) -> (f32, f32, f32, f32) {

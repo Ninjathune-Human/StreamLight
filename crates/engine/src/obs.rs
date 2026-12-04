@@ -257,8 +257,8 @@ impl StreamEngine for ObsEngine {
     fn webcam_present(&self) -> bool {
         // TODO(gate-windows) : aucune énumération de caméras n'est confirmée dans libobs-wrapper.
         // Valeur prudente : `true`, pour ne pas masquer les scènes à webcam ; `apply_scene` signale
-        // l'absence réelle. Vérifier aussi que `ObsEngine` est `Send` (requis par `studio-app`,
-        // qui le range dans `Box<dyn StreamEngine + Send>`) : non vérifiable sous Linux.
+        // l'absence réelle. `ObsEngine: Send` est exigé à la compilation par l'assertion de `lib.rs` (non
+        // compilable sous Linux : la CI Windows tranche).
         true
     }
 

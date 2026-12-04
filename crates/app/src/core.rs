@@ -5,6 +5,7 @@
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, SystemTime};
 
@@ -120,8 +121,21 @@ struct SceneBook {
 #[derive(Clone, Copy)]
 enum Phase {
     Idle,
-    Starting,
+    /// Tentative de démarrage numéro `id` ; `cancelled` vaut vrai si `stop_stream` a été appelé
+    /// pendant l'attente : la tentative s'arrête alors sans toucher au moteur.
+    Starting { id: u64, cancelled: bool },
     Live(SystemTime),
+}
+
+impl PartialEq for Phase {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Phase::Idle, Phase::Idle) => true,
+            (Phase::Starting { id: a, .. }, Phase::Starting { id: b, .. }) => a == b,
+            (Phase::Live(a), Phase::Live(b)) => a == b,
+            _ => false,
+        }
+    }
 }
 
 struct PendingLogin {
@@ -155,6 +169,7 @@ pub struct AppCore {
     clock: Clock,
     settings: AppSettings,
     phase: Mutex<Phase>,
+    attempts: AtomicU64,
     viewers: Mutex<Option<u32>>,
     user_id: Mutex<Option<String>>,
     login: Mutex<Option<PendingLogin>>,
@@ -228,16 +243,37 @@ fn auth_error(e: &AuthError) -> CommandError {
     }
 }
 
-/// Remet la phase à `Idle` si le démarrage est abandonné (erreur ou annulation de la commande).
+/// Remet la phase à `Idle` si le démarrage est abandonné (erreur ou annulation de la commande),
+/// mais seulement si la phase est encore cette tentative : jamais une diffusion en cours d'une autre.
 struct StartGuard<'a> {
     phase: &'a Mutex<Phase>,
+    id: u64,
     committed: bool,
 }
 
 impl Drop for StartGuard<'_> {
     fn drop(&mut self) {
         if !self.committed {
-            *lock(self.phase) = Phase::Idle;
+            let mut p = lock(self.phase);
+            if matches!(*p, Phase::Starting { id, .. } if id == self.id) {
+                *p = Phase::Idle;
+            }
+        }
+    }
+}
+
+/// Remet `polling` à faux si l'interrogation est abandonnée avant d'avoir répondu.
+struct PollGuard<'a> {
+    login: &'a Mutex<Option<PendingLogin>>,
+    armed: bool,
+}
+
+impl Drop for PollGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            if let Some(p) = lock(self.login).as_mut() {
+                p.polling = false;
+            }
         }
     }
 }
@@ -264,6 +300,7 @@ impl AppCore {
             clock: deps.clock,
             settings: deps.settings,
             phase: Mutex::new(Phase::Idle),
+            attempts: AtomicU64::new(0),
             viewers: Mutex::new(None),
             user_id: Mutex::new(None),
             login: Mutex::new(None),
@@ -405,7 +442,17 @@ impl AppCore {
     // -----------------------------------------------------------------------------------------
     // Diffusion
 
-    /// Commande `start_stream`.
+    /// Vrai si la tentative `id` n'est plus la tentative en cours non annulée.
+    fn start_cancelled(&self, id: u64) -> bool {
+        !matches!(*lock(&self.phase), Phase::Starting { id: i, cancelled: false } if i == id)
+    }
+
+    fn cancelled_error() -> CommandError {
+        CommandError::new("demarrage_annule", "Le démarrage de la diffusion a été annulé.")
+    }
+
+    /// Commande `start_stream`. Un arrêt demandé pendant le démarrage l'annule : le moteur n'est
+    /// alors jamais lancé.
     pub async fn start_stream(&self) -> Result<(), CommandError> {
         if self.config.channel_login.trim().is_empty() {
             return Err(CommandError::new(
@@ -413,33 +460,107 @@ impl AppCore {
                 "Aucune chaîne Twitch n'est configurée : renseignez-la dans la configuration.",
             ));
         }
+        let id = self.attempts.fetch_add(1, Ordering::SeqCst) + 1;
         {
             let mut phase = lock(&self.phase);
-            if !matches!(*phase, Phase::Idle) {
-                return Err(CommandError::new("deja_en_cours", "La diffusion est déjà en cours."));
+            match *phase {
+                Phase::Idle => *phase = Phase::Starting { id, cancelled: false },
+                Phase::Starting { .. } => {
+                    return Err(CommandError::new("demarrage_en_cours", "Le démarrage est déjà en cours."))
+                }
+                Phase::Live(_) => {
+                    return Err(CommandError::new("deja_en_cours", "La diffusion est déjà en cours."))
+                }
             }
-            *phase = Phase::Starting;
         }
-        let mut guard = StartGuard { phase: &self.phase, committed: false };
+        let mut guard = StartGuard { phase: &self.phase, id, committed: false };
         self.ensure_session().await.map_err(Self::session_to_command)?;
-        let key = self.twitch.get_stream_key().await.map_err(|e| twitch_error(&e))?;
+        if self.start_cancelled(id) {
+            return Err(Self::cancelled_error());
+        }
+        let key = self.authed(|t| t.get_stream_key()).await?;
         let cfg = StreamConfig {
             rtmp_url: self.settings.ingest_url.clone(),
             stream_key: key.expose().to_string(),
             bitrate_kbps: self.settings.bitrate_kbps,
         };
         let secret = cfg.stream_key.clone();
-        lock(&self.engine).start_stream(cfg).map_err(|e| engine_error(&e, Some(&secret)))?;
+        // Ordre des verrous : moteur puis phase. Le contrôle et le lancement se font sous le
+        // verrou du moteur, donc `stop_stream` ne peut pas s'intercaler entre les deux.
+        let mut engine = lock(&self.engine);
+        if self.start_cancelled(id) {
+            return Err(Self::cancelled_error());
+        }
+        engine.start_stream(cfg).map_err(|e| engine_error(&e, Some(&secret)))?;
         *lock(&self.phase) = Phase::Live(self.now());
         guard.committed = true;
         Ok(())
     }
 
-    /// Commande `stop_stream`.
+    /// Commande `stop_stream`. Pendant un démarrage, marque la tentative comme annulée.
     pub fn stop_stream(&self) {
-        lock(&self.engine).stop_stream();
-        *lock(&self.phase) = Phase::Idle;
+        let mut engine = lock(&self.engine);
+        engine.stop_stream();
+        {
+            let mut phase = lock(&self.phase);
+            *phase = match *phase {
+                Phase::Starting { id, .. } => Phase::Starting { id, cancelled: true },
+                _ => Phase::Idle,
+            };
+        }
         *lock(&self.viewers) = None;
+    }
+
+    /// Appel Twitch authentifié : sur `Unauthorized`, un renouvellement du jeton puis un seul nouvel
+    /// essai ; si Twitch refuse encore (jeton révoqué, ou émis avant l'ajout d'une portée, ce que
+    /// Twitch signale par 401), le jeton enregistré et la session sont effacés : `get_status`
+    /// donne alors `loggedIn: false` et l'interface propose la reconnexion.
+    async fn authed<'a, T, Fut>(
+        &'a self,
+        call: impl Fn(&'a dyn TwitchApi) -> Fut,
+    ) -> Result<T, CommandError>
+    where
+        Fut: std::future::Future<Output = Result<T, TwitchError>>,
+    {
+        let api: &'a dyn TwitchApi = &*self.twitch;
+        match call(api).await {
+            Err(TwitchError::Unauthorized) => {}
+            other => return other.map_err(|e| twitch_error(&e)),
+        }
+        let refreshed = match self.http.as_ref() {
+            Some(http) => {
+                refresh_and_store(&*self.store, http, &self.auth_url, &self.config.client_id).await
+            }
+            None => Err(AuthError::Network(String::new())),
+        };
+        let token = match refreshed {
+            Ok(t) => t,
+            Err(AuthError::StoreAfterRefresh(t)) => {
+                let _ = self.store.store_token(&t);
+                t
+            }
+            Err(AuthError::RefreshRejected | AuthError::NoStoredToken) => {
+                self.invalidate_session();
+                return Err(CommandError::non_connecte());
+            }
+            Err(e) => return Err(auth_error(&e)),
+        };
+        let uid = lock(&self.user_id).clone().unwrap_or_default();
+        self.twitch.set_session(&token.access_token, &uid);
+        match call(api).await {
+            Err(TwitchError::Unauthorized) => {
+                self.invalidate_session();
+                Err(CommandError::non_connecte())
+            }
+            other => other.map_err(|e| twitch_error(&e)),
+        }
+    }
+
+    /// Oublie la connexion : jeton enregistré, identifiant en cache et session du client Twitch.
+    fn invalidate_session(&self) {
+        let _ = self.store.clear_token();
+        *lock(&self.user_id) = None;
+        self.twitch.set_session("", "");
     }
 
     /// Commande `get_stats` : lit le cache des spectateurs, sans aucun appel réseau.
@@ -456,13 +577,18 @@ impl AppCore {
     /// Interroge Twitch et met le nombre de spectateurs en cache ; `None` hors diffusion, hors
     /// connexion ou en cas d'échec (jamais de chiffre périmé).
     pub async fn refresh_viewers(&self) {
-        let live = matches!(*lock(&self.phase), Phase::Live(_));
-        let value = if live && self.ensure_session().await.is_ok() {
-            self.twitch.get_viewer_count().await.ok().flatten()
+        let before = *lock(&self.phase);
+        let value = if matches!(before, Phase::Live(_)) && self.ensure_session().await.is_ok() {
+            self.authed(|t| t.get_viewer_count()).await.ok().flatten()
         } else {
             None
         };
-        *lock(&self.viewers) = value;
+        // Écrit seulement si c'est encore la même diffusion : un arrêt pendant l'appel ne doit pas
+        // laisser un chiffre périmé.
+        let phase = lock(&self.phase);
+        if *phase == before {
+            *lock(&self.viewers) = value;
+        }
     }
 
     /// Lance l'interrogation périodique des spectateurs (production : toutes les 30 s). La tâche
@@ -544,11 +670,17 @@ impl AppCore {
             if now < p.next_poll_at || p.polling {
                 return poll(LoginState::Pending);
             }
+            // Le client HTTP est vérifié avant de marquer l'interrogation en cours.
+            if self.http.is_none() {
+                return Err(CommandError::reseau());
+            }
             p.polling = true;
             p.device.clone()
         };
+        let mut poll_guard = PollGuard { login: &self.login, armed: true };
         let http = self.http.as_ref().ok_or_else(CommandError::reseau)?;
         let result = poll_device_flow(http, &self.auth_url, &self.config.client_id, &device).await;
+        poll_guard.armed = false;
         match self.settle_poll(result) {
             Settled::Granted(token) => {
                 self.complete_login(token).await?;
@@ -597,21 +729,27 @@ impl AppCore {
         }
     }
 
+    /// Vérifie le compte AVANT d'enregistrer le jeton ; en cas de refus, la session précédente du
+    /// client Twitch est rétablie et l'ancien jeton reste en place.
     async fn complete_login(&self, token: Token) -> Result<(), CommandError> {
-        self.store.store_token(&token).map_err(|e| auth_error(&e))?;
+        let previous = self.store.load_token().ok().flatten();
+        let previous_uid = lock(&self.user_id).clone().unwrap_or_default();
+        let restore = || match &previous {
+            Some(t) => self.twitch.set_session(&t.access_token, &previous_uid),
+            None => self.twitch.set_session("", ""),
+        };
         self.twitch.set_session(&token.access_token, "");
         let user = match self.twitch.get_user().await {
             Ok(u) => u,
             Err(e) => {
-                let _ = self.store.clear_token();
+                restore();
                 return Err(twitch_error(&e));
             }
         };
         let wanted = self.config.channel_login.trim().to_lowercase();
         if !wanted.is_empty() && wanted != user.login {
             // Ne jamais diffuser sur une autre chaîne que celle de la configuration.
-            let _ = self.store.clear_token();
-            *lock(&self.user_id) = None;
+            restore();
             return Err(CommandError::new(
                 "compte_different",
                 format!(
@@ -619,6 +757,10 @@ impl AppCore {
                     user.login
                 ),
             ));
+        }
+        if let Err(e) = self.store.store_token(&token) {
+            restore();
+            return Err(auth_error(&e));
         }
         *lock(&self.user_id) = Some(user.id.clone());
         self.twitch.set_session(&token.access_token, &user.id);

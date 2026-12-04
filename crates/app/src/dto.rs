@@ -134,10 +134,12 @@ fn to_f32(name: &str, v: f64) -> Result<f32, ValidationError> {
 impl SceneDto {
     /// Valide et convertit. Les transforms sont bornés à l'image par `Transform::clamped`.
     pub fn into_scene(self) -> Result<Scene, ValidationError> {
-        if self.name.trim().is_empty() {
+        // Le nom est enregistré sans espaces en bordure : « Jeu » et « Jeu  » sont la même scène.
+        let name = self.name.trim().to_string();
+        if name.is_empty() {
             return invalid("Le nom de la scène ne peut pas être vide.");
         }
-        if self.name.chars().count() > MAX_NAME_CHARS {
+        if name.chars().count() > MAX_NAME_CHARS {
             return invalid(format!("Le nom de la scène dépasse {MAX_NAME_CHARS} caractères."));
         }
         if self.items.len() > MAX_ITEMS {
@@ -174,7 +176,7 @@ impl SceneDto {
             .clamped();
             items.push(SceneItem { kind, transform });
         }
-        Ok(Scene { name: self.name, items })
+        Ok(Scene { name, items })
     }
 }
 
@@ -187,7 +189,7 @@ pub fn validate_scene_list(scenes: &[Scene]) -> Result<(), ValidationError> {
         if s.name.trim().is_empty() {
             return invalid("Le nom de la scène ne peut pas être vide.");
         }
-        if scenes[..i].iter().any(|o| o.name == s.name) {
+        if scenes[..i].iter().any(|o| o.name.trim() == s.name.trim()) {
             return invalid(format!("Deux scènes portent le même nom : « {} ».", s.name));
         }
     }
