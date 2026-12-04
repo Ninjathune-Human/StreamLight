@@ -1,7 +1,8 @@
-import { selectApi, type Api, type Channel, type Scene, type SceneItem, type StatsSnapshot, type Status } from './api';
+import { errorMessage, selectApi, toError, type Api, type Channel, type Config, type Scene, type SceneItem, type StatsSnapshot, type Status } from './api';
 import { formatCountdown, formatDuration, minutesFromTarget, parseMinutes, targetFromMinutes, DEFAULT_MINUTES } from './clock';
 import { ArmedConfirm } from './confirm';
 import { HANDLES, SNAP_PX, moveRect, resizeRect, snapMove, snapResize, type Handle, type Rect } from './geometry';
+import { safeSvgDataUrl } from './qr';
 import { currentScene, initialState, reduce, MAX_TEXT, type Action, type State } from './scenes';
 
 const STATUS_POLL_MS = 2000;
@@ -45,7 +46,7 @@ function withTimeout<T>(p: Promise<T>, ms = REQUEST_TIMEOUT_MS): Promise<T> {
       },
       (e: unknown) => {
         window.clearTimeout(t);
-        reject(e instanceof Error ? e : new Error(String(e)));
+        reject(toError(e));
       },
     );
   });
@@ -76,8 +77,7 @@ function main(): void {
   const alerte = $('alerte');
   let alerteTimer: number | undefined;
   function showError(e: unknown): void {
-    const msg = e instanceof Error ? e.message : typeof e === 'string' ? e : 'Une erreur est survenue';
-    alerte.textContent = msg || 'Une erreur est survenue';
+    alerte.textContent = errorMessage(e);
     alerte.hidden = false;
     window.clearTimeout(alerteTimer);
     alerteTimer = window.setTimeout(() => (alerte.hidden = true), ALERT_MS);
@@ -178,17 +178,42 @@ function main(): void {
     buttons[to]!.focus();
   });
 
+  // Numéro du dernier choix de scène : un rattrapage après échec ne doit jamais écraser un choix plus récent.
+  let sceneChoice = 0;
+  /** Après un refus d'apply_scene, la scène à l'antenne n'a pas changé : l'interface la reprend. */
+  async function resyncScene(choice: number): Promise<void> {
+    try {
+      const st = await api.getStatus();
+      if (choice !== sceneChoice || !st.currentScene || st.currentScene === state.current) return;
+      if (!state.scenes.some((s) => s.name === st.currentScene)) return;
+      abortDrag();
+      flushText();
+      dispatch({ type: 'selectScene', name: st.currentScene });
+      syncSceneBar();
+      renderItems();
+      renderTools(true);
+      renderMode();
+    } catch {
+      // L'état reviendra au prochain sondage ; l'erreur d'origine est déjà annoncée.
+    }
+  }
+
   function chooseScene(name: string): void {
     if (name === state.current) return;
     abortDrag();
     flushText();
     scenePicked = true;
+    sceneChoice += 1;
+    const choice = sceneChoice;
     dispatch({ type: 'selectScene', name });
     syncSceneBar();
     renderItems();
     renderTools(true);
     renderMode();
-    void command(() => api.applyScene(name)).catch(showError);
+    void command(() => api.applyScene(name)).catch((e: unknown) => {
+      showError(e);
+      void resyncScene(choice);
+    });
   }
 
   // ---------------------------------------------------------------- aperçu
@@ -678,6 +703,86 @@ function main(): void {
     }
   }
 
+  // ---------------------------------------------------------------- iPad (jumelage du tchat)
+
+  const ipadEtat = $('ipad-etat');
+  const ipadDetail = $('ipad-detail');
+  const ipadQr = $<HTMLImageElement>('ipad-qr');
+  const ipadUrl = $('ipad-url');
+  const ipadCopier = $('ipad-copier');
+  let ipadGen = 0;
+  let pairingUrl = '';
+
+  function setIpadEtat(text: string): void {
+    ipadEtat.textContent = text;
+    ipadEtat.hidden = text === '';
+  }
+
+  function showPairing(url: string, qrSvg: string): void {
+    let ok = false;
+    try {
+      ok = ['http:', 'https:'].includes(new URL(url).protocol);
+    } catch {
+      // Adresse illisible : refusée plus bas.
+    }
+    if (!ok) {
+      setIpadEtat('Le tchat a renvoyé une adresse inattendue.');
+      return;
+    }
+    pairingUrl = url;
+    ipadUrl.textContent = url;
+    const src = safeSvgDataUrl(qrSvg);
+    if (src) ipadQr.src = src;
+    else ipadQr.removeAttribute('src');
+    ipadQr.hidden = src === null;
+    ipadDetail.hidden = false;
+    setIpadEtat(src === null ? 'Le code QR n\'a pas pu être affiché : saisissez l\'adresse ci-dessous.' : '');
+  }
+
+  async function loadPairing(): Promise<void> {
+    ipadGen += 1;
+    const gen = ipadGen;
+    ipadDetail.hidden = true;
+    pairingUrl = '';
+    setIpadEtat('Préparation du tchat…');
+    try {
+      const p = await withTimeout(api.chatPairing());
+      if (gen === ipadGen) showPairing(p.url, p.qrSvg);
+    } catch (e) {
+      if (gen === ipadGen) setIpadEtat(`${errorMessage(e)} Fermez puis rouvrez ce panneau pour réessayer.`);
+    }
+  }
+
+  const ipadMenu: Menu = {
+    button: $('ipad-bouton'),
+    panel: $('ipad-panneau'),
+    onOpen: () => void loadPairing(),
+    onClose: () => {
+      ipadGen += 1;
+    },
+  };
+  menus.push(ipadMenu);
+  ipadMenu.button.addEventListener('click', () => toggle(ipadMenu));
+
+  ipadCopier.addEventListener('click', () => {
+    if (!pairingUrl) return;
+    const url = pairingUrl;
+    const fallback = (): void => {
+      // Pas d'accès au presse-papiers : l'adresse est sélectionnée pour un Ctrl+C.
+      const r = document.createRange();
+      r.selectNodeContents(ipadUrl);
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(r);
+      setIpadEtat('Adresse sélectionnée : copiez-la avec Ctrl+C.');
+    };
+    if (!navigator.clipboard?.writeText) {
+      fallback();
+      return;
+    }
+    navigator.clipboard.writeText(url).then(() => setIpadEtat('Adresse copiée.'), fallback);
+  });
+
   // ---------------------------------------------------------------- connexion Twitch
 
   const twitchEtat = $('twitch-etat');
@@ -759,7 +864,23 @@ function main(): void {
 
   // ---------------------------------------------------------------- état du backend
 
+  // Avertissement du backend : bandeau fermé par un bouton ; il ne revient que si son texte change.
+  const avis = $('avis');
+  const avisTexte = $('avis-texte');
+  let dismissedWarning = '';
+  function renderWarning(): void {
+    const w = status.warning ?? '';
+    const show = statusKnown && w !== '' && w !== dismissedWarning;
+    avis.hidden = !show;
+    if (show) avisTexte.textContent = w;
+  }
+  $('avis-fermer').addEventListener('click', () => {
+    dismissedWarning = status.warning ?? '';
+    renderWarning();
+  });
+
   function renderStatus(): void {
+    renderWarning();
     twitchEtat.hidden = !(statusKnown && status.loggedIn);
     connexionBouton.hidden = !(statusKnown && !status.loggedIn);
     if (status.loggedIn) closeMenu(login);
@@ -856,7 +977,8 @@ function main(): void {
 
   // ---------------------------------------------------------------- mixeur
 
-  function setupSlider(id: string, valId: string, channel: Channel): void {
+  /** Branche un curseur ; rend la fonction qui lit son volume (appelée une fois la configuration faite). */
+  function setupSlider(id: string, valId: string, channel: Channel): () => void {
     const input = $<HTMLInputElement>(id);
     const out = $(valId);
     let last = -1;
@@ -887,18 +1009,67 @@ function main(): void {
       }
     });
     paint();
-    void api.getVolume(channel).then((v) => {
-      input.value = String(Math.round(Math.min(1, Math.max(0, v)) * 100));
-      paint();
-    }).catch(showError);
+    return () => {
+      void api.getVolume(channel).then((v) => {
+        input.value = String(Math.round(Math.min(1, Math.max(0, v)) * 100));
+        paint();
+      }).catch(showError);
+    };
   }
-  setupSlider('vol-mic', 'vol-mic-val', 'Mic');
-  setupSlider('vol-bureau', 'vol-bureau-val', 'Desktop');
+  const loadVolumes = [setupSlider('vol-mic', 'vol-mic-val', 'Mic'), setupSlider('vol-bureau', 'vol-bureau-val', 'Desktop')];
+
+  // ---------------------------------------------------------------- premier lancement
+
+  const corps = $('corps');
+  const configSection = $('config');
+  const configForm = $<HTMLFormElement>('config-form');
+  const configId = $<HTMLInputElement>('config-id');
+  const configChaine = $<HTMLInputElement>('config-chaine');
+  const configErreur = $('config-erreur');
+  const configValider = $('config-valider');
+
+  /** Formulaire du premier lancement : rend la main quand la configuration est enregistrée. */
+  function askConfig(initial: Config): Promise<void> {
+    return new Promise<void>((resolve) => {
+      configId.value = initial.clientId;
+      configChaine.value = initial.channelLogin;
+      configErreur.textContent = initial.warning ?? '';
+      configErreur.hidden = !initial.warning;
+      configSection.hidden = false;
+      corps.hidden = true;
+      direct.hidden = true;
+      configId.focus();
+      let busy = false;
+      configForm.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        if (busy) return;
+        busy = true;
+        configValider.setAttribute('aria-busy', 'true');
+        configErreur.hidden = true;
+        withTimeout(api.setConfig(configId.value.trim(), configChaine.value.trim())).then(
+          () => {
+            configSection.hidden = true;
+            corps.hidden = false;
+            direct.hidden = false;
+            resolve();
+          },
+          (e: unknown) => {
+            configErreur.textContent = errorMessage(e);
+            configErreur.hidden = false;
+          },
+        ).finally(() => {
+          busy = false;
+          configValider.removeAttribute('aria-busy');
+        });
+      });
+    });
+  }
 
   // ---------------------------------------------------------------- démarrage
 
   renderDirect();
-  void (async () => {
+  async function begin(): Promise<void> {
+    for (const load of loadVolumes) load();
     try {
       // Un état indisponible ne doit jamais empêcher le chargement des scènes : le sondage rattrapera.
       let statusError: unknown = null;
@@ -926,6 +1097,16 @@ function main(): void {
     }
     await refreshStatus();
     window.setInterval(() => void refreshStatus(), STATUS_POLL_MS);
+  }
+
+  void (async () => {
+    // Un `get_config` en échec ne bloque pas : on tente le démarrage normal et les erreurs s'afficheront.
+    const cfg = await api.getConfig().catch((e: unknown) => {
+      showError(e);
+      return null;
+    });
+    if (cfg && !cfg.configured) await askConfig(cfg);
+    await begin();
   })();
 }
 

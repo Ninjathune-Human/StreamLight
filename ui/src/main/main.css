@@ -72,7 +72,7 @@ h1, h2, p, dl, dd { margin: 0; }
 .btn[data-variant="destructif"] { --btn-bg: var(--danger); --btn-fg: var(--on-danger); }
 @media (hover: hover) { .btn:not([aria-disabled="true"]):hover { background: color-mix(in oklab, var(--btn-bg), var(--btn-fg) 8%); } }
 .btn:active { scale: .97; }
-.btn:focus-visible, .scene-btn:focus-visible, .lien:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.btn:focus-visible, .scene-btn:focus-visible, .lien:focus-visible, .adresse:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .btn[aria-disabled="true"] { opacity: .45; cursor: not-allowed; scale: none; }
 .btn[aria-busy="true"] > * { visibility: hidden; }
 .btn[aria-busy="true"]::after {
@@ -216,6 +216,31 @@ input[type="range"]:focus-visible { outline: 2px solid var(--focus); outline-off
 .stats-liste > div { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; border-block-end: 1px solid var(--line); font-size: .9375rem; }
 .stats-liste dt { color: var(--text-2); }
 .stats-liste dd { font-variant-numeric: tabular-nums; font-weight: 500; text-align: end; }
+
+/* iPad : jumelage du tchat (même schéma que les statistiques) */
+.ipad { display: grid; gap: 12px; justify-items: start; }
+.ipad-panneau { inline-size: 100%; display: grid; gap: 12px; }
+.ipad-detail { display: grid; gap: 12px; justify-items: start; }
+.ipad-detail[hidden] { display: none; }
+.ipad-qr { inline-size: min(100%, 14rem); block-size: auto; aspect-ratio: 1; background: #fff; border-radius: 12px; box-shadow: 0 0 0 1px var(--line); image-rendering: pixelated; }
+.ipad-qr[hidden] { display: none; }
+.adresse { font: 500 .9375rem/1.4 var(--sans); overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; min-block-size: 44px; display: flex; align-items: center; }
+
+/* Avertissement du backend : bandeau sobre, une seule action */
+.avis {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 0 var(--gouttiere) 16px;
+  padding: 8px 8px 8px 20px; border-radius: 22px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line);
+}
+.avis-texte { font-size: .9375rem; color: var(--text-2); overflow-wrap: anywhere; }
+.avis-texte::before { content: ""; display: inline-block; inline-size: 10px; block-size: 10px; margin-inline-end: 10px; background: var(--warn); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+
+/* Premier lancement : deux champs, un bouton */
+.config { display: grid; gap: 16px; max-inline-size: 36rem; margin: 24px auto; padding: 0 var(--gouttiere); }
+.config-titre { font: 400 2rem/1.15 var(--serif); }
+.config-form { display: grid; gap: 8px; }
+.config-form label { font-size: .9375rem; margin-block-start: 8px; }
+.config-form .btn { margin-block-start: 16px; justify-self: start; }
+.config-erreur { font-size: .9375rem; color: var(--danger); overflow-wrap: anywhere; }
 
 /* Petits éléments : poignées entièrement hors de l'élément */
 .item[data-petit="true"] .poignee[data-handle^="n"] { inset-block-start: calc(var(--poignee) * -1); }

@@ -2,13 +2,56 @@
 //
 // La fenêtre ne parle au backend que par l'interface `Api`. Deux implémentations :
 //  - `mockApi` : en mémoire, utilisée par les tests et par l'aperçu `npm run dev:main` ;
-//  - `tauriApi` : appelle `window.__TAURI__.core.invoke(<commande>, <arguments>)`.
-//    NON VÉRIFIÉE contre un vrai Tauri avant la tâche 12 : les noms de commandes et les
-//    formes JSON ci-dessous sont le contrat que la tâche 12 doit implémenter en Rust.
+//  - `tauriApi` : appelle `window.__TAURI__.core.invoke(<commande>, <arguments>)`
+//    (`app.withGlobalTauri` vaut true dans src-tauri/tauri.conf.json). Elle est testée contre un faux
+//    `invoke` (noms de commandes, clés d'arguments, erreurs) ; son essai contre un vrai Tauri reste
+//    à faire sous Windows (porte humaine).
 //
-// Les types de scène reflètent crates/core/src/scene.rs (coordonnées normalisées 0..1).
-// Côté Rust ils n'ont pas encore de serde : la tâche 12 fait la correspondance
+// Les types de scène reflètent crates/core/src/scene.rs (coordonnées normalisées 0..1) ;
+// la conversion serde est dans crates/app/src/dto.rs
 // (ItemKind::Countdown(Countdown { target: SystemTime }) <-> { type: 'Countdown', targetUnixSecs }).
+//
+// Erreurs : le backend rejette avec l'objet `{ code, message }` (CommandError, crates/app/src/error.rs),
+// que `tauriApi` transforme en `ApiError` (le message français et le code sont conservés).
+
+/** Erreur d'une commande : `message` est affichable tel quel, `code` est stable (`webcam_absente`, `non_connecte`...). */
+export class ApiError extends Error {
+  readonly code: string;
+  constructor(message: string, code = '') {
+    super(message);
+    this.name = 'ApiError';
+    this.code = code;
+  }
+}
+
+const GENERIC_ERROR = 'Une erreur est survenue';
+
+/** Message affichable d'une erreur quelconque (Error, texte, objet `{ message }` du backend). */
+export function errorMessage(e: unknown): string {
+  if (e instanceof Error) return e.message || GENERIC_ERROR;
+  if (typeof e === 'string') return e || GENERIC_ERROR;
+  if (e !== null && typeof e === 'object') {
+    const m = (e as { message?: unknown }).message;
+    if (typeof m === 'string' && m) return m;
+  }
+  return GENERIC_ERROR;
+}
+
+/** Code d'une erreur du backend, ou chaîne vide. */
+export function errorCode(e: unknown): string {
+  if (e instanceof ApiError) return e.code;
+  if (e !== null && typeof e === 'object') {
+    const c = (e as { code?: unknown }).code;
+    if (typeof c === 'string') return c;
+  }
+  return '';
+}
+
+/** Convertit tout rejet en `ApiError` (les `Error` existantes passent telles quelles). */
+export function toError(e: unknown): Error {
+  if (e instanceof Error) return e;
+  return new ApiError(errorMessage(e), errorCode(e));
+}
 
 export type Channel = 'Mic' | 'Desktop';
 
@@ -57,6 +100,22 @@ export interface Status {
   loggedIn: boolean;
   /** Scène actuellement à l'antenne, `null` si aucune : l'interface l'affiche au démarrage sans appeler apply_scene. */
   currentScene: string | null;
+  /** Avertissement français à montrer (fichier de scènes rétabli, moteur simulé) ; absent s'il n'y en a pas. */
+  warning?: string;
+}
+
+/** Jumelage du tchat de l'iPad : adresse à ouvrir dans Safari et code QR (SVG produit par le backend, jamais cru). */
+export interface ChatPairing {
+  url: string;
+  qrSvg: string;
+}
+
+/** Configuration du premier lancement. `configured` vaut false tant que l'identifiant client ou la chaîne manque. */
+export interface Config {
+  clientId: string;
+  channelLogin: string;
+  configured: boolean;
+  warning?: string;
 }
 
 /** Flux d'autorisation par code d'appareil de Twitch (aucun secret dans l'interface). */
@@ -93,18 +152,32 @@ export interface Api {
   loginStart(): Promise<DeviceCode>;
   /** Commande `login_poll` -> LoginPoll */
   loginPoll(): Promise<LoginPoll>;
+  /** Commande `chat_pairing` -> ChatPairing (démarre le tchat s'il ne l'est pas ; erreurs `non_connecte`, `tchat_port`...) */
+  chatPairing(): Promise<ChatPairing>;
+  /** Commande `get_config` -> Config */
+  getConfig(): Promise<Config>;
+  /** Commande `set_config { clientId, channelLogin }` : enregistre la configuration (une seule fois). */
+  setConfig(clientId: string, channelLogin: string): Promise<void>;
 }
 
 // ---------------------------------------------------------------------------------------------
-// Tauri (NON VÉRIFIÉ avant la tâche 12)
+// Tauri
 
-interface TauriGlobal {
+export interface TauriGlobal {
   core: { invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> };
 }
 
-/** Appelle `window.__TAURI__.core.invoke`, présent si `app.withGlobalTauri` vaut true. */
+/**
+ * Appelle `window.__TAURI__.core.invoke`, présent si `app.withGlobalTauri` vaut true.
+ * Tauri convertit les clés camelCase des arguments en paramètres snake_case de Rust
+ * (`{ clientId }` -> `client_id`) ; les noms de commandes sont ceux des fonctions Rust.
+ */
 export function tauriApi(tauri: TauriGlobal): Api {
-  const call = <T>(cmd: string, args?: Record<string, unknown>) => tauri.core.invoke<T>(cmd, args);
+  const call = <T>(cmd: string, args?: Record<string, unknown>): Promise<T> =>
+    // Un appel qui échoue de façon synchrone (invoke absent) devient aussi un rejet normal.
+    new Promise<T>((resolve) => resolve(tauri.core.invoke<T>(cmd, args))).catch((e: unknown) => {
+      throw toError(e);
+    });
   return {
     listScenes: () => call('list_scenes'),
     applyScene: (name) => call('apply_scene', { name }),
@@ -117,6 +190,9 @@ export function tauriApi(tauri: TauriGlobal): Api {
     getStatus: () => call('get_status'),
     loginStart: () => call('login_start'),
     loginPoll: () => call('login_poll'),
+    chatPairing: () => call('chat_pairing'),
+    getConfig: () => call('get_config'),
+    setConfig: (clientId, channelLogin) => call('set_config', { clientId, channelLogin }),
   };
 }
 
@@ -141,6 +217,14 @@ export interface MockOptions {
   latencyMs?: number;
   /** Premier get_status en échec (test du chargement malgré un état indisponible). */
   failFirstStatus?: boolean;
+  /** Avertissement renvoyé par get_status. */
+  warning?: string;
+  /** Configuration déjà faite (false : formulaire du premier lancement). */
+  configured?: boolean;
+  /** `chat_pairing` en échec avec ce message. */
+  pairingError?: string;
+  /** Avertissement renvoyé par get_config (fichier de configuration illisible). */
+  configWarning?: string;
 }
 
 export interface MockApi extends Api {
@@ -181,7 +265,8 @@ function defaultScenes(nowSecs: number): Scene[] {
 }
 
 export function createMockApi(opts: MockOptions = {}): MockApi {
-  const o = { webcamPresent: true, loggedIn: true, viewers: 42 as number | null, pollsBeforeDone: 2, currentScene: 'Démarrage' as string | null, latencyMs: 0, failFirstStatus: false, ...opts };
+  const o = { webcamPresent: true, loggedIn: true, viewers: 42 as number | null, pollsBeforeDone: 2, currentScene: 'Démarrage' as string | null, latencyMs: 0, failFirstStatus: false, configured: true, ...opts };
+  let config: Config = { clientId: '', channelLogin: '', configured: o.configured, ...(o.configWarning ? { warning: o.configWarning } : {}) };
   let statusFailures = o.failFirstStatus ? 1 : 0;
   let current = o.currentScene;
   const wait = () => (o.latencyMs > 0 ? new Promise<void>((r) => setTimeout(r, o.latencyMs)) : Promise.resolve());
@@ -247,7 +332,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
         statusFailures -= 1;
         throw new Error('État indisponible');
       }
-      return { streaming, webcamPresent: webcam, loggedIn, currentScene: current };
+      return { streaming, webcamPresent: webcam, loggedIn, currentScene: current, ...(o.warning ? { warning: o.warning } : {}) };
     },
     async loginStart() {
       log('login_start');
@@ -262,6 +347,25 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
         return { state: 'done' };
       }
       return { state: 'pending' };
+    },
+    async chatPairing() {
+      log('chat_pairing');
+      await wait();
+      if (o.pairingError) throw new ApiError(o.pairingError, 'non_connecte');
+      return {
+        url: 'http://192.168.1.20:7878/?t=0123456789abcdef0123456789abcdef',
+        qrSvg: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="60" height="60" viewBox="0 0 60 60" shape-rendering="crispEdges"><path d="M0 0h60v60H0z" fill="#fff"/><path fill="#000" d="M6 6h18v18H6zM36 6h18v18H36zM6 36h18v18H6zM30 30h6v6h-6zM42 36h12v6H42zM36 48h6v6h-6z"/></svg>',
+      };
+    },
+    async getConfig() {
+      log('get_config');
+      return clone(config);
+    },
+    async setConfig(clientId, channelLogin) {
+      log('set_config', { clientId, channelLogin });
+      if (!clientId.trim()) throw new ApiError("L'identifiant client Twitch est obligatoire.", 'configuration_invalide');
+      if (!channelLogin.trim()) throw new ApiError('Le nom de la chaîne Twitch est obligatoire.', 'configuration_invalide');
+      config = { clientId: clientId.trim(), channelLogin: channelLogin.trim().toLowerCase(), configured: true };
     },
   };
 }
@@ -284,8 +388,12 @@ export function selectApi(): Api | null {
       loggedIn: q.get('login') !== '0',
       viewers: viewers === 'null' ? null : viewers ? Number(viewers) : 42,
       currentScene: scene === 'aucune' ? null : (scene ?? 'Démarrage'),
-      latencyMs: latency ? Number(latency) : 0,
       failFirstStatus: q.get('statutEchec') === '1',
+      warning: q.get('avertissement') === '1' ? 'Version de développement : le moteur est simulé, rien n\'est diffusé.' : undefined,
+      configured: q.get('config') !== '0',
+      configWarning: q.get('configavert') === '1' ? 'Le fichier de configuration était illisible : saisissez de nouveau les informations.' : undefined,
+      pairingError: q.get('ipad') === 'erreur' ? 'Connexion à Twitch nécessaire : connectez-vous d\'abord.' : undefined,
+      latencyMs: latency ? Number(latency) : 0,
     });
     // Observation par les tests et l'aperçu : journal des appels et réglages du faux matériel.
     (window as unknown as { __mock: MockApi }).__mock = mock;

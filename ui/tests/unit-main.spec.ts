@@ -12,7 +12,10 @@ import {
 } from '../src/main/geometry';
 import { formatCountdown, formatDuration, minutesFromTarget, parseMinutes, targetFromMinutes } from '../src/main/clock';
 import { initialState, reduce, currentScene, type State } from '../src/main/scenes';
-import type { Scene } from '../src/main/api';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ApiError, createMockApi, errorCode, errorMessage, tauriApi, toError, type Scene, type TauriGlobal } from '../src/main/api';
 
 const inside = (r: { x: number; y: number; w: number; h: number }) => {
   expect(r.w).toBeGreaterThanOrEqual(0);
@@ -281,5 +284,153 @@ test.describe('reducteur de scenes', () => {
     expect(s.selected).toBe(2);
     s = reduce(s, { type: 'deleteItem', index: 0 });
     expect(s.selected).toBe(1);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Contrat avec le backend Tauri (tâche 12b)
+
+const here = dirname(fileURLToPath(import.meta.url));
+const rustCommands = readFileSync(resolve(here, '../../src-tauri/src/commands.rs'), 'utf8');
+
+const snakeToCamel = (s: string): string => s.replace(/_([a-z])/g, (_m, c: string) => c.toUpperCase());
+
+/** Commandes déclarées dans commands.rs : nom -> clés d'arguments en camelCase (hors l'état `host`). */
+function rustContract(): Map<string, string[]> {
+  const handler = /generate_handler!\[([^\]]*)\]/.exec(rustCommands)?.[1] ?? '';
+  const names = handler.split(',').map((n) => n.trim()).filter(Boolean);
+  const out = new Map<string, string[]>();
+  for (const name of names) {
+    const sig = new RegExp(`async fn ${name}\\(([^)]*)\\)`).exec(rustCommands)?.[1];
+    if (sig === undefined) throw new Error(`signature introuvable : ${name}`);
+    const rest = sig.replace(/^\s*host:\s*State<'_,\s*Arc<AppHost>>,?/, '');
+    const keys = [...rest.matchAll(/(\w+)\s*:\s*[A-Za-z]/g)].map((m) => snakeToCamel(m[1]!));
+    out.set(name, keys);
+  }
+  return out;
+}
+
+/** Faux `window.__TAURI__.core.invoke` : journal des appels et réponses programmables. */
+function fakeTauri(reply: (cmd: string, args?: Record<string, unknown>) => unknown = () => null) {
+  const log: { cmd: string; args?: Record<string, unknown> }[] = [];
+  const tauri: TauriGlobal = {
+    core: {
+      invoke: ((cmd: string, args?: Record<string, unknown>) => {
+        log.push({ cmd, args });
+        try {
+          return Promise.resolve(reply(cmd, args));
+        } catch (e) {
+          return Promise.reject(e);
+        }
+      }) as TauriGlobal['core']['invoke'],
+    },
+  };
+  return { tauri, log };
+}
+
+async function callEverything(api: ReturnType<typeof tauriApi>): Promise<void> {
+  const scene: Scene = { name: 'Jeu', items: [] };
+  await api.listScenes();
+  await api.applyScene('Jeu');
+  await api.saveScene(scene);
+  await api.getVolume('Mic');
+  await api.setVolume('Desktop', 0.5);
+  await api.startStream();
+  await api.stopStream();
+  await api.getStats();
+  await api.getStatus();
+  await api.loginStart();
+  await api.loginPoll();
+  await api.chatPairing();
+  await api.getConfig();
+  await api.setConfig('abc', 'canal');
+}
+
+test.describe('tauriApi : noms de commandes et clés d\'arguments', () => {
+  test('chaque commande appelée existe dans commands.rs, avec exactement les clés camelCase de ses paramètres', async () => {
+    const contract = rustContract();
+    expect(contract.size).toBe(14);
+    const { tauri, log } = fakeTauri();
+    await callEverything(tauriApi(tauri));
+    expect(log.map((l) => l.cmd).sort()).toEqual([...contract.keys()].sort());
+    for (const { cmd, args } of log) {
+      expect(Object.keys(args ?? {}).sort(), cmd).toEqual([...(contract.get(cmd) ?? [])].sort());
+    }
+  });
+
+  test('les valeurs passent telles quelles (scène, canal, volume, configuration)', async () => {
+    const { tauri, log } = fakeTauri();
+    const api = tauriApi(tauri);
+    const scene: Scene = { name: 'Fin', items: [{ kind: { type: 'Text', text: 'Merci' }, transform: { x: 0, y: 0, w: 1, h: 1 } }] };
+    await api.saveScene(scene);
+    await api.setVolume('Mic', 0.25);
+    await api.setConfig('abc123', 'MonCanal');
+    expect(log).toEqual([
+      { cmd: 'save_scene', args: { scene } },
+      { cmd: 'set_volume', args: { channel: 'Mic', v: 0.25 } },
+      { cmd: 'set_config', args: { clientId: 'abc123', channelLogin: 'MonCanal' } },
+    ]);
+  });
+
+  test('un rejet { code, message } devient une ApiError avec le message français et le code', async () => {
+    const { tauri } = fakeTauri(() => {
+      throw { code: 'webcam_absente', message: 'Aucune webcam n\'est disponible.' };
+    });
+    const err = await tauriApi(tauri).applyScene('Webcam').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).message).toBe('Aucune webcam n\'est disponible.');
+    expect((err as ApiError).code).toBe('webcam_absente');
+    expect(errorMessage(err)).toBe('Aucune webcam n\'est disponible.');
+    expect(errorCode(err)).toBe('webcam_absente');
+  });
+
+  test('un rejet en texte, en objet inattendu ou une exception synchrone donne un message lisible', async () => {
+    const texte = await tauriApi(fakeTauri(() => { throw 'commande refusée'; }).tauri).getStatus().catch((e: unknown) => e);
+    expect((texte as Error).message).toBe('commande refusée');
+    const objet = await tauriApi(fakeTauri(() => { throw { foo: 1 }; }).tauri).getStatus().catch((e: unknown) => e);
+    expect((objet as Error).message).toBe('Une erreur est survenue');
+    expect((objet as Error).message).not.toContain('object');
+    const sync = await tauriApi({ core: { invoke: () => { throw new Error('invoke absent'); } } }).getStatus().catch((e: unknown) => e);
+    expect((sync as Error).message).toBe('invoke absent');
+  });
+
+  test('errorMessage et errorCode : valeurs de tout type', () => {
+    expect(errorMessage(new Error('x'))).toBe('x');
+    expect(errorMessage(new Error(''))).toBe('Une erreur est survenue');
+    expect(errorMessage(null)).toBe('Une erreur est survenue');
+    expect(errorMessage(undefined)).toBe('Une erreur est survenue');
+    expect(errorMessage(42)).toBe('Une erreur est survenue');
+    expect(errorMessage({ message: 7 })).toBe('Une erreur est survenue');
+    expect(errorMessage({ message: '' })).toBe('Une erreur est survenue');
+    expect(errorCode({ code: 'a' })).toBe('a');
+    expect(errorCode({ code: 3 })).toBe('');
+    expect(errorCode('texte')).toBe('');
+    const e = new Error('natif');
+    expect(toError(e)).toBe(e);
+    expect(toError({ code: 'c', message: 'm' })).toMatchObject({ message: 'm', code: 'c' });
+  });
+});
+
+test.describe('contrat : la fenêtre et le backend parlent des mêmes données', () => {
+  test('les scènes par défaut du mock sont celles de la fixture JSON de crates/app (à l\'échéance près)', async () => {
+    const fixture = JSON.parse(readFileSync(resolve(here, '../../crates/app/tests/fixtures/scenes.json'), 'utf8')) as Scene[];
+    const scenes = await createMockApi().listScenes();
+    const fixedTarget = (fixture[0]!.items[0]!.kind as { targetUnixSecs: number }).targetUnixSecs;
+    const first = scenes[0]!.items[0]!.kind;
+    expect(first.type).toBe('Countdown');
+    (first as { targetUnixSecs: number }).targetUnixSecs = fixedTarget;
+    expect(scenes).toEqual(fixture);
+  });
+
+  test('le mock rend les formes de get_config, chat_pairing et get_status du backend', async () => {
+    const api = createMockApi({ configured: false, warning: 'Attention.' });
+    expect(await api.getConfig()).toEqual({ clientId: '', channelLogin: '', configured: false });
+    expect((await api.getStatus()).warning).toBe('Attention.');
+    const p = await api.chatPairing();
+    expect(Object.keys(p).sort()).toEqual(['qrSvg', 'url']);
+    await api.setConfig(' abc ', ' MonCanal ');
+    expect(await api.getConfig()).toEqual({ clientId: 'abc', channelLogin: 'moncanal', configured: true });
+    expect((await createMockApi().getStatus()).warning).toBeUndefined();
+    await expect(createMockApi().setConfig('', 'x')).rejects.toMatchObject({ code: 'configuration_invalide' });
   });
 });

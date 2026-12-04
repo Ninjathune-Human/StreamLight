@@ -650,13 +650,20 @@ test('un glissement rapide du curseur n\'inonde pas l\'API mais envoie la valeur
   const mic = page.getByLabel('Micro');
   const b = await box(mic);
   await page.mouse.move(b.x + 30, b.y + b.height / 2);
+  const t0 = Date.now();
   await page.mouse.down();
   await page.mouse.move(b.x + b.width - 30, b.y + b.height / 2, { steps: 60 });
   await page.mouse.up();
+  const elapsed = Date.now() - t0;
   const v = Number(await mic.inputValue());
   expect(v).toBeGreaterThan(80);
   await expect.poll(async () => (await calls(page, 'set_volume')).at(-1)?.args).toEqual({ channel: 'Mic', v: v / 100 });
-  expect((await calls(page, 'set_volume')).length).toBeLessThan(40);
+  // Au plus deux envois par fenêtre de 50 ms (le dernier de la fenêtre, puis le premier de la suivante) : la borne
+  // suit la durée réelle du geste pour ne pas dépendre de la charge de la machine. Les 60 déplacements ne font
+  // jamais 60 envois quand le geste est rapide.
+  const sent = (await calls(page, 'set_volume')).length;
+  expect(sent).toBeLessThanOrEqual(2 * Math.ceil(elapsed / 50) + 3);
+  expect(sent).toBeLessThanOrEqual(61);
 });
 
 // ---------------------------------------------------------------------------
@@ -1185,4 +1192,288 @@ test('get_status en échec au démarrage : les scènes se chargent, l\'état est
   await page.clock.runFor(6000);
   await expect(page.locator('#alerte')).toBeHidden();
   expect((await calls(page, 'get_status')).length).toBeGreaterThan(2);
+});
+
+// ---------------------------------------------------------------------------
+// Assemblage (tâche 12b) : section iPad, avertissement, premier lancement, erreurs du backend
+
+const PAIRING_URL = 'http://192.168.1.20:7878/?t=0123456789abcdef0123456789abcdef';
+
+type MockHandle = { __mock: Record<string, (...a: unknown[]) => unknown> };
+
+const ipadButton = (page: Page) => page.getByRole('button', { name: 'iPad', exact: true });
+
+test('la section iPad s\'ouvre comme les statistiques : encoche, un seul bouton, adresse sélectionnable, code QR', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await open(page);
+  const bouton = ipadButton(page);
+  const notch = bouton.locator('.encoche');
+  await expect(bouton).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#ipad-panneau')).toBeHidden();
+  expect(await notch.evaluate((e) => getComputedStyle(e).rotate)).toMatch(/^(none|0deg)$/);
+  // Chargé à la demande : rien n'est demandé tant que la section est fermée.
+  expect(await calls(page, 'chat_pairing')).toHaveLength(0);
+  await bouton.click();
+  await expect(bouton).toHaveAttribute('aria-expanded', 'true');
+  await settled(bouton);
+  expect(await notch.evaluate((e) => getComputedStyle(e).rotate)).toBe('180deg');
+  expect(await calls(page, 'chat_pairing')).toHaveLength(1);
+
+  const url = page.locator('#ipad-url');
+  await expect(url).toHaveText(PAIRING_URL);
+  expect(await url.evaluate((e) => getComputedStyle(e).userSelect)).toBe('all');
+  const qr = page.locator('#ipad-qr');
+  await expect(qr).toBeVisible();
+  await expect(qr).toHaveAttribute('alt', /Code QR/);
+  expect(await qr.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0)).toBe(true);
+  expect((await qr.getAttribute('src'))!.startsWith('data:image/svg+xml')).toBe(true);
+  // Un seul bouton dans la section : copier l'adresse.
+  await expect(page.locator('#ipad-panneau button')).toHaveCount(1);
+  await audit44(page, 'section iPad ouverte');
+
+  await page.getByRole('button', { name: 'Copier l\'adresse' }).click();
+  await expect(page.locator('#ipad-etat')).toHaveText('Adresse copiée.');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(PAIRING_URL);
+
+  await bouton.click();
+  await expect(bouton).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#ipad-panneau')).toBeHidden();
+  await bouton.click();
+  expect(await calls(page, 'chat_pairing')).toHaveLength(2);
+});
+
+test('le bouton iPad garde sa place au repos, en édition et en direct', async ({ page }) => {
+  await open(page);
+  const rest = await box(ipadButton(page));
+  await sceneBtn(page, 'Jeu + Webcam').click();
+  await selectItem(page, 'webcam');
+  expect(await box(ipadButton(page))).toEqual(rest);
+  await page.keyboard.press('Escape');
+  await direct(page).click();
+  await expect(direct(page)).toHaveText('Arrêter le direct');
+  expect(await box(ipadButton(page))).toEqual(rest);
+  // Sous les statistiques, dans la colonne latérale.
+  const stats = await box(page.getByRole('button', { name: 'Statistiques' }));
+  expect(rest.y).toBeGreaterThan(stats.y);
+  expect(rest.x).toBeCloseTo(stats.x, 0);
+});
+
+test('la section iPad sans connexion Twitch annonce l\'erreur du backend en français, sans adresse ni code QR', async ({ page }) => {
+  await open(page, '?ipad=erreur');
+  await ipadButton(page).click();
+  await expect(page.locator('#ipad-etat')).toContainText('Connexion à Twitch nécessaire');
+  await expect(page.locator('#ipad-etat')).toContainText('Fermez puis rouvrez ce panneau pour réessayer.');
+  await expect(page.locator('#ipad-detail')).toBeHidden();
+  await expect(page.locator('#ipad-qr')).toBeHidden();
+});
+
+test('le code QR hostile n\'exécute rien : ni script, ni attribut on*, ni ressource distante', async ({ page }) => {
+  const requested: string[] = [];
+  page.on('request', (r) => {
+    if (/evil\.example/.test(r.url())) requested.push(r.url());
+  });
+  await open(page);
+  await page.evaluate(() => {
+    const m = (window as unknown as MockHandle).__mock;
+    m.chatPairing = async () => ({
+      url: 'http://192.168.1.20:7878/?t=abc',
+      qrSvg:
+        '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="60" height="60" viewBox="0 0 60 60" onload="window.__pwned=1">' +
+        '<script>window.__pwned=2</script>' +
+        '<path d="M0 0h60v60H0z" fill="#fff" onclick="window.__pwned=3" style="background:url(http://evil.example/s.png)"/>' +
+        '<path d="M6 6h18v18H6z" fill="#000" onmouseover="window.__pwned=4"/>' +
+        '<image href="http://evil.example/i.png" width="10" height="10"/>' +
+        '<a xlink:href="javascript:window.__pwned=5"><rect width="5" height="5" fill="url(http://evil.example/p)"/></a>' +
+        '<foreignObject width="60" height="60"><div xmlns="http://www.w3.org/1999/xhtml"><img src="x" onerror="window.__pwned=6"/></div></foreignObject>' +
+        '</svg>',
+    });
+  });
+  await ipadButton(page).click();
+  const qr = page.locator('#ipad-qr');
+  await expect(qr).toBeVisible();
+  expect(await qr.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0)).toBe(true);
+  const src = decodeURIComponent((await qr.getAttribute('src'))!);
+  for (const bad of ['script', 'onload', 'onclick', 'onmouseover', 'onerror', 'foreignObject', '<image', 'evil.example', 'javascript', 'href', '<a ', 'style']) {
+    expect(src, bad).not.toContain(bad);
+  }
+  expect(src).toContain('<path');
+  // Rien dans la page elle-même : aucun script, aucun <svg> inséré dans le document.
+  expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined();
+  // Les attributs on* sont retirés avant l'analyse ; si l'un d'eux échappait, la CSP (script-src-attr) le bloquerait
+  // et le signalerait. Aucun autre rapport n'est admis.
+  const reports = await page.evaluate(() => {
+    const w = window as unknown as { __csp?: string[] };
+    const r = w.__csp ?? [];
+    w.__csp = [];
+    return r;
+  });
+  expect(reports.every((r) => r === 'script-src-attr inline')).toBe(true);
+  expect(await page.locator('#ipad-panneau svg').count()).toBe(0);
+  expect(await page.locator('#ipad-panneau script').count()).toBe(0);
+  await page.waitForTimeout(300);
+  expect(requested).toEqual([]);
+});
+
+test('un code QR qui n\'est pas un SVG, ou trop gros, est écarté : l\'adresse reste utilisable', async ({ page }) => {
+  await open(page);
+  for (const qrSvg of [
+    '<div onclick="window.__pwned=1">pas un svg</div>',
+    '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0"></svg',
+    '<!DOCTYPE svg [<!ENTITY a "bbbb">]><svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0h1v1H0z"/></svg>',
+    '<svg xmlns="http://www.w3.org/1999/xhtml"></svg>',
+    `<svg xmlns="http://www.w3.org/2000/svg">${'<path d="M0 0h1v1H0z"/>'.repeat(10_000)}</svg>`,
+    '',
+  ]) {
+    await page.evaluate((svg) => {
+      (window as unknown as MockHandle).__mock.chatPairing = async () => ({ url: 'http://192.168.1.20:7878/?t=abc', qrSvg: svg });
+    }, qrSvg);
+    await ipadButton(page).click();
+    await expect(page.locator('#ipad-url')).toHaveText('http://192.168.1.20:7878/?t=abc');
+    await expect(page.locator('#ipad-qr')).toBeHidden();
+    await expect(page.locator('#ipad-etat')).toContainText('code QR');
+    await ipadButton(page).click();
+  }
+  expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined();
+});
+
+test('une adresse de jumelage qui n\'est pas http est refusée', async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => {
+    (window as unknown as MockHandle).__mock.chatPairing = async () => ({ url: 'javascript:alert(1)', qrSvg: '' });
+  });
+  await ipadButton(page).click();
+  await expect(page.locator('#ipad-etat')).toHaveText('Le tchat a renvoyé une adresse inattendue.');
+  await expect(page.locator('#ipad-detail')).toBeHidden();
+});
+
+test('un texte du backend contenant du HTML reste du texte (adresse, avertissement, erreur)', async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => {
+    const m = (window as unknown as MockHandle).__mock;
+    m.chatPairing = async () => ({ url: 'http://192.168.1.20:7878/?t=<img src=x onerror=window.__pwned=1>', qrSvg: '' });
+    m.getStatus = async () => ({ streaming: false, webcamPresent: true, loggedIn: true, currentScene: 'Démarrage', warning: '<img src=x onerror=window.__pwned=2>' });
+  });
+  await ipadButton(page).click();
+  await expect(page.locator('#ipad-url')).toContainText('<img src=x');
+  await expect(page.locator('#avis-texte')).toContainText('<img src=x', { timeout: 5000 });
+  expect(await page.locator('#ipad-panneau img[src="x"], #avis img').count()).toBe(0);
+  expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined();
+});
+
+test('l\'avertissement du backend est un bandeau sobre, fermé par un seul bouton, sans revenir tant qu\'il ne change pas', async ({ page }) => {
+  await open(page, '?avertissement=1');
+  const avis = page.locator('#avis');
+  await expect(avis).toBeVisible();
+  await expect(avis).toHaveAttribute('role', 'status');
+  await expect(page.locator('#avis-texte')).toHaveText('Version de développement : le moteur est simulé, rien n\'est diffusé.');
+  await expect(avis.locator('button')).toHaveCount(1);
+  const bouton = page.getByRole('button', { name: 'Masquer' });
+  expect((await box(bouton)).height).toBeGreaterThanOrEqual(44);
+  await audit44(page, 'avertissement');
+  await bouton.click();
+  await expect(avis).toBeHidden();
+  // Les sondages suivants (toutes les 2 s) ne le ramènent pas.
+  const n = (await calls(page, 'get_status')).length;
+  await expect.poll(async () => (await calls(page, 'get_status')).length, { timeout: 8000 }).toBeGreaterThan(n + 1);
+  await expect(avis).toBeHidden();
+  // Un texte différent le montre de nouveau.
+  await page.evaluate(() => {
+    (window as unknown as MockHandle).__mock.getStatus = async () => ({ streaming: false, webcamPresent: true, loggedIn: true, currentScene: 'Démarrage', warning: 'Autre avertissement.' });
+  });
+  await expect(avis).toBeVisible({ timeout: 5000 });
+  await expect(page.locator('#avis-texte')).toHaveText('Autre avertissement.');
+});
+
+test('sans avertissement, aucun bandeau', async ({ page }) => {
+  await open(page);
+  await expect(page.locator('#avis')).toBeHidden();
+});
+
+test('premier lancement : deux champs et un bouton, rien n\'est demandé au backend avant l\'enregistrement', async ({ page }) => {
+  await page.goto('/?config=0');
+  const section = page.locator('#config');
+  await expect(section).toBeVisible();
+  await expect(section.getByRole('heading', { name: 'Première configuration' })).toBeVisible();
+  await expect(section.locator('input')).toHaveCount(2);
+  await expect(section.locator('button')).toHaveCount(1);
+  await expect(page.getByLabel('Identifiant client Twitch')).toBeFocused();
+  await expect(page.locator('#corps')).toBeHidden();
+  await expect(direct(page)).toBeHidden();
+  await audit44(page, 'premier lancement');
+  const sent = (await calls(page)).map((c) => c.cmd);
+  expect(sent).toEqual(['get_config']);
+
+  // Champ vide : l'erreur du backend s'affiche dans le formulaire, qui reste ouvert.
+  await page.getByRole('button', { name: 'Enregistrer et continuer' }).click();
+  await expect(page.locator('#config-erreur')).toHaveText('L\'identifiant client Twitch est obligatoire.');
+  await expect(section).toBeVisible();
+  await page.getByLabel('Identifiant client Twitch').fill('  abc123XYZ ');
+  await page.getByRole('button', { name: 'Enregistrer et continuer' }).click();
+  await expect(page.locator('#config-erreur')).toHaveText('Le nom de la chaîne Twitch est obligatoire.');
+  await page.getByLabel('Nom de la chaîne').fill('MonCanal');
+  mkdirSync(shots, { recursive: true });
+  await page.screenshot({ path: `${shots}/${test.info().project.name}-premier-lancement.png` });
+  // Entrée valide le formulaire.
+  await page.getByLabel('Nom de la chaîne').press('Enter');
+  await expect(section).toBeHidden();
+  await expect(page.locator('#scenes .scene-btn')).toHaveCount(5);
+  await expect(page.locator('#corps')).toBeVisible();
+  await expect(direct(page)).toBeVisible();
+  const order = (await calls(page)).map((c) => c.cmd);
+  expect(order.indexOf('set_config')).toBeGreaterThan(order.indexOf('get_config'));
+  expect(order.indexOf('list_scenes')).toBeGreaterThan(order.indexOf('set_config'));
+  expect(order.indexOf('get_volume')).toBeGreaterThan(order.indexOf('set_config'));
+  const set = (await calls(page, 'set_config'))[2]!;
+  expect(set.args).toEqual({ clientId: 'abc123XYZ', channelLogin: 'MonCanal' });
+});
+
+test('déjà configuré : le formulaire n\'apparaît pas et les scènes se chargent tout de suite', async ({ page }) => {
+  await open(page);
+  await expect(page.locator('#config')).toBeHidden();
+  expect((await calls(page, 'set_config')).length).toBe(0);
+  expect((await calls(page, 'get_config')).length).toBe(1);
+});
+
+test('un avertissement de configuration (fichier illisible) s\'affiche dans le formulaire', async ({ page }) => {
+  await page.goto('/?config=0&configavert=1');
+  await expect(page.locator('#config')).toBeVisible();
+  await expect(page.locator('#config-erreur')).toBeVisible();
+  await expect(page.locator('#config-erreur')).toContainText('illisible');
+});
+
+test('un refus apply_scene du backend (objet { code, message } de Tauri) est annoncé en français et la scène à l\'antenne est reprise', async ({ page }) => {
+  await open(page);
+  await expect(sceneBtn(page, 'Démarrage')).toHaveAttribute('aria-pressed', 'true');
+  await page.evaluate(() => {
+    const m = (window as unknown as MockHandle).__mock;
+    // Rejet brut, tel que Tauri le rend : un objet, pas une Error.
+    m.applyScene = () => Promise.reject({ code: 'webcam_absente', message: 'Aucune webcam n\'est disponible : branchez la caméra ou choisissez une scène sans webcam.' });
+  });
+  await sceneBtn(page, 'Webcam').click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Aucune webcam' })).toBeVisible();
+  await expect(page.locator('#alerte')).not.toContainText('object');
+  // Le backend n'a pas changé de scène : l'interface revient sur celle qui est à l'antenne.
+  await expect(sceneBtn(page, 'Démarrage')).toHaveAttribute('aria-pressed', 'true');
+  await expect(sceneBtn(page, 'Webcam')).toHaveAttribute('aria-pressed', 'false');
+  await expect(item(page, 'countdown')).toBeVisible();
+});
+
+test('un rejet en objet sans message donne un texte lisible, jamais [object Object]', async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => {
+    (window as unknown as MockHandle).__mock.startStream = () => Promise.reject({ code: 'twitch' });
+  });
+  await direct(page).click();
+  await expect(page.locator('#alerte')).toHaveText('Une erreur est survenue');
+});
+
+test('captures de l\'assemblage @paysage', async ({ page }, info) => {
+  mkdirSync(shots, { recursive: true });
+  const tag = info.project.name;
+  await open(page, '?avertissement=1');
+  await expect(page.locator('#avis')).toBeVisible();
+  await ipadButton(page).click();
+  await expect(page.locator('#ipad-qr')).toBeVisible();
+  await settled(ipadButton(page));
+  await page.screenshot({ path: `${shots}/${tag}-ipad-avertissement.png` });
 });

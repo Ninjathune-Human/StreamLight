@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>OBS léger</title>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="main.css">
@@ -28,7 +28,23 @@
     </div>
     <button id="direct" class="btn btn-direct" type="button"><span id="direct-texte">Démarrer le direct</span></button>
   </header>
-  <div class="corps">
+  <div id="avis" class="avis" role="status" hidden>
+    <p id="avis-texte" class="avis-texte"></p>
+    <button id="avis-fermer" class="btn" data-variant="discret" type="button"><span>Masquer</span></button>
+  </div>
+  <section id="config" class="config" aria-labelledby="config-titre" hidden>
+    <h2 id="config-titre" class="config-titre">Première configuration</h2>
+    <p class="legende">Créez une application Twitch de type Public sur la console des développeurs Twitch (dev.twitch.tv/console), puis recopiez son identifiant client et le nom de votre chaîne. Cette saisie n'est demandée qu'une fois.</p>
+    <form id="config-form" class="config-form" novalidate>
+      <label for="config-id">Identifiant client Twitch</label>
+      <input id="config-id" class="champ" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="100" required>
+      <label for="config-chaine">Nom de la chaîne</label>
+      <input id="config-chaine" class="champ" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="40" required>
+      <p id="config-erreur" class="config-erreur" role="alert" hidden></p>
+      <button id="config-valider" class="btn" type="submit"><span>Enregistrer et continuer</span></button>
+    </form>
+  </section>
+  <div id="corps" class="corps">
     <main class="principal">
       <nav id="scenes" class="scenes" role="toolbar" aria-label="Scènes"></nav>
       <div id="scene-zone" class="scene-zone">
@@ -76,6 +92,18 @@
           <div><dt>Processeur</dt><dd data-stat="cpu"></dd></div>
           <div><dt>Carte graphique</dt><dd data-stat="gpu"></dd></div>
         </dl>
+      </section>
+      <section class="ipad">
+        <button id="ipad-bouton" class="btn" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="ipad-panneau"><span>iPad</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+        <div id="ipad-panneau" class="ipad-panneau" hidden>
+          <p id="ipad-etat" class="legende" role="status"></p>
+          <div id="ipad-detail" class="ipad-detail" hidden>
+            <img id="ipad-qr" class="ipad-qr" alt="Code QR du tchat : scannez-le avec l'appareil photo de l'iPad" width="224" height="224" hidden>
+            <p class="legende">Ou saisissez cette adresse dans Safari sur l'iPad</p>
+            <p id="ipad-url" class="adresse"></p>
+            <button id="ipad-copier" class="btn" data-variant="secondaire" type="button"><span>Copier l'adresse</span></button>
+          </div>
+        </div>
       </section>
     </aside>
   </div>
