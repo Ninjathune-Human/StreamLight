@@ -395,3 +395,129 @@ fn qr_est_un_document_svg() {
     assert!(svg.contains("<svg"));
     assert!(svg.trim_end().ends_with("</svg>"));
 }
+
+// ---------- page de tchat, en-têtes de sécurité ----------
+
+/// Rend (statut, en-têtes en minuscules, corps) d'une requête GET brute.
+async fn http_get(addr: SocketAddr, path: &str) -> (u16, String, String) {
+    let mut s = TcpStream::connect(addr).await.unwrap();
+    let req = format!("GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    s.write_all(req.as_bytes()).await.unwrap();
+    let mut buf = Vec::new();
+    s.read_to_end(&mut buf).await.unwrap();
+    let text = String::from_utf8(buf).unwrap();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap();
+    let status = head.split_whitespace().nth(1).unwrap().parse().unwrap();
+    (status, head.to_lowercase(), body.to_string())
+}
+
+fn header_value(head: &str, name: &str) -> String {
+    head.lines()
+        .find_map(|l| l.strip_prefix(&format!("{name}:")))
+        .unwrap_or_else(|| panic!("en-tête {name} absent"))
+        .trim()
+        .to_string()
+}
+
+#[tokio::test]
+async fn page_servie_avec_marqueur_et_politique_de_securite() {
+    let e = start().await;
+    let (status, head, body) = http_get(e.addr, &format!("/?t={TOKEN}")).await;
+    assert_eq!(status, 200);
+    // La page livrée est bien la page construite par `npm run build:chat` (marqueur de montage).
+    assert!(body.contains("data-page=\"tchat\""), "marqueur de montage absent");
+    assert!(body.contains("id=\"app\""));
+    assert!(head.contains("cache-control: no-store"));
+    let csp = header_value(&head, "content-security-policy");
+    assert!(csp.contains("default-src 'none'"), "{csp}");
+    assert!(csp.contains("connect-src 'self'"), "{csp}");
+    assert!(csp.contains("img-src https://static-cdn.jtvnw.net data:"), "{csp}");
+    assert!(csp.contains("font-src data:"), "{csp}");
+    assert!(csp.contains("frame-ancestors 'none'"), "{csp}");
+    assert!(csp.contains("base-uri 'none'"), "{csp}");
+    // Scripts et styles en ligne autorisés seulement par empreinte, jamais en bloc.
+    assert!(!csp.contains("unsafe-inline"), "{csp}");
+    assert!(!csp.contains("unsafe-eval"), "{csp}");
+    assert!(csp.contains("script-src 'sha256-"), "{csp}");
+    assert!(csp.contains("style-src 'sha256-"), "{csp}");
+}
+
+#[tokio::test]
+async fn page_aucune_ressource_externe_hors_cdn_twitch() {
+    let e = start().await;
+    let (_, _, body) = http_get(e.addr, &format!("/?t={TOKEN}")).await;
+    for bad in ["fonts.googleapis", "fonts.gstatic", "src=\"http", "href=\"http", "@import"] {
+        assert!(!body.contains(bad), "ressource externe : {bad}");
+    }
+}
+
+// ---------- catalogue de badges ----------
+
+#[tokio::test]
+async fn badges_sans_jeton_401() {
+    let e = start().await;
+    assert_eq!(http_status(e.addr, "/badges").await, 401);
+    assert_eq!(http_status(e.addr, "/badges?t=nope").await, 401);
+    assert_eq!(http_status(e.addr, &format!("/badges?t={TOKEN}x")).await, 401);
+}
+
+#[tokio::test]
+async fn badges_vide_par_defaut() {
+    let e = start().await;
+    let (status, head, body) = http_get(e.addr, &format!("/badges?t={TOKEN}")).await;
+    assert_eq!(status, 200);
+    assert!(head.contains("application/json"));
+    assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), json!({}));
+}
+
+#[tokio::test]
+async fn badges_contenu_du_catalogue() {
+    let e = start().await;
+    let mut m = std::collections::HashMap::new();
+    m.insert(
+        "moderator/1".to_string(),
+        "https://static-cdn.jtvnw.net/badges/v1/abc/2".to_string(),
+    );
+    e.state.set_badge_catalog(m);
+    let (status, head, body) = http_get(e.addr, &format!("/badges?t={TOKEN}")).await;
+    assert_eq!(status, 200);
+    assert!(head.contains("cache-control: no-store"));
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap(),
+        json!({"moderator/1": "https://static-cdn.jtvnw.net/badges/v1/abc/2"})
+    );
+    // Remplacement complet du catalogue.
+    e.state.set_badge_catalog(std::collections::HashMap::new());
+    let (_, _, body) = http_get(e.addr, &format!("/badges?t={TOKEN}")).await;
+    assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), json!({}));
+}
+
+// ---------- action hide_bots ----------
+
+#[tokio::test]
+async fn hide_bots_bascule_le_filtre_partage() {
+    let e = start().await;
+    let mut ws = e.rx_ready().await;
+    // Par défaut les bots sont visibles.
+    assert!(publish(&e.state, msg("nightbot", "!commandes")));
+    let _ = next_json(&mut ws).await;
+    let r = act(&mut ws, r#"{"action":"hide_bots","hide":true}"#).await;
+    assert_eq!(r, json!({"ok": true}));
+    assert!(!publish(&e.state, msg("nightbot", "!commandes")));
+    assert!(publish(&e.state, msg("alice", "salut")));
+    let _ = next_json(&mut ws).await;
+    let r = act(&mut ws, r#"{"action":"hide_bots","hide":false}"#).await;
+    assert_eq!(r, json!({"ok": true}));
+    assert!(publish(&e.state, msg("nightbot", "!commandes")));
+}
+
+#[tokio::test]
+async fn hide_bots_mal_forme_refuse() {
+    let e = start().await;
+    let mut ws = e.rx_ready().await;
+    for frame in [r#"{"action":"hide_bots"}"#, r#"{"action":"hide_bots","hide":"oui"}"#] {
+        let r = act(&mut ws, frame).await;
+        assert_eq!(r["ok"], false, "{frame}");
+    }
+    assert!(publish(&e.state, msg("nightbot", "x")));
+}

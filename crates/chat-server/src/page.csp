@@ -1,0 +1,1 @@
+default-src 'none'; script-src 'sha256-ultuqi6Sk3yJMDDj1nbOC04s7aHJbhbvfgYe1VlX9FQ='; style-src 'sha256-+CjTkX/3TNrkxIwTyWDkcaSOyB8urwPLqa9maV7qWEU='; img-src https://static-cdn.jtvnw.net data:; font-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'

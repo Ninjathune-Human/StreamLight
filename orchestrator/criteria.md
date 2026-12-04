@@ -23,3 +23,6 @@ C10 | Moteur de diffusion (FakeEngine, validation, volumes, stats) | cargo test 
 C11 | Statistiques (durée, spectateurs, mesures du moteur) | cargo test -p studio-engine --test stats | tous les tests passent
 C12 | Authentification Twitch (flux par code d'appareil, coffre, jeton jamais exposé) | cargo test -p studio-twitch --test auth | tous les tests passent
 C13 | Configuration (fichier JSON atomique, sans jeton) | cargo test -p studio-core --test config | tous les tests passent
+C14 | Page de tchat iPad : suite Playwright (badges, emotes, appui long, interrupteur de bots, cibles de 44 px, XSS, reconnexion) | cd ui && npx playwright test chat.spec.ts | tous les tests passent (Playwright sort en erreur si aucun test n'est trouvé)
+C15 | Page de tchat versionnée identique à une reconstruction | cd ui && npm run check:chat | affiche « page.html et page.csp à jour »
+C16 | Page de tchat servie par le vrai serveur : marqueur, politique CSP, badges, hide_bots | cargo test -p studio-chat-server --test server | tous les tests passent

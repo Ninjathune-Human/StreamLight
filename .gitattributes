@@ -1,2 +1,4 @@
 *.sh text eol=lf
 orchestrator/*.md text eol=lf
+crates/chat-server/src/page.html text eol=lf
+crates/chat-server/src/page.csp text eol=lf

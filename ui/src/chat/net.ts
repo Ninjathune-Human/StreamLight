@@ -1,0 +1,131 @@
+// Connexion WebSocket au serveur de tchat : reconnexion avec attente croissante,
+// réponses aux actions appariées dans l'ordre d'envoi (le serveur répond une fois par trame).
+
+export type ConnState = 'connexion' | 'connecte' | 'reconnexion';
+
+export interface Reply {
+  ok: boolean;
+  error?: string;
+}
+
+interface Pending {
+  resolve: (r: Reply) => void;
+  done: boolean;
+}
+
+export interface NetHandlers {
+  onState(state: ConnState): void;
+  onMessage(raw: unknown): void;
+  onOpen(): void;
+}
+
+const BACKOFF_FIRST_MS = 500;
+const BACKOFF_MAX_MS = 8000;
+const REPLY_TIMEOUT_MS = 10_000;
+
+export class Connection {
+  private ws: WebSocket | null = null;
+  private pending: Pending[] = [];
+  private attempt = 0;
+  private timer: number | undefined;
+
+  constructor(
+    private readonly token: string,
+    private readonly h: NetHandlers,
+  ) {}
+
+  start(): void {
+    this.open();
+  }
+
+  get isOpen(): boolean {
+    return this.ws?.readyState === WebSocket.OPEN;
+  }
+
+  send(frame: Record<string, unknown>): Promise<Reply> {
+    const ws = this.ws;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      return Promise.resolve({ ok: false, error: 'Pas de connexion au serveur' });
+    }
+    return new Promise<Reply>((resolve) => {
+      const entry: Pending = { resolve, done: false };
+      this.pending.push(entry);
+      const t = window.setTimeout(() => {
+        if (!entry.done) {
+          entry.done = true;
+          resolve({ ok: false, error: 'Le serveur ne répond pas' });
+        }
+      }, REPLY_TIMEOUT_MS);
+      const finish = entry.resolve;
+      entry.resolve = (r) => {
+        window.clearTimeout(t);
+        finish(r);
+      };
+      ws.send(JSON.stringify(frame));
+    });
+  }
+
+  private open(): void {
+    const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+    const ws = new WebSocket(`${proto}${location.host}/ws?t=${encodeURIComponent(this.token)}`);
+    this.ws = ws;
+    ws.onopen = () => {
+      this.attempt = 0;
+      this.h.onState('connecte');
+      this.h.onOpen();
+    };
+    ws.onmessage = (e) => {
+      if (typeof e.data !== 'string') return;
+      let v: unknown;
+      try {
+        v = JSON.parse(e.data);
+      } catch {
+        return;
+      }
+      if (typeof v !== 'object' || v === null) return;
+      const o = v as Record<string, unknown>;
+      if (typeof o.ok === 'boolean') {
+        const p = this.pending.shift();
+        if (p && !p.done) {
+          p.done = true;
+          p.resolve({ ok: o.ok, error: typeof o.error === 'string' ? o.error : undefined });
+        }
+        return;
+      }
+      this.h.onMessage(v);
+    };
+    ws.onclose = () => {
+      if (this.ws !== ws) return;
+      this.ws = null;
+      for (const p of this.pending.splice(0)) {
+        if (!p.done) {
+          p.done = true;
+          p.resolve({ ok: false, error: 'Connexion perdue' });
+        }
+      }
+      this.h.onState('reconnexion');
+      const delay = Math.min(BACKOFF_FIRST_MS * 2 ** this.attempt, BACKOFF_MAX_MS);
+      this.attempt += 1;
+      this.timer = window.setTimeout(() => this.open(), delay);
+    };
+  }
+}
+
+const BADGE_HOST = 'https://static-cdn.jtvnw.net/';
+
+/** Catalogue des badges : `"<set_id>/<id>"` vers URL ; les URL hors CDN Twitch sont ignorées. */
+export async function fetchBadgeCatalog(token: string): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  try {
+    const r = await fetch(`/badges?t=${encodeURIComponent(token)}`, { cache: 'no-store' });
+    if (!r.ok) return out;
+    const v: unknown = await r.json();
+    if (typeof v !== 'object' || v === null) return out;
+    for (const [k, u] of Object.entries(v as Record<string, unknown>)) {
+      if (typeof u === 'string' && u.startsWith(BADGE_HOST)) out.set(k, u);
+    }
+  } catch {
+    // Catalogue indisponible : les badges restent en texte.
+  }
+  return out;
+}

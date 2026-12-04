@@ -1,10 +1,10 @@
 # État
 
-Généré par orchestrator/run-checks.sh le 2026-12-04T21:16:12Z.
+Généré par orchestrator/run-checks.sh le 2026-12-04T21:35:04Z.
 
 ## Critères
 
-Résultat : 13 réussis sur 13.
+Résultat : 16 réussis sur 16.
 
 | Id | Description | État |
 |---|---|---|
@@ -21,6 +21,9 @@ Résultat : 13 réussis sur 13.
 | C11 | Statistiques (durée, spectateurs, mesures du moteur) | réussi |
 | C12 | Authentification Twitch (flux par code d'appareil, coffre, jeton jamais exposé) | réussi |
 | C13 | Configuration (fichier JSON atomique, sans jeton) | réussi |
+| C14 | Page de tchat iPad : suite Playwright (badges, emotes, appui long, interrupteur de bots, cibles de 44 px, XSS, reconnexion) | réussi |
+| C15 | Page de tchat versionnée identique à une reconstruction | réussi |
+| C16 | Page de tchat servie par le vrai serveur : marqueur, politique CSP, badges, hide_bots | réussi |
 
 ## Tâches
 

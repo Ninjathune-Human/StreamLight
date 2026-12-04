@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Query, Request, State};
@@ -34,6 +34,9 @@ const BROADCAST_CAPACITY: usize = 256;
 const WS_HARD_LIMIT: usize = 64 * 1024;
 
 const PAGE: &str = include_str!("page.html");
+/// Politique de sécurité de la page, produite avec elle par `npm run build:chat` (empreintes
+/// des blocs `<script>` et `<style>` en ligne incluses).
+const PAGE_CSP: &str = include_str!("page.csp");
 
 /// État partagé du serveur.
 #[derive(Clone)]
@@ -42,6 +45,7 @@ pub struct AppState {
     tx: broadcast::Sender<ChatMessage>,
     filter: Arc<Mutex<BotFilter>>,
     hidden: Arc<Mutex<HashSet<String>>>,
+    badges: Arc<RwLock<HashMap<String, String>>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -57,7 +61,13 @@ impl AppState {
             tx,
             filter,
             hidden: Arc::new(Mutex::new(HashSet::new())),
+            badges: Arc::new(RwLock::new(HashMap::new())),
         }
+    }
+
+    /// Remplace le catalogue des badges servi à la page : clé `"<set_id>/<id>"`, valeur URL de l'image.
+    pub fn set_badge_catalog(&self, catalog: HashMap<String, String>) {
+        *self.badges.write().unwrap_or_else(|e| e.into_inner()) = catalog;
     }
 
     /// Nombre de clients WebSocket actuellement abonnés à la diffusion.
@@ -134,8 +144,25 @@ async fn page() -> Response {
         [
             (header::CACHE_CONTROL, "no-store"),
             (header::REFERRER_POLICY, "no-referrer"),
+            (header::CONTENT_SECURITY_POLICY, PAGE_CSP.trim()),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         ],
         Html(PAGE),
+    )
+        .into_response()
+}
+
+async fn badges_route(State(state): State<AppState>) -> Response {
+    let body = {
+        let catalog = state.badges.read().unwrap_or_else(|e| e.into_inner());
+        serde_json::to_string(&*catalog).unwrap_or_else(|_| "{}".to_string())
+    };
+    (
+        [
+            (header::CONTENT_TYPE, "application/json"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        body,
     )
         .into_response()
 }
@@ -153,6 +180,7 @@ pub fn router(state: AppState, token: String) -> Router {
     Router::new()
         .route("/", get(page))
         .route("/ws", get(ws_route))
+        .route("/badges", get(badges_route))
         .with_state(state)
         .layer(middleware::from_fn_with_state(Arc::new(token), require_token))
 }
@@ -192,6 +220,10 @@ enum Action {
     },
     HideUser {
         login: String,
+    },
+    /// Bascule le masquage des bots (le filtre du serveur reste l'unique source de vérité).
+    HideBots {
+        hide: bool,
     },
 }
 
@@ -263,6 +295,10 @@ async fn handle_frame(state: &AppState, text: &str) -> String {
                 return reply_err("Trop de comptes masqués");
             }
             hidden.insert(login);
+            reply_ok()
+        }
+        Action::HideBots { hide } => {
+            lock(&state.filter).set_hide(hide);
             reply_ok()
         }
     }

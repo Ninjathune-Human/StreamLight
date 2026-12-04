@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<title>Tchat</title>
+<style>/*__CSS__*/</style>
+</head>
+<body>
+<div id="app" data-page="tchat">
+  <header class="entete">
+    <h1 class="titre">Tchat</h1>
+    <div id="etat" class="etat" role="status" data-state="connexion"><span class="pastille" aria-hidden="true"></span><span id="etat-texte">Connexion…</span></div>
+    <button id="options-bouton" class="btn" data-variant="discret" type="button" aria-expanded="false" aria-controls="options-panneau"><span>Options</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+  </header>
+  <section id="options-panneau" class="options" hidden aria-label="Options du tchat">
+    <button id="bots-interrupteur" class="interrupteur" type="button" role="switch" aria-checked="false"><span>Masquer les bots</span><span class="piste" aria-hidden="true"><span class="bouton-piste"></span></span></button>
+  </section>
+  <div class="zone-fil">
+    <main id="fil" class="fil" role="log" aria-live="polite" aria-label="Messages du tchat"></main>
+    <button id="nouveaux" class="btn" type="button" hidden><span id="nouveaux-texte"></span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+  </div>
+  <form id="composeur" class="composeur" autocomplete="off" novalidate>
+    <div class="ligne-saisie">
+      <input id="saisie" type="text" inputmode="text" enterkeyhint="send" autocapitalize="sentences" autocorrect="on" spellcheck="true" aria-label="Message" placeholder="Écrire un message">
+      <button id="envoyer" class="btn" type="submit" aria-disabled="true"><span>Envoyer</span></button>
+    </div>
+    <div class="ligne-info">
+      <div id="retour" class="retour" role="alert"></div>
+      <div id="compteur" class="compteur" aria-label="Nombre de caractères">0/500</div>
+    </div>
+  </form>
+</div>
+<div id="erreur-jeton" class="erreur-jeton" hidden>
+  <h2>Jeton manquant</h2>
+  <p>Cette page s'ouvre avec le code QR affiché sur la fenêtre de l'ordinateur. Scannez-le de nouveau avec l'iPad.</p>
+</div>
+<div id="feuille-fond" class="feuille-fond" hidden>
+  <div id="feuille" class="feuille" role="dialog" aria-modal="true" aria-labelledby="feuille-titre">
+    <div class="feuille-tete">
+      <h2 id="feuille-titre" class="feuille-titre"></h2>
+      <p id="feuille-sous-titre" class="feuille-sous-titre"></p>
+    </div>
+    <div id="feuille-resultat" class="feuille-resultat" role="status"></div>
+    <div class="feuille-actions">
+      <button id="act-bannir" class="btn" data-variant="destructif" type="button"><span>Bannir</span></button>
+      <button id="act-moderateur" class="btn" data-variant="secondaire" type="button"><span>Modérateur</span></button>
+      <button id="act-masquer" class="btn" data-variant="secondaire" type="button"><span>Masquer</span></button>
+      <button id="act-fermer" class="btn" data-variant="discret" type="button"><span>Fermer</span></button>
+    </div>
+  </div>
+</div>
+<script>/*__JS__*/</script>
+</body>
+</html>

@@ -1,3 +1,6 @@
 /target
 /node_modules
 /.superpowers
+/ui/node_modules
+/ui/test-results
+/ui/playwright-report
