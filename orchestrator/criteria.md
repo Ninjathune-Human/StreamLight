@@ -10,3 +10,4 @@
 # Seuls les critères dont la commande fonctionne déjà sont ajoutés. Chaque tâche ajoute ses lignes en fin de fichier.
 
 C01 | Fichiers de l'orchestrateur valides | bash orchestrator/check-orchestrator.sh | affiche OK
+C02 | Scènes par défaut et transform | cargo test -p studio-core | tous les tests passent
