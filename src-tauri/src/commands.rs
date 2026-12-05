@@ -113,7 +113,7 @@ pub fn install<R: tauri::Runtime>(builder: tauri::Builder<R>, host: Arc<AppHost>
         set_volume,
         start_stream,
         stop_stream,
-        quit_after_stop::<R>,
+        quit_after_stop,
         get_stats,
         get_status,
         login_start,

@@ -298,6 +298,8 @@ const snakeToCamel = (s: string): string => s.replace(/_([a-z])/g, (_m, c: strin
 /** Commandes déclarées dans commands.rs : nom -> clés d'arguments en camelCase (hors l'état `host`). */
 function rustContract(): Map<string, string[]> {
   const handler = /generate_handler!\[([^\]]*)\]/.exec(rustCommands)?.[1] ?? '';
+  // Tauri 2.8 refuse un argument générique dans le chemin de la macro (`nom::<R>`) : R est déduit du constructeur.
+  if (handler.includes('::<')) throw new Error('generate_handler! : pas de turbofish');
   // `nom::<R>` : commande générique sur le moteur d'exécution.
   const names = handler.split(',').map((n) => n.trim().replace(/::<[^>]*>$/, '')).filter(Boolean);
   const out = new Map<string, string[]>();
