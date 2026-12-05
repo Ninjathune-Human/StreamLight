@@ -30,6 +30,7 @@ use libobs_wrapper::utils::{ObsError, ObsPath, SourceInfo};
 use studio_core::countdown::Countdown;
 use studio_core::scene::{ItemKind, Scene, SceneItem};
 
+use crate::camera::{CameraStep, SharedCamera};
 use crate::diag;
 use crate::preview::{encode_bgra_jpeg, quality_for, PreviewBudget, PreviewOutcome};
 use crate::preview_gpu::PreviewGpu;
@@ -136,12 +137,20 @@ pub struct ObsEngine {
     webcam_names: RefCell<Vec<String>>,
     /// Affichage natif du programme (fenêtre d'aperçu), s'il y en a un.
     native_display: Option<ObsDisplayRef>,
+    /// UNE source webcam pour toutes les scènes (une caméra DirectShow ne s'ouvre qu'une fois) : chaque
+    /// scène qui en a besoin y ajoute cette même source, la caméra reste ouverte d'une scène à l'autre.
+    webcam_src: RefCell<Option<ObsSourceRef>>,
+    camera: RefCell<SharedCamera>,
+    /// Avertissements de la configuration de la caméra, recopiés dans chaque scène qui la réutilise.
+    webcam_issues: RefCell<Vec<String>>,
 }
 
 impl Drop for ObsEngine {
     fn drop(&mut self) {
         // L'affichage natif doit disparaître avant le contexte (et avant sa fenêtre).
         StreamEngine::native_preview_detach(self);
+        self.camera.borrow_mut().release();
+        *self.webcam_src.borrow_mut() = None;
     }
 }
 
@@ -202,6 +211,9 @@ impl ObsEngine {
             webcam_pref: None,
             webcam_names: RefCell::new(Vec::new()),
             native_display: None,
+            webcam_src: RefCell::new(None),
+            camera: RefCell::new(SharedCamera::default()),
+            webcam_issues: RefCell::new(Vec::new()),
         })
     }
 
@@ -351,10 +363,38 @@ impl ObsEngine {
             ItemKind::Webcam => {
                 // La création de "dshow_input" réussit sans caméra et sans réglage : la caméra est
                 // donc choisie ici d'après la liste « video_device_id » de la source.
-                let item = self
-                    .add_source(&mut slot.scene, SRC_WEBCAM, name, None)
-                    .map_err(|e| self.failed("webcam", e))?;
-                self.configure_webcam(&item, &mut slot.issues)?;
+                let step = self.camera.borrow_mut().request();
+                let shared = self.webcam_src.borrow().clone();
+                let item = match (step, shared) {
+                    (CameraStep::Reuse, Some(src)) => {
+                        diag::info(&format!("scène « {key} » : webcam partagée réutilisée, la caméra n'est pas rouverte"));
+                        let item = slot.scene.add(src).map_err(|e| self.failed("webcam", e))?;
+                        slot.issues.extend(self.webcam_issues.borrow().iter().cloned());
+                        item
+                    }
+                    _ => {
+                        diag::info(&format!("scène « {key} » : ouverture de la caméra (création de la source webcam partagée)"));
+                        let item = match self.add_source(&mut slot.scene, SRC_WEBCAM, name, None) {
+                            Ok(i) => i,
+                            Err(e) => {
+                                self.camera.borrow_mut().failed();
+                                return Err(self.failed("webcam", e));
+                            }
+                        };
+                        let mut issues = Vec::new();
+                        let configured = self.configure_webcam(item.inner_source(), &mut issues);
+                        slot.issues.extend(issues.iter().cloned());
+                        if let Err(e) = configured {
+                            self.camera.borrow_mut().failed();
+                            diag::error(&format!("scène « {key} » : la caméra ne s'ouvre pas : {e}"));
+                            return Err(e);
+                        }
+                        *self.webcam_issues.borrow_mut() = issues;
+                        *self.webcam_src.borrow_mut() = Some(item.inner_source().clone());
+                        diag::info(&format!("scène « {key} » : caméra ouverte"));
+                        item
+                    }
+                };
                 self.place(&item, &it.transform)?;
                 slot.previews.push((index, item));
                 Ok(())
@@ -380,8 +420,8 @@ impl ObsEngine {
 
     /// Choisit la caméra : la première caméra physique (Elgato Facecam d'abord), une caméra
     /// virtuelle seulement en dernier recours. Sans caméra, la scène est refusée (`WebcamMissing`).
-    fn configure_webcam(&self, item: &SourceItem, issues: &mut Vec<String>) -> Result<(), EngineError> {
-        let devices = list_devices(item.inner_source(), "video_device_id").unwrap_or_else(|e| {
+    fn configure_webcam(&self, src: &ObsSourceRef, issues: &mut Vec<String>) -> Result<(), EngineError> {
+        let devices = list_devices(src, "video_device_id").unwrap_or_else(|e| {
             diag::warn(&format!("webcam : liste des caméras illisible : {e}"));
             Vec::new()
         });
@@ -404,7 +444,7 @@ impl ObsEngine {
         diag::info(&format!("webcam : caméra choisie \"{}\"", chosen.name));
         let mut data = self.context.data().map_err(backend)?;
         data.bulk_update().set_string("video_device_id", chosen.id.as_str()).apply().map_err(backend)?;
-        if let Err(e) = item.inner_source().update_settings(data) {
+        if let Err(e) = src.update_settings(data) {
             diag::error(&format!("webcam : réglage de la caméra refusé : {e}"));
             issues.push("La webcam n'a pas pu être réglée : elle risque de ne rien afficher.".to_string());
         }
@@ -590,8 +630,16 @@ impl StreamEngine for ObsEngine {
     fn set_webcam_device(&mut self, name: Option<String>) -> Result<(), EngineError> {
         diag::info(&format!("webcam : choix de l'utilisateur : {}", name.as_deref().unwrap_or("automatique")));
         self.webcam_pref = name;
-        // Toutes les scènes sont à reconstruire ; celle à l'antenne l'est tout de suite, sous une clé
-        // voisine, comme un changement de scène (le direct n'est pas interrompu).
+        // La source webcam est partagée : on change sa caméra en place (une seule ouverture, aucune scène à
+        // libérer), puis on invalide les scènes pour qu'elles recopient les nouveaux avertissements ; celle à
+        // l'antenne est reconstruite tout de suite sous une clé voisine (le direct n'est pas interrompu).
+        let shared = self.webcam_src.borrow().clone();
+        let mut reconfigured = Ok(());
+        if let Some(src) = shared {
+            let mut issues = Vec::new();
+            reconfigured = self.configure_webcam(&src, &mut issues);
+            *self.webcam_issues.borrow_mut() = issues;
+        }
         let current_def = self.current.as_ref().and_then(|k| self.slots.get(k)).and_then(|s| s.def.clone());
         for slot in self.slots.values_mut() {
             slot.def = None;
@@ -600,18 +648,7 @@ impl StreamEngine for ObsEngine {
             Some(def) => self.apply_scene(&def),
             None => Ok(()),
         };
-        // Les scènes hors antenne libèrent leurs sources (une caméra ne s'ouvre qu'une fois).
-        let on_air = self.current.clone();
-        for (key, slot) in self.slots.iter_mut() {
-            if slot.def.is_none() && on_air.as_deref() != Some(key.as_str()) {
-                let _ = slot.scene.clear();
-                slot.mic = None;
-                slot.desktop = None;
-                slot.countdowns.clear();
-                slot.previews.clear();
-            }
-        }
-        result
+        reconfigured.and(result)
     }
 
     fn source_issues(&self) -> Vec<String> {

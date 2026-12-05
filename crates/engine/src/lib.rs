@@ -3,6 +3,7 @@
 //! `StreamEngine` est l'interface commune. `FakeEngine` sert aux tests et au développement
 //! sans libobs ; `ObsEngine` (Windows uniquement) s'appuie sur libobs.
 
+pub mod camera;
 pub mod diag;
 mod fake;
 pub mod preview;

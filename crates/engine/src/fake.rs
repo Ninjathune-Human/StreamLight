@@ -15,6 +15,8 @@ pub struct FakeEngine {
     issues: Vec<String>,
     webcam_choice: Option<String>,
     native: Option<(isize, u32, u32)>,
+    camera: crate::camera::CameraDevice,
+    shared: crate::camera::SharedCamera,
 }
 
 /// Valeurs factices renvoyées pendant une diffusion simulée (aucune mesure réelle).
@@ -29,7 +31,7 @@ const FAKE_STATS: EngineStats = EngineStats {
 impl FakeEngine {
     /// Moteur avec webcam disponible.
     pub fn new() -> Self {
-        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None }
+        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, camera: Default::default(), shared: Default::default() }
     }
 
     /// Moteur dont la scène à l'antenne signale ces problèmes de sources.
@@ -49,6 +51,11 @@ impl FakeEngine {
 
     pub fn is_streaming(&self) -> bool {
         self.streaming
+    }
+
+    /// Nombre d'ouvertures de la caméra simulée (1 tant que la source est partagée).
+    pub fn camera_opens(&self) -> u32 {
+        self.camera.opens()
     }
 
     /// Affichage natif simulé : (fenêtre, largeur, hauteur).
@@ -83,6 +90,15 @@ impl StreamEngine for FakeEngine {
         let needs_webcam = s.items.iter().any(|i| matches!(i.kind, ItemKind::Webcam));
         if needs_webcam && !self.webcam_present {
             return Err(EngineError::WebcamMissing);
+        }
+        if needs_webcam {
+            // Comme le vrai moteur : une seule source partagée, la caméra n'est ouverte qu'une fois.
+            if self.shared.request() == crate::camera::CameraStep::Open {
+                if let Err(busy) = self.camera.open(&s.name) {
+                    self.shared.failed();
+                    return Err(EngineError::Backend(format!("la caméra est déjà ouverte par « {} »", busy.held_by)));
+                }
+            }
         }
         self.scene = Some(s.name.clone());
         Ok(())
