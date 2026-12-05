@@ -1,7 +1,7 @@
 [package]
 name = "obs-leger"
 version = "0.1.0"
-description = "OBS léger : écran, webcam et tchat Twitch sur l'iPad"
+description = "StreamLight : écran, webcam et tchat Twitch sur l'iPad"
 edition = "2021"
 # Lie `studio-engine` (libobs, GPL-3.0) : ni MIT ni publiable. Voir orchestrator/human-gates.md, porte 5.
 license = "GPL-3.0-only"

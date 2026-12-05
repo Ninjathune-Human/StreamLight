@@ -6,7 +6,7 @@
 <meta name="color-scheme" content="light dark">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'">
-<title>OBS léger</title>
+<title>StreamLight</title>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="main.css">
 <script src="main.js" defer></script>
@@ -14,7 +14,7 @@
 <body>
 <div id="app" data-mode="idle">
   <header class="entete">
-    <h1 class="titre">OBS léger</h1>
+    <h1 class="titre">StreamLight</h1>
     <div class="ancre ancre-twitch">
       <span id="twitch-etat" class="etat-twitch" hidden><span class="pastille" aria-hidden="true"></span>Twitch connecté</span>
       <button id="connexion-bouton" class="btn" data-variant="discret" type="button" aria-expanded="false" aria-controls="connexion-panneau" hidden><span>Se connecter à Twitch</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
@@ -120,7 +120,7 @@
 </div>
 <div id="bloque" class="bloque" role="alert" hidden>
   <h2>Application non démarrée dans la fenêtre native</h2>
-  <p>Cette page ne fonctionne qu'à l'intérieur de la fenêtre d'OBS léger.</p>
+  <p>Cette page ne fonctionne qu'à l'intérieur de la fenêtre de StreamLight.</p>
 </div>
 </body>
 </html>

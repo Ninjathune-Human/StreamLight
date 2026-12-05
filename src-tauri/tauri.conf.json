@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "OBS leger",
+  "productName": "StreamLight",
   "version": "0.1.0",
   "identifier": "dev.obsleger.studio",
   "build": {
@@ -12,7 +12,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "OBS léger",
+        "title": "StreamLight",
         "width": 1280,
         "height": 820,
         "minWidth": 520,
@@ -29,6 +29,6 @@
     "targets": ["nsis"],
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.png", "icons/icon.ico"],
     "shortDescription": "Diffusion Twitch légère : écran, webcam et tchat sur l'iPad",
-    "publisher": "OBS léger"
+    "publisher": "StreamLight"
   }
 }

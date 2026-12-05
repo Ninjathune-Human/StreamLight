@@ -23,7 +23,7 @@ const html = `<!doctype html><html lang="fr"><meta charset="utf-8"><style>
   .point { position: absolute; left: 800px; top: 56px; width: 14px; height: 14px; border-radius: 50%; background: #e4dccb; }
 </style><body>
   <div class="cadre b"></div><div class="cadre a"></div><div class="cadre c"></div><div class="point"></div>
-  <div class="titre">OBS léger</div>
+  <div class="titre">StreamLight</div>
   <div class="sous">Un studio de diffusion Twitch, sobre et rapide.</div>
 </body></html>`;
 

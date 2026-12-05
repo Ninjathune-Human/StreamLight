@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Interfaces web de OBS léger : page de tchat de l'iPad (sortie page.html unique) et fenêtre principale (dossier dist/main).",
+  "description": "Interfaces web de StreamLight : page de tchat de l'iPad (sortie page.html unique) et fenêtre principale (dossier dist/main).",
   "license": "UNLICENSED",
   "scripts": {
     "build:chat": "node build-chat.mjs",

@@ -1,4 +1,4 @@
-//! Enveloppe Tauri d'OBS léger : une fenêtre qui affiche `ui/dist/main`, et des commandes qui
+//! Enveloppe Tauri de StreamLight : une fenêtre qui affiche `ui/dist/main`, et des commandes qui
 //! délèguent à `studio-app`. Aucune logique métier ici.
 
 mod commands;
@@ -45,5 +45,5 @@ pub fn run() {
             Ok(())
         })
         .run(tauri::generate_context!())
-        .expect("erreur au lancement d'OBS léger");
+        .expect("erreur au lancement de StreamLight");
 }

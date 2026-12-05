@@ -20,7 +20,7 @@ if [ -f banner.png ]; then
 fi
 
 # README : la banderole est la première ligne, en français
-[ "$(head -n 1 README.md 2>/dev/null)" = '![OBS léger](banner.png)' ] || fail "README.md doit commencer par la banderole"
+[ "$(head -n 1 README.md 2>/dev/null)" = '![StreamLight](banner.png)' ] || fail "README.md doit commencer par la banderole"
 grep -q 'banner.png' index.html 2>/dev/null || fail "index.html ne référence pas banner.png"
 grep -q '<html lang="fr">' index.html 2>/dev/null || fail "index.html doit déclarer lang=fr"
 
@@ -43,7 +43,7 @@ if not (isinstance(bc, dict) and bc.get('script') == 'npm run build:main'): bad.
 # cwd relatif a src-tauri (le CLI s'y place avant de lancer le hook) : ui/ est donc ../ui
 if not (isinstance(bc, dict) and bc.get('cwd') == '../ui'): bad.append('beforeBuildCommand.cwd doit valoir ../ui')
 if c['app'].get('withGlobalTauri') is not True: bad.append('withGlobalTauri')
-if c['app']['windows'][0]['title'] != 'OBS léger': bad.append('titre de la fenêtre')
+if c['app']['windows'][0]['title'] != 'StreamLight': bad.append('titre de la fenêtre')
 csp = c['app']['security'].get('csp')
 if not isinstance(csp, str) or not csp: bad.append('csp absente')
 else:

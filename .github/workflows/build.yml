@@ -1,4 +1,4 @@
-# Construction et publication d'OBS léger.
+# Construction et publication de StreamLight.
 #
 # - `linux` : interface, tests Rust (FakeEngine) et tests Playwright (Chromium). Les suites ont été écrites
 #   et passées sous Linux ; WebView2 n'est de toute façon pas Chromium, un exécuteur Windows n'y ajoute rien.
