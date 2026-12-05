@@ -163,7 +163,7 @@ pub struct AppCore {
     twitch: Arc<dyn TwitchApi>,
     chat_backend: Arc<dyn ChatBackend>,
     store: Arc<dyn TokenStore>,
-    config: Config,
+    config: Mutex<Config>,
     auth_url: String,
     http: Option<reqwest::Client>,
     clock: Clock,
@@ -237,6 +237,10 @@ fn auth_error(e: &AuthError) -> CommandError {
         AuthError::Expired => {
             CommandError::new("connexion_expiree", "Le code de connexion a expiré : recommencez.")
         }
+        AuthError::ClientRejected => CommandError::new(
+            "client_refuse",
+            "Identifiant client refusé par Twitch : vérifiez-le et que l'application est de type Public.",
+        ),
         AuthError::BadResponse(_) => {
             CommandError::new("twitch", "Twitch a répondu de façon inattendue : réessayez dans un instant.")
         }
@@ -300,7 +304,7 @@ impl AppCore {
             twitch: deps.twitch,
             chat_backend: deps.chat,
             store: deps.store,
-            config: deps.config,
+            config: Mutex::new(deps.config),
             auth_url: deps.auth_url,
             http: http_client().ok(),
             clock: deps.clock,
@@ -441,7 +445,7 @@ impl AppCore {
         let soon = self.now().checked_add(self.settings.token_margin).unwrap_or_else(|| self.now());
         if token.expires_at <= soon {
             let http = self.http.as_ref().ok_or(SessionError::Failed(CommandError::reseau()))?;
-            token = match refresh_and_store(&*self.store, http, &self.auth_url, &self.config.client_id).await {
+            token = match refresh_and_store(&*self.store, http, &self.auth_url, &self.client_id()).await {
                 Ok(t) => t,
                 Err(AuthError::RefreshRejected | AuthError::NoStoredToken) => {
                     return Err(SessionError::NotLoggedIn)
@@ -494,7 +498,7 @@ impl AppCore {
     /// Commande `start_stream`. Un arrêt demandé pendant le démarrage l'annule : le moteur n'est
     /// alors jamais lancé.
     pub async fn start_stream(&self) -> Result<(), CommandError> {
-        if self.config.channel_login.trim().is_empty() {
+        if self.channel_login().trim().is_empty() {
             return Err(CommandError::new(
                 "chaine_absente",
                 "Aucune chaîne Twitch n'est configurée : renseignez-la dans la configuration.",
@@ -575,7 +579,7 @@ impl AppCore {
         }
         let refreshed = match self.http.as_ref() {
             Some(http) => {
-                refresh_and_store(&*self.store, http, &self.auth_url, &self.config.client_id).await
+                refresh_and_store(&*self.store, http, &self.auth_url, &self.client_id()).await
             }
             None => Err(AuthError::Network(String::new())),
         };
@@ -600,6 +604,39 @@ impl AppCore {
             }
             other => other.map_err(|e| twitch_error(&e)),
         }
+    }
+
+    fn client_id(&self) -> String {
+        lock(&self.config).client_id.clone()
+    }
+
+    fn channel_login(&self) -> String {
+        lock(&self.config).channel_login.clone()
+    }
+
+    /// Commande `update_config` : remplace l'identifiant client et la chaîne. Refusée pendant un
+    /// démarrage ou un direct. Si l'identifiant change, la connexion est coupée proprement (jeton
+    /// effacé, session du client Twitch vidée, tchat de l'iPad arrêté, code de connexion en cours
+    /// oublié) : le jeton d'une autre application Twitch ne vaut rien pour la nouvelle.
+    /// Renvoie vrai si la connexion a été coupée.
+    pub async fn update_config(&self, new: Config) -> Result<bool, CommandError> {
+        if self.is_streaming() {
+            return Err(CommandError::new(
+                "en_direct",
+                "Arrêtez le direct avant de modifier l'identifiant ou la chaîne.",
+            ));
+        }
+        let changed = lock(&self.config).client_id != new.client_id;
+        if changed {
+            self.invalidate_session();
+            *lock(&self.login) = None;
+            *lock(&self.pairing) = None;
+            // Abandonner le runtime arrête le serveur et le flux (voir `Drop`).
+            drop(self.chat_runtime.lock().await.take());
+            self.twitch.set_client_id(&new.client_id);
+        }
+        *lock(&self.config) = new;
+        Ok(changed)
     }
 
     /// Oublie la connexion : jeton enregistré, identifiant en cache et session du client Twitch.
@@ -658,7 +695,10 @@ impl AppCore {
             Err(SessionError::NotLoggedIn) => false,
             Err(SessionError::Failed(_)) => true,
         };
-        let webcam_present = lock(&self.engine).webcam_present();
+        let (webcam_present, issues) = {
+            let engine = lock(&self.engine);
+            (engine.webcam_present(), engine.source_issues())
+        };
         let streaming = matches!(*lock(&self.phase), Phase::Live(_));
         let book = lock(&self.book);
         StatusDto {
@@ -666,7 +706,11 @@ impl AppCore {
             webcam_present,
             logged_in,
             current_scene: book.current.clone(),
-            warning: book.warning.clone(),
+            warning: {
+                // Fichiers de scènes, puis sources qui ne produiront rien (caméra, micro, écran).
+                let parts: Vec<String> = book.warning.iter().cloned().chain(issues).collect();
+                if parts.is_empty() { None } else { Some(parts.join(" ")) }
+            },
         }
     }
 
@@ -675,14 +719,14 @@ impl AppCore {
 
     /// Commande `login_start`.
     pub async fn login_start(&self) -> Result<DeviceCodeDto, CommandError> {
-        if self.config.client_id.trim().is_empty() {
+        if self.client_id().trim().is_empty() {
             return Err(CommandError::new(
                 "configuration",
                 "L'identifiant client Twitch est manquant dans la configuration.",
             ));
         }
         let http = self.http.as_ref().ok_or_else(CommandError::reseau)?;
-        let device = start_device_flow(http, &self.auth_url, &self.config.client_id)
+        let device = start_device_flow(http, &self.auth_url, &self.client_id())
             .await
             .map_err(|e| auth_error(&e))?;
         let now = self.now();
@@ -725,7 +769,7 @@ impl AppCore {
         };
         let mut poll_guard = PollGuard { login: &self.login, armed: true };
         let http = self.http.as_ref().ok_or_else(CommandError::reseau)?;
-        let result = poll_device_flow(http, &self.auth_url, &self.config.client_id, &device).await;
+        let result = poll_device_flow(http, &self.auth_url, &self.client_id(), &device).await;
         poll_guard.armed = false;
         match self.settle_poll(result) {
             Settled::Granted(token) => {
@@ -792,7 +836,7 @@ impl AppCore {
                 return Err(twitch_error(&e));
             }
         };
-        let wanted = self.config.channel_login.trim().to_lowercase();
+        let wanted = self.channel_login().trim().to_lowercase();
         if !wanted.is_empty() && wanted != user.login {
             // Ne jamais diffuser sur une autre chaîne que celle de la configuration.
             restore();

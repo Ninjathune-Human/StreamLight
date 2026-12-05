@@ -159,6 +159,8 @@ export interface Api {
   getConfig(): Promise<Config>;
   /** Commande `set_config { clientId, channelLogin }` : enregistre la configuration (une seule fois). */
   setConfig(clientId: string, channelLogin: string): Promise<void>;
+  /** Commande `update_config { clientId, channelLogin }` : modifie la configuration enregistrée (refusée pendant un direct). Vrai si la connexion Twitch a été coupée (identifiant changé). */
+  updateConfig(clientId: string, channelLogin: string): Promise<boolean>;
   /** Quitte l'application après avoir arrêté le direct (fermeture confirmée pendant la diffusion). */
   quitAfterStop(): Promise<void>;
   /** `handler` est appelé quand la fenêtre demande à se fermer pendant le direct (la fermeture est suspendue). */
@@ -202,6 +204,7 @@ export function tauriApi(tauri: TauriGlobal): Api {
     chatPairing: () => call('chat_pairing'),
     getConfig: () => call('get_config'),
     setConfig: (clientId, channelLogin) => call('set_config', { clientId, channelLogin }),
+    updateConfig: (clientId, channelLogin) => call('update_config', { clientId, channelLogin }),
     quitAfterStop: () => call('quit_after_stop'),
     onCloseRequested: (handler) => {
       // Sans écoute possible (permission refusée, API absente), la fermeture reste suspendue côté Rust :
@@ -285,7 +288,7 @@ function defaultScenes(nowSecs: number): Scene[] {
 
 export function createMockApi(opts: MockOptions = {}): MockApi {
   const o = { webcamPresent: true, loggedIn: true, viewers: 42 as number | null, pollsBeforeDone: 2, currentScene: 'Démarrage' as string | null, latencyMs: 0, failFirstStatus: false, configured: true, ...opts };
-  let config: Config = { clientId: '', channelLogin: '', configured: o.configured, ...(o.configWarning ? { warning: o.configWarning } : {}) };
+  let config: Config = { clientId: o.configured ? 'abc123' : '', channelLogin: o.configured ? 'moncanal' : '', configured: o.configured, ...(o.configWarning ? { warning: o.configWarning } : {}) };
   let statusFailures = o.failFirstStatus ? 1 : 0;
   let current = o.currentScene;
   const wait = () => (o.latencyMs > 0 ? new Promise<void>((r) => setTimeout(r, o.latencyMs)) : Promise.resolve());
@@ -396,6 +399,16 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       if (!clientId.trim()) throw new ApiError("L'identifiant client Twitch est obligatoire.", 'configuration_invalide');
       if (!channelLogin.trim()) throw new ApiError('Le nom de la chaîne Twitch est obligatoire.', 'configuration_invalide');
       config = { clientId: clientId.trim(), channelLogin: channelLogin.trim().toLowerCase(), configured: true };
+    },
+    async updateConfig(clientId, channelLogin) {
+      log('update_config', { clientId, channelLogin });
+      if (streaming) throw new ApiError("Arrêtez le direct avant de modifier l'identifiant ou la chaîne.", 'en_direct');
+      if (!clientId.trim()) throw new ApiError("L'identifiant client Twitch est obligatoire.", 'configuration_invalide');
+      if (!channelLogin.trim()) throw new ApiError('Le nom de la chaîne Twitch est obligatoire.', 'configuration_invalide');
+      const changed = config.clientId !== clientId.trim();
+      config = { clientId: clientId.trim(), channelLogin: channelLogin.trim().toLowerCase(), configured: true };
+      if (changed) loggedIn = false;
+      return changed;
     },
   };
 }

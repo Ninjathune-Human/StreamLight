@@ -288,7 +288,7 @@ input[type="range"]:focus-visible { outline: 2px solid var(--focus); outline-off
 }
 
 /* Panneau de connexion Twitch : encoche vers le haut, alignée sur le bord droit du bouton */
-#connexion-panneau::before {
+#connexion-panneau::before, #twitch-menu::before {
   content: ""; position: absolute; inset-block-start: -6px; inset-inline-end: 22px; inline-size: 12px; block-size: 6px;
   background: var(--surface); clip-path: polygon(50% 0, 100% 100%, 0 100%); pointer-events: none;
 }
@@ -307,8 +307,9 @@ input[type="range"]:focus-visible { outline: 2px solid var(--focus); outline-off
   .titre { font-size: 1.375rem; white-space: nowrap; }
   .btn-direct { inline-size: 11rem; }
   /* État Twitch : une pastille à la place du texte (le texte reste lu par les lecteurs d'écran). */
-  .etat-twitch { font-size: 0; gap: 0; min-inline-size: 44px; justify-content: center; }
+  .etat-twitch { font-size: 0; gap: .25rem; min-inline-size: 44px; justify-content: center; }
   .etat-twitch .pastille { inline-size: 10px; block-size: 10px; }
+  #twitch-etat { padding-inline: .75rem; }
   #connexion-bouton { padding-inline: .75rem; gap: .25rem; }
   #connexion-bouton > span { font-size: 0; }
   #connexion-bouton::before { content: ""; inline-size: 10px; block-size: 10px; border-radius: 50%; background: var(--warn); flex: none; }

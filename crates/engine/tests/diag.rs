@@ -1,0 +1,72 @@
+use studio_engine::diag::{redact, register_secret, utc_stamp, LogFile};
+use studio_engine::select::{is_virtual_camera, pick_monitor, pick_webcam, Device};
+
+fn dev(name: &str, id: &str) -> Device {
+    Device { name: name.into(), id: id.into(), disabled: false }
+}
+
+#[test]
+fn la_cle_enregistree_et_les_jetons_live_sont_masques() {
+    register_secret("secretdiffusion42");
+    let s = redact("rtmp://x/app/secretdiffusion42 puis live_123456_AbCdEf&x=1 fin");
+    assert!(!s.contains("secretdiffusion42"), "{s}");
+    assert!(!s.contains("AbCdEf"), "{s}");
+    assert!(s.contains("live_***&x=1 fin"), "{s}");
+    assert_eq!(redact("rien a masquer"), "rien a masquer");
+}
+
+#[test]
+fn les_valeurs_trop_courtes_ne_sont_pas_des_secrets() {
+    register_secret("ab");
+    assert_eq!(redact("abab"), "abab");
+}
+
+#[test]
+fn le_journal_tourne_sans_depasser_la_taille() {
+    let dir = std::env::temp_dir().join(format!("obs-leger-log-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("t.log");
+    let mut f = LogFile::open(&path, 100).unwrap();
+    for i in 0..30 {
+        f.write_line(&format!("ligne numero {i}")).unwrap();
+    }
+    let current = std::fs::metadata(&path).unwrap().len();
+    assert!(current <= 100, "{current}");
+    assert!(dir.join("t.log.1").exists());
+    assert!(std::fs::read_to_string(&path).unwrap().contains("ligne numero 29"));
+}
+
+#[test]
+fn horodatage_utc() {
+    assert_eq!(utc_stamp(std::time::UNIX_EPOCH), "1970-01-01 00:00:00Z");
+    let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_704_164_645);
+    assert_eq!(utc_stamp(t), "2024-01-02 03:04:05Z");
+}
+
+#[test]
+fn la_webcam_physique_passe_avant_la_camera_virtuelle() {
+    let list = [dev("Facecam corrigée", "v:1"), dev("OBS Virtual Camera", "o:2"), dev("Logitech C920", "l:3"), dev("Elgato Facecam", "e:4")];
+    assert_eq!(pick_webcam(&list), Some(3));
+    let sans_elgato = [dev("Facecam corrigée", "v:1"), dev("Logitech C920", "l:3")];
+    assert_eq!(pick_webcam(&sans_elgato), Some(1));
+}
+
+#[test]
+fn camera_virtuelle_en_dernier_recours_et_rien_si_vide() {
+    assert_eq!(pick_webcam(&[dev("OBS Virtual Camera", "o:2")]), Some(0));
+    assert_eq!(pick_webcam(&[]), None);
+    let mut off = dev("Logitech C920", "l:3");
+    off.disabled = true;
+    assert_eq!(pick_webcam(&[off, dev("Autre", "")]), None);
+    assert!(is_virtual_camera("Facecam corrigée"));
+    assert!(!is_virtual_camera("Elgato Facecam"));
+}
+
+#[test]
+fn le_moniteur_principal_est_choisi() {
+    let list = [dev("Ecran 2 : 1920x1080", "m2"), dev("Ecran 1 : 2560x1440 (Primary Monitor)", "m1")];
+    assert_eq!(pick_monitor(&list), Some(1));
+    assert_eq!(pick_monitor(&[dev("A", "a"), dev("B", "b")]), Some(0));
+    assert_eq!(pick_monitor(&[]), None);
+}

@@ -6,26 +6,31 @@
 //! Les binaires OBS (libobs.dll, plugins, données) doivent être présents à côté de
 //! l'exécutable au lancement ; ce module ne les télécharge pas.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::time::SystemTime;
 
 use libobs_simple::output::streaming::ObsContextStreamingExt;
 use libobs_wrapper::context::ObsContext;
-use libobs_wrapper::data::audio::LinearVolume;
+use libobs_wrapper::data::audio::{AudioMixMask, LinearVolume};
+use libobs_wrapper::data::properties::types::ObsListItemValue;
+use libobs_wrapper::data::properties::{ObsProperty, ObsPropertyObject};
 use libobs_wrapper::data::object::ObsObjectTrait;
 use libobs_wrapper::data::output::{
     ObsOutputRef, ObsOutputStatisticsExt, ObsOutputTrait, OutputBitrateSampler,
 };
 use libobs_wrapper::data::video::ObsVideoInfoBuilder;
-use libobs_wrapper::enums::{ObsAlignment, ObsBoundsType};
+use libobs_wrapper::enums::{ObsAlignment, ObsBoundsType, ObsLogLevel};
+use libobs_wrapper::logger::ObsLogger;
 use libobs_wrapper::graphics::Vec2;
 use libobs_wrapper::scenes::{ObsSceneItemRef, ObsSceneRef, ObsTransformInfoBuilder, SceneItemTrait};
 use libobs_wrapper::sources::{ObsSourceAudioExt, ObsSourceRef};
-use libobs_wrapper::utils::{ObsError, SourceInfo};
+use libobs_wrapper::utils::{ObsError, ObsPath, SourceInfo};
 use studio_core::countdown::Countdown;
 use studio_core::scene::{ItemKind, Scene, SceneItem};
 
+use crate::diag;
+use crate::select::{pick_monitor, pick_webcam, Device};
 use crate::{clamp_volume, to_canvas_rect, AudioChannel, EngineError, EngineStats, StreamConfig, StreamEngine};
 
 /// Taille du canevas de sortie.
@@ -46,7 +51,42 @@ const SRC_TEXT: &str = "text_gdiplus";
 const SRC_MIC: &str = "wasapi_input_capture";
 const SRC_DESKTOP: &str = "wasapi_output_capture";
 
+/// Valeur de la méthode « Windows Graphics Capture » de monitor_capture (0 auto, 1 DXGI, 2 WGC).
+/// libobs-simple 9.0.1 la fixe d'abord avant d'ajouter la source, à cause d'un écran noir connu.
+const CAPTURE_METHOD_WGC: i64 = 2;
+
 type SourceItem = ObsSceneItemRef<ObsSourceRef>;
+
+/// Envoie la sortie de libobs (modules chargés, erreurs de sources) dans le journal du moteur.
+#[derive(Debug)]
+struct JournalLogger;
+
+impl ObsLogger for JournalLogger {
+    fn log(&mut self, level: ObsLogLevel, msg: String) {
+        diag::log(&format!("libobs {level}"), &msg);
+    }
+}
+
+/// Liste les valeurs de texte d'une propriété de type liste (périphériques, moniteurs).
+fn list_devices(source: &ObsSourceRef, key: &str) -> Result<Vec<Device>, ObsError> {
+    let props = source.get_properties()?;
+    let mut out = Vec::new();
+    if let Some(ObsProperty::List(list)) = props.get(key) {
+        for it in list.items() {
+            if let ObsListItemValue::String(id) = it.value() {
+                out.push(Device { name: it.name().clone(), id: id.clone(), disabled: *it.disabled() });
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn describe(devices: &[Device]) -> String {
+    if devices.is_empty() {
+        return "aucun".to_string();
+    }
+    devices.iter().map(|d| format!("\"{}\"", d.name)).collect::<Vec<_>>().join(", ")
+}
 
 fn backend(e: ObsError) -> EngineError {
     EngineError::Backend(e.to_string())
@@ -61,6 +101,8 @@ struct Slot {
     desktop: Option<SourceItem>,
     /// Textes de compte à rebours, mis à jour par `update_countdowns`.
     countdowns: Vec<(Countdown, SourceItem)>,
+    /// Sources qui ne produiront rien (périphérique absent), en français, pour l'interface.
+    issues: Vec<String>,
 }
 
 pub struct ObsEngine {
@@ -74,6 +116,8 @@ pub struct ObsEngine {
     mic: f32,
     desktop: f32,
     last_error: Option<String>,
+    /// Faux quand la dernière scène à webcam n'a trouvé aucune caméra.
+    webcam_found: Cell<bool>,
 }
 
 impl ObsEngine {
@@ -87,7 +131,32 @@ impl ObsEngine {
             .fps_num(CANVAS_FPS)
             .fps_den(1)
             .build();
-        let context = ObsContext::builder().set_video_info(video).start().map_err(backend)?;
+        // Journal : un fichier tournant dans %APPDATA%\obs-leger\logs, sans secret (voir `diag`).
+        let log_dir = diag::default_dir();
+        let log_path = log_dir.as_deref().and_then(|d| diag::init(d).ok());
+        let mut builder = ObsContext::builder().set_video_info(video);
+        if log_path.is_some() {
+            builder = builder.set_logger(Box::new(JournalLogger));
+        }
+        // Dossier de réglages des modules : un dossier de l'application plutôt que le dossier courant.
+        if let Some(dir) = log_dir.as_deref().and_then(|d| d.parent()).map(|p| p.join("obs-config")) {
+            if std::fs::create_dir_all(&dir).is_ok() {
+                builder = builder.set_module_config_path(ObsPath::new(&dir.to_string_lossy()));
+            }
+        }
+        diag::info("démarrage de libobs");
+        let context = match builder.start() {
+            Ok(c) => c,
+            Err(e) => {
+                diag::error(&format!("libobs n'a pas démarré : {e}"));
+                return Err(backend(e));
+            }
+        };
+        diag::info(&format!(
+            "libobs démarré (version {}), journal : {}",
+            context.get_version().unwrap_or_default(),
+            log_path.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "indisponible".to_string())
+        ));
         Ok(Self {
             context,
             slots: HashMap::new(),
@@ -98,6 +167,7 @@ impl ObsEngine {
             mic: 1.0,
             desktop: 1.0,
             last_error: None,
+            webcam_found: Cell::new(true),
         })
     }
 
@@ -172,25 +242,55 @@ impl ObsEngine {
         slot.mic = None;
         slot.desktop = None;
         slot.countdowns.clear();
+        slot.issues.clear();
+        diag::info(&format!("scène « {} » : construction ({} éléments)", s.name, s.items.len()));
         for (i, it) in s.items.iter().enumerate() {
             self.add_item(slot, key, i, it)?;
         }
         let mic_settings = self.device_settings()?;
-        slot.mic = Some(
-            self.add_source(&mut slot.scene, SRC_MIC, format!("{key}::micro"), Some(mic_settings))
-                .map_err(backend)?,
-        );
+        let mic = self
+            .add_source(&mut slot.scene, SRC_MIC, format!("{key}::micro"), Some(mic_settings))
+            .map_err(|e| self.failed("micro", e))?;
+        self.route_audio(&mic, "micro", "Aucun micro n'a été trouvé : branchez-en un ou vérifiez Windows.", &mut slot.issues);
+        slot.mic = Some(mic);
         let desktop_settings = self.device_settings()?;
-        slot.desktop = Some(
-            self.add_source(
-                &mut slot.scene,
-                SRC_DESKTOP,
-                format!("{key}::bureau"),
-                Some(desktop_settings),
-            )
-            .map_err(backend)?,
-        );
+        let desktop = self
+            .add_source(&mut slot.scene, SRC_DESKTOP, format!("{key}::bureau"), Some(desktop_settings))
+            .map_err(|e| self.failed("son du bureau", e))?;
+        self.route_audio(&desktop, "son du bureau", "Aucune sortie audio n'a été trouvée pour le son du bureau.", &mut slot.issues);
+        slot.desktop = Some(desktop);
         Ok(())
+    }
+
+    /// Journalise l'échec de création d'une source et le transmet.
+    fn failed(&self, what: &str, e: ObsError) -> EngineError {
+        diag::error(&format!("source {what} : création impossible : {e}"));
+        backend(e)
+    }
+
+    /// Envoie la source audio vers toutes les pistes de mixage (la sortie lit la piste 1), liste les
+    /// périphériques que libobs voit et signale s'il n'y en a aucun.
+    fn route_audio(&self, item: &SourceItem, what: &str, none_message: &str, issues: &mut Vec<String>) {
+        let src = item.inner_source();
+        match src.set_audio_mixes(AudioMixMask::all()) {
+            Ok(()) => {
+                let mixes = src.audio_mixes().map(|m| m.bits()).unwrap_or(0);
+                diag::info(&format!("source {what} créée, pistes de mixage : {mixes:#x}"));
+            }
+            Err(e) => {
+                diag::error(&format!("source {what} : pistes de mixage non réglées : {e}"));
+                issues.push(format!("Le {what} n'est pas relié à la sortie audio."));
+            }
+        }
+        match list_devices(src, "device_id") {
+            Ok(devices) => {
+                diag::info(&format!("source {what} : périphériques vus par libobs : {}", describe(&devices)));
+                if !devices.iter().any(|d| !d.disabled && !d.id.is_empty() && d.id != "default") {
+                    issues.push(none_message.to_string());
+                }
+            }
+            Err(e) => diag::warn(&format!("source {what} : liste des périphériques illisible : {e}")),
+        }
     }
 
     fn add_item(
@@ -203,19 +303,21 @@ impl ObsEngine {
         let name = format!("{key}::{index}");
         match &it.kind {
             ItemKind::Screen => {
+                let mut settings = self.context.data().map_err(backend)?;
+                settings.bulk_update().set_int("method", CAPTURE_METHOD_WGC).apply().map_err(backend)?;
                 let item = self
-                    .add_source(&mut slot.scene, SRC_SCREEN, name, None)
-                    .map_err(backend)?;
+                    .add_source(&mut slot.scene, SRC_SCREEN, name, Some(settings))
+                    .map_err(|e| self.failed("capture d'écran", e))?;
+                self.configure_screen(&item, &mut slot.issues)?;
                 self.place(&item, &it.transform)
             }
             ItemKind::Webcam => {
-                // TODO(gate-windows) : la bibliothèque n'expose aucune erreur « périphérique
-                // introuvable » (seulement `SourceNotFound`, autre sens). La création de
-                // "dshow_input" réussit peut-être même sans caméra : la vraie détection de
-                // `WebcamMissing` est à confirmer sur une machine sans caméra.
+                // La création de "dshow_input" réussit sans caméra et sans réglage : la caméra est
+                // donc choisie ici d'après la liste « video_device_id » de la source.
                 let item = self
                     .add_source(&mut slot.scene, SRC_WEBCAM, name, None)
-                    .map_err(backend)?;
+                    .map_err(|e| self.failed("webcam", e))?;
+                self.configure_webcam(&item, &mut slot.issues)?;
                 self.place(&item, &it.transform)
             }
             ItemKind::Text(text) => {
@@ -237,6 +339,59 @@ impl ObsEngine {
         }
     }
 
+    /// Choisit la caméra : la première caméra physique (Elgato Facecam d'abord), une caméra
+    /// virtuelle seulement en dernier recours. Sans caméra, la scène est refusée (`WebcamMissing`).
+    fn configure_webcam(&self, item: &SourceItem, issues: &mut Vec<String>) -> Result<(), EngineError> {
+        let devices = list_devices(item.inner_source(), "video_device_id").unwrap_or_else(|e| {
+            diag::warn(&format!("webcam : liste des caméras illisible : {e}"));
+            Vec::new()
+        });
+        diag::info(&format!("webcam : caméras vues par libobs : {}", describe(&devices)));
+        let Some(i) = pick_webcam(&devices) else {
+            self.webcam_found.set(false);
+            diag::error("webcam : aucune caméra utilisable");
+            issues.push("Aucune webcam n'a été trouvée : branchez la caméra.".to_string());
+            return Err(EngineError::WebcamMissing);
+        };
+        self.webcam_found.set(true);
+        let chosen = &devices[i];
+        diag::info(&format!("webcam : caméra choisie \"{}\"", chosen.name));
+        let mut data = self.context.data().map_err(backend)?;
+        data.bulk_update().set_string("video_device_id", chosen.id.as_str()).apply().map_err(backend)?;
+        if let Err(e) = item.inner_source().update_settings(data) {
+            diag::error(&format!("webcam : réglage de la caméra refusé : {e}"));
+            issues.push("La webcam n'a pas pu être réglée : elle risque de ne rien afficher.".to_string());
+        }
+        Ok(())
+    }
+
+    /// Choisit l'écran principal pour la capture. Sans écran listé, la source reste créée et le
+    /// problème est signalé.
+    fn configure_screen(&self, item: &SourceItem, issues: &mut Vec<String>) -> Result<(), EngineError> {
+        let monitors = list_devices(item.inner_source(), "monitor_id").unwrap_or_else(|e| {
+            diag::warn(&format!("écran : liste des moniteurs illisible : {e}"));
+            Vec::new()
+        });
+        diag::info(&format!("écran : moniteurs vus par libobs : {}", describe(&monitors)));
+        let Some(i) = pick_monitor(&monitors) else {
+            diag::error("écran : aucun moniteur listé par la capture");
+            issues.push("La capture d'écran ne voit aucun écran : elle risque de rester noire.".to_string());
+            return Ok(());
+        };
+        diag::info(&format!("écran : moniteur choisi \"{}\"", monitors[i].name));
+        let mut data = self.context.data().map_err(backend)?;
+        data.bulk_update()
+            .set_string("monitor_id", monitors[i].id.as_str())
+            .set_int("method", CAPTURE_METHOD_WGC)
+            .apply()
+            .map_err(backend)?;
+        if let Err(e) = item.inner_source().update_settings(data) {
+            diag::error(&format!("écran : réglage du moniteur refusé : {e}"));
+            issues.push("La capture d'écran n'a pas pu être réglée : elle risque de rester noire.".to_string());
+        }
+        Ok(())
+    }
+
     fn apply_volume_to(&mut self, key: &str) {
         let Some(slot) = self.slots.get(key) else { return };
         let mut errors = Vec::new();
@@ -255,11 +410,17 @@ impl ObsEngine {
 
 impl StreamEngine for ObsEngine {
     fn webcam_present(&self) -> bool {
-        // TODO(gate-windows) : aucune énumération de caméras n'est confirmée dans libobs-wrapper.
-        // Valeur prudente : `true`, pour ne pas masquer les scènes à webcam ; `apply_scene` signale
-        // l'absence réelle. `ObsEngine: Send` est exigé à la compilation par l'assertion de `lib.rs` (non
-        // compilable sous Linux : la CI Windows tranche).
-        true
+        // Vrai tant qu'aucune scène à webcam n'a échoué faute de caméra ; `apply_scene` reste l'arbitre.
+        // `ObsEngine: Send` est exigé à la compilation par l'assertion de `lib.rs`.
+        self.webcam_found.get()
+    }
+
+    fn source_issues(&self) -> Vec<String> {
+        self.current
+            .as_ref()
+            .and_then(|k| self.slots.get(k))
+            .map(|s| s.issues.clone())
+            .unwrap_or_default()
     }
 
     fn apply_scene(&mut self, s: &Scene) -> Result<(), EngineError> {
@@ -273,6 +434,7 @@ impl StreamEngine for ObsEngine {
                     mic: None,
                     desktop: None,
                     countdowns: Vec::new(),
+                    issues: Vec::new(),
                 },
             };
             slot.def = None;
@@ -295,6 +457,9 @@ impl StreamEngine for ObsEngine {
             return Err(EngineError::AlreadyStreaming);
         }
         cfg.validate()?;
+        // La clé ne doit jamais atteindre le journal, même si libobs la cite dans un message.
+        diag::register_secret(&cfg.stream_key);
+        diag::info(&format!("démarrage du flux (débit {} kbit/s)", cfg.bitrate_kbps));
         self.stream_counter += 1;
         let name = format!("studio_stream_{}", self.stream_counter);
         // Encodeur H.264 matériel (NVENC) en priorité, x264 en repli : choisi par libobs-simple
@@ -304,8 +469,15 @@ impl StreamEngine for ObsEngine {
             .simple_rtmp_stream(name.as_str(), cfg.rtmp_url.clone(), cfg.stream_key.clone())
             .video_bitrate(cfg.bitrate_kbps)
             .build()
-            .map_err(backend)?;
-        output.start().map_err(backend)?;
+            .map_err(|e| {
+                diag::error(&format!("sortie de diffusion : création impossible : {e}"));
+                backend(e)
+            })?;
+        output.start().map_err(|e| {
+            diag::error(&format!("sortie de diffusion : démarrage impossible : {e}"));
+            backend(e)
+        })?;
+        diag::info("flux démarré");
         self.sampler.borrow_mut().reset();
         self.output = Some(output);
         Ok(())
@@ -313,6 +485,7 @@ impl StreamEngine for ObsEngine {
 
     fn stop_stream(&mut self) {
         if let Some(output) = self.output.take() {
+            diag::info("arrêt du flux");
             if let Err(e) = output.stop() {
                 self.last_error = Some(e.to_string());
             }

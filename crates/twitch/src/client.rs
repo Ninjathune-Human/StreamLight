@@ -76,6 +76,8 @@ pub trait TwitchApi: Send + Sync {
     /// Remplace le jeton d'accès et l'identifiant de l'utilisateur (aussi celui de la chaîne : la
     /// clé de diffusion exige que les deux coïncident) pour les appels suivants.
     fn set_session(&self, access_token: &str, user_id: &str);
+    /// Remplace l'identifiant client envoyé aux appels suivants (changement de configuration). Sans effet par défaut.
+    fn set_client_id(&self, _client_id: &str) {}
 }
 
 /// Client HTTP de l'API Helix.
@@ -89,7 +91,7 @@ pub trait TwitchApi: Send + Sync {
 pub struct HttpTwitch {
     http: Result<reqwest::Client, String>,
     base_url: String,
-    client_id: String,
+    client_id: RwLock<String>,
     session: RwLock<Session>,
 }
 
@@ -137,9 +139,13 @@ impl HttpTwitch {
         Self {
             http,
             base_url: base_url.trim_end_matches('/').to_string(),
-            client_id,
+            client_id: RwLock::new(client_id),
             session: RwLock::new(Session { token, broadcaster_id, user_id }),
         }
+    }
+
+    fn client_id(&self) -> String {
+        self.client_id.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     fn token(&self) -> String {
@@ -164,7 +170,7 @@ impl HttpTwitch {
         Ok(http
             .get(format!("{}{}", self.base_url, path))
             .bearer_auth(self.token())
-            .header("Client-Id", &self.client_id))
+            .header("Client-Id", self.client_id()))
     }
 
     pub(crate) fn post(&self, path: &str) -> Result<reqwest::RequestBuilder, TwitchError> {
@@ -175,7 +181,7 @@ impl HttpTwitch {
         Ok(http
             .post(format!("{}{}", self.base_url, path))
             .bearer_auth(self.token())
-            .header("Client-Id", &self.client_id))
+            .header("Client-Id", self.client_id()))
     }
 
     pub(crate) async fn send(&self, req: reqwest::RequestBuilder) -> Result<String, TwitchError> {
@@ -317,6 +323,10 @@ impl TwitchApi for HttpTwitch {
             }
             _ => Err(TwitchError::Other("réponse sans utilisateur".to_string())),
         }
+    }
+
+    fn set_client_id(&self, client_id: &str) {
+        *self.client_id.write().unwrap_or_else(|e| e.into_inner()) = client_id.to_string();
     }
 
     fn set_session(&self, access_token: &str, user_id: &str) {

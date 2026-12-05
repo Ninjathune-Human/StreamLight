@@ -477,3 +477,54 @@ async fn activate_met_la_scene_initiale_a_l_antenne() {
     r.host.activate().await;
     assert_eq!(r.host.get_status().await.unwrap().current_scene.as_deref(), Some("Démarrage"));
 }
+
+// ---------------------------------------------------------------------------------------------
+// Modification de la configuration depuis le menu Twitch
+
+#[tokio::test]
+async fn changer_seulement_la_chaine_garde_la_connexion_et_le_coeur() {
+    let r = rig(Opts { config_file: Some(GOOD.into()), logged_in: true, ..Opts::default() });
+    let logged_out = r.host.update_config(" abc123XYZ ".into(), "@AutreCanal".into()).await.unwrap();
+    assert!(!logged_out);
+    assert!(r.store.load_token().unwrap().is_some(), "le jeton reste");
+    assert_eq!(r.builds.lock().unwrap().len(), 1, "le coeur (et le moteur) n'est pas reconstruit");
+    let c = r.host.get_config();
+    assert_eq!((c.client_id.as_str(), c.channel_login.as_str()), ("abc123XYZ", "autrecanal"));
+    let on_disk = std::fs::read_to_string(r.dir.join("config.json")).unwrap();
+    assert!(on_disk.contains("autrecanal"), "{on_disk}");
+}
+
+#[tokio::test]
+async fn changer_d_identifiant_efface_le_jeton_et_deconnecte() {
+    let r = rig(Opts { config_file: Some(GOOD.into()), logged_in: true, ..Opts::default() });
+    assert!(r.host.get_status().await.unwrap().logged_in);
+    let logged_out = r.host.update_config("nouveau789".into(), "moncanal".into()).await.unwrap();
+    assert!(logged_out);
+    assert!(r.store.load_token().unwrap().is_none(), "jeton effacé");
+    assert!(!r.host.get_status().await.unwrap().logged_in);
+    assert_eq!(r.host.get_config().client_id, "nouveau789");
+    assert!(std::fs::read_to_string(r.dir.join("config.json")).unwrap().contains("nouveau789"));
+    assert_eq!(r.builds.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn la_modification_est_validee_et_refusee_sans_configuration() {
+    let r = rig(Opts::default());
+    assert_eq!(r.host.update_config("abc123".into(), "moncanal".into()).await.unwrap_err().code, "configuration");
+    let r = rig(Opts { config_file: Some(GOOD.into()), logged_in: true, ..Opts::default() });
+    assert_eq!(r.host.update_config("a b".into(), "moncanal".into()).await.unwrap_err().code, "configuration_invalide");
+    assert_eq!(r.host.update_config("abc".into(), "".into()).await.unwrap_err().code, "configuration_invalide");
+    assert!(r.store.load_token().unwrap().is_some());
+    assert_eq!(r.host.get_config().client_id, "abc123XYZ");
+}
+
+#[tokio::test]
+async fn la_modification_est_refusee_pendant_un_direct() {
+    let r = rig(Opts { config_file: Some(GOOD.into()), logged_in: true, ..Opts::default() });
+    r.host.core().unwrap().start_stream().await.unwrap();
+    assert!(r.host.is_streaming());
+    let err = r.host.update_config("nouveau789".into(), "moncanal".into()).await.unwrap_err();
+    assert_eq!(err.code, "en_direct");
+    assert!(r.store.load_token().unwrap().is_some(), "rien n'a changé");
+    assert_eq!(r.host.get_config().client_id, "abc123XYZ");
+}

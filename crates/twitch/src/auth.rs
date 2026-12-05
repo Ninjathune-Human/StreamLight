@@ -32,6 +32,8 @@ const KEYRING_USER: &str = "twitch-token";
 pub enum AuthError {
     Network(String),
     BadResponse(String),
+    /// Twitch refuse l'identifiant client au démarrage de la connexion (HTTP 400 ou 401).
+    ClientRejected,
     Store(String),
     /// Le jeton de renouvellement est refusé (expiré, déjà utilisé) : reconnexion nécessaire.
     RefreshRejected,
@@ -52,6 +54,7 @@ impl fmt::Display for AuthError {
         match self {
             AuthError::Network(m) => write!(f, "Erreur réseau pendant la connexion à Twitch : {m}"),
             AuthError::BadResponse(m) => write!(f, "Réponse inattendue de Twitch : {m}"),
+            AuthError::ClientRejected => write!(f, "Identifiant client refusé par Twitch"),
             AuthError::Store(m) => write!(f, "Erreur du coffre de jetons : {m}"),
             AuthError::RefreshRejected => {
                 write!(f, "Renouvellement du jeton refusé : reconnexion à Twitch nécessaire")
@@ -330,6 +333,10 @@ pub async fn start_device_flow(
         .await
         .map_err(net_err)?;
     let status = resp.status();
+    if status.as_u16() == 400 || status.as_u16() == 401 {
+        // Le corps n'est jamais lu ni cité.
+        return Err(AuthError::ClientRejected);
+    }
     if !status.is_success() {
         return Err(AuthError::BadResponse(format!("HTTP {} au démarrage de la connexion", status.as_u16())));
     }

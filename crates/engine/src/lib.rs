@@ -3,9 +3,11 @@
 //! `StreamEngine` est l'interface commune. `FakeEngine` sert aux tests et au développement
 //! sans libobs ; `ObsEngine` (Windows uniquement) s'appuie sur libobs.
 
+pub mod diag;
 mod fake;
 #[cfg(windows)]
 mod obs;
+pub mod select;
 mod stats;
 
 use std::fmt;
@@ -120,6 +122,11 @@ pub trait StreamEngine {
     /// Vrai si une webcam est utilisable. Sert à l'état affiché ; `apply_scene` reste l'arbitre
     /// (`WebcamMissing`).
     fn webcam_present(&self) -> bool;
+    /// Problèmes de la scène à l'antenne, en français : sources qui ne produiront rien (pas de
+    /// caméra, pas de micro, écran introuvable). Vide par défaut.
+    fn source_issues(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// Met à jour le texte des comptes à rebours de la scène à l'antenne (appelée chaque seconde).
     /// Sans effet par défaut : seul le moteur réel dessine un texte.
     fn tick_countdowns(&mut self, _now: std::time::SystemTime) {}

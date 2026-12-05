@@ -87,6 +87,7 @@ fn le_jeton_n_apparait_ni_dans_la_configuration_ni_dans_les_sorties() {
         AuthError::Store("coffre indisponible".to_string()),
         AuthError::RefreshRejected,
         AuthError::Denied,
+        AuthError::ClientRejected,
         AuthError::Expired,
     ];
     for e in &erreurs {
@@ -181,8 +182,32 @@ async fn demarrage_refuse_donne_une_erreur_sans_corps() {
         .mount(&server)
         .await;
     let err = start_device_flow(&http(), &server.uri(), "x").await.unwrap_err();
-    assert!(matches!(err, AuthError::BadResponse(_)), "{err:?}");
+    assert_eq!(err, AuthError::ClientRejected, "{err:?}");
     assert!(!format!("{err} {err:?}").contains(DEVICE));
+}
+
+#[tokio::test]
+async fn demarrage_identifiant_refuse_en_401_est_distingue() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/oauth2/device"))
+        .respond_with(ResponseTemplate::new(401).set_body_string(format!("nope {DEVICE}")))
+        .mount(&server)
+        .await;
+    let err = start_device_flow(&http(), &server.uri(), "x").await.unwrap_err();
+    assert_eq!(err, AuthError::ClientRejected);
+}
+
+#[tokio::test]
+async fn demarrage_erreur_serveur_reste_une_reponse_inattendue() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/oauth2/device"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+    let err = start_device_flow(&http(), &server.uri(), "x").await.unwrap_err();
+    assert!(matches!(err, AuthError::BadResponse(_)), "{err:?}");
 }
 
 #[tokio::test]

@@ -232,6 +232,20 @@ impl AppHost {
         Ok(())
     }
 
+    /// Commande `update_config { clientId, channelLogin }` : modifie la configuration déjà
+    /// enregistrée. Refusée pendant un direct ; si l'identifiant change, la connexion Twitch est
+    /// coupée (jeton effacé). Renvoie vrai si la connexion a été coupée.
+    pub async fn update_config(&self, client_id: String, channel_login: String) -> Result<bool, CommandError> {
+        let config = Config { client_id: clean_client_id(&client_id)?, channel_login: clean_login(&channel_login)? };
+        let core = self.core()?;
+        let logged_out = core.update_config(config.clone()).await?;
+        config.save_to(&self.config_path).map_err(|_| {
+            CommandError::new("enregistrement", "La configuration n'a pas pu être enregistrée sur le disque.")
+        })?;
+        lock(&self.state).config = Some(config);
+        Ok(logged_out)
+    }
+
     /// Démarrages qui suivent le lancement ou la première configuration : relevé des spectateurs
     /// (une seule fois) et tchat de l'iPad si l'utilisateur est déjà connecté. À appeler depuis
     /// un runtime Tokio. Sans coeur, ne fait rien.

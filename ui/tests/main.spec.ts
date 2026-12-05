@@ -1395,7 +1395,7 @@ test('premier lancement : deux champs et un bouton, rien n\'est demandé au back
   await expect(section).toBeVisible();
   await expect(section.getByRole('heading', { name: 'Première configuration' })).toBeVisible();
   await expect(section.locator('input')).toHaveCount(2);
-  await expect(section.locator('button')).toHaveCount(1);
+  await expect(section.locator('button:visible')).toHaveCount(1);
   await expect(page.getByLabel('Identifiant client Twitch')).toBeFocused();
   await expect(page.locator('#corps')).toBeHidden();
   await expect(direct(page)).toBeHidden();
@@ -1425,6 +1425,66 @@ test('premier lancement : deux champs et un bouton, rien n\'est demandé au back
   expect(order.indexOf('get_volume')).toBeGreaterThan(order.indexOf('set_config'));
   const set = (await calls(page, 'set_config'))[2]!;
   expect(set.args).toEqual({ clientId: 'abc123XYZ', channelLogin: 'MonCanal' });
+});
+
+test('menu Twitch : modifier l\'identifiant, changement d\'identifiant coupe la connexion, même identifiant la garde', async ({ page }) => {
+  await open(page);
+  const etat = page.locator('#twitch-etat');
+  await expect(etat).toHaveText('Twitch connecté');
+  await etat.click();
+  const menu = page.locator('#twitch-menu');
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('button')).toHaveCount(1);
+  await menu.getByRole('button', { name: 'Modifier l\'identifiant' }).click();
+  const section = page.locator('#config');
+  await expect(section.getByRole('heading', { name: 'Modifier l\'identifiant' })).toBeVisible();
+  await expect(page.getByLabel('Identifiant client Twitch')).toHaveValue('abc123');
+  await expect(page.getByLabel('Nom de la chaîne')).toHaveValue('moncanal');
+  await expect(page.locator('#config-annuler')).toBeVisible();
+  await expect(direct(page)).toBeHidden();
+
+  // Annuler : rien n'est envoyé, l'écran principal revient.
+  await page.locator('#config-annuler').click();
+  await expect(section).toBeHidden();
+  await expect(direct(page)).toBeVisible();
+  expect((await calls(page, 'update_config')).length).toBe(0);
+
+  // Même identifiant, autre chaîne : enregistré, la connexion est gardée.
+  await etat.click();
+  await page.locator('#modifier-id').click();
+  await page.getByLabel('Nom de la chaîne').fill('AutreCanal');
+  await page.getByRole('button', { name: 'Enregistrer', exact: true }).click();
+  await expect(section).toBeHidden();
+  expect((await calls(page, 'update_config')).at(-1)!.args).toEqual({ clientId: 'abc123', channelLogin: 'AutreCanal' });
+  await expect(etat).toBeVisible();
+  await expect(page.locator('#connexion-bouton')).toBeHidden();
+
+  // Autre identifiant : la connexion est coupée, le bouton de connexion revient.
+  await etat.click();
+  await page.locator('#modifier-id').click();
+  await page.getByLabel('Identifiant client Twitch').fill('  nouveau789 ');
+  await page.getByLabel('Identifiant client Twitch').press('Enter');
+  await expect(section).toBeHidden();
+  expect((await calls(page, 'update_config')).at(-1)!.args).toEqual({ clientId: 'nouveau789', channelLogin: 'autrecanal' });
+  await expect(page.locator('#connexion-bouton')).toBeVisible({ timeout: 10_000 });
+  await expect(etat).toBeHidden();
+  // L'entrée reste disponible depuis le panneau de connexion, et le formulaire reprend les valeurs enregistrées.
+  await page.locator('#connexion-bouton').click();
+  await page.locator('#modifier-id-connexion').click();
+  await expect(page.getByLabel('Identifiant client Twitch')).toHaveValue('nouveau789');
+  await expect(page.getByLabel('Nom de la chaîne')).toHaveValue('autrecanal');
+  await audit44(page, 'modifier l\'identifiant');
+});
+
+test('modifier l\'identifiant pendant un direct : refusé, le message reste dans le formulaire', async ({ page }) => {
+  await open(page);
+  await direct(page).click();
+  await expect(page.locator('#direct-texte')).toHaveText('Arrêter le direct');
+  await page.locator('#twitch-etat').click();
+  await page.locator('#modifier-id').click();
+  await page.getByRole('button', { name: 'Enregistrer', exact: true }).click();
+  await expect(page.locator('#config-erreur')).toHaveText('Arrêtez le direct avant de modifier l\'identifiant ou la chaîne.');
+  await expect(page.locator('#config')).toBeVisible();
 });
 
 test('déjà configuré : le formulaire n\'apparaît pas et les scènes se chargent tout de suite', async ({ page }) => {
@@ -1645,8 +1705,8 @@ test('en-tête iPhone : titre, état Twitch et direct sur une ligne, direct à l
   expect(d.width).toBeLessThan(250);
   // Mêmes bords droit et haut que sur PC et iPad : le bouton ferme la ligne à droite.
   expect(Math.round(390 - (d.x + d.width))).toBe(12);
-  // L'état Twitch est une pastille (texte masqué), pas un menu.
-  expect(twitch.width).toBeLessThanOrEqual(48);
+  // L'état Twitch se réduit à une pastille et son encoche (texte masqué) : il ouvre le menu du compte.
+  expect(twitch.width).toBeLessThanOrEqual(64);
   await expect(page.locator('#connexion-bouton')).toBeHidden();
 
   await sceneBtn(page, 'Jeu + Webcam').click();

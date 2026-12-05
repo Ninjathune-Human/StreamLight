@@ -217,6 +217,9 @@ impl StreamEngine for RecEngine {
     fn apply_scene(&mut self, s: &Scene) -> Result<(), EngineError> {
         self.inner.apply_scene(s)
     }
+    fn source_issues(&self) -> Vec<String> {
+        self.inner.source_issues()
+    }
     fn start_stream(&mut self, cfg: StreamConfig) -> Result<(), EngineError> {
         if let Some(e) = &self.fail_start {
             return Err(e.clone());
@@ -383,6 +386,7 @@ struct Opts {
     auth_url: String,
     fail_start: Option<EngineError>,
     expires_in: Duration,
+    issues: Vec<String>,
 }
 
 impl Default for Opts {
@@ -394,6 +398,7 @@ impl Default for Opts {
             auth_url: "http://127.0.0.1:1".into(),
             fail_start: None,
             expires_in: Duration::from_secs(3 * 3600),
+            issues: Vec::new(),
         }
     }
 }
@@ -413,7 +418,13 @@ fn env(o: Opts) -> Env {
     let started = Arc::new(Mutex::new(None));
     let starts = Arc::new(AtomicUsize::new(0));
     let ticks = Arc::new(AtomicUsize::new(0));
-    let inner = if o.webcam { FakeEngine::new() } else { FakeEngine::without_webcam() };
+    let inner = if !o.issues.is_empty() {
+        FakeEngine::with_issues(o.issues.clone())
+    } else if o.webcam {
+        FakeEngine::new()
+    } else {
+        FakeEngine::without_webcam()
+    };
     let engine = RecEngine { inner, started: started.clone(), starts: starts.clone(), ticks: ticks.clone(), fail_start: o.fail_start };
     let chat = Arc::new(FakeChat { catalog: Mutex::new(Ok(HashMap::new())) });
     let mut deps = AppDeps::new(
@@ -1380,4 +1391,50 @@ async fn sauvegardes_horodatees_et_erreur_d_acces_sans_deplacement() {
     assert!(loaded.warning.unwrap().contains("conservé"));
     assert!(p2.is_dir());
     assert_eq!(std::fs::read_dir(&dir2).unwrap().count(), 1);
+}
+
+async fn login_start_avec_statut(status: u16) -> (String, String) {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/oauth2/device"))
+        .respond_with(ResponseTemplate::new(status).set_body_string("corps secret DEVICESECRET"))
+        .mount(&server)
+        .await;
+    let e = env(Opts { auth_url: server.uri(), logged_in: false, ..Opts::default() });
+    let err = e.app.login_start().await.unwrap_err();
+    (err.code.to_string(), err.message.to_string())
+}
+
+#[tokio::test]
+async fn connexion_identifiant_client_refuse_est_explique() {
+    for status in [400, 401] {
+        let (code, message) = login_start_avec_statut(status).await;
+        assert_eq!(code, "client_refuse");
+        assert_eq!(
+            message,
+            "Identifiant client refusé par Twitch : vérifiez-le et que l'application est de type Public."
+        );
+        assert!(!message.contains("DEVICESECRET"));
+    }
+}
+
+#[tokio::test]
+async fn connexion_erreur_serveur_et_reseau_restent_distinctes() {
+    let (code, message) = login_start_avec_statut(500).await;
+    assert_eq!(code, "twitch");
+    assert!(message.contains("de façon inattendue"));
+    let e = env(Opts { auth_url: "http://127.0.0.1:1".into(), logged_in: false, ..Opts::default() });
+    let err = e.app.login_start().await.unwrap_err();
+    assert_eq!(err.code.to_string(), "reseau");
+}
+
+#[tokio::test]
+async fn les_sources_qui_ne_produisent_rien_sont_signalees_dans_l_etat() {
+    let e = env(Opts {
+        issues: vec!["Aucune webcam n'a été trouvée : branchez la caméra.".into(), "Aucun micro n'a été trouvé : branchez-en un.".into()],
+        ..Opts::default()
+    });
+    let w = e.app.get_status().await.warning.expect("avertissement");
+    assert!(w.contains("Aucune webcam") && w.contains("Aucun micro"), "{w}");
+    assert!(env(Opts::default()).app.get_status().await.warning.is_none());
 }

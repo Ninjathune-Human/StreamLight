@@ -102,6 +102,15 @@ async fn set_config(
     host.inner().set_config(client_id, channel_login).await
 }
 
+#[tauri::command]
+async fn update_config(
+    host: State<'_, Arc<AppHost>>,
+    client_id: String,
+    channel_login: String,
+) -> Result<bool, CommandError> {
+    host.inner().update_config(client_id, channel_login).await
+}
+
 /// Branche l'état et les commandes sur un constructeur Tauri (réel ou simulé pour les tests).
 /// Un seul appel à `invoke_handler` : les suivants remplaceraient celui-ci.
 pub fn install<R: tauri::Runtime>(builder: tauri::Builder<R>, host: Arc<AppHost>) -> tauri::Builder<R> {
@@ -121,5 +130,6 @@ pub fn install<R: tauri::Runtime>(builder: tauri::Builder<R>, host: Arc<AppHost>
         chat_pairing,
         get_config,
         set_config,
+        update_config,
     ])
 }

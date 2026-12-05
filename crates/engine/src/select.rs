@@ -1,0 +1,47 @@
+//! Choix du périphérique par défaut parmi ceux que libobs énumère (caméra DirectShow, moniteur).
+//! Pur et sans libobs : testé sous Linux.
+
+/// Un périphérique tel que la liste de propriétés libobs le donne.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Device {
+    /// Nom affiché.
+    pub name: String,
+    /// Valeur à enregistrer dans le réglage (`video_device_id`, `monitor_id`).
+    pub id: String,
+    pub disabled: bool,
+}
+
+/// Fragments (en minuscules) des noms de caméras virtuelles ou de logiciels qui en fabriquent une.
+const VIRTUAL_MARKERS: &[&str] = &[
+    "virtual", "obs", "snap camera", "manycam", "droidcam", "ndi", "iriun", "camo", "xsplit", "vtuber",
+    "streamlabs", "corrig", "facecam custom", "driverfacecam",
+];
+
+pub fn is_virtual_camera(name: &str) -> bool {
+    let n = name.to_lowercase();
+    VIRTUAL_MARKERS.iter().any(|m| n.contains(m))
+}
+
+/// Indice de la caméra à utiliser : la première caméra physique, de préférence une Elgato Facecam ;
+/// une caméra virtuelle seulement s'il n'y a rien d'autre. `None` si aucune caméra utilisable.
+pub fn pick_webcam(devices: &[Device]) -> Option<usize> {
+    let usable = |d: &Device| !d.disabled && !d.id.trim().is_empty();
+    let physical = |d: &Device| usable(d) && !is_virtual_camera(&d.name);
+    devices
+        .iter()
+        .position(|d| physical(d) && d.name.to_lowercase().contains("facecam"))
+        .or_else(|| devices.iter().position(physical))
+        .or_else(|| devices.iter().position(usable))
+}
+
+/// Indice du moniteur à capturer : celui dont le nom contient « principal » ou « primary », sinon le premier.
+pub fn pick_monitor(devices: &[Device]) -> Option<usize> {
+    let usable = |d: &Device| !d.disabled && !d.id.trim().is_empty();
+    devices
+        .iter()
+        .position(|d| {
+            let n = d.name.to_lowercase();
+            usable(d) && (n.contains("primary") || n.contains("principal"))
+        })
+        .or_else(|| devices.iter().position(usable))
+}

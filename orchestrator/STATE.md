@@ -1,10 +1,10 @@
 # État
 
-Généré par orchestrator/run-checks.sh le 2026-12-05T11:38:54Z.
+Généré par orchestrator/run-checks.sh le 2026-12-05T12:56:49Z.
 
 ## Critères
 
-Résultat : 22 réussis sur 22.
+Résultat : 25 réussis sur 25.
 
 | Id | Description | État |
 |---|---|---|
@@ -30,6 +30,9 @@ Résultat : 22 réussis sur 22.
 | C20 | Coeur de l'application (commandes, scènes JSON et persistance, connexion, clé de diffusion jamais exposée, jumelage du tchat, concurrence) | réussi |
 | C21 | Fichiers du dépôt : vitrine (index.html, banner.png 1280x320, README), enveloppe Tauri (licence, workspace vide, cwd du hook de construction, CSP identique à la fenêtre, capacité minimale), workflow (permissions minimales, actions officielles, tag après déploiement), sans tiret cadratin ni emoji | réussi |
 | C22 | Hôte de l'application (premier lancement, validation de la configuration, une seule configuration par lancement, jumelage du tchat, connexion) | réussi |
+| C23 | Connexion Twitch : un identifiant client refusé (HTTP 400 ou 401) est distingué d'une erreur serveur et du réseau, sans secret dans le message | réussi |
+| C24 | Modification de l'identifiant et de la chaîne depuis le menu Twitch (jeton effacé si l'identifiant change, refus pendant un direct, entrée du menu, annulation) | réussi |
+| C25 | Diagnostic du moteur : choix de la webcam physique et du moniteur principal, journal tournant sans secret, sources muettes signalées dans l'état (la partie libobs ne se vérifie que sous Windows) | réussi |
 
 ## Tâches
 

@@ -867,6 +867,11 @@ function main(): void {
   menus.push(login);
   connexionBouton.addEventListener('click', () => toggle(login));
 
+  // Menu du compte (connecté) : la seule entrée est la modification de l'identifiant.
+  const twitchMenu: Menu = { button: twitchEtat, panel: $('twitch-menu') };
+  menus.push(twitchMenu);
+  twitchEtat.addEventListener('click', () => toggle(twitchMenu));
+
   // ---------------------------------------------------------------- état du backend
 
   // Avertissement du backend : bandeau fermé par un bouton ; il ne revient que si son texte change.
@@ -889,6 +894,7 @@ function main(): void {
     twitchEtat.hidden = !(statusKnown && status.loggedIn);
     connexionBouton.hidden = !(statusKnown && !status.loggedIn);
     if (status.loggedIn) closeMenu(login);
+    else closeMenu(twitchMenu);
     syncSceneBar();
     for (const [i, e] of itemEls().entries()) {
       const it = currentScene(state)?.items[i];
@@ -1115,6 +1121,74 @@ function main(): void {
       });
     });
   }
+
+  // ---------------------------------------------------------------- modification de l'identifiant
+
+  const configTitre = $('config-titre');
+  const configLegende = $('config-legende');
+  const configAnnuler = $('config-annuler');
+  const configValiderTexte = configValider.querySelector('span') as HTMLElement;
+  const premiereTitre = configTitre.textContent ?? '';
+  const premiereLegende = configLegende.textContent ?? '';
+  const premiereValider = configValiderTexte.textContent ?? '';
+  let editing = false;
+
+  function closeEdit(): void {
+    editing = false;
+    configSection.hidden = true;
+    corps.hidden = false;
+    direct.hidden = false;
+    configAnnuler.hidden = true;
+    configTitre.textContent = premiereTitre;
+    configLegende.textContent = premiereLegende;
+    configValiderTexte.textContent = premiereValider;
+    configErreur.hidden = true;
+  }
+
+  async function openEdit(): Promise<void> {
+    closeMenu(login);
+    closeMenu(twitchMenu);
+    let current: Config;
+    try {
+      current = await withTimeout(api.getConfig());
+    } catch (e) {
+      showError(e);
+      return;
+    }
+    editing = true;
+    configId.value = current.clientId;
+    configChaine.value = current.channelLogin;
+    configTitre.textContent = 'Modifier l\'identifiant';
+    configLegende.textContent = 'Changez l\'identifiant client ou le nom de la chaîne. Si l\'identifiant change, la connexion à Twitch est coupée et il faudra se reconnecter. Impossible pendant un direct.';
+    configValiderTexte.textContent = 'Enregistrer';
+    configAnnuler.hidden = false;
+    configErreur.hidden = true;
+    configSection.hidden = false;
+    corps.hidden = true;
+    direct.hidden = true;
+    configId.focus();
+  }
+
+  $('modifier-id').addEventListener('click', () => void openEdit());
+  $('modifier-id-connexion').addEventListener('click', () => void openEdit());
+  configAnnuler.addEventListener('click', closeEdit);
+  configForm.addEventListener('submit', (ev) => {
+    if (!editing) return;
+    ev.preventDefault();
+    if (configValider.getAttribute('aria-busy') === 'true') return;
+    configValider.setAttribute('aria-busy', 'true');
+    configErreur.hidden = true;
+    withTimeout(api.updateConfig(configId.value.trim(), configChaine.value.trim())).then(
+      () => {
+        closeEdit();
+        void refreshStatus();
+      },
+      (e: unknown) => {
+        configErreur.textContent = errorMessage(e);
+        configErreur.hidden = false;
+      },
+    ).finally(() => configValider.removeAttribute('aria-busy'));
+  });
 
   // ---------------------------------------------------------------- démarrage
 

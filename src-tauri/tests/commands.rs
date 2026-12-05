@@ -141,6 +141,26 @@ fn le_premier_lancement_demande_la_configuration_puis_l_accepte_en_camel_case() 
 }
 
 #[test]
+fn update_config_modifie_la_configuration_en_camel_case_et_dit_si_la_connexion_est_coupee() {
+    let (_app, w) = window(true);
+    assert!(invoke(&w, "update_config", json!({ "client_id": "nouveau789", "channel_login": "x" })).is_err());
+    // Même identifiant : la connexion n'est pas touchée.
+    assert_eq!(
+        invoke(&w, "update_config", json!({ "clientId": "abc123", "channelLogin": "AutreCanal" })).unwrap(),
+        json!(false)
+    );
+    assert_eq!(invoke(&w, "get_config", json!({})).unwrap()["channelLogin"], json!("autrecanal"));
+    // Autre identifiant : connexion coupée.
+    assert_eq!(
+        invoke(&w, "update_config", json!({ "clientId": "nouveau789", "channelLogin": "autrecanal" })).unwrap(),
+        json!(true)
+    );
+    assert_eq!(invoke(&w, "get_config", json!({})).unwrap()["clientId"], json!("nouveau789"));
+    let err = invoke(&w, "update_config", json!({ "clientId": "", "channelLogin": "x" })).unwrap_err();
+    assert_eq!(err["code"], json!("configuration_invalide"), "{err}");
+}
+
+#[test]
 fn une_commande_inconnue_est_refusee() {
     let (_app, w) = window(true);
     assert!(invoke(&w, "commande_qui_n_existe_pas", json!({})).is_err());

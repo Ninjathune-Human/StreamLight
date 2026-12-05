@@ -16,7 +16,10 @@
   <header class="entete">
     <h1 class="titre">StreamLight</h1>
     <div class="ancre ancre-twitch">
-      <span id="twitch-etat" class="etat-twitch" hidden><span class="pastille" aria-hidden="true"></span>Twitch connecté</span>
+      <button id="twitch-etat" class="btn etat-twitch" data-variant="discret" type="button" aria-expanded="false" aria-controls="twitch-menu" hidden><span class="pastille" aria-hidden="true"></span>Twitch connecté<svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+      <section id="twitch-menu" class="popover popover-droite" hidden aria-label="Compte Twitch">
+        <button id="modifier-id" class="btn" data-variant="secondaire" type="button"><span>Modifier l'identifiant</span></button>
+      </section>
       <button id="connexion-bouton" class="btn" data-variant="discret" type="button" aria-expanded="false" aria-controls="connexion-panneau" hidden><span>Se connecter à Twitch</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
       <section id="connexion-panneau" class="popover popover-droite" hidden aria-label="Connexion à Twitch">
         <p class="legende">Sur un autre appareil, ouvrez</p>
@@ -24,6 +27,7 @@
         <p class="legende">puis saisissez le code</p>
         <p id="connexion-code" class="code" aria-live="polite"></p>
         <p id="connexion-etat" class="legende" role="status"></p>
+        <button id="modifier-id-connexion" class="btn" data-variant="secondaire" type="button"><span>Modifier l'identifiant</span></button>
       </section>
     </div>
     <button id="direct" class="btn btn-direct" type="button"><span id="direct-texte">Démarrer le direct</span></button>
@@ -43,7 +47,7 @@
   </div>
   <section id="config" class="config" aria-labelledby="config-titre" hidden>
     <h2 id="config-titre" class="config-titre">Première configuration</h2>
-    <p class="legende">Créez une application Twitch de type Public sur la console des développeurs Twitch (dev.twitch.tv/console), puis recopiez son identifiant client et le nom de votre chaîne. Cette saisie n'est demandée qu'une fois.</p>
+    <p id="config-legende" class="legende">Créez une application Twitch de type Public sur la console des développeurs Twitch (dev.twitch.tv/console), puis recopiez son identifiant client et le nom de votre chaîne. Cette saisie n'est demandée qu'une fois.</p>
     <form id="config-form" class="config-form" novalidate>
       <label for="config-id">Identifiant client Twitch</label>
       <input id="config-id" class="champ" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="100" required>
@@ -51,6 +55,7 @@
       <input id="config-chaine" class="champ" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="40" required>
       <p id="config-erreur" class="config-erreur" role="alert" hidden></p>
       <button id="config-valider" class="btn" type="submit"><span>Enregistrer et continuer</span></button>
+      <button id="config-annuler" class="btn" data-variant="secondaire" type="button" hidden><span>Annuler</span></button>
     </form>
   </section>
   <div id="corps" class="corps">

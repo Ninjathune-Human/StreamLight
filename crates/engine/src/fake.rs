@@ -12,6 +12,7 @@ pub struct FakeEngine {
     desktop: f32,
     ticks: u32,
     last_tick: Option<std::time::SystemTime>,
+    issues: Vec<String>,
 }
 
 /// Valeurs factices renvoyées pendant une diffusion simulée (aucune mesure réelle).
@@ -26,7 +27,12 @@ const FAKE_STATS: EngineStats = EngineStats {
 impl FakeEngine {
     /// Moteur avec webcam disponible.
     pub fn new() -> Self {
-        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None }
+        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new() }
+    }
+
+    /// Moteur dont la scène à l'antenne signale ces problèmes de sources.
+    pub fn with_issues(issues: Vec<String>) -> Self {
+        Self { issues, ..Self::new() }
     }
 
     /// Moteur sans webcam : les scènes qui en contiennent une échouent.
@@ -100,6 +106,10 @@ impl StreamEngine for FakeEngine {
 
     fn webcam_present(&self) -> bool {
         self.webcam_present
+    }
+
+    fn source_issues(&self) -> Vec<String> {
+        self.issues.clone()
     }
 
     fn tick_countdowns(&mut self, now: std::time::SystemTime) {
