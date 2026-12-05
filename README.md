@@ -89,9 +89,14 @@ Après installation sur le PC (et copie des binaires OBS, voir plus haut), avec 
 1. Direct de 5 minutes : connexion Twitch par le code affiché, changement de scène, démarrer puis arrêter le direct (confirmation en deux temps), lecture des statistiques (durée, spectateurs, mesures du moteur).
 2. Fermer la fenêtre pendant le direct : la confirmation apparaît, « Rester » ne coupe rien.
 3. iPad : ouvrir la section iPad, scanner le code QR, lire le tchat, envoyer un message, appui long sur un message (bannir, modérer, masquer), interrupteur des bots.
+4. Coupure réseau pendant un direct (débrancher le câble ou couper le Wi-Fi quelques secondes) : le flux mort n'est pas détecté, l'interface reste « en direct » ; noter ce qui se passe à la reconnexion.
+5. VPN actif sur le PC : l'adresse du code QR iPad doit rester celle du réseau local (sinon la page ne s'ouvre pas sur l'iPad).
+6. Relancer l'application PC avec la page iPad déjà ouverte : la page doit afficher « Rescannez le code sur l'ordinateur » (nouveau jeton à chaque lancement) au lieu de reconnecter sans fin ; rescanner le code rétablit le tchat.
 
 La liste complète des portes humaines est dans `orchestrator/human-gates.md`.
 
 ## Licence
+
+Les polices Inter et Fraunces (SIL Open Font License 1.1) sont décrites dans `THIRD-PARTY-NOTICES.md`, avec le texte de la licence.
 
 `crates/engine` (studio-engine), `crates/app` (studio-app) et `src-tauri` sont en GPL-3.0-only, car ils lient libobs. Les autres crates portent encore la mention MIT dans leurs métadonnées. Le choix de licence du projet reste à trancher (`orchestrator/human-gates.md`, porte 5) ; il n'y a pas encore de fichier LICENSE.

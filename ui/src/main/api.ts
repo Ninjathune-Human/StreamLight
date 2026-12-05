@@ -82,9 +82,10 @@ export interface Scene {
 export interface EngineStats {
   bitrateKbps: number;
   droppedFrames: number;
-  fps: number;
-  cpuPct: number;
-  gpuPct: number;
+  /** `null` : mesure indisponible, affichée « indisponible » (jamais 0). */
+  fps: number | null;
+  cpuPct: number | null;
+  gpuPct: number | null;
 }
 
 export interface StatsSnapshot {
@@ -239,6 +240,8 @@ export interface MockOptions {
   pairingError?: string;
   /** Avertissement renvoyé par get_config (fichier de configuration illisible). */
   configWarning?: string;
+  /** Mesures du moteur absentes (fps, CPU, GPU). */
+  mesuresIndisponibles?: boolean;
 }
 
 export interface MockApi extends Api {
@@ -346,7 +349,9 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       return {
         viewers: o.viewers,
         uptimeSecs: streaming ? Math.floor((Date.now() - startedAt) / 1000) : 0,
-        engine: streaming
+        engine: streaming && o.mesuresIndisponibles
+          ? { bitrateKbps: 6000, droppedFrames: 3, fps: null, cpuPct: null, gpuPct: null }
+          : streaming
           ? { bitrateKbps: 6000, droppedFrames: 3, fps: 60, cpuPct: 18, gpuPct: 32 }
           : { bitrateKbps: 0, droppedFrames: 0, fps: 0, cpuPct: 4, gpuPct: 2 },
       };
@@ -417,6 +422,7 @@ export function selectApi(): Api | null {
       warning: q.get('avertissement') === '1' ? 'Version de développement : le moteur est simulé, rien n\'est diffusé.' : undefined,
       configured: q.get('config') !== '0',
       configWarning: q.get('configavert') === '1' ? 'Le fichier de configuration était illisible : saisissez de nouveau les informations.' : undefined,
+      mesuresIndisponibles: q.get('mesures') === 'nd',
       pairingError: q.get('ipad') === 'erreur' ? 'Connexion à Twitch nécessaire : connectez-vous d\'abord.' : undefined,
       latencyMs: latency ? Number(latency) : 0,
     });

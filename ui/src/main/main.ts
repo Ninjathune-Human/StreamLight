@@ -199,7 +199,9 @@ function main(): void {
   }
 
   function chooseScene(name: string): void {
-    if (name === state.current) return;
+    // Cliquer la scène déjà affichée l'applique quand le moteur n'a encore reçu aucune scène.
+    const backendHasScene = status.currentScene !== null;
+    if (name === state.current && backendHasScene) return;
     abortDrag();
     flushText();
     scenePicked = true;
@@ -210,7 +212,9 @@ function main(): void {
     renderItems();
     renderTools(true);
     renderMode();
-    void command(() => api.applyScene(name)).catch((e: unknown) => {
+    void command(() => api.applyScene(name)).then(() => {
+      if (choice === sceneChoice) status = { ...status, currentScene: name };
+    }).catch((e: unknown) => {
       showError(e);
       void resyncScene(choice);
     });
@@ -681,10 +685,11 @@ function main(): void {
     set('viewers', s.viewers === null ? 'inconnu' : fmt.format(s.viewers));
     set('uptime', formatDuration(s.uptimeSecs));
     set('bitrate', `${fmt.format(Math.round(s.engine.bitrateKbps))} kb/s`);
-    set('fps', fmt.format(Math.round(s.engine.fps)));
+    // Une mesure absente n'est jamais affichée comme 0.
+    set('fps', s.engine.fps === null ? 'indisponible' : fmt.format(Math.round(s.engine.fps)));
     set('dropped', fmt.format(s.engine.droppedFrames));
-    set('cpu', `${Math.round(s.engine.cpuPct)} %`);
-    set('gpu', `${Math.round(s.engine.gpuPct)} %`);
+    set('cpu', s.engine.cpuPct === null ? 'indisponible' : `${Math.round(s.engine.cpuPct)} %`);
+    set('gpu', s.engine.gpuPct === null ? 'indisponible' : `${Math.round(s.engine.gpuPct)} %`);
   }
   let statsBusy = false;
   let statsFailing = false;

@@ -54,6 +54,7 @@ function main(): void {
     connexion: 'Connexion…',
     connecte: 'Connecté',
     reconnexion: 'Reconnexion…',
+    refusee: "Rescannez le code sur l'ordinateur",
   };
 
   const conn = new Connection(token, {

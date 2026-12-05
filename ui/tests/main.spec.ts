@@ -1809,3 +1809,28 @@ test('menu Ajouter sur iPhone : dans la fenêtre, au-dessus du bouton, sans déb
   mkdirSync(shots, { recursive: true });
   await page.screenshot({ path: `${shots}/iphone-menu-ajouter.png` });
 });
+
+test('mesures du moteur indisponibles : « indisponible », jamais un faux 0', async ({ page }) => {
+  await open(page, '?mesures=nd');
+  await direct(page).click();
+  await page.getByRole('button', { name: 'Statistiques' }).click();
+  const stat = (k: string) => page.locator(`#stats-panneau [data-stat="${k}"]`);
+  await expect(stat('bitrate')).toHaveText(/^6\s?000 kb\/s$/);
+  await expect(stat('fps')).toHaveText('indisponible');
+  await expect(stat('cpu')).toHaveText('indisponible');
+  await expect(stat('gpu')).toHaveText('indisponible');
+  await expect(page.locator('#stats-panneau')).not.toContainText('0 %');
+});
+
+test('le backend sans scène courante : cliquer la scène affichée l\'applique au moteur', async ({ page }) => {
+  await open(page, '?scene=aucune');
+  await expect(sceneBtn(page, 'Démarrage')).toHaveAttribute('aria-pressed', 'true');
+  expect((await calls(page, 'apply_scene')).length).toBe(0);
+  await sceneBtn(page, 'Démarrage').click();
+  await expect.poll(async () => (await calls(page, 'apply_scene')).length).toBe(1);
+  expect((await calls(page, 'apply_scene'))[0]!.args).toEqual({ name: 'Démarrage' });
+  // Une fois la scène connue du backend, recliquer la scène affichée ne renvoie rien.
+  await sceneBtn(page, 'Démarrage').click();
+  await page.waitForTimeout(300);
+  expect((await calls(page, 'apply_scene')).length).toBe(1);
+});

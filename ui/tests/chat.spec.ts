@@ -417,6 +417,32 @@ test('reconnexion automatique après une coupure', async ({ page }) => {
   await expect.poll(() => be.badgeRequests).toBeGreaterThanOrEqual(2);
 });
 
+test('jeton périmé après relance de l\'application PC : message clair, la boucle de reconnexion s\'arrête', async ({ page }) => {
+  await connect(page);
+  // L'application PC est relancée : nouveau jeton, l'ancienne page reçoit 401 partout.
+  be.validToken = 'ffffffffffffffffffffffffffffffff';
+  be.closeAll();
+  await expect(page.locator('#etat')).toContainText('Rescannez le code sur l\'ordinateur', { timeout: 15_000 });
+  await expect(page.locator('#etat')).toHaveAttribute('data-state', 'refusee');
+  // Plus aucune tentative : le compteur ne bouge plus.
+  const n = be.wsAttempts;
+  expect(n).toBeGreaterThanOrEqual(3);
+  await page.waitForTimeout(2500);
+  expect(be.wsAttempts).toBe(n);
+  await expect(page.locator('#etat')).toContainText('Rescannez');
+});
+
+test('une coupure ordinaire ne déclenche pas le message de jeton périmé', async ({ page }) => {
+  await connect(page);
+  be.refuseUpgrades = true;
+  be.closeAll();
+  // Jeton valide mais mises à niveau refusées : le test HTTP répond 200, la page continue d'essayer.
+  await expect.poll(() => be.wsAttempts, { timeout: 15_000 }).toBeGreaterThanOrEqual(4);
+  await expect(page.locator('#etat')).not.toContainText('Rescannez');
+  be.refuseUpgrades = false;
+  await expect(page.locator('#etat')).toContainText('Connecté', { timeout: 15_000 });
+});
+
 test('sans jeton, la page affiche une erreur claire en français', async ({ page }) => {
   await page.goto(`${be.origin}/?notoken=1`);
   const err = page.locator('#erreur-jeton');

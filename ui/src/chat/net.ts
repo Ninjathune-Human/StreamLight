@@ -1,7 +1,8 @@
 // Connexion WebSocket au serveur de tchat : reconnexion avec attente croissante,
 // réponses aux actions appariées dans l'ordre d'envoi (le serveur répond une fois par trame).
 
-export type ConnState = 'connexion' | 'connecte' | 'reconnexion';
+/** `refusee` : le jeton de la page n'est plus accepté (l'application PC a été relancée) ; plus aucune tentative. */
+export type ConnState = 'connexion' | 'connecte' | 'reconnexion' | 'refusee';
 
 export interface Reply {
   ok: boolean;
@@ -21,6 +22,8 @@ export interface NetHandlers {
 
 const BACKOFF_FIRST_MS = 500;
 const BACKOFF_MAX_MS = 8000;
+/** Échecs d'ouverture consécutifs avant de tester le jeton par HTTP. */
+const PROBE_AFTER_FAILURES = 3;
 const REPLY_TIMEOUT_MS = 10_000;
 /** Durée d'ouverture continue avant de considérer la connexion stable et de repartir de la petite attente. */
 const STABLE_AFTER_MS = 5000;
@@ -34,6 +37,8 @@ export class Connection {
   private ws: WebSocket | null = null;
   private pending: Pending[] = [];
   private attempt = 0;
+  /** Sockets fermées sans jamais s'être ouvertes, de suite. */
+  private failures = 0;
   private timer: number | undefined;
   private stableTimer: number | undefined;
 
@@ -73,11 +78,20 @@ export class Connection {
     });
   }
 
+  private scheduleOpen(): void {
+    const delay = backoffDelay(this.attempt);
+    this.attempt += 1;
+    this.timer = window.setTimeout(() => this.open(), delay);
+  }
+
   private open(): void {
     const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
     const ws = new WebSocket(`${proto}${location.host}/ws?t=${encodeURIComponent(this.token)}`);
     this.ws = ws;
+    let opened = false;
     ws.onopen = () => {
+      opened = true;
+      this.failures = 0;
       // Une connexion qui retombe aussitôt ne remet pas l'attente à zéro.
       window.clearTimeout(this.stableTimer);
       this.stableTimer = window.setTimeout(() => {
@@ -117,10 +131,29 @@ export class Connection {
         }
       }
       this.h.onState('reconnexion');
-      const delay = backoffDelay(this.attempt);
-      this.attempt += 1;
-      this.timer = window.setTimeout(() => this.open(), delay);
+      this.failures = opened ? 0 : this.failures + 1;
+      if (this.failures >= PROBE_AFTER_FAILURES) {
+        // Plusieurs ouvertures de suite sans succès : le jeton est peut-être périmé (nouveau jeton à chaque
+        // lancement de l'application PC). Un 401 ou 403 sur une requête HTTP le confirme.
+        this.failures = 0;
+        void probeToken(this.token).then((refused) => {
+          if (refused) this.h.onState('refusee');
+          else this.scheduleOpen();
+        });
+        return;
+      }
+      this.scheduleOpen();
     };
+  }
+}
+
+/** Vrai si le serveur répond 401 ou 403 au jeton ; faux pour toute autre réponse ou une panne réseau. */
+async function probeToken(token: string): Promise<boolean> {
+  try {
+    const r = await fetch(`/badges?t=${encodeURIComponent(token)}`, { cache: 'no-store' });
+    return r.status === 401 || r.status === 403;
+  } catch {
+    return false;
   }
 }
 

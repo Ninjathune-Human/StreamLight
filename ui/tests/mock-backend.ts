@@ -53,6 +53,9 @@ export class MockBackend {
   closeOnAccept = false;
   /** Refuse les mises à niveau WebSocket (401), pour garder la page déconnectée. */
   refuseUpgrades = false;
+  /** Jeton accepté ; le changer simule une relance de l'application PC (nouveau jeton à chaque lancement). */
+  validToken = TOKEN;
+  wsAttempts = 0;
   badgeRequests = 0;
   pageRequests: string[] = [];
   /** Réponse à une action ; par défaut `{ok:true}`. */
@@ -67,7 +70,8 @@ export class MockBackend {
     this.wss = new WebSocketServer({ noServer: true });
     this.http.on('upgrade', (req, socket, head) => {
       const url = new URL(req.url ?? '/', 'http://x');
-      if (this.refuseUpgrades || url.pathname !== '/ws' || url.searchParams.get('t') !== TOKEN) {
+      if (this.refuseUpgrades || url.pathname !== '/ws' || url.searchParams.get('t') !== this.validToken) {
+        if (url.pathname === '/ws') this.wsAttempts += 1;
         socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
         socket.destroy();
         return;
@@ -78,7 +82,7 @@ export class MockBackend {
 
   private route(req: IncomingMessage, res: import('node:http').ServerResponse) {
     const url = new URL(req.url ?? '/', 'http://x');
-    const ok = url.searchParams.get('t') === TOKEN;
+    const ok = url.searchParams.get('t') === this.validToken;
     if (url.pathname === '/' && !ok && url.searchParams.get('notoken') !== '1') {
       res.writeHead(401).end();
       return;
