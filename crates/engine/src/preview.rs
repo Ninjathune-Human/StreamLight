@@ -1,0 +1,75 @@
+//! Aperçu de l'écran et de la webcam : la partie sans libobs (budget de coût, encodage JPEG).
+//! La partie qui touche à libobs est dans `preview_gpu.rs` (Windows seulement).
+
+use std::collections::VecDeque;
+
+/// Largeur maximale de l'image d'aperçu.
+pub const PREVIEW_MAX_WIDTH: u32 = 640;
+/// Qualité JPEG de l'aperçu.
+pub const PREVIEW_JPEG_QUALITY: u8 = 60;
+
+/// Résultat d'une demande d'aperçu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PreviewOutcome {
+    /// Image JPEG de l'élément `item` de la scène à l'antenne.
+    Frame { item: usize, jpeg: Vec<u8> },
+    /// Pas d'image pour l'instant (première demande, source sans image).
+    Waiting,
+    /// Aperçu coupé ou indisponible, avec la raison à montrer.
+    Off(String),
+}
+
+/// Budget de coût : coupe l'aperçu s'il ralentit la machine. Un appel (rendu, copie, encodage,
+/// attente de libobs) qui dépasse `SLOW_MS` trois fois de suite, ou une moyenne des huit derniers
+/// appels au-dessus de `MEAN_MS`, déclenche la coupure.
+#[derive(Debug, Default)]
+pub struct PreviewBudget {
+    recent: VecDeque<f64>,
+    slow_in_a_row: u32,
+}
+
+impl PreviewBudget {
+    pub const SLOW_MS: f64 = 40.0;
+    pub const MEAN_MS: f64 = 20.0;
+    const WINDOW: usize = 8;
+
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Enregistre la durée d'un appel ; vrai si l'aperçu doit être coupé.
+    pub fn record(&mut self, ms: f64) -> bool {
+        if self.recent.len() == Self::WINDOW {
+            self.recent.pop_front();
+        }
+        self.recent.push_back(ms);
+        if ms > Self::SLOW_MS {
+            self.slow_in_a_row += 1;
+        } else {
+            self.slow_in_a_row = 0;
+        }
+        let mean = self.recent.iter().sum::<f64>() / self.recent.len() as f64;
+        self.slow_in_a_row >= 3 || (self.recent.len() == Self::WINDOW && mean > Self::MEAN_MS)
+    }
+
+    pub fn reset(&mut self) {
+        self.recent.clear();
+        self.slow_in_a_row = 0;
+    }
+}
+
+/// Encode une image BGRA (4 octets par pixel, sans marge de ligne) en JPEG. `None` si les
+/// dimensions sont nulles, trop grandes pour le format ou incohérentes avec la taille du tampon.
+pub fn encode_bgra_jpeg(bgra: &[u8], width: u32, height: u32, quality: u8) -> Option<Vec<u8>> {
+    let (w, h) = (u16::try_from(width).ok()?, u16::try_from(height).ok()?);
+    if w == 0 || h == 0 || bgra.len() < width as usize * height as usize * 4 {
+        return None;
+    }
+    let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
+    for px in bgra.chunks_exact(4).take(width as usize * height as usize) {
+        rgb.extend_from_slice(&[px[2], px[1], px[0]]);
+    }
+    let mut out = Vec::new();
+    jpeg_encoder::Encoder::new(&mut out, quality).encode(&rgb, w, h, jpeg_encoder::ColorType::Rgb).ok()?;
+    Some(out)
+}

@@ -10,6 +10,7 @@ publish = false
 name = "studio_engine"
 
 [dependencies]
+jpeg-encoder = { version = "0.7.1", default-features = false, features = ["std"] }
 studio-core = { version = "0.1.0", path = "../core" }
 
 # Moteur libobs : Windows uniquement. Absent des builds Linux (aucun libobs requis pour les tests).

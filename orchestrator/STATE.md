@@ -1,10 +1,10 @@
 # État
 
-Généré par orchestrator/run-checks.sh le 2026-12-05T12:56:49Z.
+Généré par orchestrator/run-checks.sh le 2026-12-05T13:47:17Z.
 
 ## Critères
 
-Résultat : 25 réussis sur 25.
+Résultat : 26 réussis sur 26.
 
 | Id | Description | État |
 |---|---|---|
@@ -33,6 +33,7 @@ Résultat : 25 réussis sur 25.
 | C23 | Connexion Twitch : un identifiant client refusé (HTTP 400 ou 401) est distingué d'une erreur serveur et du réseau, sans secret dans le message | réussi |
 | C24 | Modification de l'identifiant et de la chaîne depuis le menu Twitch (jeton effacé si l'identifiant change, refus pendant un direct, entrée du menu, annulation) | réussi |
 | C25 | Diagnostic du moteur : choix de la webcam physique et du moniteur principal, journal tournant sans secret, sources muettes signalées dans l'état (la partie libobs ne se vérifie que sous Windows) | réussi |
+| C26 | Aperçu réel de l'écran et de la webcam : budget de coût, encodage JPEG, commande get_preview de bout en bout, bascule dans le menu Statistiques, coupure par le backend et fenêtre masquée (la lecture de l'image par libobs ne se vérifie que sous Windows ; unsafe isolé dans un seul module, vérifié par C21) | réussi |
 
 ## Tâches
 

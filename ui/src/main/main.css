@@ -213,6 +213,8 @@ input[type="range"]:focus-visible { outline: 2px solid var(--focus); outline-off
 .stats-liste { inline-size: 100%; display: grid; margin: 0; border-block-start: 1px solid var(--line); }
 .stats-liste > div { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; border-block-end: 1px solid var(--line); font-size: .9375rem; }
 .stats-liste dt { color: var(--text-2); }
+.stats-apercu-etat:has(#apercu-etat:empty) { display: none; }
+.apercu { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: cover; pointer-events: none; -webkit-user-drag: none; }
 .stats-liste dd { font-variant-numeric: tabular-nums; font-weight: 500; text-align: end; }
 
 /* iPad : jumelage du tchat (même schéma que les statistiques) */

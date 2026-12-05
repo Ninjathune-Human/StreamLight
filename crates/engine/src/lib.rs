@@ -5,8 +5,11 @@
 
 pub mod diag;
 mod fake;
+pub mod preview;
 #[cfg(windows)]
 mod obs;
+#[cfg(windows)]
+mod preview_gpu;
 pub mod select;
 mod stats;
 
@@ -15,6 +18,7 @@ use std::fmt;
 use studio_core::scene::{Scene, Transform};
 
 pub use fake::FakeEngine;
+pub use preview::PreviewOutcome;
 #[cfg(windows)]
 pub use obs::ObsEngine;
 pub use stats::{snapshot, StatsSnapshot};
@@ -126,6 +130,11 @@ pub trait StreamEngine {
     /// caméra, pas de micro, écran introuvable). Vide par défaut.
     fn source_issues(&self) -> Vec<String> {
         Vec::new()
+    }
+    /// Image d'aperçu de l'élément `item` (écran ou webcam) de la scène à l'antenne. `reset` rallume
+    /// un aperçu coupé par son budget de coût. Ne doit jamais gêner le direct. Coupé par défaut.
+    fn preview(&mut self, _item: usize, _reset: bool) -> PreviewOutcome {
+        PreviewOutcome::Off("L'aperçu n'est pas disponible avec ce moteur.".to_string())
     }
     /// Met à jour le texte des comptes à rebours de la scène à l'antenne (appelée chaque seconde).
     /// Sans effet par défaut : seul le moteur réel dessine un texte.

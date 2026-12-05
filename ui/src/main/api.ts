@@ -119,6 +119,13 @@ export interface Config {
   warning?: string;
 }
 
+/** Réponse de `get_preview` : une image JPEG en base64 pour l'élément `item`, ou rien pour l'instant, ou la raison de la coupure (`off`). */
+export interface Preview {
+  item?: number;
+  jpeg?: string;
+  off?: string;
+}
+
 /** Flux d'autorisation par code d'appareil de Twitch (aucun secret dans l'interface). */
 export interface DeviceCode {
   userCode: string;
@@ -161,6 +168,8 @@ export interface Api {
   setConfig(clientId: string, channelLogin: string): Promise<void>;
   /** Commande `update_config { clientId, channelLogin }` : modifie la configuration enregistrée (refusée pendant un direct). Vrai si la connexion Twitch a été coupée (identifiant changé). */
   updateConfig(clientId: string, channelLogin: string): Promise<boolean>;
+  /** Commande `get_preview { item, reset }` : image réduite d'un écran ou d'une webcam de la scène à l'antenne (`reset` rallume un aperçu coupé). */
+  getPreview(item: number, reset: boolean): Promise<Preview>;
   /** Quitte l'application après avoir arrêté le direct (fermeture confirmée pendant la diffusion). */
   quitAfterStop(): Promise<void>;
   /** `handler` est appelé quand la fenêtre demande à se fermer pendant le direct (la fermeture est suspendue). */
@@ -205,6 +214,7 @@ export function tauriApi(tauri: TauriGlobal): Api {
     getConfig: () => call('get_config'),
     setConfig: (clientId, channelLogin) => call('set_config', { clientId, channelLogin }),
     updateConfig: (clientId, channelLogin) => call('update_config', { clientId, channelLogin }),
+    getPreview: (item, reset) => call('get_preview', { item, reset }),
     quitAfterStop: () => call('quit_after_stop'),
     onCloseRequested: (handler) => {
       // Sans écoute possible (permission refusée, API absente), la fermeture reste suspendue côté Rust :
@@ -251,6 +261,8 @@ export interface MockApi extends Api {
   calls: MockCall[];
   /** Pour les tests : change l'état simulé du matériel. */
   setWebcamPresent(v: boolean): void;
+  /** Pour les tests : le backend coupe l'aperçu avec cette raison (`null` : il fonctionne). */
+  setPreviewOff(reason: string | null): void;
   /** Simule la demande de fermeture de la fenêtre pendant le direct. */
   requestClose(): void;
 }
@@ -299,12 +311,22 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   let polls = 0;
   let loggedIn = o.loggedIn;
   let webcam = o.webcamPresent;
+  let previewOff: string | null = null;
   const calls: MockCall[] = [];
   let closeHandler: (() => void) | null = null;
   const log = (cmd: string, args?: unknown) => calls.push({ cmd, args: args === undefined ? null : clone(args) });
 
   return {
     calls,
+    setPreviewOff: (reason) => {
+      previewOff = reason;
+    },
+    async getPreview(item, reset) {
+      log('get_preview', { item, reset });
+      if (previewOff) return { off: previewOff };
+      // Plus petit JPEG valide (1 pixel) : suffit à montrer le chemin complet côté interface.
+      return { item, jpeg: '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=' };
+    },
     setWebcamPresent: (v) => {
       webcam = v;
     },

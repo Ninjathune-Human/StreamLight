@@ -131,6 +131,10 @@ for k in bad: print('ERREUR: workflow : ' + k)
 sys.exit(1 if bad else 0)
 PY
 
+# Code unsafe du moteur : isolé dans un seul module, celui de l'aperçu
+unsafe_files=$(grep -rl 'unsafe' crates/engine/src crates/app/src 2>/dev/null | sort | tr '\n' ' ')
+[ "$unsafe_files" = "crates/engine/src/preview_gpu.rs " ] || fail "unsafe hors de preview_gpu.rs : $unsafe_files"
+
 # Règles de style : ni tiret cadratin ni emoji dans les fichiers de la vitrine et de l'enveloppe
 python3 - <<'PY' || errors=$((errors + 1))
 import pathlib, re, sys

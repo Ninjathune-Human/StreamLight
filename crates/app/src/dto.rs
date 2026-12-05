@@ -266,6 +266,19 @@ pub struct StatusDto {
     pub warning: Option<String>,
 }
 
+/// `get_preview` : une image d'aperçu (`jpeg` en base64, pour l'élément `item`), ou rien pour
+/// l'instant, ou la raison de la coupure de l'aperçu (`off`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewDto {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jpeg: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub off: Option<String>,
+}
+
 /// `login_start` : aucun secret, seulement ce qui s'affiche à l'utilisateur.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

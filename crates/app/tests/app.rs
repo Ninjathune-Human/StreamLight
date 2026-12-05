@@ -220,6 +220,9 @@ impl StreamEngine for RecEngine {
     fn source_issues(&self) -> Vec<String> {
         self.inner.source_issues()
     }
+    fn preview(&mut self, item: usize, reset: bool) -> studio_engine::PreviewOutcome {
+        self.inner.preview(item, reset)
+    }
     fn start_stream(&mut self, cfg: StreamConfig) -> Result<(), EngineError> {
         if let Some(e) = &self.fail_start {
             return Err(e.clone());
@@ -1437,4 +1440,20 @@ async fn les_sources_qui_ne_produisent_rien_sont_signalees_dans_l_etat() {
     let w = e.app.get_status().await.warning.expect("avertissement");
     assert!(w.contains("Aucune webcam") && w.contains("Aucun micro"), "{w}");
     assert!(env(Opts::default()).app.get_status().await.warning.is_none());
+}
+
+#[tokio::test]
+async fn l_apercu_rend_une_image_jpeg_en_base64_sans_toucher_au_direct() {
+    let e = env(Opts::default());
+    e.app.start_stream().await.unwrap();
+    let p = e.app.get_preview(0, false);
+    assert_eq!(p.item, Some(0));
+    assert!(p.off.is_none());
+    let b64 = p.jpeg.expect("image");
+    use base64::Engine as _;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(b64).unwrap();
+    assert_eq!(&bytes[..2], &[0xFF, 0xD8]);
+    assert!(e.app.get_status().await.streaming, "le direct continue");
+    let json = serde_json::to_string(&e.app.get_preview(3, true)).unwrap();
+    assert!(json.contains("\"item\":3"), "{json}");
 }

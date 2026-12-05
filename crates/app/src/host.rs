@@ -18,7 +18,7 @@ use studio_twitch::HttpTwitch;
 
 use crate::chat::HttpChatBackend;
 use crate::core::{AppCore, AppDeps};
-use crate::dto::{ChatPairingDto, LoginPollDto, LoginState, StatusDto};
+use crate::dto::{ChatPairingDto, LoginPollDto, LoginState, PreviewDto, StatusDto};
 use crate::error::CommandError;
 use crate::persist::default_scenes_path;
 
@@ -263,6 +263,11 @@ impl AppHost {
             // Un échec (port occupé, pas de réseau local) est signalé à l'ouverture du panneau iPad.
             let _ = core.start_chat().await;
         }
+    }
+
+    /// Commande `get_preview`.
+    pub fn get_preview(&self, item: usize, reset: bool) -> Result<PreviewDto, CommandError> {
+        Ok(self.core()?.get_preview(item, reset))
     }
 
     /// Commande `get_status`. Le coeur parle des fichiers (`warning`) ; la version de développement

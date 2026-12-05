@@ -161,6 +161,15 @@ fn update_config_modifie_la_configuration_en_camel_case_et_dit_si_la_connexion_e
 }
 
 #[test]
+fn get_preview_prend_item_et_reset_en_camel_case() {
+    let (_app, w) = window(true);
+    assert!(invoke(&w, "get_preview", json!({ "item": 0 })).is_err(), "reset est obligatoire");
+    let p = invoke(&w, "get_preview", json!({ "item": 0, "reset": false })).unwrap();
+    // Le moteur factice rend une image ; le vrai moteur rend rien ou une raison de coupure.
+    assert!(p.get("jpeg").is_some() || p.get("off").is_some() || p.as_object().is_some_and(|o| o.is_empty()), "{p}");
+}
+
+#[test]
 fn une_commande_inconnue_est_refusee() {
     let (_app, w) = window(true);
     assert!(invoke(&w, "commande_qui_n_existe_pas", json!({})).is_err());

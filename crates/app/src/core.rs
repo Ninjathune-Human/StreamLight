@@ -24,7 +24,7 @@ use tokio::task::JoinHandle;
 use crate::chat::{ChatBackend, ChatRuntime};
 use crate::dto::{
     validate_scene_list, ChannelDto, ChatPairingDto, DeviceCodeDto, LoginPollDto, LoginState,
-    SceneDto, StatsDto, StatusDto, MAX_SCENES,
+    PreviewDto, SceneDto, StatsDto, StatusDto, MAX_SCENES,
 };
 use crate::error::CommandError;
 use crate::net::lan_address;
@@ -644,6 +644,22 @@ impl AppCore {
         let _ = self.store.clear_token();
         *lock(&self.user_id) = None;
         self.twitch.set_session("", "");
+    }
+
+    /// Commande `get_preview { item, reset }` : image réduite de l'écran ou de la webcam de la scène à
+    /// l'antenne. Ne touche jamais au direct : le moteur protège et coupe l'aperçu lui-même.
+    pub fn get_preview(&self, item: usize, reset: bool) -> PreviewDto {
+        use base64::Engine as _;
+        let outcome = lock(&self.engine).preview(item, reset);
+        match outcome {
+            studio_engine::PreviewOutcome::Frame { item, jpeg } => PreviewDto {
+                item: Some(item),
+                jpeg: Some(base64::engine::general_purpose::STANDARD.encode(jpeg)),
+                off: None,
+            },
+            studio_engine::PreviewOutcome::Waiting => PreviewDto { item: None, jpeg: None, off: None },
+            studio_engine::PreviewOutcome::Off(reason) => PreviewDto { item: None, jpeg: None, off: Some(reason) },
+        }
     }
 
     /// Commande `get_stats` : lit le cache des spectateurs, sans aucun appel réseau.

@@ -248,13 +248,18 @@ function main(): void {
     const inner = e.querySelector('.item-contenu')!;
     e.setAttribute('aria-label', itemLabel(it));
     switch (it.kind.type) {
-      case 'Screen':
+      case 'Screen': {
+        const img = inner.querySelector('img.apercu');
         inner.replaceChildren(el('span', 'etiquette', 'Écran'));
+        if (img) inner.prepend(img);
         break;
+      }
       case 'Webcam': {
         const absent = statusKnown && !status.webcamPresent;
         e.dataset.absente = String(absent);
+        const img = inner.querySelector('img.apercu');
         inner.replaceChildren(el('span', 'etiquette', absent ? 'Webcam absente' : 'Webcam'));
+        if (img && !absent) inner.prepend(img);
         break;
       }
       case 'Text': {
@@ -1190,6 +1195,88 @@ function main(): void {
     ).finally(() => configValider.removeAttribute('aria-busy'));
   });
 
+  // ---------------------------------------------------------------- aperçu réel (écran et webcam)
+
+  // Une image à la fois (écran puis webcam en alternance), 2 images par seconde au total ; coupé par la
+  // bascule, quand la fenêtre est masquée ou quand le backend le coupe (coût mesuré trop élevé).
+  const apercuBascule = $('apercu-bascule');
+  const apercuEtat = $('apercu-etat');
+  let apercuOn = ((): boolean => {
+    try {
+      return localStorage.getItem('apercu') !== '0';
+    } catch {
+      return true;
+    }
+  })();
+  let apercuReset = false;
+  let apercuNext = 0;
+  function paintApercuBascule(): void {
+    apercuBascule.setAttribute('aria-pressed', String(apercuOn));
+    (apercuBascule.querySelector('span') as HTMLElement).textContent = apercuOn ? 'Activé' : 'Désactivé';
+    if (!apercuOn) for (const img of cadre.querySelectorAll('img.apercu')) img.remove();
+  }
+  apercuBascule.addEventListener('click', () => {
+    apercuOn = !apercuOn;
+    apercuReset = apercuOn;
+    apercuEtat.textContent = '';
+    try {
+      localStorage.setItem('apercu', apercuOn ? '1' : '0');
+    } catch {
+      // Stockage indisponible : le choix vaut pour cette session.
+    }
+    paintApercuBascule();
+  });
+  paintApercuBascule();
+
+  function previewSources(): number[] {
+    const out: number[] = [];
+    (currentScene(state)?.items ?? []).forEach((it, i) => {
+      if (it.kind.type === 'Screen' || (it.kind.type === 'Webcam' && !(statusKnown && !status.webcamPresent))) out.push(i);
+    });
+    return out;
+  }
+
+  async function previewTick(): Promise<number> {
+    const sources = previewSources();
+    const delay = Math.max(250, Math.round(500 / Math.max(1, sources.length)));
+    if (!apercuOn || document.visibilityState === 'hidden' || !statusKnown || sources.length === 0) return 500;
+    const item = sources[apercuNext++ % sources.length]!;
+    const reset = apercuReset;
+    apercuReset = false;
+    try {
+      const p = await api.getPreview(item, reset);
+      if (p.off) {
+        apercuOn = false;
+        apercuEtat.textContent = p.off;
+        paintApercuBascule();
+      } else if (p.jpeg !== undefined && p.item !== undefined && apercuOn) {
+        const target = itemEls()[p.item];
+        const kind = currentScene(state)?.items[p.item]?.kind.type;
+        if (target && (kind === 'Screen' || kind === 'Webcam')) {
+          const inner = target.querySelector('.item-contenu')!;
+          let img = inner.querySelector<HTMLImageElement>('img.apercu');
+          if (!img) {
+            img = document.createElement('img');
+            img.className = 'apercu';
+            img.alt = '';
+            img.draggable = false;
+            inner.prepend(img);
+          }
+          img.src = `data:image/jpeg;base64,${p.jpeg}`;
+        }
+      }
+    } catch {
+      // Un échec isolé n'a aucune importance : l'aperçu n'est qu'un confort.
+    }
+    return delay;
+  }
+  function startPreview(): void {
+    const loop = (): void => {
+      void previewTick().then((delay) => window.setTimeout(loop, delay), () => window.setTimeout(loop, 1000));
+    };
+    window.setTimeout(loop, 500);
+  }
+
   // ---------------------------------------------------------------- démarrage
 
   renderDirect();
@@ -1222,6 +1309,7 @@ function main(): void {
     }
     await refreshStatus();
     window.setInterval(() => void refreshStatus(), STATUS_POLL_MS);
+    startPreview();
   }
 
   void (async () => {

@@ -30,6 +30,8 @@ use studio_core::countdown::Countdown;
 use studio_core::scene::{ItemKind, Scene, SceneItem};
 
 use crate::diag;
+use crate::preview::{encode_bgra_jpeg, PreviewBudget, PreviewOutcome, PREVIEW_JPEG_QUALITY, PREVIEW_MAX_WIDTH};
+use crate::preview_gpu::PreviewGpu;
 use crate::select::{pick_monitor, pick_webcam, Device};
 use crate::{clamp_volume, to_canvas_rect, AudioChannel, EngineError, EngineStats, StreamConfig, StreamEngine};
 
@@ -103,6 +105,8 @@ struct Slot {
     countdowns: Vec<(Countdown, SourceItem)>,
     /// Sources qui ne produiront rien (périphérique absent), en français, pour l'interface.
     issues: Vec<String>,
+    /// Écrans et webcams de la scène (indice de l'élément, source) pour l'aperçu.
+    previews: Vec<(usize, SourceItem)>,
 }
 
 pub struct ObsEngine {
@@ -118,6 +122,10 @@ pub struct ObsEngine {
     last_error: Option<String>,
     /// Faux quand la dernière scène à webcam n'a trouvé aucune caméra.
     webcam_found: Cell<bool>,
+    preview_gpu: PreviewGpu,
+    preview_budget: PreviewBudget,
+    /// Raison de la coupure de l'aperçu (budget dépassé, erreur) ; `None` tant qu'il est actif.
+    preview_off: Option<String>,
 }
 
 impl ObsEngine {
@@ -168,6 +176,9 @@ impl ObsEngine {
             desktop: 1.0,
             last_error: None,
             webcam_found: Cell::new(true),
+            preview_gpu: PreviewGpu::new(),
+            preview_budget: PreviewBudget::new(),
+            preview_off: None,
         })
     }
 
@@ -243,6 +254,7 @@ impl ObsEngine {
         slot.desktop = None;
         slot.countdowns.clear();
         slot.issues.clear();
+        slot.previews.clear();
         diag::info(&format!("scène « {} » : construction ({} éléments)", s.name, s.items.len()));
         for (i, it) in s.items.iter().enumerate() {
             self.add_item(slot, key, i, it)?;
@@ -309,7 +321,9 @@ impl ObsEngine {
                     .add_source(&mut slot.scene, SRC_SCREEN, name, Some(settings))
                     .map_err(|e| self.failed("capture d'écran", e))?;
                 self.configure_screen(&item, &mut slot.issues)?;
-                self.place(&item, &it.transform)
+                self.place(&item, &it.transform)?;
+                slot.previews.push((index, item));
+                Ok(())
             }
             ItemKind::Webcam => {
                 // La création de "dshow_input" réussit sans caméra et sans réglage : la caméra est
@@ -318,7 +332,9 @@ impl ObsEngine {
                     .add_source(&mut slot.scene, SRC_WEBCAM, name, None)
                     .map_err(|e| self.failed("webcam", e))?;
                 self.configure_webcam(&item, &mut slot.issues)?;
-                self.place(&item, &it.transform)
+                self.place(&item, &it.transform)?;
+                slot.previews.push((index, item));
+                Ok(())
             }
             ItemKind::Text(text) => {
                 let settings = self.text_settings(text)?;
@@ -392,6 +408,25 @@ impl ObsEngine {
         Ok(())
     }
 
+    /// Une demande d'aperçu : lit l'image préparée, encode en JPEG.
+    fn preview_step(&mut self, item: usize) -> Result<PreviewOutcome, String> {
+        let Some(slot) = self.current.as_ref().and_then(|k| self.slots.get(k)) else {
+            return Ok(PreviewOutcome::Waiting);
+        };
+        let Some((_, source_item)) = slot.previews.iter().find(|(i, _)| *i == item) else {
+            return Ok(PreviewOutcome::Waiting);
+        };
+        let source = source_item.inner_source();
+        let handle = source.__native_handle();
+        let runtime = source.runtime().clone();
+        let frame = self.preview_gpu.capture(&runtime, &handle, item, PREVIEW_MAX_WIDTH)?;
+        let Some(frame) = frame else { return Ok(PreviewOutcome::Waiting) };
+        match encode_bgra_jpeg(&frame.bgra, frame.width, frame.height, PREVIEW_JPEG_QUALITY) {
+            Some(jpeg) => Ok(PreviewOutcome::Frame { item: frame.item, jpeg }),
+            None => Err("encodage JPEG impossible".to_string()),
+        }
+    }
+
     fn apply_volume_to(&mut self, key: &str) {
         let Some(slot) = self.slots.get(key) else { return };
         let mut errors = Vec::new();
@@ -415,6 +450,39 @@ impl StreamEngine for ObsEngine {
         self.webcam_found.get()
     }
 
+    fn preview(&mut self, item: usize, reset: bool) -> PreviewOutcome {
+        if reset {
+            self.preview_budget.reset();
+            self.preview_off = None;
+        }
+        if let Some(reason) = &self.preview_off {
+            return PreviewOutcome::Off(reason.clone());
+        }
+        // Un panic ne doit jamais atteindre le direct : toute l'opération est protégée.
+        let started = std::time::Instant::now();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.preview_step(item)));
+        let outcome = match result {
+            Ok(Ok(o)) => o,
+            Ok(Err(reason)) => {
+                diag::error(&format!("aperçu coupé : {reason}"));
+                self.preview_off = Some("L'aperçu a rencontré une erreur et a été coupé : le direct n'est pas touché.".to_string());
+                return PreviewOutcome::Off(self.preview_off.clone().unwrap_or_default());
+            }
+            Err(_) => {
+                diag::error("aperçu coupé : panique");
+                self.preview_off = Some("L'aperçu a rencontré une erreur et a été coupé : le direct n'est pas touché.".to_string());
+                return PreviewOutcome::Off(self.preview_off.clone().unwrap_or_default());
+            }
+        };
+        let ms = started.elapsed().as_secs_f64() * 1000.0;
+        if self.preview_budget.record(ms) {
+            diag::warn(&format!("aperçu coupé : coût trop élevé (dernier appel {ms:.0} ms)"));
+            self.preview_off = Some("L'aperçu a été coupé : il ralentissait la machine.".to_string());
+            return PreviewOutcome::Off(self.preview_off.clone().unwrap_or_default());
+        }
+        outcome
+    }
+
     fn source_issues(&self) -> Vec<String> {
         self.current
             .as_ref()
@@ -435,6 +503,7 @@ impl StreamEngine for ObsEngine {
                     desktop: None,
                     countdowns: Vec::new(),
                     issues: Vec::new(),
+                    previews: Vec::new(),
                 },
             };
             slot.def = None;

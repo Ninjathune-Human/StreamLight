@@ -1487,6 +1487,52 @@ test('modifier l\'identifiant pendant un direct : refusé, le message reste dans
   await expect(page.locator('#config')).toBeVisible();
 });
 
+test('aperçu réel : une image par source, bascule dans le menu Statistiques, coupure par le backend et fenêtre masquée', async ({ page }) => {
+  await open(page, '?scene=Jeu%20%2B%20Webcam');
+  const img = page.locator('#cadre .item[data-kind="screen"] img.apercu');
+  await expect(img).toHaveCount(1, { timeout: 5000 });
+  await expect(img).toHaveAttribute('src', /^data:image\/jpeg;base64,/);
+  await expect(page.locator('#cadre .item[data-kind="webcam"] img.apercu')).toHaveCount(1, { timeout: 5000 });
+  // L'étiquette reste lisible par-dessus l'image.
+  await expect(page.locator('#cadre .item[data-kind="screen"] .etiquette')).toBeVisible();
+  const first = (await calls(page, 'get_preview'))[0]!;
+  expect(first.args).toEqual({ item: expect.any(Number), reset: false });
+
+  // Bascule : plus aucune demande, images retirées ; rallumée, la première demande porte reset.
+  await page.locator('#stats-bouton').click();
+  const bascule = page.locator('#apercu-bascule');
+  await expect(bascule).toHaveAttribute('aria-pressed', 'true');
+  await bascule.click();
+  await expect(bascule).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('#cadre img.apercu')).toHaveCount(0);
+  await page.waitForTimeout(700);
+  const n = (await calls(page, 'get_preview')).length;
+  await page.waitForTimeout(1200);
+  expect((await calls(page, 'get_preview')).length).toBe(n);
+  await bascule.click();
+  await expect(page.locator('#cadre img.apercu').first()).toBeVisible({ timeout: 5000 });
+  expect((await calls(page, 'get_preview')).slice(n).some((c) => (c.args as { reset: boolean }).reset)).toBe(true);
+
+  // Fenêtre masquée : plus de demandes.
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { get: () => 'hidden', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.waitForTimeout(700);
+  const m = (await calls(page, 'get_preview')).length;
+  await page.waitForTimeout(1200);
+  expect((await calls(page, 'get_preview')).length).toBe(m);
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { get: () => 'visible', configurable: true });
+  });
+
+  // Coupure par le backend (coût trop élevé) : la raison s'affiche, la bascule se met sur Désactivé.
+  await page.evaluate(() => (window as unknown as { __mock: { setPreviewOff(r: string): void } }).__mock.setPreviewOff("L'aperçu a été coupé : il ralentissait la machine."));
+  await expect(page.locator('#apercu-etat')).toHaveText("L'aperçu a été coupé : il ralentissait la machine.", { timeout: 5000 });
+  await expect(bascule).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('#cadre img.apercu')).toHaveCount(0);
+});
+
 test('déjà configuré : le formulaire n\'apparaît pas et les scènes se chargent tout de suite', async ({ page }) => {
   await open(page);
   await expect(page.locator('#config')).toBeHidden();

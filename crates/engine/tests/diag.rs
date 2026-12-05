@@ -70,3 +70,43 @@ fn le_moniteur_principal_est_choisi() {
     assert_eq!(pick_monitor(&[dev("A", "a"), dev("B", "b")]), Some(0));
     assert_eq!(pick_monitor(&[]), None);
 }
+
+use studio_engine::preview::{encode_bgra_jpeg, PreviewBudget};
+
+#[test]
+fn le_budget_coupe_apres_trois_appels_lents_de_suite() {
+    let mut b = PreviewBudget::new();
+    assert!(!b.record(10.0));
+    assert!(!b.record(50.0));
+    assert!(!b.record(50.0));
+    assert!(b.record(50.0), "troisieme appel lent d'affilee");
+}
+
+#[test]
+fn un_appel_lent_isole_ne_coupe_pas_et_la_moyenne_haute_coupe() {
+    let mut b = PreviewBudget::new();
+    for _ in 0..7 {
+        assert!(!b.record(5.0));
+    }
+    assert!(!b.record(60.0), "un seul appel lent");
+    assert!(!b.record(5.0));
+    let mut b = PreviewBudget::new();
+    let mut tripped = false;
+    for _ in 0..8 {
+        tripped = b.record(30.0);
+    }
+    assert!(tripped, "moyenne de 30 ms sur huit appels");
+    b.reset();
+    assert!(!b.record(30.0));
+}
+
+#[test]
+fn encodage_jpeg_valide_et_refus_des_tailles_incoherentes() {
+    let px: Vec<u8> = (0..64 * 36).flat_map(|i| [(i % 256) as u8, 90, 200, 255]).collect();
+    let jpeg = encode_bgra_jpeg(&px, 64, 36, 60).expect("jpeg");
+    assert_eq!(&jpeg[..2], &[0xFF, 0xD8], "debut JPEG");
+    assert_eq!(&jpeg[jpeg.len() - 2..], &[0xFF, 0xD9], "fin JPEG");
+    assert!(encode_bgra_jpeg(&px, 0, 36, 60).is_none());
+    assert!(encode_bgra_jpeg(&px, 65, 36, 60).is_none(), "tampon trop court");
+    assert!(encode_bgra_jpeg(&px, 70_000, 1, 60).is_none(), "trop large pour JPEG");
+}

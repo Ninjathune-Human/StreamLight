@@ -108,6 +108,15 @@ impl StreamEngine for FakeEngine {
         self.webcam_present
     }
 
+    fn preview(&mut self, item: usize, _reset: bool) -> crate::PreviewOutcome {
+        // Image factice : un petit aplat bleu, pour les tests de la chaîne complète.
+        let px: Vec<u8> = (0..16 * 9).flat_map(|_| [200u8, 120, 40, 255]).collect();
+        match crate::preview::encode_bgra_jpeg(&px, 16, 9, crate::preview::PREVIEW_JPEG_QUALITY) {
+            Some(jpeg) => crate::PreviewOutcome::Frame { item, jpeg },
+            None => crate::PreviewOutcome::Waiting,
+        }
+    }
+
     fn source_issues(&self) -> Vec<String> {
         self.issues.clone()
     }
