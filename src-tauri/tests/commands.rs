@@ -174,3 +174,14 @@ fn une_commande_inconnue_est_refusee() {
     let (_app, w) = window(true);
     assert!(invoke(&w, "commande_qui_n_existe_pas", json!({})).is_err());
 }
+
+#[test]
+fn list_webcams_et_set_webcam_prennent_name_en_camel_case() {
+    let (_app, w) = window(true);
+    let l = invoke(&w, "list_webcams", json!({})).unwrap();
+    assert!(l.get("devices").is_some() && l.get("selected").is_some(), "{l}");
+    invoke(&w, "set_webcam", json!({ "name": "Elgato Facecam" })).unwrap();
+    assert_eq!(invoke(&w, "list_webcams", json!({})).unwrap()["selected"], json!("Elgato Facecam"));
+    invoke(&w, "set_webcam", json!({ "name": null })).unwrap();
+    assert_eq!(invoke(&w, "list_webcams", json!({})).unwrap()["selected"], json!(null));
+}

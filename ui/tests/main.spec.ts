@@ -1940,3 +1940,66 @@ test('le backend sans scène courante : cliquer la scène affichée l\'applique 
   await page.waitForTimeout(300);
   expect((await calls(page, 'apply_scene')).length).toBe(1);
 });
+
+test('webcam : choix de la caméra dans le panneau de l\'élément, avec encoche, et choix enregistré', async ({ page }) => {
+  await open(page, '?scene=Jeu%20%2B%20Webcam');
+  // Rien dans le panneau d'un élément qui n'est pas une webcam.
+  await selectItem(page, 'screen');
+  await expect(page.locator('#camera-bouton')).toBeHidden();
+  await selectItem(page, 'webcam');
+  const bouton = page.locator('#camera-bouton');
+  await expect(bouton).toBeVisible();
+  await expect(bouton).toHaveAttribute('aria-expanded', 'false');
+  await bouton.click();
+  const menu = page.locator('#camera-menu');
+  await expect(menu).toBeVisible();
+  const options = menu.locator('[role="option"]');
+  await expect(options).toHaveText(['Automatique (caméra physique)', 'Elgato Facecam', 'Facecam corrigée (Caméra virtuelle Windows)']);
+  await expect(options.first()).toHaveAttribute('aria-selected', 'true');
+  // Encoche du menu : triangle dessiné au-dessus du bord, comme les autres menus.
+  expect(await menu.evaluate((e) => getComputedStyle(e, '::before').clipPath)).toContain('polygon');
+  await options.nth(2).click();
+  await expect(menu).toBeHidden();
+  expect((await calls(page, 'set_webcam')).at(-1)!.args).toEqual({ name: 'Facecam corrigée (Caméra virtuelle Windows)' });
+  await expect(bouton).toContainText('Facecam corrigée (Caméra virtuelle Windows)');
+  // Rouvert, le choix est coché ; « Automatique » le retire.
+  await bouton.click();
+  await expect(options.nth(2)).toHaveAttribute('aria-selected', 'true');
+  await options.first().click();
+  expect((await calls(page, 'set_webcam')).at(-1)!.args).toEqual({ name: null });
+  await expect(bouton).toContainText('automatique');
+});
+
+test('aperçu de la webcam impossible : message clair, le reste de l\'aperçu continue', async ({ page }) => {
+  await open(page, '?scene=Jeu%20%2B%20Webcam');
+  await expect(page.locator('#cadre .item[data-kind="screen"] img.apercu')).toHaveCount(1, { timeout: 5000 });
+  await page.evaluate(() => (window as unknown as { __mock: { setPreviewUnavailable(r: string): void } }).__mock.setPreviewUnavailable("L'image de la webcam n'a pas pu être lue (taille de la source nulle)."));
+  await expect(page.locator('#cadre .item[data-kind="webcam"] .etiquette')).toHaveText('Webcam : aperçu impossible', { timeout: 5000 });
+  await expect(page.locator('#cadre .item[data-kind="webcam"] .item-contenu')).toHaveAttribute('title', /taille de la source nulle/);
+  await expect(page.locator('#apercu-etat')).toHaveText(/taille de la source nulle/);
+  // L'écran continue d'être demandé, la webcam n'est plus redemandée.
+  const before = await calls(page, 'get_preview');
+  await page.waitForTimeout(1000);
+  const after = (await calls(page, 'get_preview')).slice(before.length);
+  expect(after.length).toBeGreaterThan(2);
+  const webcamIndex = await page.evaluate(() => [...document.querySelectorAll('#cadre > .item')].findIndex((e) => (e as HTMLElement).dataset.kind === 'webcam'));
+  expect(after.every((c) => (c.args as { item: number }).item !== webcamIndex)).toBe(true);
+});
+
+test('aperçu : cadence de 100 ms hors direct, 250 ms ou plus pendant le direct', async ({ page }) => {
+  await open(page, '?scene=Jeu%20%2B%20Webcam');
+  await expect.poll(async () => (await calls(page, 'get_preview')).length, { timeout: 5000 }).toBeGreaterThan(3);
+  const t0 = (await calls(page, 'get_preview')).length;
+  await page.waitForTimeout(1000);
+  const idle = (await calls(page, 'get_preview')).length - t0;
+  expect(idle).toBeGreaterThanOrEqual(6);
+  expect(idle).toBeLessThanOrEqual(12);
+  await direct(page).click();
+  await expect(page.locator('#badge-direct')).toBeVisible({ timeout: 5000 });
+  await page.waitForTimeout(600);
+  const t1 = (await calls(page, 'get_preview')).length;
+  await page.waitForTimeout(1000);
+  const live = (await calls(page, 'get_preview')).length - t1;
+  expect(live).toBeGreaterThanOrEqual(2);
+  expect(live).toBeLessThanOrEqual(5);
+});

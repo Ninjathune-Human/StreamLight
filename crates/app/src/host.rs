@@ -18,7 +18,7 @@ use studio_twitch::HttpTwitch;
 
 use crate::chat::HttpChatBackend;
 use crate::core::{AppCore, AppDeps};
-use crate::dto::{ChatPairingDto, LoginPollDto, LoginState, PreviewDto, StatusDto};
+use crate::dto::{ChatPairingDto, LoginPollDto, LoginState, PreviewDto, StatusDto, WebcamsDto};
 use crate::error::CommandError;
 use crate::persist::default_scenes_path;
 
@@ -263,6 +263,16 @@ impl AppHost {
             // Un échec (port occupé, pas de réseau local) est signalé à l'ouverture du panneau iPad.
             let _ = core.start_chat().await;
         }
+    }
+
+    /// Commande `list_webcams`.
+    pub fn list_webcams(&self) -> Result<WebcamsDto, CommandError> {
+        Ok(self.core()?.list_webcams())
+    }
+
+    /// Commande `set_webcam`.
+    pub fn set_webcam(&self, name: Option<String>) -> Result<(), CommandError> {
+        self.core()?.set_webcam(name)
     }
 
     /// Commande `get_preview`.

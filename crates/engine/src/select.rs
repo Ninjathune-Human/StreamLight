@@ -34,6 +34,18 @@ pub fn pick_webcam(devices: &[Device]) -> Option<usize> {
         .or_else(|| devices.iter().position(usable))
 }
 
+/// Comme `pick_webcam`, mais le choix explicite de l'utilisateur prime, y compris une caméra
+/// virtuelle. Si la caméra choisie est absente, repli sur le choix par défaut et `true` en second.
+pub fn pick_webcam_preferred(devices: &[Device], preferred: Option<&str>) -> (Option<usize>, bool) {
+    if let Some(name) = preferred.map(str::trim).filter(|n| !n.is_empty()) {
+        if let Some(i) = devices.iter().position(|d| !d.disabled && !d.id.trim().is_empty() && d.name == name) {
+            return (Some(i), false);
+        }
+        return (pick_webcam(devices), true);
+    }
+    (pick_webcam(devices), false)
+}
+
 /// Indice du moniteur à capturer : celui dont le nom contient « principal » ou « primary », sinon le premier.
 pub fn pick_monitor(devices: &[Device]) -> Option<usize> {
     let usable = |d: &Device| !d.disabled && !d.id.trim().is_empty();

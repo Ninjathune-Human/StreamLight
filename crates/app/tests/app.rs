@@ -223,6 +223,12 @@ impl StreamEngine for RecEngine {
     fn preview(&mut self, item: usize, reset: bool) -> studio_engine::PreviewOutcome {
         self.inner.preview(item, reset)
     }
+    fn webcam_devices(&self) -> Vec<String> {
+        self.inner.webcam_devices()
+    }
+    fn set_webcam_device(&mut self, name: Option<String>) -> Result<(), EngineError> {
+        self.inner.set_webcam_device(name)
+    }
     fn start_stream(&mut self, cfg: StreamConfig) -> Result<(), EngineError> {
         if let Some(e) = &self.fail_start {
             return Err(e.clone());
@@ -1456,4 +1462,29 @@ async fn l_apercu_rend_une_image_jpeg_en_base64_sans_toucher_au_direct() {
     assert!(e.app.get_status().await.streaming, "le direct continue");
     let json = serde_json::to_string(&e.app.get_preview(3, true)).unwrap();
     assert!(json.contains("\"item\":3"), "{json}");
+}
+
+#[tokio::test]
+async fn le_choix_de_camera_est_valide_enregistre_et_retire() {
+    let e = env(Opts::default());
+    let w = e.app.list_webcams();
+    assert_eq!(w.selected, None);
+    assert!(w.devices.iter().any(|d| d.contains("virtuelle")), "{:?}", w.devices);
+    e.app.set_webcam(Some("  Facecam corrigée (Caméra virtuelle Windows)  ".into())).unwrap();
+    let w = e.app.list_webcams();
+    assert_eq!(w.selected.as_deref(), Some("Facecam corrigée (Caméra virtuelle Windows)"));
+    let saved = std::fs::read_to_string(e.dir.join("webcam.json")).expect("choix enregistré à côté des scènes");
+    assert!(saved.contains("virtuelle"), "{saved}");
+    let json = serde_json::to_string(&w).unwrap();
+    assert!(json.contains("\"selected\""), "{json}");
+    // Nom invalide : refusé, choix inchangé.
+    assert!(e.app.set_webcam(Some("a\nb".into())).is_err());
+    assert!(e.app.set_webcam(Some("x".repeat(201))).is_err());
+    assert!(e.app.list_webcams().selected.is_some());
+    // Automatique : le fichier disparaît.
+    e.app.set_webcam(None).unwrap();
+    assert_eq!(e.app.list_webcams().selected, None);
+    assert!(!e.dir.join("webcam.json").exists());
+    e.app.set_webcam(Some("   ".into())).unwrap();
+    assert_eq!(e.app.list_webcams().selected, None);
 }

@@ -30,9 +30,9 @@ use studio_core::countdown::Countdown;
 use studio_core::scene::{ItemKind, Scene, SceneItem};
 
 use crate::diag;
-use crate::preview::{encode_bgra_jpeg, PreviewBudget, PreviewOutcome, PREVIEW_JPEG_QUALITY, PREVIEW_MAX_WIDTH};
+use crate::preview::{encode_bgra_jpeg, quality_for, PreviewBudget, PreviewOutcome};
 use crate::preview_gpu::PreviewGpu;
-use crate::select::{pick_monitor, pick_webcam, Device};
+use crate::select::{pick_monitor, pick_webcam_preferred, Device};
 use crate::{clamp_volume, to_canvas_rect, AudioChannel, EngineError, EngineStats, StreamConfig, StreamEngine};
 
 /// Taille du canevas de sortie.
@@ -126,6 +126,13 @@ pub struct ObsEngine {
     preview_budget: PreviewBudget,
     /// Raison de la coupure de l'aperçu (budget dépassé, erreur) ; `None` tant qu'il est actif.
     preview_off: Option<String>,
+    /// Dernière taille de source et dernière raison d'absence d'image, par élément (pour le journal).
+    preview_sizes: HashMap<usize, (u32, u32)>,
+    preview_notes: HashMap<usize, String>,
+    preview_misses: HashMap<usize, u32>,
+    /// Caméra choisie par l'utilisateur (nom) et dernière liste vue.
+    webcam_pref: Option<String>,
+    webcam_names: RefCell<Vec<String>>,
 }
 
 impl ObsEngine {
@@ -179,6 +186,11 @@ impl ObsEngine {
             preview_gpu: PreviewGpu::new(),
             preview_budget: PreviewBudget::new(),
             preview_off: None,
+            preview_sizes: HashMap::new(),
+            preview_notes: HashMap::new(),
+            preview_misses: HashMap::new(),
+            webcam_pref: None,
+            webcam_names: RefCell::new(Vec::new()),
         })
     }
 
@@ -363,7 +375,14 @@ impl ObsEngine {
             Vec::new()
         });
         diag::info(&format!("webcam : caméras vues par libobs : {}", describe(&devices)));
-        let Some(i) = pick_webcam(&devices) else {
+        *self.webcam_names.borrow_mut() = devices.iter().filter(|d| !d.disabled && !d.id.is_empty()).map(|d| d.name.clone()).collect();
+        let (picked, pref_missing) = pick_webcam_preferred(&devices, self.webcam_pref.as_deref());
+        if pref_missing {
+            let wanted = self.webcam_pref.clone().unwrap_or_default();
+            diag::warn(&format!("webcam : la caméra choisie \"{wanted}\" est absente, repli sur la première disponible"));
+            issues.push(format!("La caméra choisie ({wanted}) est absente : repli sur la première disponible."));
+        }
+        let Some(i) = picked else {
             self.webcam_found.set(false);
             diag::error("webcam : aucune caméra utilisable");
             issues.push("Aucune webcam n'a été trouvée : branchez la caméra.".to_string());
@@ -408,8 +427,8 @@ impl ObsEngine {
         Ok(())
     }
 
-    /// Une demande d'aperçu : lit l'image préparée, encode en JPEG.
-    fn preview_step(&mut self, item: usize) -> Result<PreviewOutcome, String> {
+    /// Une demande d'aperçu : lit l'image, encode en JPEG, journalise taille et échecs.
+    fn preview_step(&mut self, item: usize, live: bool) -> Result<PreviewOutcome, String> {
         let Some(slot) = self.current.as_ref().and_then(|k| self.slots.get(k)) else {
             return Ok(PreviewOutcome::Waiting);
         };
@@ -419,9 +438,32 @@ impl ObsEngine {
         let source = source_item.inner_source();
         let handle = source.__native_handle();
         let runtime = source.runtime().clone();
-        let frame = self.preview_gpu.capture(&runtime, &handle, item, PREVIEW_MAX_WIDTH)?;
-        let Some(frame) = frame else { return Ok(PreviewOutcome::Waiting) };
-        match encode_bgra_jpeg(&frame.bgra, frame.width, frame.height, PREVIEW_JPEG_QUALITY) {
+        let (max_width, quality) = quality_for(live);
+        let result = self.preview_gpu.capture(&runtime, &handle, item, max_width, !live)?;
+        if self.preview_sizes.insert(item, result.source_size) != Some(result.source_size) {
+            diag::info(&format!(
+                "aperçu : élément {item}, source de {} x {} pixels ({})",
+                result.source_size.0,
+                result.source_size.1,
+                if live { "direct : 2 temps" } else { "hors direct : 1 temps" }
+            ));
+        }
+        if let Some(note) = &result.note {
+            if self.preview_notes.get(&item) != Some(note) {
+                diag::warn(&format!("aperçu : élément {item} : {note}"));
+                self.preview_notes.insert(item, note.clone());
+            }
+            let misses = self.preview_misses.entry(item).or_insert(0);
+            *misses += 1;
+            if *misses >= 6 {
+                return Ok(PreviewOutcome::Unavailable { item, reason: note.clone() });
+            }
+        }
+        let Some(frame) = result.frame else { return Ok(PreviewOutcome::Waiting) };
+        if self.preview_misses.remove(&item).is_some() || self.preview_notes.remove(&item).is_some() {
+            diag::info(&format!("aperçu : élément {item} : image reçue"));
+        }
+        match encode_bgra_jpeg(&frame.bgra, frame.width, frame.height, quality) {
             Some(jpeg) => Ok(PreviewOutcome::Frame { item: frame.item, jpeg }),
             None => Err("encodage JPEG impossible".to_string()),
         }
@@ -454,13 +496,15 @@ impl StreamEngine for ObsEngine {
         if reset {
             self.preview_budget.reset();
             self.preview_off = None;
+            self.preview_misses.clear();
         }
         if let Some(reason) = &self.preview_off {
             return PreviewOutcome::Off(reason.clone());
         }
         // Un panic ne doit jamais atteindre le direct : toute l'opération est protégée.
         let started = std::time::Instant::now();
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.preview_step(item)));
+        let live = self.output.is_some();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.preview_step(item, live)));
         let outcome = match result {
             Ok(Ok(o)) => o,
             Ok(Err(reason)) => {
@@ -475,12 +519,44 @@ impl StreamEngine for ObsEngine {
             }
         };
         let ms = started.elapsed().as_secs_f64() * 1000.0;
-        if self.preview_budget.record(ms) {
+        // Hors direct, le seuil de coût est doublé : rien d'autre ne tourne à protéger.
+        if self.preview_budget.record(if live { ms } else { ms * 0.5 }) {
             diag::warn(&format!("aperçu coupé : coût trop élevé (dernier appel {ms:.0} ms)"));
             self.preview_off = Some("L'aperçu a été coupé : il ralentissait la machine.".to_string());
             return PreviewOutcome::Off(self.preview_off.clone().unwrap_or_default());
         }
         outcome
+    }
+
+    fn webcam_devices(&self) -> Vec<String> {
+        self.webcam_names.borrow().clone()
+    }
+
+    fn set_webcam_device(&mut self, name: Option<String>) -> Result<(), EngineError> {
+        diag::info(&format!("webcam : choix de l'utilisateur : {}", name.as_deref().unwrap_or("automatique")));
+        self.webcam_pref = name;
+        // Toutes les scènes sont à reconstruire ; celle à l'antenne l'est tout de suite, sous une clé
+        // voisine, comme un changement de scène (le direct n'est pas interrompu).
+        let current_def = self.current.as_ref().and_then(|k| self.slots.get(k)).and_then(|s| s.def.clone());
+        for slot in self.slots.values_mut() {
+            slot.def = None;
+        }
+        let result = match current_def {
+            Some(def) => self.apply_scene(&def),
+            None => Ok(()),
+        };
+        // Les scènes hors antenne libèrent leurs sources (une caméra ne s'ouvre qu'une fois).
+        let on_air = self.current.clone();
+        for (key, slot) in self.slots.iter_mut() {
+            if slot.def.is_none() && on_air.as_deref() != Some(key.as_str()) {
+                let _ = slot.scene.clear();
+                slot.mic = None;
+                slot.desktop = None;
+                slot.countdowns.clear();
+                slot.previews.clear();
+            }
+        }
+        result
     }
 
     fn source_issues(&self) -> Vec<String> {
@@ -517,6 +593,8 @@ impl StreamEngine for ObsEngine {
         let slot = self.slots.get(&key).ok_or_else(|| EngineError::Backend("scène introuvable".into()))?;
         slot.scene.set_to_channel(SCENE_CHANNEL).map_err(backend)?;
         self.current = Some(key.clone());
+        self.preview_gpu.forget_staged();
+        self.preview_misses.clear();
         self.apply_volume_to(&key);
         Ok(())
     }

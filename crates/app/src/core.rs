@@ -24,7 +24,7 @@ use tokio::task::JoinHandle;
 use crate::chat::{ChatBackend, ChatRuntime};
 use crate::dto::{
     validate_scene_list, ChannelDto, ChatPairingDto, DeviceCodeDto, LoginPollDto, LoginState,
-    PreviewDto, SceneDto, StatsDto, StatusDto, MAX_SCENES,
+    PreviewDto, SceneDto, StatsDto, StatusDto, WebcamsDto, MAX_SCENES,
 };
 use crate::error::CommandError;
 use crate::net::lan_address;
@@ -160,6 +160,9 @@ pub struct AppCore {
     engine: Mutex<Box<dyn StreamEngine + Send>>,
     book: Mutex<SceneBook>,
     scene_file: SceneFile,
+    /// Fichier du choix de caméra (à côté des scènes) et choix courant.
+    webcam_path: PathBuf,
+    webcam_pref: Mutex<Option<String>>,
     twitch: Arc<dyn TwitchApi>,
     chat_backend: Arc<dyn ChatBackend>,
     store: Arc<dyn TokenStore>,
@@ -191,6 +194,13 @@ fn scrub(msg: &str, secret: Option<&str>) -> String {
         }
     }
     out.chars().take(300).collect()
+}
+
+/// Choix de caméra enregistré (`{"name": "..."}`) ; tout fichier absent ou illisible vaut « automatique ».
+fn read_webcam_choice(path: &std::path::Path) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    v.get("name")?.as_str().map(str::trim).filter(|n| !n.is_empty() && n.chars().count() <= 200).map(str::to_string)
 }
 
 fn engine_error(e: &EngineError, secret: Option<&str>) -> CommandError {
@@ -287,6 +297,8 @@ const COUNTDOWN_DEFAULT: Duration = Duration::from_secs(300);
 
 impl AppCore {
     pub fn new(deps: AppDeps) -> Self {
+        let webcam_path = deps.scenes_path.with_file_name("webcam.json");
+        let webcam_pref = read_webcam_choice(&webcam_path);
         let scene_file = SceneFile::new(deps.scenes_path);
         let mut loaded = scene_file.load();
         // Le compte à rebours par défaut vise « maintenant + 5 minutes » à chaque lancement (la cible enregistrée
@@ -301,6 +313,8 @@ impl AppCore {
             engine: Mutex::new(deps.engine),
             book: Mutex::new(SceneBook { scenes: loaded.scenes, current: None, warning: loaded.warning }),
             scene_file,
+            webcam_path,
+            webcam_pref: Mutex::new(webcam_pref),
             twitch: deps.twitch,
             chat_backend: deps.chat,
             store: deps.store,
@@ -354,6 +368,9 @@ impl AppCore {
     /// scène que le moteur n'a jamais reçue. Sans effet si une scène est déjà appliquée ; une erreur
     /// (webcam absente) laisse simplement l'état inchangé.
     pub fn apply_initial_scene(&self) {
+        // Le choix de caméra de l'utilisateur est transmis avant la première scène.
+        let pref = lock(&self.webcam_pref).clone();
+        let _ = lock(&self.engine).set_webcam_device(pref);
         let first = {
             let book = lock(&self.book);
             if book.current.is_some() {
@@ -646,6 +663,33 @@ impl AppCore {
         self.twitch.set_session("", "");
     }
 
+    /// Commande `list_webcams` : caméras vues par libobs (dernière énumération) et choix enregistré.
+    pub fn list_webcams(&self) -> WebcamsDto {
+        let devices = lock(&self.engine).webcam_devices();
+        WebcamsDto { devices, selected: lock(&self.webcam_pref).clone() }
+    }
+
+    /// Commande `set_webcam { name }` : choisit la caméra (`None` : automatique, caméra physique d'abord),
+    /// reconstruit la scène à l'antenne et enregistre le choix. Le choix vaut pour toutes les scènes.
+    pub fn set_webcam(&self, name: Option<String>) -> Result<(), CommandError> {
+        let name = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+        if let Some(n) = &name {
+            if n.chars().count() > 200 || n.chars().any(char::is_control) {
+                return Err(CommandError::new("configuration_invalide", "Nom de caméra invalide."));
+            }
+        }
+        lock(&self.engine).set_webcam_device(name.clone()).map_err(|e| engine_error(&e, None))?;
+        let saved = match &name {
+            Some(n) => std::fs::write(&self.webcam_path, serde_json::json!({ "name": n }).to_string()),
+            None => match std::fs::remove_file(&self.webcam_path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            },
+        };
+        *lock(&self.webcam_pref) = name;
+        saved.map_err(|_| CommandError::new("enregistrement", "Le choix de la caméra n'a pas pu être enregistré sur le disque."))
+    }
+
     /// Commande `get_preview { item, reset }` : image réduite de l'écran ou de la webcam de la scène à
     /// l'antenne. Ne touche jamais au direct : le moteur protège et coupe l'aperçu lui-même.
     pub fn get_preview(&self, item: usize, reset: bool) -> PreviewDto {
@@ -656,9 +700,15 @@ impl AppCore {
                 item: Some(item),
                 jpeg: Some(base64::engine::general_purpose::STANDARD.encode(jpeg)),
                 off: None,
+                unavailable: None,
             },
-            studio_engine::PreviewOutcome::Waiting => PreviewDto { item: None, jpeg: None, off: None },
-            studio_engine::PreviewOutcome::Off(reason) => PreviewDto { item: None, jpeg: None, off: Some(reason) },
+            studio_engine::PreviewOutcome::Waiting => PreviewDto { item: None, jpeg: None, off: None, unavailable: None },
+            studio_engine::PreviewOutcome::Unavailable { item, reason } => {
+                PreviewDto { item: Some(item), jpeg: None, off: None, unavailable: Some(reason) }
+            }
+            studio_engine::PreviewOutcome::Off(reason) => {
+                PreviewDto { item: None, jpeg: None, off: Some(reason), unavailable: None }
+            }
         }
     }
 

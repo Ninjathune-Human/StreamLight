@@ -3,10 +3,23 @@
 
 use std::collections::VecDeque;
 
-/// Largeur maximale de l'image d'aperçu.
-pub const PREVIEW_MAX_WIDTH: u32 = 640;
-/// Qualité JPEG de l'aperçu.
-pub const PREVIEW_JPEG_QUALITY: u8 = 60;
+/// Hors direct : grande image, bonne qualité (la machine n'a rien d'autre à faire).
+pub const IDLE_MAX_WIDTH: u32 = 1280;
+pub const IDLE_JPEG_QUALITY: u8 = 78;
+/// Pendant un direct : petite image, budget bas pour ne faire perdre aucune image au flux.
+pub const LIVE_MAX_WIDTH: u32 = 960;
+pub const LIVE_JPEG_QUALITY: u8 = 70;
+/// Qualité JPEG des images factices et par défaut.
+pub const PREVIEW_JPEG_QUALITY: u8 = IDLE_JPEG_QUALITY;
+
+/// Largeur maximale et qualité JPEG selon que le direct est en cours.
+pub fn quality_for(live: bool) -> (u32, u8) {
+    if live {
+        (LIVE_MAX_WIDTH, LIVE_JPEG_QUALITY)
+    } else {
+        (IDLE_MAX_WIDTH, IDLE_JPEG_QUALITY)
+    }
+}
 
 /// Résultat d'une demande d'aperçu.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,6 +28,8 @@ pub enum PreviewOutcome {
     Frame { item: usize, jpeg: Vec<u8> },
     /// Pas d'image pour l'instant (première demande, source sans image).
     Waiting,
+    /// Cette source ne peut pas être aperçue (lecture impossible plusieurs fois de suite), avec la raison ; le reste de l'aperçu continue.
+    Unavailable { item: usize, reason: String },
     /// Aperçu coupé ou indisponible, avec la raison à montrer.
     Off(String),
 }

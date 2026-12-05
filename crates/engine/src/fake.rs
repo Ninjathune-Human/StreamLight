@@ -13,6 +13,7 @@ pub struct FakeEngine {
     ticks: u32,
     last_tick: Option<std::time::SystemTime>,
     issues: Vec<String>,
+    webcam_choice: Option<String>,
 }
 
 /// Valeurs factices renvoyées pendant une diffusion simulée (aucune mesure réelle).
@@ -27,7 +28,7 @@ const FAKE_STATS: EngineStats = EngineStats {
 impl FakeEngine {
     /// Moteur avec webcam disponible.
     pub fn new() -> Self {
-        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new() }
+        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None }
     }
 
     /// Moteur dont la scène à l'antenne signale ces problèmes de sources.
@@ -47,6 +48,11 @@ impl FakeEngine {
 
     pub fn is_streaming(&self) -> bool {
         self.streaming
+    }
+
+    /// Dernière caméra choisie par nom.
+    pub fn chosen_webcam(&self) -> Option<&str> {
+        self.webcam_choice.as_deref()
     }
 
     /// Nombre d'appels à `tick_countdowns`.
@@ -106,6 +112,15 @@ impl StreamEngine for FakeEngine {
 
     fn webcam_present(&self) -> bool {
         self.webcam_present
+    }
+
+    fn webcam_devices(&self) -> Vec<String> {
+        vec!["Elgato Facecam".to_string(), "Facecam corrigée (Caméra virtuelle Windows)".to_string()]
+    }
+
+    fn set_webcam_device(&mut self, name: Option<String>) -> Result<(), EngineError> {
+        self.webcam_choice = name;
+        Ok(())
     }
 
     fn preview(&mut self, item: usize, _reset: bool) -> crate::PreviewOutcome {

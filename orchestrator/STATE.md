@@ -1,10 +1,10 @@
 # État
 
-Généré par orchestrator/run-checks.sh le 2026-12-05T13:47:17Z.
+Généré par orchestrator/run-checks.sh le 2026-12-05T16:14:54Z.
 
 ## Critères
 
-Résultat : 26 réussis sur 26.
+Résultat : 27 réussis sur 27.
 
 | Id | Description | État |
 |---|---|---|
@@ -34,6 +34,7 @@ Résultat : 26 réussis sur 26.
 | C24 | Modification de l'identifiant et de la chaîne depuis le menu Twitch (jeton effacé si l'identifiant change, refus pendant un direct, entrée du menu, annulation) | réussi |
 | C25 | Diagnostic du moteur : choix de la webcam physique et du moniteur principal, journal tournant sans secret, sources muettes signalées dans l'état (la partie libobs ne se vérifie que sous Windows) | réussi |
 | C26 | Aperçu réel de l'écran et de la webcam : budget de coût, encodage JPEG, commande get_preview de bout en bout, bascule dans le menu Statistiques, coupure par le backend et fenêtre masquée (la lecture de l'image par libobs ne se vérifie que sous Windows ; unsafe isolé dans un seul module, vérifié par C21) | réussi |
+| C27 | Choix de la caméra (liste vue par libobs, choix global enregistré à côté des scènes, panneau de l'élément Webcam avec encoche), aperçu de la webcam impossible signalé dans l'interface, cadence de l'aperçu hors direct et en direct | réussi |
 
 ## Tâches
 

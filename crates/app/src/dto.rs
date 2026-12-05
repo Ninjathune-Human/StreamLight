@@ -277,6 +277,17 @@ pub struct PreviewDto {
     pub jpeg: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub off: Option<String>,
+    /// Cet élément ne peut pas être aperçu (raison) ; les autres continuent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unavailable: Option<String>,
+}
+
+/// `list_webcams` : caméras vues par libobs et caméra choisie par l'utilisateur (`None` : automatique).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebcamsDto {
+    pub devices: Vec<String>,
+    pub selected: Option<String>,
 }
 
 /// `login_start` : aucun secret, seulement ce qui s'affiche à l'utilisateur.

@@ -131,6 +131,15 @@ pub trait StreamEngine {
     fn source_issues(&self) -> Vec<String> {
         Vec::new()
     }
+    /// Noms des caméras vues par libobs (la dernière énumération), pour le choix de l'utilisateur.
+    fn webcam_devices(&self) -> Vec<String> {
+        Vec::new()
+    }
+    /// Choisit la caméra par son nom (`None` : choix automatique, caméra physique d'abord) et
+    /// reconstruit la scène à l'antenne. Une caméra absente donne un avertissement et un repli.
+    fn set_webcam_device(&mut self, _name: Option<String>) -> Result<(), EngineError> {
+        Ok(())
+    }
     /// Image d'aperçu de l'élément `item` (écran ou webcam) de la scène à l'antenne. `reset` rallume
     /// un aperçu coupé par son budget de coût. Ne doit jamais gêner le direct. Coupé par défaut.
     fn preview(&mut self, _item: usize, _reset: bool) -> PreviewOutcome {

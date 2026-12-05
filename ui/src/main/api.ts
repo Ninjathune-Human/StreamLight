@@ -124,6 +124,14 @@ export interface Preview {
   item?: number;
   jpeg?: string;
   off?: string;
+  /** Cet élément ne peut pas être prévisualisé (raison en français) ; le flux Twitch n'est pas concerné. */
+  unavailable?: string;
+}
+
+/** Réponse de `list_webcams` : caméras vues par libobs et caméra choisie (`null` : automatique). */
+export interface Webcams {
+  devices: string[];
+  selected: string | null;
 }
 
 /** Flux d'autorisation par code d'appareil de Twitch (aucun secret dans l'interface). */
@@ -170,6 +178,10 @@ export interface Api {
   updateConfig(clientId: string, channelLogin: string): Promise<boolean>;
   /** Commande `get_preview { item, reset }` : image réduite d'un écran ou d'une webcam de la scène à l'antenne (`reset` rallume un aperçu coupé). */
   getPreview(item: number, reset: boolean): Promise<Preview>;
+  /** Commande `list_webcams` -> Webcams */
+  listWebcams(): Promise<Webcams>;
+  /** Commande `set_webcam { name }` : choisit la caméra pour toutes les scènes (`null` : automatique, caméra physique d'abord). */
+  setWebcam(name: string | null): Promise<void>;
   /** Quitte l'application après avoir arrêté le direct (fermeture confirmée pendant la diffusion). */
   quitAfterStop(): Promise<void>;
   /** `handler` est appelé quand la fenêtre demande à se fermer pendant le direct (la fermeture est suspendue). */
@@ -215,6 +227,8 @@ export function tauriApi(tauri: TauriGlobal): Api {
     setConfig: (clientId, channelLogin) => call('set_config', { clientId, channelLogin }),
     updateConfig: (clientId, channelLogin) => call('update_config', { clientId, channelLogin }),
     getPreview: (item, reset) => call('get_preview', { item, reset }),
+    listWebcams: () => call('list_webcams'),
+    setWebcam: (name) => call('set_webcam', { name }),
     quitAfterStop: () => call('quit_after_stop'),
     onCloseRequested: (handler) => {
       // Sans écoute possible (permission refusée, API absente), la fermeture reste suspendue côté Rust :
@@ -263,6 +277,8 @@ export interface MockApi extends Api {
   setWebcamPresent(v: boolean): void;
   /** Pour les tests : le backend coupe l'aperçu avec cette raison (`null` : il fonctionne). */
   setPreviewOff(reason: string | null): void;
+  /** Pour les tests : l'aperçu de la webcam est impossible avec cette raison (`null` : possible). */
+  setPreviewUnavailable(reason: string | null): void;
   /** Simule la demande de fermeture de la fenêtre pendant le direct. */
   requestClose(): void;
 }
@@ -312,6 +328,8 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   let loggedIn = o.loggedIn;
   let webcam = o.webcamPresent;
   let previewOff: string | null = null;
+  let previewUnavailable: string | null = null;
+  let webcamChoice: string | null = null;
   const calls: MockCall[] = [];
   let closeHandler: (() => void) | null = null;
   const log = (cmd: string, args?: unknown) => calls.push({ cmd, args: args === undefined ? null : clone(args) });
@@ -321,9 +339,21 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     setPreviewOff: (reason) => {
       previewOff = reason;
     },
+    setPreviewUnavailable: (reason) => {
+      previewUnavailable = reason;
+    },
+    async listWebcams() {
+      log('list_webcams');
+      return { devices: ['Elgato Facecam', 'Facecam corrigée (Caméra virtuelle Windows)'], selected: webcamChoice };
+    },
+    async setWebcam(name) {
+      log('set_webcam', { name });
+      webcamChoice = name;
+    },
     async getPreview(item, reset) {
       log('get_preview', { item, reset });
       if (previewOff) return { off: previewOff };
+      if (previewUnavailable && scenes.find((s) => s.name === current)?.items[item]?.kind.type === 'Webcam') return { item, unavailable: previewUnavailable };
       // Plus petit JPEG valide (1 pixel) : suffit à montrer le chemin complet côté interface.
       return { item, jpeg: '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=' };
     },

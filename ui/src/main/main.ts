@@ -258,7 +258,10 @@ function main(): void {
         const absent = statusKnown && !status.webcamPresent;
         e.dataset.absente = String(absent);
         const img = inner.querySelector('img.apercu');
-        inner.replaceChildren(el('span', 'etiquette', absent ? 'Webcam absente' : 'Webcam'));
+        const note = e.dataset.apercuNote;
+        inner.replaceChildren(el('span', 'etiquette', absent ? 'Webcam absente' : note ? 'Webcam : aperçu impossible' : 'Webcam'));
+        if (note && !absent) (inner as HTMLElement).title = note;
+        else inner.removeAttribute('title');
         if (img && !absent) inner.prepend(img);
         break;
       }
@@ -526,6 +529,8 @@ function main(): void {
     const k = it.kind;
     const editable = k.type === 'Text' || k.type === 'Countdown';
     outilChamp.hidden = !editable;
+    cameraAncre.hidden = k.type !== 'Webcam';
+    if (k.type === 'Webcam' && refill) void fillCameras();
     outilLabel.textContent = k.type === 'Text' ? 'Texte' : k.type === 'Countdown' ? 'Durée en minutes' : k.type === 'Screen' ? 'Écran' : 'Webcam';
     if (k.type === 'Text') {
       outilChamp.inputMode = 'text';
@@ -535,6 +540,45 @@ function main(): void {
       if (refill) outilChamp.value = String(minutesFromTarget(k.targetUnixSecs, Date.now()));
     }
   }
+
+  // Choix de la caméra (global, enregistré par le backend) : uniquement dans le panneau de la webcam.
+  const cameraAncre = $('camera-ancre');
+  const cameraBouton = $('camera-bouton');
+  const cameraMenu = $('camera-menu');
+  const cameraNom = $('camera-nom');
+  const cameraEtat = { selected: null as string | null };
+  const camera: Menu = { button: cameraBouton, panel: cameraMenu, onOpen: () => void fillCameras() };
+  async function fillCameras(): Promise<void> {
+    try {
+      const w = await api.listWebcams();
+      cameraEtat.selected = w.selected;
+      cameraNom.textContent = w.selected ? `Caméra : ${w.selected}` : 'Caméra : automatique';
+      const choices: Array<[string | null, string]> = [[null, 'Automatique (caméra physique)'], ...w.devices.map((d): [string, string] => [d, d])];
+      cameraMenu.replaceChildren(...choices.map(([value, label]) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn';
+        b.dataset.variant = 'discret';
+        b.setAttribute('role', 'option');
+        b.setAttribute('aria-selected', String(value === w.selected));
+        if (value !== null) b.dataset.camera = value;
+        b.append(el('span', '', label));
+        b.addEventListener('click', () => {
+          closeMenu(camera, true);
+          api.setWebcam(value).then(() => {
+            cameraEtat.selected = value;
+            cameraNom.textContent = value ? `Caméra : ${value}` : 'Caméra : automatique';
+            apercuReset = true;
+            return refreshStatus();
+          }).catch((e: unknown) => showError(e));
+        });
+        return b;
+      }));
+    } catch (e) {
+      showError(e);
+    }
+  }
+  cameraBouton.addEventListener('click', () => toggle(camera));
 
   outilChamp.addEventListener('input', () => {
     const it = selectedItem();
@@ -873,6 +917,7 @@ function main(): void {
   connexionBouton.addEventListener('click', () => toggle(login));
 
   // Menu du compte (connecté) : la seule entrée est la modification de l'identifiant.
+  menus.push(camera);
   const twitchMenu: Menu = { button: twitchEtat, panel: $('twitch-menu') };
   menus.push(twitchMenu);
   twitchEtat.addEventListener('click', () => toggle(twitchMenu));
@@ -1197,8 +1242,9 @@ function main(): void {
 
   // ---------------------------------------------------------------- aperçu réel (écran et webcam)
 
-  // Une image à la fois (écran puis webcam en alternance), 2 images par seconde au total ; coupé par la
-  // bascule, quand la fenêtre est masquée ou quand le backend le coupe (coût mesuré trop élevé).
+  // Une image à la fois (écran puis webcam en alternance). Hors direct : une image toutes les 100 ms au plus
+  // (environ 10 par seconde au total) ; en direct : toutes les 250 ms (environ 4 par seconde), le direct
+  // passant avant tout. Coupé par la bascule, quand la fenêtre est masquée ou quand le backend le coupe (coût mesuré trop élevé).
   const apercuBascule = $('apercu-bascule');
   const apercuEtat = $('apercu-etat');
   let apercuOn = ((): boolean => {
@@ -1210,6 +1256,18 @@ function main(): void {
   })();
   let apercuReset = false;
   let apercuNext = 0;
+  let apercuScene: string | null = null;
+  const apercuImpossibles = new Set<number>();
+  function clearImpossibles(): void {
+    apercuImpossibles.clear();
+    const items = currentScene(state)?.items ?? [];
+    itemEls().forEach((e, i) => {
+      if (e.dataset.apercuNote === undefined) return;
+      delete e.dataset.apercuNote;
+      const it = items[i];
+      if (it) paintContent(e, it);
+    });
+  }
   function paintApercuBascule(): void {
     apercuBascule.setAttribute('aria-pressed', String(apercuOn));
     (apercuBascule.querySelector('span') as HTMLElement).textContent = apercuOn ? 'Activé' : 'Désactivé';
@@ -1218,6 +1276,7 @@ function main(): void {
   apercuBascule.addEventListener('click', () => {
     apercuOn = !apercuOn;
     apercuReset = apercuOn;
+    clearImpossibles();
     apercuEtat.textContent = '';
     try {
       localStorage.setItem('apercu', apercuOn ? '1' : '0');
@@ -1237,8 +1296,13 @@ function main(): void {
   }
 
   async function previewTick(): Promise<number> {
-    const sources = previewSources();
-    const delay = Math.max(250, Math.round(500 / Math.max(1, sources.length)));
+    const sceneName = currentScene(state)?.name ?? null;
+    if (sceneName !== apercuScene || apercuReset) {
+      apercuScene = sceneName;
+      clearImpossibles();
+    }
+    const delay = status.streaming ? 250 : 100;
+    const sources = previewSources().filter((i) => !apercuImpossibles.has(i));
     if (!apercuOn || document.visibilityState === 'hidden' || !statusKnown || sources.length === 0) return 500;
     const item = sources[apercuNext++ % sources.length]!;
     const reset = apercuReset;
@@ -1249,6 +1313,15 @@ function main(): void {
         apercuOn = false;
         apercuEtat.textContent = p.off;
         paintApercuBascule();
+      } else if (p.unavailable !== undefined && p.item !== undefined) {
+        apercuImpossibles.add(p.item);
+        apercuEtat.textContent = p.unavailable;
+        const target = itemEls()[p.item];
+        const it = currentScene(state)?.items[p.item];
+        if (target && it) {
+          target.dataset.apercuNote = p.unavailable;
+          paintContent(target, it);
+        }
       } else if (p.jpeg !== undefined && p.item !== undefined && apercuOn) {
         const target = itemEls()[p.item];
         const kind = currentScene(state)?.items[p.item]?.kind.type;

@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use studio_app::{
     AppHost, ChannelDto, ChatPairingDto, CommandError, ConfigDto, DeviceCodeDto, LoginPollDto, PreviewDto,
-    SceneDto, StatsDto, StatusDto,
+    SceneDto, StatsDto, StatusDto, WebcamsDto,
 };
 use tauri::State;
 
@@ -116,6 +116,16 @@ async fn get_preview(host: State<'_, Arc<AppHost>>, item: usize, reset: bool) ->
     host.inner().get_preview(item, reset)
 }
 
+#[tauri::command]
+async fn list_webcams(host: State<'_, Arc<AppHost>>) -> Result<WebcamsDto, CommandError> {
+    host.inner().list_webcams()
+}
+
+#[tauri::command]
+async fn set_webcam(host: State<'_, Arc<AppHost>>, name: Option<String>) -> Result<(), CommandError> {
+    host.inner().set_webcam(name)
+}
+
 /// Branche l'état et les commandes sur un constructeur Tauri (réel ou simulé pour les tests).
 /// Un seul appel à `invoke_handler` : les suivants remplaceraient celui-ci.
 pub fn install<R: tauri::Runtime>(builder: tauri::Builder<R>, host: Arc<AppHost>) -> tauri::Builder<R> {
@@ -137,5 +147,7 @@ pub fn install<R: tauri::Runtime>(builder: tauri::Builder<R>, host: Arc<AppHost>
         set_config,
         update_config,
         get_preview,
+        list_webcams,
+        set_webcam,
     ])
 }
