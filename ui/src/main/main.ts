@@ -1287,6 +1287,15 @@ function main(): void {
   });
   paintApercuBascule();
 
+  // Fenêtre d'aperçu native : image du programme dessinée par le GPU, à placer sur un second écran.
+  const apercuFenetre = $('apercu-fenetre');
+  apercuFenetre.addEventListener('click', () => {
+    apercuEtat.textContent = '';
+    api.openPreviewWindow().catch((e: unknown) => {
+      apercuEtat.textContent = errorMessage(e);
+    });
+  });
+
   function previewSources(): number[] {
     const out: number[] = [];
     (currentScene(state)?.items ?? []).forEach((it, i) => {

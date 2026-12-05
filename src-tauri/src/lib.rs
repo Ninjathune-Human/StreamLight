@@ -4,7 +4,7 @@
 mod commands;
 mod engine;
 
-pub use commands::install;
+pub use commands::{install, preview_window_event, PREVIEW_LABEL};
 pub use engine::{make_engine, DEV_NOTICE};
 
 /// Événement émis vers l'interface quand la fermeture est demandée pendant le direct.
@@ -26,8 +26,14 @@ pub fn run() {
 
     let startup = host.clone();
     let closing = host.clone();
+    let previewing = host.clone();
     install(tauri::Builder::default(), host)
         .on_window_event(move |window, event| {
+            preview_window_event(window, event, &previewing);
+            // La fenêtre d'aperçu se ferme librement, même pendant le direct : seule la principale demande confirmation.
+            if window.label() != "main" {
+                return;
+            }
             // Fermer la fenêtre pendant le direct couperait le flux sans prévenir : on garde la fenêtre et
             // on demande à l'interface de confirmer (elle appelle ensuite `quit_after_stop`).
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {

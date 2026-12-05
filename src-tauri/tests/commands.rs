@@ -185,3 +185,9 @@ fn list_webcams_et_set_webcam_prennent_name_en_camel_case() {
     invoke(&w, "set_webcam", json!({ "name": null })).unwrap();
     assert_eq!(invoke(&w, "list_webcams", json!({})).unwrap()["selected"], json!(null));
 }
+
+#[test]
+fn close_preview_window_sans_fenetre_ne_fait_rien() {
+    let (_app, w) = window(true);
+    invoke(&w, "close_preview_window", json!({})).unwrap();
+}

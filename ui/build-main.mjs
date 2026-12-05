@@ -55,9 +55,11 @@ writeFileSync(resolve(out, 'main.css'), css);
 const html = readFileSync(resolve(src, 'index.html'), 'utf8');
 writeFileSync(resolve(out, 'index.html'), html);
 copyFileSync(resolve(src, 'icon.svg'), resolve(out, 'icon.svg'));
+// Page vide de la fenêtre d'aperçu natif : libobs dessine par-dessus, directement depuis le GPU.
+copyFileSync(resolve(src, 'apercu.html'), resolve(out, 'apercu.html'));
 
 // Contrôles : fichiers présents, CSP stricte.
-for (const f of ['index.html', 'main.js', 'main.css', 'icon.svg', ...fonts.map((x) => `fonts/${x.file}`)]) {
+for (const f of ['index.html', 'apercu.html', 'main.js', 'main.css', 'icon.svg', ...fonts.map((x) => `fonts/${x.file}`)]) {
   if (!existsSync(resolve(out, f))) throw new Error(`fichier manquant : dist/main/${f}`);
 }
 const csp = /<meta http-equiv="Content-Security-Policy" content="([^"]*)"/.exec(html)?.[1];

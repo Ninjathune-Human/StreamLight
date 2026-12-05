@@ -14,6 +14,7 @@ pub struct FakeEngine {
     last_tick: Option<std::time::SystemTime>,
     issues: Vec<String>,
     webcam_choice: Option<String>,
+    native: Option<(isize, u32, u32)>,
 }
 
 /// Valeurs factices renvoyées pendant une diffusion simulée (aucune mesure réelle).
@@ -28,7 +29,7 @@ const FAKE_STATS: EngineStats = EngineStats {
 impl FakeEngine {
     /// Moteur avec webcam disponible.
     pub fn new() -> Self {
-        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None }
+        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None }
     }
 
     /// Moteur dont la scène à l'antenne signale ces problèmes de sources.
@@ -48,6 +49,11 @@ impl FakeEngine {
 
     pub fn is_streaming(&self) -> bool {
         self.streaming
+    }
+
+    /// Affichage natif simulé : (fenêtre, largeur, hauteur).
+    pub fn native_preview(&self) -> Option<(isize, u32, u32)> {
+        self.native
     }
 
     /// Dernière caméra choisie par nom.
@@ -112,6 +118,27 @@ impl StreamEngine for FakeEngine {
 
     fn webcam_present(&self) -> bool {
         self.webcam_present
+    }
+
+    fn native_preview_attach(&mut self, hwnd: isize, width: u32, height: u32) -> Result<(), EngineError> {
+        self.native = Some((hwnd, width, height));
+        Ok(())
+    }
+
+    fn native_preview_resize(&mut self, width: u32, height: u32) -> Result<(), EngineError> {
+        if let Some(n) = &mut self.native {
+            n.1 = width;
+            n.2 = height;
+        }
+        Ok(())
+    }
+
+    fn native_preview_detach(&mut self) {
+        self.native = None;
+    }
+
+    fn native_preview_active(&self) -> bool {
+        self.native.is_some()
     }
 
     fn webcam_devices(&self) -> Vec<String> {

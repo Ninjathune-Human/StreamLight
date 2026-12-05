@@ -354,13 +354,15 @@ async function callEverything(api: ReturnType<typeof tauriApi>): Promise<void> {
   await api.getPreview(0, false);
   await api.listWebcams();
   await api.setWebcam('Elgato Facecam');
+  await api.openPreviewWindow();
+  await api.closePreviewWindow();
   await api.quitAfterStop();
 }
 
 test.describe('tauriApi : noms de commandes et clés d\'arguments', () => {
   test('chaque commande appelée existe dans commands.rs, avec exactement les clés camelCase de ses paramètres', async () => {
     const contract = rustContract();
-    expect(contract.size).toBe(19);
+    expect(contract.size).toBe(21);
     const { tauri, log } = fakeTauri();
     await callEverything(tauriApi(tauri));
     expect(log.map((l) => l.cmd).sort()).toEqual([...contract.keys()].sort());

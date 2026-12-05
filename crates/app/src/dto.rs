@@ -282,6 +282,22 @@ pub struct PreviewDto {
     pub unavailable: Option<String>,
 }
 
+/// Position et taille de la fenêtre d'aperçu natif, en pixels physiques (mémorisées d'un lancement à l'autre).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct PreviewWindowDto {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl PreviewWindowDto {
+    /// Taille raisonnable (ni minuscule ni démesurée) : une valeur lue sur disque n'est jamais crue sur parole.
+    pub fn is_sane(&self) -> bool {
+        (160..=16_000).contains(&self.width) && (90..=16_000).contains(&self.height) && self.x.abs() < 100_000 && self.y.abs() < 100_000
+    }
+}
+
 /// `list_webcams` : caméras vues par libobs et caméra choisie par l'utilisateur (`None` : automatique).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

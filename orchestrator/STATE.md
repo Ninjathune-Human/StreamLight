@@ -1,10 +1,10 @@
 # État
 
-Généré par orchestrator/run-checks.sh le 2026-12-05T16:14:54Z.
+Généré par orchestrator/run-checks.sh le 2026-12-05T16:33:51Z.
 
 ## Critères
 
-Résultat : 27 réussis sur 27.
+Résultat : 28 réussis sur 28.
 
 | Id | Description | État |
 |---|---|---|
@@ -35,6 +35,7 @@ Résultat : 27 réussis sur 27.
 | C25 | Diagnostic du moteur : choix de la webcam physique et du moniteur principal, journal tournant sans secret, sources muettes signalées dans l'état (la partie libobs ne se vérifie que sous Windows) | réussi |
 | C26 | Aperçu réel de l'écran et de la webcam : budget de coût, encodage JPEG, commande get_preview de bout en bout, bascule dans le menu Statistiques, coupure par le backend et fenêtre masquée (la lecture de l'image par libobs ne se vérifie que sous Windows ; unsafe isolé dans un seul module, vérifié par C21) | réussi |
 | C27 | Choix de la caméra (liste vue par libobs, choix global enregistré à côté des scènes, panneau de l'élément Webcam avec encoche), aperçu de la webcam impossible signalé dans l'interface, cadence de l'aperçu hors direct et en direct | réussi |
+| C28 | Fenêtre d'aperçu native : entrée dans le menu Statistiques, attache, redimensionnement et retrait de l'affichage, géométrie mémorisée, retrait avant destruction de la fenêtre (le rendu GPU et la fenêtre Tauri ne se vérifient que sous Windows) | réussi |
 
 ## Tâches
 

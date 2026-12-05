@@ -226,6 +226,18 @@ impl StreamEngine for RecEngine {
     fn webcam_devices(&self) -> Vec<String> {
         self.inner.webcam_devices()
     }
+    fn native_preview_attach(&mut self, hwnd: isize, width: u32, height: u32) -> Result<(), EngineError> {
+        self.inner.native_preview_attach(hwnd, width, height)
+    }
+    fn native_preview_resize(&mut self, width: u32, height: u32) -> Result<(), EngineError> {
+        self.inner.native_preview_resize(width, height)
+    }
+    fn native_preview_detach(&mut self) {
+        self.inner.native_preview_detach()
+    }
+    fn native_preview_active(&self) -> bool {
+        self.inner.native_preview_active()
+    }
     fn set_webcam_device(&mut self, name: Option<String>) -> Result<(), EngineError> {
         self.inner.set_webcam_device(name)
     }
@@ -1487,4 +1499,38 @@ async fn le_choix_de_camera_est_valide_enregistre_et_retire() {
     assert!(!e.dir.join("webcam.json").exists());
     e.app.set_webcam(Some("   ".into())).unwrap();
     assert_eq!(e.app.list_webcams().selected, None);
+}
+
+#[tokio::test]
+async fn la_fenetre_d_apercu_natif_s_attache_se_redimensionne_et_se_retire_sans_toucher_au_direct() {
+    let e = env(Opts::default());
+    e.app.start_stream().await.unwrap();
+    assert!(!e.app.native_preview_active());
+    e.app.native_preview_attach(0x1234, 1920, 1080).unwrap();
+    assert!(e.app.native_preview_active());
+    e.app.native_preview_resize(1280, 720);
+    assert!(e.app.native_preview_active());
+    e.app.native_preview_detach();
+    assert!(!e.app.native_preview_active());
+    // Un second retrait est sans effet ; le direct n'a jamais été touché.
+    e.app.native_preview_detach();
+    assert!(e.app.get_status().await.streaming);
+}
+
+#[tokio::test]
+async fn la_geometrie_de_la_fenetre_d_apercu_est_memorisee_et_relue_sans_croire_le_disque() {
+    use studio_app::PreviewWindowDto;
+    let e = env(Opts::default());
+    assert_eq!(e.app.preview_window_geometry(), None);
+    let g = PreviewWindowDto { x: -1920, y: 40, width: 1280, height: 720 };
+    e.app.remember_preview_window(g, false);
+    assert_eq!(e.app.preview_window_geometry(), Some(g));
+    assert!(!e.dir.join("preview_window.json").exists(), "mémoire seulement tant qu'on ne demande pas l'écriture");
+    e.app.remember_preview_window(g, true);
+    let saved: PreviewWindowDto = serde_json::from_str(&std::fs::read_to_string(e.dir.join("preview_window.json")).unwrap()).unwrap();
+    assert_eq!(saved, g);
+    // Une taille démesurée ou minuscule est ignorée.
+    e.app.remember_preview_window(PreviewWindowDto { x: 0, y: 0, width: 10, height: 10 }, true);
+    e.app.remember_preview_window(PreviewWindowDto { x: 0, y: 0, width: 99_999, height: 720 }, true);
+    assert_eq!(e.app.preview_window_geometry(), Some(g));
 }

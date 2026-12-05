@@ -25,6 +25,16 @@ use libobs_wrapper::runtime::ObsRuntime;
 use libobs_wrapper::sys as c;
 use libobs_wrapper::unsafe_send::SmartPointerSendable;
 
+/// Poignée de fenêtre pour l'affichage natif du programme (fenêtre d'aperçu).
+///
+/// Les créations de poignée sont le seul `unsafe` du wrapper côté affichage : le contrat est que le
+/// HWND reste vivant tant que l'affichage existe. L'appelant (`ObsEngine`) retire l'affichage AVANT
+/// que la fenêtre soit détruite (`native_preview_detach`).
+pub(crate) fn window_handle(hwnd: isize) -> libobs_wrapper::display::ObsWindowHandle {
+    // SAFETY: voir ci-dessus ; la fenêtre Tauri est vivante jusqu'à la fin de `detach`.
+    unsafe { libobs_wrapper::display::ObsWindowHandle::new_from_handle(hwnd as *mut std::ffi::c_void) }
+}
+
 /// Image lue : BGRA, sans marge de ligne, pour l'élément `item`.
 pub(crate) struct RawFrame {
     pub item: usize,

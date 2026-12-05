@@ -20,6 +20,7 @@ use libobs_wrapper::data::output::{
     ObsOutputRef, ObsOutputStatisticsExt, ObsOutputTrait, OutputBitrateSampler,
 };
 use libobs_wrapper::data::video::ObsVideoInfoBuilder;
+use libobs_wrapper::display::{ObsDisplayCreationData, ObsDisplayRef, WindowPositionTrait};
 use libobs_wrapper::enums::{ObsAlignment, ObsBoundsType, ObsLogLevel};
 use libobs_wrapper::logger::ObsLogger;
 use libobs_wrapper::graphics::Vec2;
@@ -133,6 +134,15 @@ pub struct ObsEngine {
     /// Caméra choisie par l'utilisateur (nom) et dernière liste vue.
     webcam_pref: Option<String>,
     webcam_names: RefCell<Vec<String>>,
+    /// Affichage natif du programme (fenêtre d'aperçu), s'il y en a un.
+    native_display: Option<ObsDisplayRef>,
+}
+
+impl Drop for ObsEngine {
+    fn drop(&mut self) {
+        // L'affichage natif doit disparaître avant le contexte (et avant sa fenêtre).
+        StreamEngine::native_preview_detach(self);
+    }
 }
 
 impl ObsEngine {
@@ -191,6 +201,7 @@ impl ObsEngine {
             preview_misses: HashMap::new(),
             webcam_pref: None,
             webcam_names: RefCell::new(Vec::new()),
+            native_display: None,
         })
     }
 
@@ -526,6 +537,50 @@ impl StreamEngine for ObsEngine {
             return PreviewOutcome::Off(self.preview_off.clone().unwrap_or_default());
         }
         outcome
+    }
+
+    fn native_preview_attach(&mut self, hwnd: isize, width: u32, height: u32) -> Result<(), EngineError> {
+        self.native_preview_detach();
+        diag::info(&format!("aperçu natif : création de l'affichage dans la fenêtre {hwnd:#x}, {width}x{height} px"));
+        if hwnd == 0 || width == 0 || height == 0 {
+            diag::warn("aperçu natif : fenêtre ou taille invalide, rien créé");
+            return Err(EngineError::Backend("fenêtre d'aperçu invalide".to_string()));
+        }
+        let data = ObsDisplayCreationData::new(crate::preview_gpu::window_handle(hwnd), 0, 0, width, height);
+        let display = self.context.display(data).map_err(|e| {
+            diag::error(&format!("aperçu natif : affichage refusé : {e}"));
+            EngineError::Backend(format!("affichage natif refusé : {e}"))
+        })?;
+        diag::info("aperçu natif : affichage créé, cible : programme (rendu GPU direct)");
+        self.native_display = Some(display);
+        Ok(())
+    }
+
+    fn native_preview_resize(&mut self, width: u32, height: u32) -> Result<(), EngineError> {
+        let Some(display) = &self.native_display else { return Ok(()) };
+        if width == 0 || height == 0 {
+            // Fenêtre réduite : rien à redimensionner, la taille nulle est refusée par libobs.
+            return Ok(());
+        }
+        diag::info(&format!("aperçu natif : taille {width}x{height} px"));
+        display.set_size(width, height).map_err(|e| {
+            diag::warn(&format!("aperçu natif : redimensionnement refusé : {e}"));
+            EngineError::Backend(format!("redimensionnement refusé : {e}"))
+        })
+    }
+
+    fn native_preview_detach(&mut self) {
+        let Some(display) = self.native_display.take() else { return };
+        diag::info("aperçu natif : retrait de l'affichage avant la destruction de la fenêtre");
+        match self.context.remove_display(&display) {
+            Ok(()) => diag::info("aperçu natif : affichage retiré"),
+            Err(e) => diag::warn(&format!("aperçu natif : retrait de l'affichage : {e}")),
+        }
+        drop(display);
+    }
+
+    fn native_preview_active(&self) -> bool {
+        self.native_display.is_some()
     }
 
     fn webcam_devices(&self) -> Vec<String> {

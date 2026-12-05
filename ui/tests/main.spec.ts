@@ -2003,3 +2003,22 @@ test('aperçu : cadence de 100 ms hors direct, 250 ms ou plus pendant le direct'
   expect(live).toBeGreaterThanOrEqual(2);
   expect(live).toBeLessThanOrEqual(5);
 });
+
+test('fenêtre d\'aperçu : entrée dans le menu Statistiques, ouverture, message clair en cas d\'échec', async ({ page }) => {
+  await open(page);
+  // Aucun bouton hors menu : l'entrée n'existe que dans le panneau Statistiques.
+  await expect(page.locator('#apercu-fenetre')).toBeHidden();
+  await page.locator('#stats-bouton').click();
+  const bouton = page.locator('#apercu-fenetre');
+  await expect(bouton).toBeVisible();
+  await expect(bouton).toHaveText('Ouvrir');
+  expect((await box(bouton)).height).toBeGreaterThanOrEqual(43.9);
+  await bouton.click();
+  await expect.poll(async () => (await calls(page, 'open_preview_window')).length).toBe(1);
+  await expect(page.locator('#apercu-etat')).toHaveText('');
+  // Échec côté moteur : le message français s'affiche dans le menu, rien d'autre ne change.
+  await page.evaluate(() => (window as unknown as { __mock: { setPreviewWindowError(m: string): void } }).__mock.setPreviewWindowError("La fenêtre d'aperçu n'a pas pu s'ouvrir : test."));
+  await bouton.click();
+  await expect(page.locator('#apercu-etat')).toHaveText("La fenêtre d'aperçu n'a pas pu s'ouvrir : test.");
+  await expect(page.locator('#apercu-bascule')).toHaveAttribute('aria-pressed', 'true');
+});

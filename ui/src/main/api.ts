@@ -182,6 +182,10 @@ export interface Api {
   listWebcams(): Promise<Webcams>;
   /** Commande `set_webcam { name }` : choisit la caméra pour toutes les scènes (`null` : automatique, caméra physique d'abord). */
   setWebcam(name: string | null): Promise<void>;
+  /** Commande `open_preview_window` : ouvre (ou ramène au premier plan) la fenêtre d'aperçu natif, dessinée par le GPU. */
+  openPreviewWindow(): Promise<void>;
+  /** Commande `close_preview_window` : referme cette fenêtre (jamais l'application ni le direct). */
+  closePreviewWindow(): Promise<void>;
   /** Quitte l'application après avoir arrêté le direct (fermeture confirmée pendant la diffusion). */
   quitAfterStop(): Promise<void>;
   /** `handler` est appelé quand la fenêtre demande à se fermer pendant le direct (la fermeture est suspendue). */
@@ -229,6 +233,8 @@ export function tauriApi(tauri: TauriGlobal): Api {
     getPreview: (item, reset) => call('get_preview', { item, reset }),
     listWebcams: () => call('list_webcams'),
     setWebcam: (name) => call('set_webcam', { name }),
+    openPreviewWindow: () => call('open_preview_window'),
+    closePreviewWindow: () => call('close_preview_window'),
     quitAfterStop: () => call('quit_after_stop'),
     onCloseRequested: (handler) => {
       // Sans écoute possible (permission refusée, API absente), la fermeture reste suspendue côté Rust :
@@ -279,6 +285,8 @@ export interface MockApi extends Api {
   setPreviewOff(reason: string | null): void;
   /** Pour les tests : l'aperçu de la webcam est impossible avec cette raison (`null` : possible). */
   setPreviewUnavailable(reason: string | null): void;
+  /** Pour les tests : l'ouverture de la fenêtre d'aperçu échoue avec ce message (`null` : elle réussit). */
+  setPreviewWindowError(message: string | null): void;
   /** Simule la demande de fermeture de la fenêtre pendant le direct. */
   requestClose(): void;
 }
@@ -329,6 +337,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   let webcam = o.webcamPresent;
   let previewOff: string | null = null;
   let previewUnavailable: string | null = null;
+  let previewWindowError: string | null = null;
   let webcamChoice: string | null = null;
   const calls: MockCall[] = [];
   let closeHandler: (() => void) | null = null;
@@ -341,6 +350,16 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     },
     setPreviewUnavailable: (reason) => {
       previewUnavailable = reason;
+    },
+    setPreviewWindowError: (message) => {
+      previewWindowError = message;
+    },
+    async openPreviewWindow() {
+      log('open_preview_window');
+      if (previewWindowError) throw new ApiError(previewWindowError, 'apercu_natif');
+    },
+    async closePreviewWindow() {
+      log('close_preview_window');
     },
     async listWebcams() {
       log('list_webcams');

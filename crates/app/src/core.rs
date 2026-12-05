@@ -24,7 +24,7 @@ use tokio::task::JoinHandle;
 use crate::chat::{ChatBackend, ChatRuntime};
 use crate::dto::{
     validate_scene_list, ChannelDto, ChatPairingDto, DeviceCodeDto, LoginPollDto, LoginState,
-    PreviewDto, SceneDto, StatsDto, StatusDto, WebcamsDto, MAX_SCENES,
+    PreviewDto, PreviewWindowDto, SceneDto, StatsDto, StatusDto, WebcamsDto, MAX_SCENES,
 };
 use crate::error::CommandError;
 use crate::net::lan_address;
@@ -162,6 +162,9 @@ pub struct AppCore {
     scene_file: SceneFile,
     /// Fichier du choix de caméra (à côté des scènes) et choix courant.
     webcam_path: PathBuf,
+    /// Fichier et dernière géométrie connue de la fenêtre d'aperçu natif.
+    window_path: PathBuf,
+    window_geometry: Mutex<Option<PreviewWindowDto>>,
     webcam_pref: Mutex<Option<String>>,
     twitch: Arc<dyn TwitchApi>,
     chat_backend: Arc<dyn ChatBackend>,
@@ -299,6 +302,11 @@ impl AppCore {
     pub fn new(deps: AppDeps) -> Self {
         let webcam_path = deps.scenes_path.with_file_name("webcam.json");
         let webcam_pref = read_webcam_choice(&webcam_path);
+        let window_path = deps.scenes_path.with_file_name("preview_window.json");
+        let window_geometry = std::fs::read_to_string(&window_path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<PreviewWindowDto>(&t).ok())
+            .filter(PreviewWindowDto::is_sane);
         let scene_file = SceneFile::new(deps.scenes_path);
         let mut loaded = scene_file.load();
         // Le compte à rebours par défaut vise « maintenant + 5 minutes » à chaque lancement (la cible enregistrée
@@ -314,6 +322,8 @@ impl AppCore {
             book: Mutex::new(SceneBook { scenes: loaded.scenes, current: None, warning: loaded.warning }),
             scene_file,
             webcam_path,
+            window_path,
+            window_geometry: Mutex::new(window_geometry),
             webcam_pref: Mutex::new(webcam_pref),
             twitch: deps.twitch,
             chat_backend: deps.chat,
@@ -661,6 +671,44 @@ impl AppCore {
         let _ = self.store.clear_token();
         *lock(&self.user_id) = None;
         self.twitch.set_session("", "");
+    }
+
+    /// Affiche le programme dans la fenêtre d'aperçu natif `hwnd` (pixels physiques). Journalisé.
+    pub fn native_preview_attach(&self, hwnd: isize, width: u32, height: u32) -> Result<(), CommandError> {
+        studio_engine::diag::info(&format!("aperçu natif : demande d'attache, {width}x{height} px"));
+        lock(&self.engine).native_preview_attach(hwnd, width, height).map_err(|e| {
+            studio_engine::diag::error(&format!("aperçu natif : attache refusée : {e}"));
+            engine_error(&e, None)
+        })
+    }
+
+    pub fn native_preview_resize(&self, width: u32, height: u32) {
+        let _ = lock(&self.engine).native_preview_resize(width, height);
+    }
+
+    /// Retire l'affichage natif ; à appeler avant la destruction de la fenêtre.
+    pub fn native_preview_detach(&self) {
+        lock(&self.engine).native_preview_detach();
+    }
+
+    pub fn native_preview_active(&self) -> bool {
+        lock(&self.engine).native_preview_active()
+    }
+
+    /// Dernière position et taille de la fenêtre d'aperçu (lues sur disque au lancement).
+    pub fn preview_window_geometry(&self) -> Option<PreviewWindowDto> {
+        *lock(&self.window_geometry)
+    }
+
+    /// Retient la géométrie (mémoire seulement : appelée à chaque déplacement) ; `persist` l'écrit sur disque.
+    pub fn remember_preview_window(&self, g: PreviewWindowDto, persist: bool) {
+        if !g.is_sane() {
+            return;
+        }
+        *lock(&self.window_geometry) = Some(g);
+        if persist {
+            let _ = std::fs::write(&self.window_path, serde_json::to_string(&g).unwrap_or_default());
+        }
     }
 
     /// Commande `list_webcams` : caméras vues par libobs (dernière énumération) et choix enregistré.
