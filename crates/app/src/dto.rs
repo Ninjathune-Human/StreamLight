@@ -220,9 +220,10 @@ impl From<ChannelDto> for AudioChannel {
 pub struct EngineStatsDto {
     pub bitrate_kbps: u32,
     pub dropped_frames: u32,
-    pub fps: f32,
-    pub cpu_pct: f32,
-    pub gpu_pct: f32,
+    /// `null` : mesure indisponible.
+    pub fps: Option<f32>,
+    pub cpu_pct: Option<f32>,
+    pub gpu_pct: Option<f32>,
 }
 
 impl From<EngineStats> for EngineStatsDto {

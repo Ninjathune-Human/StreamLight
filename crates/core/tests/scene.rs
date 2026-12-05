@@ -44,3 +44,22 @@ fn transform_is_clamped_inside_frame() {
     let ok = Transform { x: 0.1, y: 0.1, w: 0.5, h: 0.5 };
     assert_eq!(ok.clamped(), ok);
 }
+
+#[test]
+fn les_comptes_a_rebours_non_definis_recoivent_now_plus_delai() {
+    use std::time::{Duration, SystemTime};
+    use studio_core::scene::{default_scenes, set_unset_countdowns, ItemKind};
+    let mut scenes = default_scenes();
+    let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+    set_unset_countdowns(&mut scenes, now, Duration::from_secs(300));
+    let targets: Vec<SystemTime> = scenes
+        .iter()
+        .flat_map(|s| s.items.iter())
+        .filter_map(|i| if let ItemKind::Countdown(c) = &i.kind { Some(c.target) } else { None })
+        .collect();
+    assert_eq!(targets, vec![now + Duration::from_secs(300)]);
+    // Une cible déjà définie n'est jamais touchée.
+    set_unset_countdowns(&mut scenes, now + Duration::from_secs(60), Duration::from_secs(300));
+    let again = scenes.iter().flat_map(|s| s.items.iter()).find_map(|i| if let ItemKind::Countdown(c) = &i.kind { Some(c.target) } else { None });
+    assert_eq!(again, Some(now + Duration::from_secs(300)));
+}

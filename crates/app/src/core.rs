@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime};
 use studio_chat_server::{generate_token, pairing_url, pump, qr_svg, serve_listener, AppState};
 use studio_core::bots::BotFilter;
 use studio_core::config::Config;
-use studio_core::scene::Scene;
+use studio_core::scene::{set_unset_countdowns, Scene};
 use studio_engine::{snapshot, EngineError, StreamConfig, StreamEngine};
 use studio_twitch::auth::{
     http_client, poll_device_flow, refresh_and_store, start_device_flow, AuthError, DeviceCode,
@@ -278,10 +278,16 @@ impl Drop for PollGuard<'_> {
     }
 }
 
+/// Délai du compte à rebours de la scène Démarrage par défaut.
+const COUNTDOWN_DEFAULT: Duration = Duration::from_secs(300);
+
 impl AppCore {
     pub fn new(deps: AppDeps) -> Self {
         let scene_file = SceneFile::new(deps.scenes_path);
-        let loaded = scene_file.load();
+        let mut loaded = scene_file.load();
+        // Le compte à rebours par défaut vise « maintenant + 5 minutes » à chaque lancement (la cible enregistrée
+        // d'une session passée est périmée).
+        set_unset_countdowns(&mut loaded.scenes, (deps.clock)(), COUNTDOWN_DEFAULT);
         let filter = Arc::new(Mutex::new(BotFilter::new(
             COMMUNITY_BOTS.iter().map(|s| s.to_string()).collect(),
             vec![],
@@ -338,6 +344,40 @@ impl AppCore {
         engine.apply_scene(&scene).map_err(|e| engine_error(&e, None))?;
         lock(&self.book).current = Some(scene.name);
         Ok(())
+    }
+
+    /// Met la première scène (Démarrage) à l'antenne si aucune n'y est : sans cela l'interface affiche une
+    /// scène que le moteur n'a jamais reçue. Sans effet si une scène est déjà appliquée ; une erreur
+    /// (webcam absente) laisse simplement l'état inchangé.
+    pub fn apply_initial_scene(&self) {
+        let first = {
+            let book = lock(&self.book);
+            if book.current.is_some() {
+                return;
+            }
+            book.scenes.first().map(|s| s.name.clone())
+        };
+        if let Some(name) = first {
+            let _ = self.apply_scene(&name);
+        }
+    }
+
+    /// Met à jour le texte des comptes à rebours de la scène à l'antenne (le moteur factice ne fait rien).
+    pub fn tick_countdowns(&self) {
+        let now = self.now();
+        lock(&self.engine).tick_countdowns(now);
+    }
+
+    /// Minuterie des comptes à rebours (production : chaque seconde). S'arrête quand le coeur est abandonné.
+    pub fn spawn_countdown_tick(self: &Arc<Self>, every: Duration) -> JoinHandle<()> {
+        let weak: Weak<AppCore> = Arc::downgrade(self);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(every).await;
+                let Some(app) = weak.upgrade() else { break };
+                app.tick_countdowns();
+            }
+        })
     }
 
     /// Commande `save_scene { scene }` : valide, enregistre sur le disque, puis ré-applique la

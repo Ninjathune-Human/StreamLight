@@ -7,7 +7,7 @@ fn now() -> SystemTime {
 }
 
 fn sample_stats() -> EngineStats {
-    EngineStats { bitrate_kbps: 6000, dropped_frames: 3, fps: 59.9, cpu_pct: 12.5, gpu_pct: 30.0 }
+    EngineStats { bitrate_kbps: 6000, dropped_frames: 3, fps: Some(59.9), cpu_pct: Some(12.5), gpu_pct: None }
 }
 
 #[test]
@@ -56,8 +56,11 @@ fn mesures_du_moteur_inchangees() {
 
 #[test]
 fn duree_enorme_sans_panique() {
-    let end = SystemTime::UNIX_EPOCH + Duration::from_secs(u64::MAX / 4);
+    // 2^40 secondes (environ 35 000 ans) : énorme, mais représentable par SystemTime sous Windows aussi
+    // (u64::MAX / 4 déborde sa représentation interne).
+    let huge = 1u64 << 40;
+    let end = SystemTime::UNIX_EPOCH + Duration::from_secs(huge);
     let started = SystemTime::UNIX_EPOCH;
     let s = snapshot(EngineStats::default(), None, Some(started), end);
-    assert_eq!(s.uptime_secs, u64::MAX / 4);
+    assert_eq!(s.uptime_secs, huge);
 }

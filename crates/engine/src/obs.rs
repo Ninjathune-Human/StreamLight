@@ -338,6 +338,11 @@ impl StreamEngine for ObsEngine {
         }
     }
 
+    fn tick_countdowns(&mut self, now: SystemTime) {
+        // Un échec ponctuel (source en cours de reconstruction) se reproduira ou se réparera à la seconde suivante.
+        let _ = self.update_countdowns(now);
+    }
+
     fn stats(&self) -> EngineStats {
         let Some(output) = &self.output else { return EngineStats::default() };
         let dropped_frames = output
@@ -355,6 +360,6 @@ impl StreamEngine for ObsEngine {
             .map(|bps| (bps / 1000.0) as u32)
             .unwrap_or(0);
         // TODO(gate-windows) : fps réel, CPU et GPU non branchés (aucune API sûre confirmée).
-        EngineStats { bitrate_kbps, dropped_frames, fps: 0.0, cpu_pct: 0.0, gpu_pct: 0.0 }
+        EngineStats { bitrate_kbps, dropped_frames, fps: None, cpu_pct: None, gpu_pct: None }
     }
 }

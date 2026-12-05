@@ -336,7 +336,11 @@ async fn erreurs_twitch_en_francais() {
             TwitchError::RateLimited { retry_after_secs: 12 },
             "Trop de requêtes, réessayez dans 12 s",
         ),
-        (TwitchError::Other("boum".into()), "Erreur Twitch : boum"),
+        // Le corps de la réponse de Twitch n'est jamais renvoyé à la page.
+        (
+            TwitchError::Other(r#"{"error":"Forbidden","message":"jeton secret abc"}"#.into()),
+            "Twitch a renvoyé une erreur : réessayez dans un instant.",
+        ),
     ];
     for (err, expected) in cases {
         *e.api.fail_with.lock().unwrap() = Some(err);

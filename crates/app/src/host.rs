@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use studio_core::config::{Config, ConfigError};
@@ -239,6 +240,9 @@ impl AppHost {
         if self.activated.swap(true, Ordering::SeqCst) {
             return;
         }
+        // Le moteur reçoit la scène que l'interface affiche, et les comptes à rebours se mettent à jour chaque seconde.
+        core.apply_initial_scene();
+        drop(core.spawn_countdown_tick(Duration::from_secs(1)));
         // La tâche de relevé vit autant que le processus.
         drop(core.spawn_viewer_poll(core.settings().viewer_poll_interval));
         if core.get_status().await.logged_in {

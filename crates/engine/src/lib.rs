@@ -71,9 +71,10 @@ impl StreamConfig {
 pub struct EngineStats {
     pub bitrate_kbps: u32,
     pub dropped_frames: u32,
-    pub fps: f32,
-    pub cpu_pct: f32,
-    pub gpu_pct: f32,
+    /// `None` : mesure indisponible (jamais un faux zéro).
+    pub fps: Option<f32>,
+    pub cpu_pct: Option<f32>,
+    pub gpu_pct: Option<f32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,6 +120,9 @@ pub trait StreamEngine {
     /// Vrai si une webcam est utilisable. Sert à l'état affiché ; `apply_scene` reste l'arbitre
     /// (`WebcamMissing`).
     fn webcam_present(&self) -> bool;
+    /// Met à jour le texte des comptes à rebours de la scène à l'antenne (appelée chaque seconde).
+    /// Sans effet par défaut : seul le moteur réel dessine un texte.
+    fn tick_countdowns(&mut self, _now: std::time::SystemTime) {}
 }
 
 /// Échoue à la compilation sous Windows si `ObsEngine` n'est pas `Send` : `studio-app` le range dans

@@ -54,6 +54,18 @@ fn scene(name: &str, items: Vec<SceneItem>) -> Scene {
     Scene { name: name.to_string(), items }
 }
 
+/// Donne une cible aux comptes à rebours encore « non définis » (`UNIX_EPOCH`) : `now + delay`.
+/// L'instant est injecté : ce module reste pur.
+pub fn set_unset_countdowns(scenes: &mut [Scene], now: SystemTime, delay: std::time::Duration) {
+    for it in scenes.iter_mut().flat_map(|s| s.items.iter_mut()) {
+        if let ItemKind::Countdown(c) = &mut it.kind {
+            if c.target == SystemTime::UNIX_EPOCH {
+                c.target = now + delay;
+            }
+        }
+    }
+}
+
 pub fn default_scenes() -> Vec<Scene> {
     vec![
         scene(

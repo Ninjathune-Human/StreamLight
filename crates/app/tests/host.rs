@@ -469,3 +469,11 @@ async fn is_streaming_est_faux_sans_configuration_et_au_repos() {
     r.host.set_config("abc123".into(), "moncanal".into()).await.unwrap();
     assert!(!r.host.is_streaming(), "configuré mais au repos");
 }
+
+#[tokio::test]
+async fn activate_met_la_scene_initiale_a_l_antenne() {
+    let r = rig(Opts { config_file: Some(GOOD.into()), ..Opts::default() });
+    assert_eq!(r.host.get_status().await.unwrap().current_scene, None);
+    r.host.activate().await;
+    assert_eq!(r.host.get_status().await.unwrap().current_scene.as_deref(), Some("Démarrage"));
+}

@@ -102,14 +102,26 @@ fn volumes_independants_par_canal() {
 }
 
 #[test]
+fn le_moteur_factice_note_les_ticks_des_comptes_a_rebours() {
+    let mut e = FakeEngine::new();
+    assert_eq!(e.countdown_ticks(), 0);
+    let t = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(5);
+    e.tick_countdowns(t);
+    e.tick_countdowns(t);
+    assert_eq!(e.countdown_ticks(), 2);
+    assert_eq!(e.last_countdown_tick(), Some(t));
+}
+
+#[test]
 fn stats_a_zero_avant_le_demarrage() {
     let e = FakeEngine::new();
     assert_eq!(e.stats(), EngineStats::default());
     assert_eq!(e.stats().bitrate_kbps, 0);
     assert_eq!(e.stats().dropped_frames, 0);
-    assert_eq!(e.stats().fps, 0.0);
-    assert_eq!(e.stats().cpu_pct, 0.0);
-    assert_eq!(e.stats().gpu_pct, 0.0);
+    // Mesure absente : None, jamais un faux zéro.
+    assert_eq!(e.stats().fps, None);
+    assert_eq!(e.stats().cpu_pct, None);
+    assert_eq!(e.stats().gpu_pct, None);
 }
 
 #[test]
@@ -118,7 +130,7 @@ fn stats_non_nulles_pendant_la_diffusion_puis_zero_apres_arret() {
     e.start_stream(valid_config()).unwrap();
     assert!(e.is_streaming());
     let s = e.stats();
-    assert!(s.bitrate_kbps > 0 && s.fps > 0.0);
+    assert!(s.bitrate_kbps > 0 && s.fps.is_some_and(|f| f > 0.0));
     e.stop_stream();
     assert!(!e.is_streaming());
     assert_eq!(e.stats(), EngineStats::default());

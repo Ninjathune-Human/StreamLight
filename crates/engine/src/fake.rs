@@ -10,21 +10,23 @@ pub struct FakeEngine {
     streaming: bool,
     mic: f32,
     desktop: f32,
+    ticks: u32,
+    last_tick: Option<std::time::SystemTime>,
 }
 
 /// Valeurs factices renvoyées pendant une diffusion simulée (aucune mesure réelle).
 const FAKE_STATS: EngineStats = EngineStats {
     bitrate_kbps: 6000,
     dropped_frames: 0,
-    fps: 60.0,
-    cpu_pct: 12.5,
-    gpu_pct: 20.0,
+    fps: Some(60.0),
+    cpu_pct: Some(12.5),
+    gpu_pct: Some(20.0),
 };
 
 impl FakeEngine {
     /// Moteur avec webcam disponible.
     pub fn new() -> Self {
-        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0 }
+        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None }
     }
 
     /// Moteur sans webcam : les scènes qui en contiennent une échouent.
@@ -39,6 +41,16 @@ impl FakeEngine {
 
     pub fn is_streaming(&self) -> bool {
         self.streaming
+    }
+
+    /// Nombre d'appels à `tick_countdowns`.
+    pub fn countdown_ticks(&self) -> u32 {
+        self.ticks
+    }
+
+    /// Instant du dernier `tick_countdowns`.
+    pub fn last_countdown_tick(&self) -> Option<std::time::SystemTime> {
+        self.last_tick
     }
 }
 
@@ -88,6 +100,11 @@ impl StreamEngine for FakeEngine {
 
     fn webcam_present(&self) -> bool {
         self.webcam_present
+    }
+
+    fn tick_countdowns(&mut self, now: std::time::SystemTime) {
+        self.ticks += 1;
+        self.last_tick = Some(now);
     }
 
     fn stats(&self) -> EngineStats {

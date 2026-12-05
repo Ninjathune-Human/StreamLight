@@ -241,7 +241,8 @@ fn twitch_error_text(e: &TwitchError) -> String {
         TwitchError::RateLimited { retry_after_secs } => {
             format!("Trop de requêtes, réessayez dans {retry_after_secs} s")
         }
-        TwitchError::Other(s) => format!("Erreur Twitch : {s}"),
+        // Le corps de la réponse n'est jamais montré (même règle que `twitch_error` du coeur).
+        TwitchError::Other(_) => "Twitch a renvoyé une erreur : réessayez dans un instant.".to_string(),
     }
 }
 

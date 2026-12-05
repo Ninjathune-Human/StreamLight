@@ -156,11 +156,11 @@ fn les_formes_de_sortie_ont_les_noms_du_contrat() {
     let stats = StatsDto {
         viewers: None,
         uptime_secs: 5,
-        engine: EngineStatsDto { bitrate_kbps: 1, dropped_frames: 2, fps: 3.0, cpu_pct: 4.0, gpu_pct: 5.0 },
+        engine: EngineStatsDto { bitrate_kbps: 1, dropped_frames: 2, fps: Some(3.0), cpu_pct: Some(4.0), gpu_pct: None },
     };
     assert_eq!(
         serde_json::to_value(&stats).unwrap(),
-        json!({"viewers": null, "uptimeSecs": 5, "engine": {"bitrateKbps":1,"droppedFrames":2,"fps":3.0,"cpuPct":4.0,"gpuPct":5.0}})
+        json!({"viewers": null, "uptimeSecs": 5, "engine": {"bitrateKbps":1,"droppedFrames":2,"fps":3.0,"cpuPct":4.0,"gpuPct":null}})
     );
     let status = StatusDto { streaming: false, webcam_present: true, logged_in: false, current_scene: None, warning: None };
     assert_eq!(
@@ -209,6 +209,7 @@ struct RecEngine {
     inner: FakeEngine,
     started: Arc<Mutex<Option<StreamConfig>>>,
     starts: Arc<AtomicUsize>,
+    ticks: Arc<AtomicUsize>,
     fail_start: Option<EngineError>,
 }
 
@@ -235,6 +236,10 @@ impl StreamEngine for RecEngine {
     }
     fn stats(&self) -> EngineStats {
         self.inner.stats()
+    }
+    fn tick_countdowns(&mut self, now: std::time::SystemTime) {
+        self.ticks.fetch_add(1, Ordering::SeqCst);
+        self.inner.tick_countdowns(now)
     }
     fn webcam_present(&self) -> bool {
         self.inner.webcam_present()
@@ -367,6 +372,7 @@ struct Env {
     clock: TestClock,
     started: Arc<Mutex<Option<StreamConfig>>>,
     starts: Arc<AtomicUsize>,
+    ticks: Arc<AtomicUsize>,
     dir: PathBuf,
 }
 
@@ -406,8 +412,9 @@ fn env(o: Opts) -> Env {
     }
     let started = Arc::new(Mutex::new(None));
     let starts = Arc::new(AtomicUsize::new(0));
+    let ticks = Arc::new(AtomicUsize::new(0));
     let inner = if o.webcam { FakeEngine::new() } else { FakeEngine::without_webcam() };
-    let engine = RecEngine { inner, started: started.clone(), starts: starts.clone(), fail_start: o.fail_start };
+    let engine = RecEngine { inner, started: started.clone(), starts: starts.clone(), ticks: ticks.clone(), fail_start: o.fail_start };
     let chat = Arc::new(FakeChat { catalog: Mutex::new(Ok(HashMap::new())) });
     let mut deps = AppDeps::new(
         Box::new(engine),
@@ -421,7 +428,7 @@ fn env(o: Opts) -> Env {
     deps.clock = clock.clock();
     deps.settings.chat_host = Some(IpAddr::V4(Ipv4Addr::LOCALHOST));
     deps.settings.chat_port = 0;
-    Env { app: Arc::new(AppCore::new(deps)), twitch, store, clock, started, starts, dir }
+    Env { app: Arc::new(AppCore::new(deps)), twitch, store, clock, started, starts, ticks, dir }
 }
 
 fn scene_dto(name: &str) -> SceneDto {
@@ -441,6 +448,38 @@ async fn list_scenes_donne_les_scenes_par_defaut_au_premier_lancement() {
     let names: Vec<&str> = list.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(names, ["Démarrage", "Jeu", "Jeu + Webcam", "Webcam", "Fin"]);
     assert!(e.app.get_status().await.warning.is_none());
+}
+
+#[tokio::test]
+async fn la_scene_initiale_est_appliquee_au_moteur_une_seule_fois() {
+    let e = env(Opts::default());
+    assert_eq!(e.app.get_status().await.current_scene, None);
+    e.app.apply_initial_scene();
+    assert_eq!(e.app.get_status().await.current_scene.as_deref(), Some("Démarrage"));
+    // Ne remplace jamais une scène déjà choisie.
+    e.app.apply_scene("Jeu").unwrap();
+    e.app.apply_initial_scene();
+    assert_eq!(e.app.get_status().await.current_scene.as_deref(), Some("Jeu"));
+}
+
+#[tokio::test]
+async fn le_compte_a_rebours_par_defaut_vise_dans_cinq_minutes() {
+    let e = env(Opts::default());
+    let now = e.clock.0.lock().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let json = serde_json::to_value(e.app.list_scenes()).unwrap();
+    let target = json[0]["items"][0]["kind"]["targetUnixSecs"].as_u64().expect("cible");
+    assert_eq!(target, now + 300, "{json}");
+}
+
+#[tokio::test]
+async fn tick_countdowns_appelle_le_moteur_et_la_minuterie_le_repete() {
+    let e = env(Opts::default());
+    e.app.tick_countdowns();
+    assert_eq!(e.ticks.load(Ordering::SeqCst), 1);
+    let handle = e.app.spawn_countdown_tick(Duration::from_millis(20));
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    assert!(e.ticks.load(Ordering::SeqCst) >= 4, "{}", e.ticks.load(Ordering::SeqCst));
+    handle.abort();
 }
 
 #[tokio::test]
@@ -718,7 +757,7 @@ async fn get_stats_uptime_et_mesures_du_moteur() {
     let s = e.app.get_stats();
     assert_eq!(s.uptime_secs, 125);
     assert_eq!(s.engine.bitrate_kbps, 6000);
-    assert_eq!(s.engine.fps, 60.0);
+    assert_eq!(s.engine.fps, Some(60.0));
     e.app.stop_stream();
     assert_eq!(e.app.get_stats().uptime_secs, 0);
 }
