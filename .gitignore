@@ -7,3 +7,6 @@
 /ui/dist
 /src-tauri/target
 /src-tauri/gen
+src-tauri/obs-runtime/
+src-tauri/obs-build/
+src-tauri/obs-resources.conf.json

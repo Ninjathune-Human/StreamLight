@@ -94,6 +94,43 @@ sys.exit(1 if bad else 0)
 PY
 fi
 
+# Licence du projet : GPL-3.0-only (porte 5), texte officiel dans LICENSE
+head -n 3 LICENSE 2>/dev/null | grep -q 'GNU GENERAL PUBLIC LICENSE' || fail "LICENSE absent ou ne commence pas par GNU GENERAL PUBLIC LICENSE"
+head -n 3 LICENSE 2>/dev/null | grep -q 'Version 3' || fail "LICENSE : Version 3 attendue"
+for f in Cargo.toml crates/*/Cargo.toml src-tauri/Cargo.toml; do
+  if grep -q '^license' "$f"; then
+    grep -Eq '^license(\.workspace = true| = "GPL-3\.0-only")$' "$f" || fail "$f : licence GPL-3.0-only attendue"
+  fi
+done
+grep -q '^license = "GPL-3.0-only"' Cargo.toml || fail "Cargo.toml racine : licence GPL-3.0-only attendue"
+grep -q '"license": "GPL-3.0-only"' ui/package.json || fail "ui/package.json : licence GPL-3.0-only attendue"
+
+# Installateur : binaires OBS embarqués, vérifiés dans le journal, et essais Windows bloquants
+if grep -q 'continue-on-error' .github/workflows/build.yml; then
+  python3 - <<'PY' || errors=$((errors + 1))
+import re, sys
+t = open('.github/workflows/build.yml', encoding='utf-8').read()
+# seul l'essai de démarrage de l'application installée peut ne pas bloquer
+steps = re.split(r'\n      - ', t)
+bad = [s.splitlines()[0] for s in steps if 'continue-on-error' in s and 'Essai de démarrage' not in s.splitlines()[0]]
+for b in bad: print('ERREUR: étape non bloquante : ' + b)
+sys.exit(1 if bad else 0)
+PY
+fi
+python3 - <<'PY' || errors=$((errors + 1))
+import re, sys
+t = open('.github/workflows/build.yml', encoding='utf-8').read()
+i = t.index('\n  bundle:\n    name')
+j = t.index('\n  site:', i)
+b = t[i:j]
+bad = []
+for need in ('cargo obs-build build --out-dir obs-runtime', 'obs-runtime/obs.dll', 'Get-ChildItem src-tauri/obs-runtime', '"obs-runtime": ""', '--config obs-resources.conf.json', '/S', 'obs.dll'):
+    if need not in b: bad.append('job bundle sans ' + need)
+if 'exit 1' not in b: bad.append('job bundle sans échec explicite')
+for k in bad: print('ERREUR: workflow : ' + k)
+sys.exit(1 if bad else 0)
+PY
+
 # Règles de style : ni tiret cadratin ni emoji dans les fichiers de la vitrine et de l'enveloppe
 python3 - <<'PY' || errors=$((errors + 1))
 import pathlib, re, sys

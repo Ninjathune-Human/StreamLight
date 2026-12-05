@@ -97,4 +97,4 @@ La liste complète des portes humaines est dans `orchestrator/human-gates.md`.
 
 Les polices Inter et Fraunces (SIL Open Font License 1.1) sont décrites dans `THIRD-PARTY-NOTICES.md`, avec le texte de la licence.
 
-`crates/engine` (studio-engine), `crates/app` (studio-app) et `src-tauri` sont en GPL-3.0-only, car ils lient libobs. Les autres crates portent encore la mention MIT dans leurs métadonnées. Le choix de licence du projet reste à trancher (`orchestrator/human-gates.md`, porte 5) ; il n'y a pas encore de fichier LICENSE.
+Le projet entier est sous GPL-3.0-only (fichier `LICENSE` à la racine, texte officiel de la GPL v3), choix de l'utilisateur (`orchestrator/human-gates.md`, porte 5). Tous les `Cargo.toml` et `ui/package.json` portent `GPL-3.0-only`.

@@ -98,24 +98,19 @@ jobs:
         run: cargo test --manifest-path src-tauri/Cargo.toml --no-run
       # Les binaires de test sont liés à obs.dll : sans elle (et ses plugins) à côté d'eux, Windows refuse de les
       # lancer. `cargo obs-build ... target/debug/deps` est la préparation documentée « pour les tests » de
-      # libobs-wrapper. Ces deux étapes sont un essai : elles ne bloquent pas, la vérification des tests est sous Linux.
-      - name: Binaires OBS pour les tests (cargo-obs-build, essai)
-        continue-on-error: true
+      # libobs-wrapper. Ces étapes sont bloquantes depuis le run #5 (c8bc1bb), vert sans annotation, binaires OBS compris.
+      - name: Binaires OBS pour les tests (cargo-obs-build)
         run: |
           cargo install cargo-obs-build --locked
           cargo obs-build build --out-dir target/debug/deps
-      - name: Lancement des tests Rust sous Windows (essai)
-        continue-on-error: true
+      - name: Lancement des tests Rust sous Windows
         run: cargo test --workspace --no-fail-fast
       # Les tests de l'enveloppe sont dans un autre espace de travail, donc un autre dossier target/ : les
-      # binaires OBS doivent être copiés dans src-tauri/target/debug/deps (sortie de `cargo obs-build`,
-      # d'après le README de libobs-wrapper ; non vérifié ici).
-      - name: Binaires OBS pour les tests de l'enveloppe (essai)
-        continue-on-error: true
+      # binaires OBS sont préparés aussi dans src-tauri/target/debug/deps (sortie de `cargo obs-build`).
+      - name: Binaires OBS pour les tests de l'enveloppe
         working-directory: src-tauri
         run: cargo obs-build build --out-dir target/debug/deps
-      - name: Lancement des tests de l'enveloppe Tauri (essai)
-        continue-on-error: true
+      - name: Lancement des tests de l'enveloppe Tauri
         run: cargo test --manifest-path src-tauri/Cargo.toml --no-fail-fast
 
   bundle:
@@ -138,17 +133,56 @@ jobs:
         working-directory: ui
       - name: Interface en ligne de commande de Tauri
         run: cargo install tauri-cli --version "^2.0.0" --locked
-      # Lancée depuis la racine du dépôt : beforeBuildCommand (tauri.conf.json) construit l'interface dans ui/.
-      # L'installateur n'embarque pas encore les binaires OBS (obs.dll, plugins, données) : voir README et
-      # orchestrator/human-gates.md. Sans eux l'application installée ne démarre pas.
+      # L'exécutable importe obs.dll (libobs lie obs.lib) : Windows la cherche d'abord dans le dossier de
+      # l'exécutable, donc les binaires OBS doivent être installés à côté de lui. Ils sont produits par
+      # `cargo obs-build` (README de libobs-wrapper) dans src-tauri/obs-runtime, puis ajoutés aux ressources de
+      # l'installateur par `--config` (la ressource n'existe pas hors de ce job, tauri.conf.json reste donc valide
+      # pour les autres jobs). Un dossier mappé sur "" arrive directement dans $RESOURCE (guide des ressources de Tauri).
+      - name: Binaires OBS pour l'installateur (cargo-obs-build)
+        run: |
+          cargo install cargo-obs-build --locked
+          cargo obs-build build --out-dir obs-runtime
+        working-directory: src-tauri
+      - name: Vérification des binaires OBS (obs.dll obligatoire)
+        shell: pwsh
+        run: |
+          Get-ChildItem src-tauri/obs-runtime -Recurse -File | Select-Object -First 400 | ForEach-Object { $_.FullName.Substring($PWD.Path.Length + 1) }
+          if (-not (Test-Path src-tauri/obs-runtime/obs.dll)) { Write-Error "obs.dll absente de src-tauri/obs-runtime"; exit 1 }
+          if (-not (Test-Path src-tauri/obs-runtime/obs-plugins)) { Write-Error "dossier obs-plugins absent"; exit 1 }
+          if (-not (Test-Path src-tauri/obs-runtime/data)) { Write-Error "dossier data absent"; exit 1 }
+      # Lancée depuis src-tauri : beforeBuildCommand (tauri.conf.json) construit l'interface dans ui/.
       - name: Construction de l'installateur
-        run: cargo tauri build
+        shell: pwsh
+        run: |
+          Set-Content -Path obs-resources.conf.json -Value '{ "bundle": { "resources": { "obs-runtime": "" } } }'
+          cargo tauri build --config obs-resources.conf.json
+        working-directory: src-tauri
       - uses: actions/upload-artifact@v7
         with:
           name: obs-leger-windows
           path: src-tauri/target/release/bundle/nsis/*.exe
           if-no-files-found: error
           retention-days: 7
+      # Preuve de l'emplacement : installation silencieuse (NSIS : /S, /D= en dernier) puis obs.dll attendue à côté de l'exécutable.
+      - name: Installation silencieuse et vérification de obs.dll
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe | Select-Object -First 1).FullName
+          Start-Process -FilePath $setup -ArgumentList '/S', '/D=C:\obs-installe' -Wait
+          Get-ChildItem C:\obs-installe -Recurse -File | Select-Object -First 400 | ForEach-Object { $_.FullName }
+          $exe = Get-ChildItem C:\obs-installe -Filter *.exe | Where-Object { $_.Name -notlike 'uninstall*' } | Select-Object -First 1
+          if (-not $exe) { Write-Error "aucun exécutable installé"; exit 1 }
+          if (-not (Test-Path (Join-Path $exe.DirectoryName 'obs.dll'))) { Write-Error "obs.dll n'est pas à côté de $($exe.Name)"; exit 1 }
+      # Essai de démarrage : l'application installée doit rester ouverte 15 s (sans obs.dll Windows la ferme aussitôt).
+      - name: Essai de démarrage de l'application installée
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem C:\obs-installe -Filter *.exe | Where-Object { $_.Name -notlike 'uninstall*' } | Select-Object -First 1
+          $p = Start-Process -FilePath $exe.FullName -PassThru
+          Start-Sleep -Seconds 15
+          if ($p.HasExited) { Write-Error "l'application s'est fermée (code $($p.ExitCode))"; exit 1 }
+          Stop-Process -Id $p.Id -Force
 
   site:
     name: Page de présentation
