@@ -17,7 +17,7 @@
 
 ## Licences / Licenses
 
-**FR** Programme lié à libobs : GPL-3.0. Choix final de la licence du projet en cours. Polices Inter et Fraunces : SIL OFL 1.1 (voir `THIRD-PARTY-NOTICES.md`).
-**EN** Program linked to libobs: GPL-3.0. Final project license pending. Fonts Inter and Fraunces: SIL OFL 1.1 (see `THIRD-PARTY-NOTICES.md`).
+**FR** Projet sous GPL-3.0 (voir `LICENSE`). Polices Inter et Fraunces : SIL OFL 1.1 (voir `THIRD-PARTY-NOTICES.md`).
+**EN** Project under GPL-3.0 (see `LICENSE`). Fonts Inter and Fraunces: SIL OFL 1.1 (see `THIRD-PARTY-NOTICES.md`).
 
 Développement, construction, état du projet : [`docs/DEVELOPPEMENT.md`](docs/DEVELOPPEMENT.md).

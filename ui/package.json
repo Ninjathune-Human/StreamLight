@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Interfaces web de StreamLight : page de tchat de l'iPad (sortie page.html unique) et fenêtre principale (dossier dist/main).",
-  "license": "UNLICENSED",
+  "license": "GPL-3.0-only",
   "scripts": {
     "build:chat": "node build-chat.mjs",
     "check:chat": "node build-chat.mjs --check",
