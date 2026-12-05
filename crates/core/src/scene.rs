@@ -60,7 +60,10 @@ pub fn set_unset_countdowns(scenes: &mut [Scene], now: SystemTime, delay: std::t
     for it in scenes.iter_mut().flat_map(|s| s.items.iter_mut()) {
         if let ItemKind::Countdown(c) = &mut it.kind {
             if c.target == SystemTime::UNIX_EPOCH {
-                c.target = now + delay;
+                // Sous Windows SystemTime a une borne : un dépassement laisse la cible non définie.
+                if let Some(t) = now.checked_add(delay) {
+                    c.target = t;
+                }
             }
         }
     }

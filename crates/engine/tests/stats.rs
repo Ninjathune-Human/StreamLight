@@ -56,9 +56,9 @@ fn mesures_du_moteur_inchangees() {
 
 #[test]
 fn duree_enorme_sans_panique() {
-    // 2^40 secondes (environ 35 000 ans) : énorme, mais représentable par SystemTime sous Windows aussi
-    // (u64::MAX / 4 déborde sa représentation interne).
-    let huge = 1u64 << 40;
+    // 2^35 secondes (environ 1 090 ans) : énorme, mais représentable par SystemTime sous Windows (FILETIME, borne vers l an 30828, soit environ 2^39,7 secondes depuis 1970)
+    // (1 << 40 et u64::MAX / 4 débordent sa représentation interne).
+    let huge = 1u64 << 35;
     let end = SystemTime::UNIX_EPOCH + Duration::from_secs(huge);
     let started = SystemTime::UNIX_EPOCH;
     let s = snapshot(EngineStats::default(), None, Some(started), end);

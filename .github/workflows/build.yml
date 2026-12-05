@@ -106,7 +106,7 @@ jobs:
           cargo obs-build build --out-dir target/debug/deps
       - name: Lancement des tests Rust sous Windows (essai)
         continue-on-error: true
-        run: cargo test --workspace
+        run: cargo test --workspace --no-fail-fast
       # Les tests de l'enveloppe sont dans un autre espace de travail, donc un autre dossier target/ : les
       # binaires OBS doivent être copiés dans src-tauri/target/debug/deps (sortie de `cargo obs-build`,
       # d'après le README de libobs-wrapper ; non vérifié ici).
@@ -116,7 +116,7 @@ jobs:
         run: cargo obs-build build --out-dir target/debug/deps
       - name: Lancement des tests de l'enveloppe Tauri (essai)
         continue-on-error: true
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        run: cargo test --manifest-path src-tauri/Cargo.toml --no-fail-fast
 
   bundle:
     name: Installateur Windows (NSIS)
