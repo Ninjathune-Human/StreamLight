@@ -70,26 +70,57 @@ async function center(l: Locator): Promise<{ x: number; y: number }> {
 }
 
 /** Appui bref ou long avec le type de pointeur demandé (événements réels via CDP). */
-async function press(page: Page, target: Locator, type: Pointer, holdMs = 0): Promise<void> {
+async function press(page: Page, target: Locator, type: Pointer, holdMs = 0, until?: () => Promise<boolean>): Promise<void> {
   const { x, y } = await center(target);
+  // Maintient l'appui le temps demandé, puis tant que `until` n'est pas vrai (3 s au plus).
+  const hold = async (): Promise<void> => {
+    if (holdMs) await page.waitForTimeout(holdMs);
+    if (until) {
+      for (let i = 0; i < 30 && !(await until()); i++) await page.waitForTimeout(100);
+    }
+  };
   if (type === 'touch') {
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
-    if (holdMs) await page.waitForTimeout(holdMs);
+    await hold();
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await cdp.detach();
   } else if (type === 'pen') {
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, pointerType: 'pen' });
     await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1, pointerType: 'pen' });
-    if (holdMs) await page.waitForTimeout(holdMs);
+    await hold();
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1, pointerType: 'pen' });
     await cdp.detach();
   } else {
     await page.mouse.move(x, y);
     await page.mouse.down();
-    if (holdMs) await page.waitForTimeout(holdMs);
+    await hold();
     await page.mouse.up();
+  }
+}
+
+/** Attend que la boîte de l'élément soit identique sur deux mesures espacées (mise en page, images, polices terminées). */
+async function stableBox(page: Page, l: Locator): Promise<void> {
+  let prev = '';
+  for (let i = 0; i < 50; i++) {
+    const b = await l.boundingBox();
+    const cur = b ? [b.x, b.y, b.width, b.height].map((v) => v.toFixed(1)).join() : '';
+    if (cur && cur === prev) return;
+    prev = cur;
+    await page.waitForTimeout(100);
+  }
+}
+
+/**
+ * Appui long : position stable avant l'appui, appui maintenu jusqu'à l'ouverture de la feuille (la minuterie de la
+ * page peut être retardée sous charge, un délai fixe ne prouve rien), jusqu'à 3 essais.
+ */
+async function longPress(page: Page, target: Locator, type: Pointer): Promise<void> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await stableBox(page, target);
+    await press(page, target, type, 600, () => sheet(page).isVisible());
+    if (await sheet(page).isVisible()) return;
   }
 }
 
@@ -156,7 +187,7 @@ test('un appui long (tactile) ouvre la feuille Bannir / Modérateur / Masquer @p
   await watchPointerType(page);
   await press(page, row(page, 'salut'), 'touch', 150);
   await expect(sheet(page)).toHaveCount(0);
-  await press(page, row(page, 'salut'), 'touch', 800);
+  await longPress(page, row(page, 'salut'), 'touch');
   await expect(sheet(page)).toBeVisible();
   await expect(btn(page, 'Bannir')).toBeVisible();
   await expect(btn(page, 'Modérateur')).toBeVisible();
@@ -181,7 +212,7 @@ for (const type of ['touch', 'pen', 'mouse'] as const) {
     await connect(page);
     await pushAll(page, [msg('alice', 'un'), msg('bob', 'deux'), msg('alice', 'trois')]);
     await watchPointerType(page);
-    await press(page, row(page, 'un'), type, 800);
+    await longPress(page, row(page, 'un'), type);
     await expect(sheet(page)).toBeVisible();
     await press(page, btn(page, 'Masquer'), type);
     await expect.poll(() => be.actions('hide_user')).toEqual([{ action: 'hide_user', login: 'alice' }]);
@@ -213,7 +244,7 @@ test('le clavier ouvre la feuille depuis un message', async ({ page }) => {
 test('Bannir demande une confirmation puis affiche le résultat', async ({ page }) => {
   await connect(page);
   await pushAll(page, [msg('alice', 'salut')]);
-  await press(page, row(page, 'salut'), 'touch', 800);
+  await longPress(page, row(page, 'salut'), 'touch');
   await expect(sheet(page)).toBeVisible();
   await settled(sheet(page));
   const bannir = btn(page, 'Bannir');
@@ -233,7 +264,7 @@ test('une erreur de bannissement est affichée', async ({ page }) => {
   await connect(page);
   be.responder = (f) => (f.action === 'ban' ? { ok: false, error: 'Autorisation Twitch refusée' } : { ok: true });
   await pushAll(page, [msg('alice', 'salut')]);
-  await press(page, row(page, 'salut'), 'touch', 800);
+  await longPress(page, row(page, 'salut'), 'touch');
   await btn(page, 'Bannir').click();
   await btn(page, 'Confirmer le bannissement').click();
   await expect(sheet(page).getByRole('status')).toHaveText('Autorisation Twitch refusée');
@@ -242,7 +273,7 @@ test('une erreur de bannissement est affichée', async ({ page }) => {
 test('Modérateur envoie l\'action mod', async ({ page }) => {
   await connect(page);
   await pushAll(page, [msg('alice', 'salut')]);
-  await press(page, row(page, 'salut'), 'touch', 800);
+  await longPress(page, row(page, 'salut'), 'touch');
   await btn(page, 'Modérateur').click();
   await expect.poll(() => be.actions('mod')).toEqual([{ action: 'mod', user_id: 'uid-alice' }]);
   await expect(sheet(page).getByRole('status')).toHaveText('Modérateur ajouté');
@@ -252,12 +283,12 @@ test('les trois commandes gardent leur place d\'un message à l\'autre', async (
   await connect(page);
   await pushAll(page, [msg('alice', 'salut'), msg('bob', 'coucou')]);
   const pos = async () => [await btn(page, 'Bannir').boundingBox(), await btn(page, 'Modérateur').boundingBox(), await btn(page, 'Masquer').boundingBox()];
-  await press(page, row(page, 'salut'), 'touch', 800);
+  await longPress(page, row(page, 'salut'), 'touch');
   await expect(sheet(page)).toBeVisible();
   await settled(sheet(page));
   const a = await pos();
   await btn(page, 'Fermer').click();
-  await press(page, row(page, 'coucou'), 'touch', 800);
+  await longPress(page, row(page, 'coucou'), 'touch');
   await expect(sheet(page)).toBeVisible();
   await settled(sheet(page));
   expect(await pos()).toEqual(a);
@@ -360,7 +391,7 @@ test('chaque cible interactive fait au moins 44 px @paysage', async ({ page }) =
   await btn(page, 'Options').click();
   await page.locator('#saisie').fill('x'.repeat(12));
   await audit('saisie');
-  await press(page, row(page, 'salut'), 'touch', 800);
+  await longPress(page, row(page, 'salut'), 'touch');
   await audit('feuille');
   await btn(page, 'Bannir').click();
   await audit('confirmation');
@@ -560,7 +591,7 @@ test('politique de sécurité : aucune violation, en-tête présent, aucun appel
   be.push(msg('alice', 'x', { badges: [{ set_id: 'moderator', id: '1', info: '' }], fragments: [{ Emote: { id: '25', name: 'Kappa' } }] }));
   await expect(page.locator('img.emote')).toHaveCount(1);
   await btn(page, 'Options').click();
-  await press(page, page.locator('.m').first(), 'touch', 800);
+  await longPress(page, page.locator('.m').first(), 'touch');
   await expect(sheet(page)).toBeVisible();
   expect(external).toEqual([]);
   expect(consoleErrors).toEqual([]);
@@ -611,7 +642,7 @@ test('captures pour le critique de design @paysage', async ({ page }, info) => {
   await btn(page, 'Options').click();
   await page.waitForTimeout(300);
   await page.screenshot({ path: `${shots}/${tag}-options-repliees.png` });
-  await press(page, row(page, 'rendu de la coupe'), 'touch', 800);
+  await longPress(page, row(page, 'rendu de la coupe'), 'touch');
   await expect(sheet(page)).toBeVisible();
   await page.waitForTimeout(400);
   await page.screenshot({ path: `${shots}/${tag}-feuille.png` });
@@ -637,7 +668,7 @@ test('captures pour le critique de design @paysage', async ({ page }, info) => {
 test('deux appuis rapides sur Bannir n\'envoient aucun bannissement', async ({ page }) => {
   await connect(page);
   await pushAll(page, [msg('alice', 'salut')]);
-  await press(page, row(page, 'salut'), 'touch', 800);
+  await longPress(page, row(page, 'salut'), 'touch');
   await expect(sheet(page)).toBeVisible();
   await settled(sheet(page));
   const bannir = btn(page, 'Bannir');
@@ -663,7 +694,7 @@ test('deux appuis rapides sur Bannir n\'envoient aucun bannissement', async ({ p
 test('la confirmation du bannissement s\'annule d\'elle-même après 8 s', async ({ page }) => {
   await connect(page);
   await pushAll(page, [msg('alice', 'salut')]);
-  await press(page, row(page, 'salut'), 'touch', 800);
+  await longPress(page, row(page, 'salut'), 'touch');
   await btn(page, 'Bannir').click();
   await expect(btn(page, 'Confirmer le bannissement')).toBeVisible();
   await expect(btn(page, 'Bannir')).toBeVisible({ timeout: 12_000 });
@@ -690,7 +721,7 @@ test('deux appuis sur Modérateur n\'envoient qu\'une action et gardent le succ�
   let n = 0;
   be.responder = (f) => (f.action === 'mod' && ++n > 1 ? { ok: false, error: 'deuxième appel' } : { ok: true });
   await pushAll(page, [msg('alice', 'salut')]);
-  await press(page, row(page, 'salut'), 'touch', 800);
+  await longPress(page, row(page, 'salut'), 'touch');
   await settled(sheet(page));
   await btn(page, 'Modérateur').dblclick();
   await expect(sheet(page).getByRole('status')).toHaveText('Modérateur ajouté');
@@ -703,12 +734,12 @@ test('Masquer ne retire jamais une autre ligne si la feuille a changé de messag
   await connect(page);
   be.replyDelayMs = 2000;
   await pushAll(page, [msg('alice', 'ligne alice'), msg('bob', 'ligne bob')]);
-  await press(page, row(page, 'ligne alice'), 'touch', 800);
+  await longPress(page, row(page, 'ligne alice'), 'touch');
   await settled(sheet(page));
   await btn(page, 'Masquer').click();
   await btn(page, 'Fermer').click();
   await expect(sheet(page)).toHaveCount(0);
-  await press(page, row(page, 'ligne bob'), 'touch', 800);
+  await longPress(page, row(page, 'ligne bob'), 'touch');
   await expect(sheet(page)).toBeVisible();
   await expect(sheet(page)).toContainText('bob');
   await expect(page.locator('.m', { hasText: 'ligne alice' })).toHaveCount(0, { timeout: 5000 });

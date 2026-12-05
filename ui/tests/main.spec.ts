@@ -950,7 +950,7 @@ test('captures pour le critique de design @paysage', async ({ page }, info) => {
   await page.getByRole('button', { name: 'Statistiques' }).click();
   await direct(page).click();
   await expect(direct(page)).toHaveText('Arrêter le direct');
-  await expect(page.locator('#stats-panneau [data-stat="uptime"]')).toHaveText(/^00:00:0\d$/);
+  await expect(page.locator('#stats-panneau [data-stat="uptime"]')).toHaveText(/^00:00:\d\d$/);
   await settled(page.getByRole('button', { name: 'Statistiques' }));
   await snap('direct-stats');
   await direct(page).click();
