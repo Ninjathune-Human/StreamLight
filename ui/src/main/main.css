@@ -271,14 +271,26 @@ input[type="range"]:focus-visible { outline: 2px solid var(--focus); outline-off
 .fermeture-titre { font: 400 1.5rem/1.25 var(--serif); }
 .fermeture-actions { display: flex; flex-wrap: wrap; gap: 12px; }
 
-/* iPhone : poignées de 32 px dont la zone de toucher reste de 44 px (::before) ; seules les poignées utiles
-   (coins sud, côtés est et ouest) sortent des petits éléments, les autres restent à cheval sur le bord. */
+/* iPhone : poignées de 32 px dont la zone de toucher reste de 44 px (::before). Sur un petit élément, seuls les
+   quatre coins restent, décalés en diagonale de la même valeur (règles `data-petit` ci-dessus) ; le corps de
+   l'élément reste libre pour le déplacement. */
 @media (max-width: 640px) {
   .poignee::before { content: ""; position: absolute; inset: calc((var(--poignee) - 44px) / 2); }
-  .item[data-petit="true"] .poignee[data-handle^="n"] { inset-block-start: calc(var(--poignee) / -2); }
-  .item[data-petit="true"] .poignee[data-handle="s"] { inset-block-end: calc(var(--poignee) / -2); }
-  .item[data-petit="true"] .poignee[data-handle="ne"] { inset-inline-end: calc(var(--poignee) / -2); }
-  .item[data-petit="true"] .poignee[data-handle="nw"] { inset-inline-start: calc(var(--poignee) / -2); }
+  .item[data-petit="true"] .poignee[data-handle="n"],
+  .item[data-petit="true"] .poignee[data-handle="s"],
+  .item[data-petit="true"] .poignee[data-handle="e"],
+  .item[data-petit="true"] .poignee[data-handle="w"] { display: none; }
+  .principal { grid-template-columns: minmax(0, 1fr); }
+  .outils { flex-wrap: nowrap; }
+  .aide { flex: 1 1 0; min-inline-size: 0; }
+  .outils-actif { flex: 1 1 0; }
+  .outil-label { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
+}
+
+/* Panneau de connexion Twitch : encoche vers le haut, alignée sur le bord droit du bouton */
+#connexion-panneau::before {
+  content: ""; position: absolute; inset-block-start: -6px; inset-inline-end: 22px; inline-size: 12px; block-size: 6px;
+  background: var(--surface); clip-path: polygon(50% 0, 100% 100%, 0 100%); pointer-events: none;
 }
 
 /* Menu Ajouter : s'ouvre vers le haut (jamais sur les curseurs ni hors de la fenêtre), avec une encoche sur son bouton */

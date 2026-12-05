@@ -1622,11 +1622,12 @@ test('menu Ajouter : encoche, panneau entièrement dans la fenêtre, trois entr�
     const bx = await box(e);
     expect(bx.height).toBeGreaterThanOrEqual(44);
   }
+  // Capture avec le menu ouvert, avant d'ajouter quoi que ce soit : un second compte à rebours se poserait
+  // exactement sur le premier et donnerait des chiffres superposés (ce n'est pas un double rendu).
+  mkdirSync(shots, { recursive: true });
+  await page.screenshot({ path: `${shots}/${test.info().project.name}-menu-ajouter-encoche.png` });
   await page.locator('#ajouter-chrono').click();
   await expect(item(page, 'countdown')).toHaveCount(2);
-  mkdirSync(shots, { recursive: true });
-  await bouton.click();
-  await page.screenshot({ path: `${shots}/${test.info().project.name}-menu-ajouter-encoche.png` });
 });
 
 test('en-tête iPhone : titre, état Twitch et direct sur une ligne, direct à la même place dans tous les modes', async ({ page }) => {
@@ -1675,7 +1676,7 @@ test('en-tête iPhone non connecté : le bouton de connexion garde la place de l
   await expect(page.getByRole('button', { name: 'Se connecter à Twitch' })).toBeVisible();
 });
 
-test('poignées iPhone : dans la fenêtre et dans l\'aperçu, zone de toucher de 44 px', async ({ page }) => {
+test('poignées iPhone : petit élément, quatre coins seuls à égale distance, zone de toucher de 44 px dans l\'aperçu', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page);
   await sceneBtn(page, 'Jeu + Webcam').click();
@@ -1685,8 +1686,15 @@ test('poignées iPhone : dans la fenêtre et dans l\'aperçu, zone de toucher de
   const hs = cam.locator('.poignee');
   await expect(hs).toHaveCount(8);
   const zone = await box(page.locator('#scene-zone'));
+  const body = await box(cam);
+  const dist: Record<string, number[]> = {};
   for (const h of await hs.all()) {
-    const name = await h.getAttribute('data-handle');
+    const name = (await h.getAttribute('data-handle'))!;
+    if (name.length === 1) {
+      await expect(h, `${name} : poignée de milieu masquée`).toBeHidden();
+      continue;
+    }
+    await expect(h).toBeVisible();
     const b = await box(h);
     const touch = await h.evaluate((e) => {
       const s = getComputedStyle(e, '::before');
@@ -1695,16 +1703,93 @@ test('poignées iPhone : dans la fenêtre et dans l\'aperçu, zone de toucher de
     expect(touch.w, `${name} : zone de toucher`).toBeGreaterThanOrEqual(43.9);
     expect(touch.h, `${name} : zone de toucher`).toBeGreaterThanOrEqual(43.9);
     expect(b.width).toBeLessThanOrEqual(32.1);
-    // La zone de toucher (44 px centrés sur la poignée) reste dans la fenêtre et dans l'aperçu.
     const cx = b.x + b.width / 2;
     const cy = b.y + b.height / 2;
-    for (const [v, lo, hi, what] of [
-      [cx - 22, Math.max(0, zone.x), 0, 'gauche'],
-      [cy - 22, Math.max(0, zone.y), 0, 'haut'],
-    ] as const) expect(v, `${name} : bord ${what}`).toBeGreaterThanOrEqual(lo - 0.5 + hi);
+    expect(cx - 22, `${name} : bord gauche`).toBeGreaterThanOrEqual(Math.max(0, zone.x) - 0.5);
+    expect(cy - 22, `${name} : bord haut`).toBeGreaterThanOrEqual(zone.y - 0.5);
     expect(cx + 22, `${name} : bord droit`).toBeLessThanOrEqual(Math.min(390, zone.x + zone.width) + 0.5);
     expect(cy + 22, `${name} : bord bas`).toBeLessThanOrEqual(zone.y + zone.height + 0.5);
+    // Distance du centre de la poignée au coin de l'élément, en valeur absolue sur chaque axe.
+    const cornerX = name.endsWith('e') ? body.x + body.width : body.x;
+    const cornerY = name.startsWith('s') ? body.y + body.height : body.y;
+    dist[name] = [Math.round(Math.abs(cx - cornerX)), Math.round(Math.abs(cy - cornerY))];
   }
+  expect(Object.keys(dist).sort()).toEqual(['ne', 'nw', 'se', 'sw']);
+  const all = Object.values(dist);
+  for (const d of all) expect(d).toEqual(all[0]);
+  // Le corps de l'élément n'est recouvert par aucune poignée : le déplacement reste possible.
+  const hit = await page.evaluate(([x, y]) => (document.elementFromPoint(x!, y!) as HTMLElement | null)?.closest('.item')?.getAttribute('data-kind'), [body.x + body.width / 2, body.y + body.height / 2]);
+  expect(hit).toBe('webcam');
+});
+
+test('rangée Ajouter, nom, Supprimer : une seule ligne à 390 px, sans débordement', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  await sceneBtn(page, 'Jeu + Webcam').click();
+  await selectItem(page, 'webcam');
+  const ajouter = await box(page.getByRole('button', { name: 'Ajouter' }));
+  const supprimer = await box(page.locator('#outil-supprimer'));
+  const nom = await box(page.locator('#outil-label'));
+  const cy = (b: Box) => b.y + b.height / 2;
+  expect(Math.abs(cy(ajouter) - cy(supprimer))).toBeLessThanOrEqual(2);
+  expect(Math.abs(cy(ajouter) - cy(nom))).toBeLessThanOrEqual(2);
+  expect(ajouter.x + ajouter.width).toBeLessThanOrEqual(nom.x + 1);
+  expect(nom.x + nom.width).toBeLessThanOrEqual(supprimer.x + 1);
+  expect(supprimer.x + supprimer.width).toBeLessThanOrEqual(390);
+  const ov = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(ov).toBeLessThanOrEqual(0);
+  // Un élément texte ajoute son champ : la rangée tient toujours sur une ligne.
+  await page.getByRole('button', { name: 'Ajouter' }).click();
+  await page.locator('#ajouter-texte').click();
+  const champ = await box(page.locator('#outil-champ'));
+  const supprimer2 = await box(page.locator('#outil-supprimer'));
+  expect(Math.abs(cy(champ) - cy(supprimer2))).toBeLessThanOrEqual(2);
+  expect(champ.width).toBeGreaterThan(40);
+  const ov2 = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(ov2).toBeLessThanOrEqual(0);
+  expect(supprimer2.x + supprimer2.width).toBeLessThanOrEqual(390);
+  mkdirSync(shots, { recursive: true });
+  await page.screenshot({ path: `${shots}/iphone-rangee-outils.png` });
+});
+
+test('l\'encoche du panneau de connexion Twitch existe, alignée sur le bord droit du bouton', async ({ page }) => {
+  await open(page, '?login=0');
+  const bouton = page.getByRole('button', { name: 'Se connecter à Twitch' });
+  await bouton.click();
+  const panneau = page.locator('#connexion-panneau');
+  await expect(panneau).toBeVisible();
+  await settled(bouton);
+  const n = await panneau.evaluate((e) => {
+    const b = getComputedStyle(e, '::before');
+    return { content: b.content, clip: b.clipPath, w: parseFloat(b.width), h: parseFloat(b.height), end: b.insetInlineEnd, top: b.insetBlockStart };
+  });
+  expect(n.content).not.toBe('none');
+  expect(n.clip).toContain('polygon');
+  expect(n.w).toBeGreaterThan(0);
+  expect(n.h).toBeGreaterThan(0);
+  expect(n.end).toBe('22px');
+  expect(n.top).toBe('-6px');
+  // Le panneau et le bouton partagent le bord droit : l'encoche pointe vers le bouton.
+  const p = await box(panneau);
+  const b = await box(bouton);
+  expect(Math.abs(p.x + p.width - (b.x + b.width))).toBeLessThanOrEqual(1);
+  await insideViewport(page, panneau, 'panneau Twitch');
+  mkdirSync(shots, { recursive: true });
+  await page.screenshot({ path: `${shots}/${test.info().project.name}-connexion-encoche.png` });
+});
+
+test('le compte à rebours n\'est dessiné qu\'une fois dans l\'aperçu', async ({ page }) => {
+  await open(page);
+  const chrono = item(page, 'countdown');
+  await expect(chrono).toHaveCount(1);
+  await expect(chrono).toHaveText(/^0[0-5]:\d\d$/);
+  // Un seul nœud porte le texte : ni doublon de sélection, ni second élément superposé.
+  const nodes = await page.locator('#cadre').evaluate((c) => [...c.querySelectorAll('*')].filter((e) => /^\d\d:\d\d$/.test(e.textContent ?? '') && e.children.length === 0).length);
+  expect(nodes).toBe(1);
+  await chrono.click();
+  await expect(chrono).toHaveCount(1);
+  const nodes2 = await page.locator('#cadre').evaluate((c) => [...c.querySelectorAll('*')].filter((e) => /^\d\d:\d\d$/.test(e.textContent ?? '') && e.children.length === 0).length);
+  expect(nodes2).toBe(1);
 });
 
 test('menu Ajouter sur iPhone : dans la fenêtre, au-dessus du bouton, sans déborder', async ({ page }) => {
