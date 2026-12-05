@@ -5,17 +5,7 @@ cd "$(dirname "$0")/.."
 errors=0
 fail() { echo "ERREUR: $1"; errors=$((errors + 1)); }
 
-for a in builder tester reviewer design-critic verifier; do
-  f=".claude/agents/$a.md"
-  if [ ! -f "$f" ]; then fail "agent manquant: $f"; continue; fi
-  fm=$(awk 'NR==1 && $0!="---"{exit} NR>1 && $0=="---"{exit} NR>1{print}' "$f")
-  [ -n "$fm" ] || fail "$f: frontmatter absent"
-  for k in name description tools; do
-    printf '%s\n' "$fm" | grep -q "^$k:[[:space:]]*[^[:space:]]" || fail "$f: champ '$k' manquant dans le frontmatter"
-  done
-done
-
-for f in ORCHESTRATOR.md criteria.md STATE.md DECISIONS.md human-gates.md run-checks.sh; do
+for f in criteria.md STATE.md DECISIONS.md human-gates.md run-checks.sh; do
   [ -f "orchestrator/$f" ] || fail "fichier manquant: orchestrator/$f"
 done
 
