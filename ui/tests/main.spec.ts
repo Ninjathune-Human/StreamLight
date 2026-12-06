@@ -183,6 +183,12 @@ async function audit44(page: Page, label: string): Promise<void> {
         if (parseFloat(b.width) < 43.9 || parseFloat(b.height) < 43.9) out.push(`SEPARATEUR zone ${b.width}x${b.height}`);
         continue;
       }
+      if (el.classList.contains('calque-bouton')) {
+        // Rang de 42 px à la souris : la zone de clic (::before) s'étend à 44 px.
+        const b = getComputedStyle(el, '::before');
+        if (r.height < 43.99 && parseFloat(b.height) < 43.9) out.push(`CALQUE zone ${b.height}`);
+        continue;
+      }
       if (el.classList.contains('item')) {
         // Contenu de l'aperçu : le dessin garde la géométrie du flux, la zone d'appui (::before) s'étend à 44 px.
         const b = getComputedStyle(el, '::before');
@@ -2225,14 +2231,14 @@ const frameCalls = async (page: Page) => (await calls(page, 'set_result_frame'))
 test('Résultat : côte à côte avec le plan en large (plus large que le plan), au-dessus du plan en étroit, 16:9 conservé', async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
   await open(page);
-  const plan = await box(page.locator('#cadre'));
-  const res = await box(page.locator('#resultat-cadre'));
+  const plan = await docBox(page.locator('#cadre'));
+  const res = await docBox(page.locator('#resultat-cadre'));
   expect(res.x).toBeGreaterThan(plan.x + plan.width - 1);
   for (const b of [plan, res]) expect(Math.abs(b.width / b.height - 16 / 9)).toBeLessThan(0.03);
   expect(res.width).toBeGreaterThan(plan.width);
   await page.setViewportSize({ width: 800, height: 1100 });
-  const plan2 = await box(page.locator('#cadre'));
-  const res2 = await box(page.locator('#resultat-cadre'));
+  const plan2 = await docBox(page.locator('#cadre'));
+  const res2 = await docBox(page.locator('#resultat-cadre'));
   expect(plan2.y).toBeGreaterThan(res2.y + res2.height - 1);
   for (const b of [plan2, res2]) expect(Math.abs(b.width / b.height - 16 / 9)).toBeLessThan(0.03);
   // Titres lisibles pour les deux vues.
@@ -2525,6 +2531,102 @@ test('scènes : la vignette de la scène choisie suit les modifications du Plan'
   await expect(sceneBtn(page, 'Jeu').locator('.bloc[data-type="countdown"]')).toHaveCount(1);
   await page.locator('#outil-supprimer').click();
   await expect(sceneBtn(page, 'Jeu').locator('.bloc')).toHaveCount(1);
+});
+
+// ---------------------------------------------------------------------------
+// Calques et réglage de l'élément (reprise Régie, lot R1)
+
+const rang = (page: Page, i: number) => page.locator('#calques > li').nth(i);
+
+test('calques : un rang par élément, le plus haut de l\'empilement en premier, avec son libellé et son détail', async ({ page }) => {
+  await open(page);
+  const rangs = page.locator('#calques > li');
+  await expect(rangs).toHaveCount(4);
+  const lignes = await rangs.evaluateAll((els) => els.map((e) => [e.querySelector('.calque-bouton')!.textContent, e.querySelector('.calque-detail')!.textContent]));
+  expect(lignes).toEqual([['Bienvenue', 'Texte'], ['Compte à rebours', '5 min'], ['Le direct commence bientôt', 'Texte'], ['Fond', 'Nocturne']]);
+  await expect(rang(page, 0).locator('.calque-bouton')).toHaveAccessibleName('Texte : Bienvenue');
+  await sceneBtn(page, 'Jeu + Webcam').click();
+  const l2 = await page.locator('#calques > li').evaluateAll((els) => els.map((e) => [e.querySelector('.calque-bouton')!.textContent, e.querySelector('.calque-detail')!.textContent]));
+  expect(l2).toEqual([['Webcam', 'Webcam'], ['Écran', 'Écran']]);
+  // Aucun oeil de calque : un seul bouton par rang, celui qui sélectionne.
+  await expect(page.locator('#calques button')).toHaveCount(2);
+  await expect(page.locator('#calques [aria-label*="fficher"], #calques [aria-label*="asquer"]')).toHaveCount(0);
+});
+
+test('calques : cliquer un rang sélectionne l\'élément du Plan et inversement, Échap désélectionne', async ({ page }) => {
+  await open(page);
+  // Rang -> Plan : le deuxième rang (haut en bas) est le compte à rebours, indice 2.
+  await rang(page, 1).locator('.calque-bouton').click();
+  await expect(rang(page, 1)).toHaveAttribute('aria-current', 'true');
+  await expect(page.locator('#cadre .item[data-kind="countdown"]')).toHaveAttribute('data-selected', 'true');
+  await expect(rang(page, 0)).not.toHaveAttribute('aria-current', 'true');
+  expect(await page.locator('#calques > li[aria-current="true"]').count()).toBe(1);
+  // Plan -> rang.
+  await page.keyboard.press('Escape');
+  await selectItem(page, 'text');
+  await expect(page.locator('#calques > li[aria-current="true"]')).toHaveCount(1);
+  await expect(page.locator('#calques > li[aria-current="true"] .calque-detail')).toHaveText('Texte');
+  // Échap désélectionne partout.
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#calques > li[aria-current="true"]')).toHaveCount(0);
+  await expect(page.locator('#cadre .item[data-selected="true"]')).toHaveCount(0);
+  // Rang sélectionné : fond et contour d'accent.
+  await rang(page, 3).locator('.calque-bouton').click();
+  await expect(rang(page, 3)).toHaveCSS('background-color', 'rgba(169, 139, 255, 0.14)');
+  await expect(rang(page, 3)).toHaveCSS('box-shadow', /rgba\(169, 139, 255, 0\.5\) 0px 0px 0px 1px inset/);
+  // Le focus clavier reste sur le rang cliqué.
+  await expect(rang(page, 3).locator('.calque-bouton')).toBeFocused();
+});
+
+test('calques : le clavier sélectionne un rang (Entrée) et Suppr supprime l\'élément sélectionné', async ({ page }) => {
+  await open(page);
+  await rang(page, 0).locator('.calque-bouton').focus();
+  await page.keyboard.press('Enter');
+  await expect(rang(page, 0)).toHaveAttribute('aria-current', 'true');
+  await expect(page.locator('#cadre .item[data-selected="true"]')).toHaveCount(1);
+  await page.keyboard.press('Delete');
+  await expect(page.locator('#cadre .item')).toHaveCount(3);
+  await expect(page.locator('#calques > li')).toHaveCount(3);
+  expect((await lastSaved(page)).items).toHaveLength(3);
+});
+
+test('calques : le réglage de l\'élément est sous la liste, au même endroit quel que soit l\'élément', async ({ page }) => {
+  await open(page);
+  const liste = await docBox(page.locator('#calques'));
+  const places: number[] = [];
+  for (const i of [0, 1, 2, 3]) {
+    await rang(page, i).locator('.calque-bouton').click();
+    const r = await docBox(page.locator('#outils-actif'));
+    expect(r.y).toBeGreaterThanOrEqual(liste.y + liste.height - 1);
+    places.push(Math.round(r.y));
+  }
+  expect(new Set(places).size).toBe(1);
+  // Le texte se règle là : champ, puis le rang suit la saisie.
+  await rang(page, 0).locator('.calque-bouton').click();
+  await page.locator('#outil-champ').fill('Salut');
+  await expect(rang(page, 0).locator('.calque-bouton')).toHaveText('Salut');
+  // Un compte à rebours : les minutes se règlent sous la liste et le détail suit.
+  await rang(page, 1).locator('.calque-bouton').click();
+  await page.locator('#outil-champ').fill('12');
+  await page.locator('#outil-champ').press('Enter');
+  await expect(rang(page, 1).locator('.calque-detail')).toHaveText('12 min');
+  // Le Fond : un menu Thème.
+  await rang(page, 3).locator('.calque-bouton').click();
+  await expect(page.locator('#theme-bouton')).toBeVisible();
+  // Webcam : Miroir.
+  await sceneBtn(page, 'Jeu + Webcam').click();
+  await rang(page, 0).locator('.calque-bouton').click();
+  await expect(page.locator('#outil-miroir')).toBeVisible();
+});
+
+test('calques : rang de 42 px à la souris et 44 px au toucher, zone de clic de 44 px au moins', async ({ page }, info) => {
+  await open(page);
+  const attendu = info.project.name === 'main-desktop' ? 42 : 44;
+  for (const li of await page.locator('#calques > li').all()) {
+    const b = await docBox(li);
+    expect(b.height).toBe(attendu);
+    expect((await hit(li.locator('.calque-bouton'))).height).toBeGreaterThanOrEqual(43.9);
+  }
 });
 
 // ---------------------------------------------------------------------------

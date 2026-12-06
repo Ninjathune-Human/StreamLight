@@ -166,7 +166,7 @@ h1, h2, p, dl, dd { margin: 0; }
 }
 @media (min-width: 960px) {
   /* Les cadres se dimensionnent par la place disponible, en largeur comme en hauteur. */
-  .scene-zone { flex: 1; min-block-size: 0; container-type: size; display: grid; justify-content: center; align-content: start; }
+  .scene-zone { flex: 1; min-block-size: 8rem; container-type: size; display: grid; justify-content: center; align-content: start; }
   .moniteur-zone { flex: 1; min-block-size: 0; container-type: size; }
   #cadre { inline-size: min(100cqw, calc(100cqh * 16 / 9)); }
   .moniteur { inline-size: min(100cqw, calc((100cqh - var(--bandeau-h) - var(--flux-h)) * 16 / 9)); }
@@ -214,6 +214,23 @@ h1, h2, p, dl, dd { margin: 0; }
 .guide[data-axe="x"] { inset-block: 0; inline-size: 1px; translate: -.5px 0; }
 .guide[data-axe="y"] { inset-inline: 0; block-size: 1px; translate: 0 -.5px; }
 
+/* Calques : une liste sous le Plan, un rang par élément, le plus haut de l'empilement en premier */
+.calques-zone { flex: 0 1 auto; min-block-size: 0; display: flex; flex-direction: column; margin-block-start: 8px; --rang-h: 42px; }
+.calques-zone .rubrique { margin: 4px 0 6px; flex: none; }
+.calques { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; min-block-size: 0; overflow-y: auto; scrollbar-width: thin; }
+.calque { flex: none; display: flex; align-items: center; gap: 4px; block-size: var(--rang-h); border-radius: 8px; transition: background-color .15s, box-shadow .15s; }
+.calque[aria-current="true"] { background: rgba(169, 139, 255, .14); box-shadow: inset 0 0 0 1px rgba(169, 139, 255, .5); }
+.calque-bouton {
+  position: relative; flex: 1; min-inline-size: 0; block-size: 100%; padding: 0 8px 0 12px; border: 0; border-radius: 8px; background: transparent; color: var(--text);
+  font: inherit; font-weight: 500; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.calque[aria-current="true"] .calque-bouton { font-weight: 650; }
+/* Zone de clic de 44 px au moins, sans changer le dessin du rang (42 px à la souris) */
+.calque-bouton::before { content: ""; position: absolute; inset-inline: 0; inset-block: min(0px, calc((100% - 44px) / 2)); }
+.calque-bouton:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+@media (hover: hover) { .calque:not([aria-current="true"]):hover { background: var(--surface); } }
+.calque-detail { flex: none; padding-inline-end: 14px; font-size: .8125rem; color: var(--text-2); white-space: nowrap; }
+@media (pointer: coarse) { .calques-zone { --rang-h: 44px; } }
 /* Rangée d'outils sous l'aperçu : « Ajouter » ne bouge jamais */
 .outils { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-block-size: 44px; flex: none; }
 .aide { flex: 1 1 14rem; font-size: .875rem; color: var(--text-2); }

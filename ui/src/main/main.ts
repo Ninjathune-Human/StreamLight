@@ -378,6 +378,54 @@ function main(): void {
     }
   }
 
+  // Calques : une liste sous le Plan, le plus haut de l'empilement en premier ; cliquer un rang sélectionne l'élément.
+  const calquesListe = $('calques');
+
+  function detailDe(it: SceneItem): string {
+    switch (it.kind.type) {
+      case 'Screen': return 'Écran';
+      case 'Webcam': return 'Webcam';
+      case 'Text': return 'Texte';
+      case 'Countdown': return `${minutesFromSeconds(it.kind.durationSecs)} min`;
+      case 'Background': {
+        const theme = it.kind.theme;
+        return themes.find((t) => t.id === theme)?.name ?? theme;
+      }
+    }
+  }
+
+  function renderCalques(): void {
+    const actif = document.activeElement;
+    const focus = actif instanceof HTMLElement && calquesListe.contains(actif) ? Number(actif.closest<HTMLElement>('li')?.dataset.index ?? -1) : -1;
+    const items = currentScene(state)?.items ?? [];
+    calquesListe.replaceChildren();
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      const it = items[i]!;
+      const li = el('li', 'calque');
+      li.dataset.index = String(i);
+      const b = el('button', 'calque-bouton', it.kind.type === 'Text' ? (it.kind.text.trim() === '' ? 'Texte vide' : it.kind.text) : itemLabel(it));
+      b.type = 'button';
+      b.setAttribute('aria-label', itemLabel(it));
+      b.addEventListener('click', () => {
+        if (state.selected !== i) select(i);
+      });
+      li.append(b, el('span', 'calque-detail', detailDe(it)));
+      calquesListe.append(li);
+    }
+    syncCalques();
+    if (focus >= 0) calquesListe.querySelector<HTMLElement>(`li[data-index="${focus}"] .calque-bouton`)?.focus();
+  }
+
+  /** Rang sélectionné : suit la sélection du Plan sans recréer la liste (le focus clavier reste en place). */
+  function syncCalques(): void {
+    for (const li of calquesListe.querySelectorAll<HTMLElement>(':scope > li')) {
+      const sel = Number(li.dataset.index) === state.selected;
+      if (sel) li.setAttribute('aria-current', 'true');
+      else li.removeAttribute('aria-current');
+      li.querySelector('.calque-bouton')!.setAttribute('aria-pressed', String(sel));
+    }
+  }
+
   function renderItems(): void {
     abortDrag();
     for (const e of itemEls()) e.remove();
@@ -393,11 +441,13 @@ function main(): void {
       paintContent(e, it);
       cadre.append(e);
     });
+    renderCalques();
     syncSelection();
   }
 
   /** Poignées et état de sélection, sans recréer les éléments (le geste en cours doit survivre). */
   function syncSelection(): void {
+    syncCalques();
     itemEls().forEach((e, i) => {
       const sel = i === state.selected;
       e.dataset.selected = String(sel);
@@ -678,6 +728,7 @@ function main(): void {
     const e = itemAt(state.selected);
     const now = selectedItem();
     if (e && now) paintContent(e, now);
+    renderCalques();
   });
 
   outilChamp.addEventListener('change', () => {
@@ -698,6 +749,7 @@ function main(): void {
       const e = itemAt(index);
       const now = selectedItem();
       if (e && now) paintContent(e, now);
+      renderCalques();
       persist();
     }
   });
@@ -730,7 +782,7 @@ function main(): void {
     const a = document.activeElement;
     const inField = a instanceof HTMLInputElement || a instanceof HTMLTextAreaElement || a instanceof HTMLSelectElement || (a as HTMLElement | null)?.isContentEditable;
     if (inField) return;
-    if (a && a !== document.body && !cadre.contains(a)) return;
+    if (a && a !== document.body && !cadre.contains(a) && !calquesListe.contains(a)) return;
     ev.preventDefault();
     deleteSelected();
   });
@@ -791,6 +843,7 @@ function main(): void {
   async function fillThemes(): Promise<void> {
     try {
       themes = await api.listThemes();
+      renderCalques();
     } catch (e) {
       showError(e);
     }
@@ -821,6 +874,7 @@ function main(): void {
         const e = itemAt(index);
         const now = selectedItem();
         if (e && now) paintContent(e, now);
+        renderCalques();
         renderTools(false);
         persist();
       });
