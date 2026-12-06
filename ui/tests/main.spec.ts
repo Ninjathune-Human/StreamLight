@@ -2798,6 +2798,75 @@ for (const [w, h] of [[1440, 900], [1280, 600], [3440, 1440]] as const) {
   });
 }
 
+test('Plan : étiquettes en casse normale, Archivo 500, 12 px, sans interlettrage', async ({ page }) => {
+  await open(page, '?scene=Jeu%20%2B%20Webcam');
+  const etiquettes = page.locator('#cadre .etiquette');
+  await expect(etiquettes).toHaveText(['Écran', 'Webcam']);
+  for (const e of await etiquettes.all()) {
+    const st = await e.evaluate((el) => { const c = getComputedStyle(el); return { t: c.textTransform, l: c.letterSpacing, w: c.fontWeight, s: c.fontSize, f: c.fontFamily }; });
+    expect(st.t).toBe('none');
+    expect(st.l).toBe('normal');
+    expect(st.w).toBe('500');
+    expect(st.s).toBe('12px');
+    expect(st.f).toContain('Archivo');
+  }
+});
+
+test('Plan : Calques juste sous le cadre, puis le réglage ; le vide va en bas de la colonne', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page);
+  const zone = await docBox(page.locator('#scene-zone'));
+  const calques = await docBox(page.locator('#calques'));
+  const bloc = await docBox(page.locator('.calques-zone'));
+  expect(calques.y - (zone.y + zone.height)).toBeGreaterThanOrEqual(0);
+  expect(calques.y - (zone.y + zone.height)).toBeLessThan(24);
+  expect(bloc.y - (zone.y + zone.height)).toBeLessThan(12.5);
+  // Le réglage de l'élément suit la liste, sans vide entre les deux.
+  const outils = await docBox(page.locator('.outils'));
+  expect(outils.y - (calques.y + calques.height)).toBeLessThan(40);
+  // Rien ne déborde de la colonne, la page ne défile pas.
+  const vue = await docBox(page.locator('#vue-plan'));
+  expect(outils.y + outils.height).toBeLessThanOrEqual(vue.y + vue.height + 1);
+  expect(await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)).toBeLessThanOrEqual(0);
+});
+
+test('Plan : avec douze éléments c\'est la liste des calques qui défile, pas la page', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page);
+  for (let i = 0; i < 8; i += 1) {
+    await page.locator('#ajouter-bouton').click();
+    await page.locator('#ajouter-texte').click();
+  }
+  await expect(page.locator('#calques .calque')).toHaveCount(12);
+  expect(await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)).toBeLessThanOrEqual(0);
+  const liste = page.locator('#calques');
+  expect(await liste.evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true);
+  const vue = await docBox(page.locator('#vue-plan'));
+  const outils = await docBox(page.locator('.outils'));
+  expect(outils.y + outils.height).toBeLessThanOrEqual(vue.y + vue.height + 1);
+  const zone = await docBox(page.locator('#scene-zone'));
+  const calques = await docBox(liste);
+  expect(calques.y - (zone.y + zone.height)).toBeLessThan(24);
+});
+
+test('mixeur : les icônes des boutons Actif et Coupé sont des tracés au trait, sans remplissage', async ({ page }) => {
+  await open(page);
+  for (const id of ['muet-mic', 'muet-bureau']) {
+    const formes = page.locator(`#${id} svg`);
+    const st = await formes.evaluate((svg) => {
+      const c = getComputedStyle(svg);
+      const enfants = [...svg.querySelectorAll('path, rect')].map((e) => { const x = getComputedStyle(e); return { fill: x.fill, stroke: x.stroke, w: x.strokeWidth }; });
+      return { fill: c.fill, stroke: c.stroke, enfants };
+    });
+    expect(st.enfants.length).toBeGreaterThan(0);
+    for (const e of st.enfants) {
+      expect(e.fill, `${id} : fill`).toBe('none');
+      expect(e.stroke, `${id} : stroke`).not.toBe('none');
+      expect(parseFloat(e.w)).toBeGreaterThan(0);
+    }
+  }
+});
+
 test('structure : iPad portrait, ordre vertical Résultat, Scènes, Mixeur, Plan', async ({ page }) => {
   await page.setViewportSize({ width: 820, height: 1180 });
   await open(page);
