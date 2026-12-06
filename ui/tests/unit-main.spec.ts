@@ -10,7 +10,7 @@ import {
   snapResize,
   type Handle,
 } from '../src/main/geometry';
-import { formatCountdown, formatDuration, minutesFromTarget, parseMinutes, targetFromMinutes } from '../src/main/clock';
+import { formatCountdown, formatDuration, minutesFromSeconds, parseMinutes, secondsFromMinutes } from '../src/main/clock';
 import { initialState, reduce, currentScene, type State } from '../src/main/scenes';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -163,23 +163,20 @@ test.describe('geometrie : aimantation', () => {
 });
 
 test.describe('horloge', () => {
-  const now = 1_000_000_000_000;
-  const t = (s: number) => Math.floor(now / 1000) + s;
-  test('MM:SS sous une heure, HH:MM:SS au-dela', () => {
-    expect(formatCountdown(t(300), now)).toBe('05:00');
-    expect(formatCountdown(t(59), now)).toBe('00:59');
-    expect(formatCountdown(t(3599), now)).toBe('59:59');
-    expect(formatCountdown(t(3600), now)).toBe('01:00:00');
-    expect(formatCountdown(t(3725), now)).toBe('01:02:05');
+  test('MM:SS sous une heure, HH:MM:SS au-dela : la duree entiere, figee', () => {
+    expect(formatCountdown(300)).toBe('05:00');
+    expect(formatCountdown(59)).toBe('00:59');
+    expect(formatCountdown(3599)).toBe('59:59');
+    expect(formatCountdown(3600)).toBe('01:00:00');
+    expect(formatCountdown(3725)).toBe('01:02:05');
   });
-  test('les fractions de seconde sont arrondies au-dessus (jamais 00:00 avant la fin)', () => {
-    expect(formatCountdown(t(10), now - 500)).toBe('00:11');
-    expect(formatCountdown(Math.floor(now / 1000) + 1, now + 500)).toBe('00:01');
+  test('les fractions de seconde sont arrondies au-dessus', () => {
+    expect(formatCountdown(10.4)).toBe('00:11');
   });
-  test('cible passee ou non definie (epoque) : 00:00', () => {
-    expect(formatCountdown(t(-5), now)).toBe('00:00');
-    expect(formatCountdown(0, now)).toBe('00:00');
-    expect(formatCountdown(Number.NaN, now)).toBe('00:00');
+  test('duree nulle, negative ou invalide : 00:00', () => {
+    expect(formatCountdown(0)).toBe('00:00');
+    expect(formatCountdown(-5)).toBe('00:00');
+    expect(formatCountdown(Number.NaN)).toBe('00:00');
   });
   test('duree HH:MM:SS', () => {
     expect(formatDuration(0)).toBe('00:00:00');
@@ -188,7 +185,7 @@ test.describe('horloge', () => {
     expect(formatDuration(-4)).toBe('00:00:00');
     expect(formatDuration(59.9)).toBe('00:00:59');
   });
-  test('minutes : analyse, bornes, cible', () => {
+  test('minutes : analyse, bornes, duree', () => {
     expect(parseMinutes('5')).toBe(5);
     expect(parseMinutes(' 12 ')).toBe(12);
     expect(parseMinutes('0')).toBeNull();
@@ -198,11 +195,11 @@ test.describe('horloge', () => {
     expect(parseMinutes('1441')).toBeNull();
     expect(parseMinutes('1440')).toBe(1440);
     expect(parseMinutes('2,5')).toBeNull();
-    expect(targetFromMinutes(5, now)).toBe(t(300));
-    expect(minutesFromTarget(t(300), now)).toBe(5);
-    expect(minutesFromTarget(t(301), now)).toBe(6);
-    expect(minutesFromTarget(t(-10), now)).toBe(5);
-    expect(minutesFromTarget(0, now)).toBe(5);
+    expect(secondsFromMinutes(5)).toBe(300);
+    expect(minutesFromSeconds(300)).toBe(5);
+    expect(minutesFromSeconds(301)).toBe(6);
+    expect(minutesFromSeconds(0)).toBe(5);
+    expect(minutesFromSeconds(-10)).toBe(5);
   });
 });
 
@@ -238,9 +235,9 @@ test.describe('reducteur de scenes', () => {
     const it = currentScene(s)!.items[1]!;
     expect(it.kind).toEqual({ type: 'Text', text: 'Texte' });
     inside(it.transform);
-    s = reduce(s, { type: 'addCountdown', targetUnixSecs: 1234 });
+    s = reduce(s, { type: 'addCountdown', durationSecs: 1234 });
     const c = currentScene(s)!.items[2]!;
-    expect(c.kind).toEqual({ type: 'Countdown', targetUnixSecs: 1234 });
+    expect(c.kind).toEqual({ type: 'Countdown', durationSecs: 1234 });
     expect(s.selected).toBe(2);
     expect(s.scenes[1]!.items).toHaveLength(0);
   });
@@ -266,10 +263,23 @@ test.describe('reducteur de scenes', () => {
     expect(k.type === 'Text' && k.text.length).toBe(200);
   });
   test('setCountdown seulement sur un compte a rebours', () => {
-    let s = reduce(loaded(), { type: 'addCountdown', targetUnixSecs: 10 });
-    s = reduce(s, { type: 'setCountdown', index: 1, targetUnixSecs: 99 });
-    expect(currentScene(s)!.items[1]!.kind).toEqual({ type: 'Countdown', targetUnixSecs: 99 });
-    expect(reduce(s, { type: 'setCountdown', index: 0, targetUnixSecs: 1 })).toBe(s);
+    let s = reduce(loaded(), { type: 'addCountdown', durationSecs: 10 });
+    s = reduce(s, { type: 'setCountdown', index: 1, durationSecs: 99 });
+    expect(currentScene(s)!.items[1]!.kind).toEqual({ type: 'Countdown', durationSecs: 99 });
+    expect(reduce(s, { type: 'setCountdown', index: 0, durationSecs: 1 })).toBe(s);
+  });
+  test('le fond ne se deplace pas ; son theme se change ; il reste au plus bas', () => {
+    const fond: Scene[] = [{ name: 'A', items: [
+      { kind: { type: 'Background', theme: 'nocturne', clip: 'starting' }, transform: { x: 0, y: 0, w: 1, h: 1 } },
+      { kind: { type: 'Screen' }, transform: { x: 0, y: 0, w: 1, h: 1 } },
+    ] }];
+    let s = reduce(initialState(), { type: 'load', scenes: fond });
+    expect(reduce(s, { type: 'setTransform', index: 0, transform: { x: 0.5, y: 0.5, w: 0.2, h: 0.2 } })).toBe(s);
+    s = reduce(s, { type: 'setTheme', index: 0, theme: 'aurore' });
+    expect(currentScene(s)!.items[0]!.kind).toEqual({ type: 'Background', theme: 'aurore', clip: 'starting' });
+    expect(reduce(s, { type: 'setTheme', index: 1, theme: 'x' })).toBe(s);
+    s = reduce(s, { type: 'addText' });
+    expect(currentScene(s)!.items[0]!.kind.type).toBe('Background');
   });
   test('suppression : retire l\'element et efface la selection', () => {
     let s = reduce(loaded(), { type: 'addText' });
@@ -358,6 +368,9 @@ async function callEverything(api: ReturnType<typeof tauriApi>): Promise<void> {
   await api.setMicrophone('Microphone (NVIDIA Broadcast)');
   await api.setMuted('Mic', true);
   await api.getLevels();
+  await api.listThemes();
+  await api.getPauseMute();
+  await api.setPauseMute(true);
   await api.openPreviewWindow();
   await api.closePreviewWindow();
   await api.quitAfterStop();
@@ -366,7 +379,7 @@ async function callEverything(api: ReturnType<typeof tauriApi>): Promise<void> {
 test.describe('tauriApi : noms de commandes et clés d\'arguments', () => {
   test('chaque commande appelée existe dans commands.rs, avec exactement les clés camelCase de ses paramètres', async () => {
     const contract = rustContract();
-    expect(contract.size).toBe(25);
+    expect(contract.size).toBe(28);
     const { tauri, log } = fakeTauri();
     await callEverything(tauriApi(tauri));
     expect(log.map((l) => l.cmd).sort()).toEqual([...contract.keys()].sort());
@@ -461,13 +474,9 @@ test.describe('tauriApi : noms de commandes et clés d\'arguments', () => {
 });
 
 test.describe('contrat : la fenêtre et le backend parlent des mêmes données', () => {
-  test('les scènes par défaut du mock sont celles de la fixture JSON de crates/app (à l\'échéance près)', async () => {
+  test('les scènes par défaut du mock sont celles de la fixture JSON de crates/app (celles de default_scenes)', async () => {
     const fixture = JSON.parse(readFileSync(resolve(here, '../../crates/app/tests/fixtures/scenes.json'), 'utf8')) as Scene[];
     const scenes = await createMockApi().listScenes();
-    const fixedTarget = (fixture[0]!.items[0]!.kind as { targetUnixSecs: number }).targetUnixSecs;
-    const first = scenes[0]!.items[0]!.kind;
-    expect(first.type).toBe('Countdown');
-    (first as { targetUnixSecs: number }).targetUnixSecs = fixedTarget;
     expect(scenes).toEqual(fixture);
   });
 

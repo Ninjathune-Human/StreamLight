@@ -53,6 +53,8 @@ const SCENE_CHANNEL: u32 = 0;
 const SRC_SCREEN: &str = "monitor_capture";
 const SRC_WEBCAM: &str = "dshow_input";
 const SRC_TEXT: &str = "text_gdiplus";
+const SRC_MEDIA: &str = "ffmpeg_source";
+const SRC_COLOR: &str = "color_source";
 const SRC_MIC: &str = "wasapi_input_capture";
 const SRC_DESKTOP: &str = "wasapi_output_capture";
 
@@ -146,6 +148,10 @@ pub struct ObsEngine {
     /// Avertissements de chaque source audio (micro, bureau), recopiés dans les scènes qui la réutilisent.
     audio_issues: RefCell<[Vec<String>; 2]>,
     mic_pref: Option<String>,
+    /// Thèmes d'écrans d'attente connus (boucles vidéo des éléments `Background`).
+    themes: Vec<studio_core::theme::Theme>,
+    /// Départ des comptes à rebours (voir `StreamEngine::set_countdown_start`).
+    countdown_start: Option<SystemTime>,
     mic_names: RefCell<Vec<String>>,
     muted: [bool; 2],
     meters: RefCell<[Option<(ObsVolumeMeter, SignalReceiver<VolumeMeterFrame>)>; 2]>,
@@ -224,6 +230,8 @@ impl ObsEngine {
             desktop_src: RefCell::new(None),
             audio_issues: RefCell::new([Vec::new(), Vec::new()]),
             mic_pref: None,
+            themes: Vec::new(),
+            countdown_start: None,
             mic_names: RefCell::new(Vec::new()),
             muted: [false; 2],
             meters: RefCell::new([None, None]),
@@ -243,7 +251,7 @@ impl ObsEngine {
         let Some(key) = self.current.clone() else { return Ok(()) };
         let Some(slot) = self.slots.get(&key) else { return Ok(()) };
         for (countdown, item) in &slot.countdowns {
-            let settings = self.text_settings(&countdown.display(now))?;
+            let settings = self.text_settings(&countdown.display(self.countdown_start, now))?;
             item.inner_source().update_settings(settings).map_err(backend)?;
         }
         Ok(())
@@ -485,8 +493,9 @@ impl ObsEngine {
                     .map_err(backend)?;
                 self.place(&item, &it.transform, false)
             }
+            ItemKind::Background { theme, clip } => self.add_background(slot, key, name, it, theme, clip),
             ItemKind::Countdown(c) => {
-                let settings = self.text_settings(&c.display(SystemTime::now()))?;
+                let settings = self.text_settings(&c.display(self.countdown_start, SystemTime::now()))?;
                 let item = self
                     .add_source(&mut slot.scene, SRC_TEXT, name, Some(settings))
                     .map_err(backend)?;
@@ -495,6 +504,60 @@ impl ObsEngine {
                 Ok(())
             }
         }
+    }
+
+    /// Élément « Fond » : boucle vidéo du thème (`ffmpeg_source`), ou couleur unie si le thème ou le fichier manque.
+    /// Réglages lus dans libobs 32.1.0 (`obs-ffmpeg-source.c`) : `is_local_file`, `local_file`, `looping`,
+    /// `hw_decode`, `restart_on_activate` (la scène qui redevient active repart à l'image 0), `close_when_inactive`
+    /// (le décodeur est libéré hors antenne) et `clear_on_media_end` (faux : pas d'image vide au raccord).
+    fn add_background(
+        &self,
+        slot: &mut Slot,
+        key: &str,
+        name: String,
+        it: &SceneItem,
+        theme: &str,
+        clip: &str,
+    ) -> Result<(), EngineError> {
+        let video = self
+            .themes
+            .iter()
+            .find(|t| t.id == theme)
+            .and_then(|t| t.clips.get(clip))
+            .map(|c| c.video.clone())
+            .filter(|p| p.is_file());
+        let item = match video {
+            Some(path) => {
+                let mut settings = self.context.data().map_err(backend)?;
+                settings
+                    .bulk_update()
+                    .set_bool("is_local_file", true)
+                    .set_string("local_file", path.to_string_lossy().into_owned())
+                    .set_bool("looping", true)
+                    .set_bool("hw_decode", true)
+                    .set_bool("restart_on_activate", true)
+                    .set_bool("close_when_inactive", true)
+                    .set_bool("clear_on_media_end", false)
+                    .apply()
+                    .map_err(backend)?;
+                diag::info(&format!("scène « {key} » : fond « {theme} / {clip} » ({})", path.display()));
+                self.add_source(&mut slot.scene, SRC_MEDIA, name, Some(settings)).map_err(backend)?
+            }
+            None => {
+                diag::warn(&format!("scène « {key} » : fond « {theme} / {clip} » introuvable, repli sur une couleur unie"));
+                slot.issues.push(format!("Le fond « {theme} » est introuvable : une couleur unie le remplace."));
+                let mut settings = self.context.data().map_err(backend)?;
+                settings
+                    .bulk_update()
+                    .set_int("color", 0xFF2A_1810)
+                    .set_int("width", i64::from(CANVAS_W))
+                    .set_int("height", i64::from(CANVAS_H))
+                    .apply()
+                    .map_err(backend)?;
+                self.add_source(&mut slot.scene, SRC_COLOR, name, Some(settings)).map_err(backend)?
+            }
+        };
+        self.place(&item, &it.transform, false)
     }
 
     /// Choisit la caméra : la première caméra physique (Elgato Facecam d'abord), une caméra
@@ -780,6 +843,10 @@ impl StreamEngine for ObsEngine {
             .unwrap_or_default()
     }
 
+    fn set_theme_catalog(&mut self, themes: Vec<studio_core::theme::Theme>) {
+        self.themes = themes;
+    }
+
     fn apply_scene(&mut self, s: &Scene) -> Result<(), EngineError> {
         let key = self.pick_key(s);
         if self.slots.get(&key).and_then(|sl| sl.def.as_ref()) != Some(s) {
@@ -866,6 +933,10 @@ impl StreamEngine for ObsEngine {
             AudioChannel::Mic => self.mic,
             AudioChannel::Desktop => self.desktop,
         }
+    }
+
+    fn set_countdown_start(&mut self, start: Option<SystemTime>) {
+        self.countdown_start = start;
     }
 
     fn tick_countdowns(&mut self, now: SystemTime) {

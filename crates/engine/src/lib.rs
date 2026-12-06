@@ -158,6 +158,8 @@ pub trait StreamEngine {
     fn native_preview_active(&self) -> bool {
         false
     }
+    /// Catalogue des thèmes d'écrans d'attente (chemins des boucles) ; sert aux éléments `Background`.
+    fn set_theme_catalog(&mut self, _themes: Vec<studio_core::theme::Theme>) {}
     /// Micros (périphériques d'entrée) vus par libobs, tous choisissables (NVIDIA Broadcast compris).
     fn microphone_devices(&self) -> Vec<String> {
         Vec::new()
@@ -179,6 +181,9 @@ pub trait StreamEngine {
     /// Met à jour le texte des comptes à rebours de la scène à l'antenne (appelée chaque seconde).
     /// Sans effet par défaut : seul le moteur réel dessine un texte.
     fn tick_countdowns(&mut self, _now: std::time::SystemTime) {}
+    /// Instant de départ des comptes à rebours de la scène à l'antenne (état d'exécution, jamais enregistré) :
+    /// `None` les fige à leur durée entière (hors direct), `Some(t)` les fait décroître depuis `t`.
+    fn set_countdown_start(&mut self, _start: Option<std::time::SystemTime>) {}
 }
 
 /// Échoue à la compilation sous Windows si `ObsEngine` n'est pas `Send` : `studio-app` le range dans

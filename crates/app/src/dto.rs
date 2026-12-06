@@ -1,7 +1,7 @@
 //! Formes JSON échangées avec la fenêtre principale (voir `ui/src/main/api.ts`), et leur
 //! conversion vers les types de `studio-core` (qui n'ont pas de serde).
 //!
-//! Les noms de champs suivent exactement le TypeScript : `type`, `text`, `targetUnixSecs`, `x`,
+//! Les noms de champs suivent exactement le TypeScript : `type`, `text`, `durationSecs`, `x`,
 //! `y`, `w`, `h`, `bitrateKbps`, etc. Aucune valeur de l'interface n'est crue : tout est borné ou
 //! refusé avec un message français.
 
@@ -9,7 +9,7 @@ use std::fmt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Deserializer, Serialize};
-use studio_core::countdown::Countdown;
+use studio_core::countdown::{Countdown, DEFAULT_DURATION};
 use studio_core::scene::{ItemKind, Scene, SceneItem, Transform};
 use studio_engine::{AudioChannel, EngineStats, StatsSnapshot};
 
@@ -21,8 +21,8 @@ pub const MAX_ITEMS: usize = 50;
 pub const MAX_NAME_CHARS: usize = 100;
 /// Nombre maximal de scènes.
 pub const MAX_SCENES: usize = 100;
-/// Plus grande échéance acceptée : 9999-12-31T23:59:59Z, en secondes Unix.
-pub const MAX_TARGET_UNIX_SECS: u64 = 253_402_300_799;
+/// Durée maximale d'un compte à rebours, en secondes (24 h).
+pub const MAX_DURATION_SECS: u64 = studio_core::countdown::MAX_DURATION_SECS;
 
 /// Scène ou liste de scènes refusée ; le message est affichable.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,14 +48,19 @@ pub struct TransformDto {
     pub h: f64,
 }
 
-/// `targetUnixSecs` : 0 = non définie. Les nombres décimaux sont tronqués ; les valeurs négatives,
-/// non finies ou au-delà de l'an 9999 sont refusées à la lecture.
-fn de_unix_secs<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+/// `durationSecs` : durée du compte à rebours en secondes. Les nombres décimaux sont tronqués ; les valeurs
+/// négatives, non finies ou au-delà de 24 h sont refusées à la lecture.
+fn de_duration_secs<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
     let v = f64::deserialize(d)?;
-    if !v.is_finite() || v < 0.0 || v > MAX_TARGET_UNIX_SECS as f64 {
-        return Err(serde::de::Error::custom("échéance du compte à rebours hors limites"));
+    if !v.is_finite() || v < 0.0 || v > MAX_DURATION_SECS as f64 {
+        return Err(serde::de::Error::custom("durée du compte à rebours hors limites"));
     }
     Ok(v.floor() as u64)
+}
+
+/// Durée absente (fichier ancien, qui n'enregistrait qu'une échéance absolue) : 5 minutes.
+fn default_duration_secs() -> u64 {
+    DEFAULT_DURATION.as_secs()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -67,8 +72,12 @@ pub enum ItemKindDto {
         text: String,
     },
     Countdown {
-        #[serde(rename = "targetUnixSecs", deserialize_with = "de_unix_secs")]
-        target_unix_secs: u64,
+        #[serde(rename = "durationSecs", default = "default_duration_secs", deserialize_with = "de_duration_secs")]
+        duration_secs: u64,
+    },
+    Background {
+        theme: String,
+        clip: String,
     },
 }
 
@@ -114,14 +123,8 @@ impl From<&Scene> for SceneDto {
                         ItemKind::Screen => ItemKindDto::Screen,
                         ItemKind::Webcam => ItemKindDto::Webcam,
                         ItemKind::Text(t) => ItemKindDto::Text { text: t.clone() },
-                        ItemKind::Countdown(c) => ItemKindDto::Countdown {
-                            // Avant 1970 : « non définie ».
-                            target_unix_secs: c
-                                .target
-                                .duration_since(UNIX_EPOCH)
-                                .map(|d| d.as_secs().min(MAX_TARGET_UNIX_SECS))
-                                .unwrap_or(0),
-                        },
+                        ItemKind::Background { theme, clip } => ItemKindDto::Background { theme: theme.clone(), clip: clip.clone() },
+                        ItemKind::Countdown(c) => ItemKindDto::Countdown { duration_secs: c.duration.as_secs().min(MAX_DURATION_SECS) },
                     },
                     transform: TransformDto::from(&i.transform),
                     mirror: i.mirror,
@@ -164,14 +167,20 @@ impl SceneDto {
                     }
                     ItemKind::Text(text)
                 }
-                ItemKindDto::Countdown { target_unix_secs } => {
-                    if target_unix_secs > MAX_TARGET_UNIX_SECS {
-                        return invalid("L'échéance du compte à rebours est hors limites.");
+                ItemKindDto::Background { theme, clip } => {
+                    if !studio_core::theme::is_valid_id(&theme) {
+                        return invalid("L'identifiant du thème d'un fond est invalide.");
                     }
-                    let target = UNIX_EPOCH
-                        .checked_add(Duration::from_secs(target_unix_secs))
-                        .ok_or_else(|| ValidationError("L'échéance du compte à rebours est hors limites.".into()))?;
-                    ItemKind::Countdown(Countdown { target })
+                    if !studio_core::scene::CLIPS.contains(&clip.as_str()) {
+                        return invalid("La boucle d'un fond est inconnue.");
+                    }
+                    ItemKind::Background { theme, clip }
+                }
+                ItemKindDto::Countdown { duration_secs } => {
+                    if duration_secs > MAX_DURATION_SECS {
+                        return invalid("La durée du compte à rebours est hors limites (24 h au plus).");
+                    }
+                    ItemKind::Countdown(Countdown::new(Duration::from_secs(duration_secs)))
                 }
             };
             let t = it.transform;
@@ -355,4 +364,20 @@ pub struct ChatPairingDto {
 /// Convertit un instant en secondes Unix (0 avant 1970), utile aux tests et à la persistance.
 pub fn unix_secs(t: SystemTime) -> u64 {
     t.duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Un thème proposé dans le menu « Thème » : identifiant, nom et affiches (images `data:`, une par boucle).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemeDto {
+    pub id: String,
+    pub name: String,
+    pub posters: std::collections::BTreeMap<String, String>,
+}
+
+/// `get_pause_mute` : « Couper le micro en Pause ».
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PauseMuteDto {
+    pub enabled: bool,
 }

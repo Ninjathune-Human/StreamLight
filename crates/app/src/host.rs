@@ -296,6 +296,21 @@ impl AppHost {
         Ok(self.core()?.get_levels())
     }
 
+    /// Commande `list_themes`.
+    pub fn list_themes(&self) -> Result<Vec<crate::dto::ThemeDto>, CommandError> {
+        Ok(self.core()?.list_themes())
+    }
+
+    /// Commande `get_pause_mute`.
+    pub fn get_pause_mute(&self) -> Result<crate::dto::PauseMuteDto, CommandError> {
+        Ok(self.core()?.get_pause_mute())
+    }
+
+    /// Commande `set_pause_mute { enabled }`.
+    pub fn set_pause_mute(&self, enabled: bool) -> Result<(), CommandError> {
+        self.core()?.set_pause_mute(enabled)
+    }
+
     /// Commande `get_status`. Le coeur parle des fichiers (`warning`) ; la version de développement
     /// y ajoute que le moteur est simulé.
     pub async fn get_status(&self) -> Result<StatusDto, CommandError> {

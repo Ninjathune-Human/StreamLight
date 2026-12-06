@@ -1,16 +1,16 @@
 # État
 
-Généré par orchestrator/run-checks.sh le 2026-12-06T17:16:14Z.
+Généré par orchestrator/run-checks.sh le 2026-12-06T19:26:52Z.
 
 ## Critères
 
-Résultat : 35 réussis sur 35.
+Résultat : 36 réussis sur 36.
 
 | Id | Description | État |
 |---|---|---|
 | C01 | Fichiers de l'orchestrateur valides | réussi |
 | C02 | Scènes par défaut et transform | réussi |
-| C03 | Compte à rebours | réussi |
+| C03 | Compte à rebours : une durée enregistrée (jamais une échéance), durée entière figée sans départ, décroissance depuis l'instant de départ, 00:00 à zéro, horloge qui recule sans panique | réussi |
 | C04 | Filtre de bots | réussi |
 | C05 | Modèle de tchat | réussi |
 | C06 | Client Twitch | réussi |
@@ -24,7 +24,7 @@ Résultat : 35 réussis sur 35.
 | C14 | Page de tchat iPad : suite Playwright (badges, emotes, appui long, interrupteur de bots, cibles de 44 px, XSS, reconnexion) | réussi |
 | C15 | Page de tchat versionnée identique à une reconstruction | réussi |
 | C16 | Page de tchat servie par le vrai serveur : marqueur, politique CSP, badges, hide_bots | réussi |
-| C17 | Fenêtre principale : logique pure (aimantation, bornes de Transform::clamped, compte à rebours, réducteur de scènes) | réussi |
+| C17 | Fenêtre principale : logique pure (aimantation, bornes de Transform::clamped, compte à rebours en durée figée, réducteur de scènes dont le Fond fixe et son thème, contrat de 28 commandes) | réussi |
 | C18 | Fenêtre principale : suite Playwright (bureau et iPad : positions des boutons, encoches, cibles de 44 px, glisser et redimensionner souris, tactile et stylet, ajout, édition, suppression, mixeur, direct, stats, webcam absente, connexion, XSS, CSP) | réussi |
 | C19 | Fenêtre principale : la construction de production réussit, sans mock (aucune chaîne __mock) et avec une CSP stricte (aucune origine distante hors ipc) | réussi |
 | C20 | Coeur de l'application (commandes, scènes JSON et persistance, connexion, clé de diffusion jamais exposée, jumelage du tchat, concurrence) | réussi |
@@ -43,6 +43,7 @@ Résultat : 35 réussis sur 35.
 | C33 | ON AIR en haut du Stream : grisé hors direct, rouge lumineux en direct d'après l'état réel, role status avec libellé En direct ou Hors antenne, sans décalage de mise en page | réussi |
 | C34 | Miroir de la webcam : option par élément Webcam (désactivée par défaut, enregistrée dans scenes.json, anciens fichiers lisibles, ignorée hors webcam), échelle horizontale négative dans la scène (flux Twitch, fenêtre native et cadre Résultat suivent) ; ON AIR agrandi et badge En direct supprimé (le rendu réel du miroir sous Windows ne se vérifie pas ici) | réussi |
 | C35 | Aperçu natif intégré : cadre Résultat dans la fenêtre principale (rectangle signalé en pixels physiques, suivi du redimensionnement et du défilement, masqué sous un menu ou une boîte de dialogue), affichage libobs enfant de la fenêtre principale, Détacher et Rattacher, plan et résultat côte à côte en large et empilés en étroit en 16:9 (le rendu, l'échelle d'écran, le second écran et l'ordre des fenêtres ne se vérifient que sous Windows) | réussi |
+| C36 | Scènes animées : élément Fond (plein cadre, au plus bas, fixe), chargeur de thèmes (livrés et utilisateur, l'utilisateur prévaut, thème invalide ignoré avec journal), scène Pause avant Fin, migration de scenes.json en version 2 (ajoute Pause et Fond, une seule fois, ancien fichier gardé), menu Thème avec encoche, option Couper le micro en Pause (désactivée par défaut), compte à rebours en durée (départ à pleine durée au lancement du direct et à chaque arrivée de sa scène, relancé si la durée change, retour à la durée entière à l'arrêt), thème Nocturne conforme (rien du rendu libobs, de la boucle sans raccord, du décodage matériel ni de l'installateur ne se vérifie sous Linux) | réussi |
 
 ## Tâches
 

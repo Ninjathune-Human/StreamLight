@@ -1,3 +1,6 @@
+use std::sync::{Arc, Mutex};
+
+use studio_core::countdown::Countdown;
 use studio_core::scene::{ItemKind, Scene};
 
 use crate::{clamp_volume, AudioChannel, EngineError, EngineStats, StreamConfig, StreamEngine};
@@ -20,6 +23,10 @@ pub struct FakeEngine {
     muted: [bool; 2],
     camera: crate::camera::CameraDevice,
     shared: crate::camera::SharedCamera,
+    /// Comptes à rebours de la scène à l'antenne, leur instant de départ et le texte affiché au dernier tick.
+    countdowns: Vec<Countdown>,
+    countdown_start: Option<std::time::SystemTime>,
+    texts: Arc<Mutex<Vec<String>>>,
 }
 
 /// Valeurs factices renvoyées pendant une diffusion simulée (aucune mesure réelle).
@@ -34,7 +41,7 @@ const FAKE_STATS: EngineStats = EngineStats {
 impl FakeEngine {
     /// Moteur avec webcam disponible.
     pub fn new() -> Self {
-        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, native_rect: None, mic_choice: None, muted: [false; 2], camera: Default::default(), shared: Default::default() }
+        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, native_rect: None, mic_choice: None, muted: [false; 2], camera: Default::default(), shared: Default::default(), countdowns: Vec::new(), countdown_start: None, texts: Arc::default() }
     }
 
     /// Moteur dont la scène à l'antenne signale ces problèmes de sources.
@@ -81,6 +88,12 @@ impl FakeEngine {
         self.webcam_choice.as_deref()
     }
 
+    /// Textes des comptes à rebours de la scène à l'antenne, tels que dessinés au dernier tick ; le lien reste
+    /// valable une fois le moteur confié à l'application (tests).
+    pub fn countdown_texts_handle(&self) -> Arc<Mutex<Vec<String>>> {
+        self.texts.clone()
+    }
+
     /// Nombre d'appels à `tick_countdowns`.
     pub fn countdown_ticks(&self) -> u32 {
         self.ticks
@@ -114,6 +127,11 @@ impl StreamEngine for FakeEngine {
             }
         }
         self.scene = Some(s.name.clone());
+        self.countdowns = s
+            .items
+            .iter()
+            .filter_map(|i| if let ItemKind::Countdown(c) = &i.kind { Some(c.clone()) } else { None })
+            .collect();
         Ok(())
     }
 
@@ -211,6 +229,12 @@ impl StreamEngine for FakeEngine {
     fn tick_countdowns(&mut self, now: std::time::SystemTime) {
         self.ticks += 1;
         self.last_tick = Some(now);
+        let start = self.countdown_start;
+        *self.texts.lock().unwrap() = self.countdowns.iter().map(|c| c.display(start, now)).collect();
+    }
+
+    fn set_countdown_start(&mut self, start: Option<std::time::SystemTime>) {
+        self.countdown_start = start;
     }
 
     fn stats(&self) -> EngineStats {

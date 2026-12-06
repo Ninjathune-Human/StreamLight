@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use studio_app::{
     AppHost, ChannelDto, ChatPairingDto, CommandError, ConfigDto, DeviceCodeDto, LevelsDto, LoginPollDto, MicrophonesDto,
-    PreviewWindowDto, SceneDto, StatsDto, StatusDto, WebcamsDto,
+    PauseMuteDto, PreviewWindowDto, SceneDto, StatsDto, StatusDto, ThemeDto, WebcamsDto,
 };
 use tauri::{Manager, State};
 
@@ -182,6 +182,21 @@ async fn set_microphone(host: State<'_, Arc<AppHost>>, name: Option<String>) -> 
 #[tauri::command]
 async fn set_muted(host: State<'_, Arc<AppHost>>, channel: ChannelDto, muted: bool) -> Result<(), CommandError> {
     host.inner().set_muted(channel, muted)
+}
+
+#[tauri::command]
+async fn list_themes(host: State<'_, Arc<AppHost>>) -> Result<Vec<ThemeDto>, CommandError> {
+    host.inner().list_themes()
+}
+
+#[tauri::command]
+async fn get_pause_mute(host: State<'_, Arc<AppHost>>) -> Result<PauseMuteDto, CommandError> {
+    host.inner().get_pause_mute()
+}
+
+#[tauri::command]
+async fn set_pause_mute(host: State<'_, Arc<AppHost>>, enabled: bool) -> Result<(), CommandError> {
+    host.inner().set_pause_mute(enabled)
 }
 
 #[tauri::command]
@@ -375,5 +390,8 @@ pub fn install<R: tauri::Runtime>(builder: tauri::Builder<R>, host: Arc<AppHost>
         set_microphone,
         set_muted,
         get_levels,
+        list_themes,
+        get_pause_mute,
+        set_pause_mute,
     ])
 }

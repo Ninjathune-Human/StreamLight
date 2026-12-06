@@ -11,7 +11,7 @@ type Pointer = 'touch' | 'pen' | 'mouse';
 interface Call { cmd: string; args: any }
 interface Box { x: number; y: number; width: number; height: number }
 
-const SCENES = ['Démarrage', 'Jeu', 'Jeu + Webcam', 'Webcam', 'Fin'];
+const SCENES = ['Démarrage', 'Jeu', 'Jeu + Webcam', 'Webcam', 'Pause', 'Fin'];
 
 let violations: string[];
 let consoleErrors: string[];
@@ -40,7 +40,7 @@ test.afterEach(async ({ page }) => {
 
 async function open(page: Page, query = ''): Promise<void> {
   await page.goto('/' + query);
-  await expect(page.locator('#scenes .scene-btn')).toHaveCount(5);
+  await expect(page.locator('#scenes .scene-btn')).toHaveCount(6);
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
 }
 
@@ -52,12 +52,13 @@ const calls = (page: Page, cmd?: string): Promise<Call[]> =>
 
 const lastSaved = async (page: Page) => (await calls(page, 'save_scene')).at(-1)!.args.scene as {
   name: string;
-  items: { kind: { type: string; text?: string; targetUnixSecs?: number }; transform: { x: number; y: number; w: number; h: number } }[];
+  items: { kind: { type: string; text?: string; durationSecs?: number }; transform: { x: number; y: number; w: number; h: number } }[];
 };
 
 const sceneBtn = (page: Page, name: string) => page.locator('#scenes .scene-btn', { hasText: new RegExp(`^${name.replace('+', '\\+')}$`) });
 const frame = (page: Page) => page.locator('#cadre');
-const item = (page: Page, kind: string) => page.locator(`#cadre .item[data-kind="${kind}"]`);
+// Démarrage, Pause et Fin ont plusieurs textes : on prend le premier (le titre).
+const item = (page: Page, kind: string) => page.locator(`#cadre .item[data-kind="${kind}"]`).first();
 const direct = (page: Page) => page.locator('#direct');
 
 const T0 = new Date('2026-12-04T10:00:00Z');
@@ -165,7 +166,7 @@ async function audit44(page: Page, label: string): Promise<void> {
 // ---------------------------------------------------------------------------
 // Chargement et scènes
 
-test('affiche les cinq scènes par défaut ; le démarrage ne met aucune scène à l\'antenne', async ({ page }) => {
+test('affiche les six scènes par défaut ; le démarrage ne met aucune scène à l\'antenne', async ({ page }) => {
   await open(page);
   const names = await page.locator('#scenes .scene-btn').allInnerTexts();
   expect(names.map((n) => n.trim())).toEqual(SCENES);
@@ -180,7 +181,7 @@ test('affiche les cinq scènes par défaut ; le démarrage ne met aucune scène 
 test('la scène à l\'antenne indiquée par le backend est sélectionnée sans appeler apply_scene', async ({ page }) => {
   await open(page, '?scene=Fin');
   await expect(sceneBtn(page, 'Fin')).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.locator('#cadre .item')).toHaveCount(1);
+  await expect(page.locator('#cadre .item')).toHaveCount(3);
   expect(await calls(page, 'apply_scene')).toEqual([]);
   await open(page, '?scene=aucune');
   await expect(sceneBtn(page, 'Démarrage')).toHaveAttribute('aria-pressed', 'true');
@@ -234,7 +235,7 @@ test('les boutons de scène gardent exactement leur place au repos, en édition 
   await open(page);
   const idle = await sceneBoxes(page);
   const startBox = await box(direct(page));
-  expect(idle).toHaveLength(5);
+  expect(idle).toHaveLength(6);
   await expect(page.locator('#app')).toHaveAttribute('data-mode', 'idle');
 
   await sceneBtn(page, 'Jeu + Webcam').click();
@@ -269,16 +270,15 @@ test('la barre de scènes ne bouge pas quand la webcam est absente', async ({ pa
   expect(await sceneBoxes(page)).toEqual(present);
 });
 
-test('le compte à rebours de la scène Démarrage affiche MM:SS et défile', async ({ page }) => {
+test('hors direct, le compte à rebours du plan affiche la durée entière, figée (05:00)', async ({ page }) => {
   await openFrozen(page);
   const cd = item(page, 'countdown');
-  await expect(cd).toHaveText(/^0[45]:\d\d$/);
-  const before = (await cd.innerText()).trim();
-  await page.clock.runFor(3000);
-  const after = (await cd.innerText()).trim();
-  expect(after).not.toBe(before);
-  const secs = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
-  expect(secs(before) - secs(after)).toBe(3);
+  await expect(cd).toHaveText('05:00');
+  await page.clock.runFor(10_000);
+  await expect(cd).toHaveText('05:00');
+  // Pause aussi : même durée par défaut.
+  await sceneBtn(page, 'Pause').click();
+  await expect(item(page, 'countdown')).toHaveText('05:00');
 });
 
 // ---------------------------------------------------------------------------
@@ -447,38 +447,19 @@ test('le clavier déplace l\'élément sélectionné (flèches : 1 %, Maj : 5 %)
   expect(t.x + t.w).toBeCloseTo(1, 9);
 });
 
-test('toucher le fond de l\'aperçu désélectionne', async ({ page }) => {
+test('toucher un espace vide de l\'aperçu : le Fond plein cadre est sélectionné sans poignée ; Échap désélectionne', async ({ page }) => {
   await open(page);
   await sceneBtn(page, 'Fin').click();
   await selectItem(page, 'text');
   await expect(page.locator('#app')).toHaveAttribute('data-mode', 'editing');
   const f = await box(frame(page));
-  await page.mouse.click(f.x + 6, f.y + 6);
-  await expect(page.locator('#app')).toHaveAttribute('data-mode', 'idle');
+  // Coin bas gauche : loin des poignées du titre (elles sortent de l'élément quand il est petit).
+  await page.mouse.click(f.x + 6, f.y + f.height - 6);
+  await expect(item(page, 'background')).toHaveAttribute('data-selected', 'true');
+  await expect(item(page, 'background').locator('.poignee')).toHaveCount(0);
   await expect(item(page, 'text')).not.toHaveAttribute('data-selected', 'true');
-});
-
-// ---------------------------------------------------------------------------
-// Ajout, édition, suppression
-
-test('le menu Ajouter a une encoche qui change d\'état, ouvre Texte et Compte à rebours', async ({ page }) => {
-  await open(page);
-  const bouton = page.getByRole('button', { name: 'Ajouter' });
-  const notch = bouton.locator('.encoche');
-  await expect(bouton).toHaveAttribute('aria-expanded', 'false');
-  expect(await notch.evaluate((e) => getComputedStyle(e).rotate)).toMatch(/^(none|0deg)$/);
-  await bouton.click();
-  await expect(bouton).toHaveAttribute('aria-expanded', 'true');
-  await settled(bouton);
-  expect(await notch.evaluate((e) => getComputedStyle(e).rotate)).toBe('180deg');
-  const menu = page.locator('#ajouter-menu');
-  await expect(menu.getByRole('button')).toHaveText(['Texte', 'Compte à rebours']);
   await page.keyboard.press('Escape');
-  await expect(bouton).toHaveAttribute('aria-expanded', 'false');
-  await expect(menu).toBeHidden();
-  await bouton.click();
-  await page.mouse.click(5, 5);
-  await expect(bouton).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#app')).toHaveAttribute('data-mode', 'idle');
 });
 
 test('ajouter un texte dans la scène courante, le sélectionner, l\'enregistrer', async ({ page }) => {
@@ -498,7 +479,7 @@ test('ajouter un texte dans la scène courante, le sélectionner, l\'enregistrer
   expect(saved.items[1]!.kind).toEqual({ type: 'Text', text: 'Texte' });
   // Les autres scènes ne sont pas touchées.
   await sceneBtn(page, 'Fin').click();
-  await expect(page.locator('#cadre .item')).toHaveCount(1);
+  await expect(page.locator('#cadre .item')).toHaveCount(3);
 });
 
 test('ajouter un compte à rebours : 5 minutes par défaut', async ({ page }) => {
@@ -511,28 +492,26 @@ test('ajouter un compte à rebours : 5 minutes par défaut', async ({ page }) =>
   const saved = await lastSaved(page);
   const k = saved.items[1]!.kind;
   expect(k.type).toBe('Countdown');
-  const now = Math.floor(Date.now() / 1000);
-  expect(Math.abs(k.targetUnixSecs! - (now + 300))).toBeLessThanOrEqual(5);
+  expect(k.durationSecs).toBe(300);
   await expect(page.locator('#outil-champ')).toHaveValue('5');
 });
 
-test('modifier la durée du compte à rebours : un seul champ, minutes à partir de maintenant', async ({ page }) => {
+test('modifier la durée du compte à rebours : un seul champ, en minutes (la durée est enregistrée, pas une échéance)', async ({ page }) => {
   await open(page);
   await selectItem(page, 'countdown');
   const champ = page.locator('#outil-champ');
   await expect(champ).toHaveAccessibleName('Durée en minutes');
   await champ.fill('12');
   await champ.press('Enter');
-  const k = (await lastSaved(page)).items[0]!.kind;
-  const now = Math.floor(Date.now() / 1000);
-  expect(Math.abs(k.targetUnixSecs! - (now + 720))).toBeLessThanOrEqual(5);
-  await expect(item(page, 'countdown')).toHaveText(/^1[12]:\d\d$/);
-  // Valeur invalide : refusée, l'ancienne cible est conservée et le champ revient à la durée restante.
+  const k = (await lastSaved(page)).items.find((i) => i.kind.type === 'Countdown')!.kind;
+  expect(k.durationSecs).toBe(720);
+  await expect(item(page, 'countdown')).toHaveText('12:00');
+  // Valeur invalide : refusée, l'ancienne durée est conservée et le champ la réaffiche.
   const before = (await calls(page, 'save_scene')).length;
   await champ.fill('abc');
   await champ.press('Enter');
   expect((await calls(page, 'save_scene')).length).toBe(before);
-  await expect(champ).toHaveValue(/^1[23]$/);
+  await expect(champ).toHaveValue('12');
 });
 
 test('éditer un texte : saisie immédiate dans l\'aperçu, enregistrée à la validation', async ({ page }) => {
@@ -545,19 +524,25 @@ test('éditer un texte : saisie immédiate dans l\'aperçu, enregistrée à la v
   await champ.fill('À bientôt');
   await expect(item(page, 'text')).toHaveText('À bientôt');
   await champ.press('Enter');
-  expect((await lastSaved(page)).items[0]!.kind).toEqual({ type: 'Text', text: 'À bientôt' });
+  expect((await lastSaved(page)).items.find((i) => i.kind.type === 'Text')!.kind).toEqual({ type: 'Text', text: 'À bientôt' });
 });
 
 test('supprimer : bouton de la barre d\'outils, touches Suppr et Retour arrière', async ({ page }) => {
   await open(page);
   await sceneBtn(page, 'Démarrage').click();
-  await expect(page.locator('#cadre .item')).toHaveCount(2);
+  await expect(page.locator('#cadre .item')).toHaveCount(4);
   await selectItem(page, 'text');
   await page.getByRole('button', { name: 'Supprimer' }).click();
-  await expect(page.locator('#cadre .item')).toHaveCount(1);
-  expect((await lastSaved(page)).items).toHaveLength(1);
+  await expect(page.locator('#cadre .item')).toHaveCount(3);
+  expect((await lastSaved(page)).items).toHaveLength(3);
   await expect(page.locator('#app')).toHaveAttribute('data-mode', 'idle');
   await selectItem(page, 'countdown');
+  await page.keyboard.press('Delete');
+  await expect(page.locator('#cadre .item')).toHaveCount(2);
+  await selectItem(page, 'text');
+  await page.keyboard.press('Delete');
+  // Le Fond peut aussi être supprimé (la migration ne le remet jamais une fois la version à jour).
+  await selectItem(page, 'background');
   await page.keyboard.press('Delete');
   await expect(page.locator('#cadre .item')).toHaveCount(0);
   await page.getByRole('button', { name: 'Ajouter' }).click();
@@ -577,7 +562,7 @@ test('Suppr et Retour arrière dans le champ de saisie n\'effacent pas l\'élém
   await champ.focus();
   await page.keyboard.press('Backspace');
   await page.keyboard.press('Delete');
-  await expect(page.locator('#cadre .item')).toHaveCount(1);
+  await expect(page.locator('#cadre .item')).toHaveCount(3);
   await expect(champ).toHaveValue("Merci d'avoir regardé".slice(0, -1));
 });
 
@@ -596,7 +581,7 @@ test('un texte contenant du HTML reste du texte (XSS)', async ({ page }) => {
   await sceneBtn(page, 'Jeu').click();
   await sceneBtn(page, 'Fin').click();
   await expect(item(page, 'text')).toHaveText(payload);
-  await expect(page.locator('#cadre img, #cadre script')).toHaveCount(0);
+  await expect(page.locator('#cadre .texte img, #cadre script')).toHaveCount(0);
 });
 
 test('un texte très long est rogné dans son cadre sans agrandir l\'élément', async ({ page }) => {
@@ -959,7 +944,7 @@ test('captures pour le critique de design @paysage', async ({ page }, info) => {
   await direct(page).click();
   await snap('direct-arret-arme');
   await page.reload();
-  await expect(page.locator('#scenes .scene-btn')).toHaveCount(5);
+  await expect(page.locator('#scenes .scene-btn')).toHaveCount(6);
   await open(page, '?webcam=0&login=0');
   await sceneBtn(page, 'Jeu + Webcam').click();
   await page.getByRole('button', { name: 'Se connecter à Twitch' }).click();
@@ -1053,7 +1038,7 @@ test('changer de scène (par le clavier, même chemin que le deuxième doigt) pe
   await m.detach();
   const saved = await lastSaved(page);
   expect(saved.name).toBe('Fin');
-  expect(saved.items).toHaveLength(1);
+  expect(saved.items).toHaveLength(3);
 });
 
 test('pointercancel pendant un glissement : l\'élément revient et rien n\'est enregistré', async ({ page }) => {
@@ -1137,7 +1122,7 @@ test('petit élément : les huit poignées sortent de l\'élément et son corps 
   await m.down(e.x + e.width / 2, e.y + e.height / 2);
   await m.move(e.x + e.width / 2 - 0.72 * f.width, e.y + e.height / 2);
   await m.up();
-  const t = (await lastSaved(page)).items[0]!.transform;
+  const t = (await lastSaved(page)).items.find((i) => i.kind.type === 'Text')!.transform;
   expect(t.w).toBeCloseTo(0.08, 1);
   await expect(txt).toHaveAttribute('data-petit', 'true');
   const b = await box(txt);
@@ -1156,7 +1141,7 @@ test('petit élément : les huit poignées sortent de l\'élément et son corps 
   await m.move(b.x + b.width / 2 + 0.1 * f.width, b.y + b.height / 2 + 0.1 * f.height);
   await m.up();
   await m.detach();
-  const t2 = (await lastSaved(page)).items[0]!.transform;
+  const t2 = (await lastSaved(page)).items.find((i) => i.kind.type === 'Text')!.transform;
   expect(t2.x).toBeGreaterThan(t.x + 0.05);
   expect(t2.w).toBeCloseTo(t.w, 9);
 });
@@ -1185,7 +1170,7 @@ test('get_status en échec au démarrage : les scènes se chargent, l\'état est
   await expect(page.getByRole('alert')).toContainText('État indisponible');
   await page.clock.pauseAt(new Date(T0.getTime() + 1000));
   // La barre est construite et les scènes sont sélectionnables.
-  await expect(page.locator('#scenes .scene-btn')).toHaveCount(5);
+  await expect(page.locator('#scenes .scene-btn')).toHaveCount(6);
   // Le sondage suivant a réussi : scène à l'antenne, webcam absente appliquées, sans nouvelle annonce.
   await expect(sceneBtn(page, 'Fin')).toHaveAttribute('aria-pressed', 'true');
   await expect(sceneBtn(page, 'Webcam').locator('.avert')).toHaveCount(1);
@@ -1421,7 +1406,7 @@ test('premier lancement : deux champs et un bouton, rien n\'est demandé au back
   // Entrée valide le formulaire.
   await page.getByLabel('Nom de la chaîne').press('Enter');
   await expect(section).toBeHidden();
-  await expect(page.locator('#scenes .scene-btn')).toHaveCount(5);
+  await expect(page.locator('#scenes .scene-btn')).toHaveCount(6);
   await expect(page.locator('#corps')).toBeVisible();
   await expect(direct(page)).toBeVisible();
   const order = (await calls(page)).map((c) => c.cmd);
@@ -1563,7 +1548,7 @@ test('set_config sans réponse après 15 s : la configuration est relue et l\'ap
   await expect(page.locator('#config-valider')).toHaveAttribute('aria-busy', 'true');
   await page.clock.runFor(15_100);
   await expect(page.locator('#config')).toBeHidden();
-  await expect(page.locator('#scenes .scene-btn')).toHaveCount(5);
+  await expect(page.locator('#scenes .scene-btn')).toHaveCount(6);
   const order = (await calls(page)).map((c) => c.cmd);
   expect(order.filter((c) => c === 'set_config')).toHaveLength(1);
   expect(order.lastIndexOf('get_config')).toBeGreaterThan(order.indexOf('set_config'));
@@ -1692,7 +1677,7 @@ test('menu Ajouter : encoche, panneau entièrement dans la fenêtre, trois entr�
   mkdirSync(shots, { recursive: true });
   await page.screenshot({ path: `${shots}/${test.info().project.name}-menu-ajouter-encoche.png` });
   await page.locator('#ajouter-chrono').click();
-  await expect(item(page, 'countdown')).toHaveCount(2);
+  await expect(page.locator('#cadre .item[data-kind="countdown"]')).toHaveCount(2);
 });
 
 test('en-tête iPhone : titre, état Twitch et direct sur une ligne, direct à la même place dans tous les modes', async ({ page }) => {
@@ -2233,4 +2218,96 @@ test('Détacher : l\'échec d\'ouverture est dit clairement et le cadre reste en
   await page.locator('#resultat-detacher').click();
   await expect(page.locator('#resultat-etat')).toHaveText("La fenêtre d'aperçu n'a pas pu s'ouvrir : test.");
   await expect(page.locator('#resultat-detacher')).toHaveText('Détacher');
+});
+
+// ---------------------------------------------------------------------------
+// Scènes animées : Fond, menu Thème, Pause
+
+test('la scène Pause existe avant Fin, avec fond, titre, sous-titre, « Retour dans » et compte à rebours de 5 minutes', async ({ page }) => {
+  await open(page);
+  const names = (await page.locator('#scenes .scene-btn').allInnerTexts()).map((n) => n.trim());
+  expect(names.indexOf('Pause')).toBe(names.indexOf('Fin') - 1);
+  await sceneBtn(page, 'Pause').click();
+  await expect(page.locator('#cadre .item')).toHaveCount(5);
+  await expect(item(page, 'background')).toHaveCount(1);
+  await expect(item(page, 'countdown')).toHaveText('05:00');
+  await expect(page.locator('#cadre .item[data-kind="text"]').nth(2)).toHaveText('Retour dans');
+  expect(await calls(page, 'apply_scene')).toEqual([{ cmd: 'apply_scene', args: { name: 'Pause' } }]);
+});
+
+test('le Fond est plein cadre, au plus bas, sans poignée ni déplacement ; son affiche est en fond discret', async ({ page }) => {
+  await open(page);
+  const fond = item(page, 'background');
+  const f = await box(frame(page));
+  const b = await box(fond);
+  expect(Math.abs(b.width - f.width)).toBeLessThan(2);
+  expect(Math.abs(b.height - f.height)).toBeLessThan(2);
+  await expect(fond.locator('img.fond-affiche')).toHaveCount(1);
+  expect(await fond.locator('img.fond-affiche').evaluate((i) => Number(getComputedStyle(i).opacity))).toBeLessThan(0.6);
+  expect(await page.locator('#cadre .item').first().getAttribute('data-kind')).toBe('background');
+  // Un glissement ne le déplace pas et n'enregistre rien.
+  await page.mouse.move(f.x + 6, f.y + f.height - 6);
+  await page.mouse.down();
+  await page.mouse.move(f.x + 100, f.y + f.height - 80, { steps: 5 });
+  await page.mouse.up();
+  expect(await calls(page, 'save_scene')).toEqual([]);
+  await expect(fond).toHaveAttribute('data-selected', 'true');
+  await expect(fond.locator('.poignee')).toHaveCount(0);
+  // Les flèches du clavier ne le bougent pas non plus.
+  await fond.focus();
+  await page.keyboard.press('ArrowRight');
+  expect(await calls(page, 'save_scene')).toEqual([]);
+});
+
+test('menu Thème du Fond : encoche, une ligne par thème avec affiche, un clic choisit et enregistre', async ({ page }) => {
+  await open(page);
+  await expect(page.locator('#theme-ancre')).toBeHidden();
+  await page.mouse.click(...(await (async () => { const f = await box(frame(page)); return [f.x + 6, f.y + f.height - 6] as [number, number]; })()));
+  const bouton = page.locator('#theme-bouton');
+  await expect(bouton).toBeVisible();
+  await expect(page.locator('#outil-champ')).toBeHidden();
+  await expect(page.locator('#outil-label')).toHaveText('Fond');
+  await expect(bouton).toContainText('Nocturne');
+  await bouton.click();
+  const menu = page.locator('#theme-menu');
+  await expect(menu).toBeVisible();
+  await settled(bouton);
+  await insideViewport(page, menu, 'menu Thème');
+  const notch = await menu.evaluate((e) => {
+    const b = getComputedStyle(e, '::before');
+    return { content: b.content, clip: b.clipPath, w: parseFloat(b.width) };
+  });
+  expect(notch.content).not.toBe('none');
+  expect(notch.clip).toContain('polygon');
+  const lignes = menu.locator('.theme-ligne');
+  await expect(lignes).toHaveCount(2);
+  await expect(lignes.first().locator('img.theme-affiche')).toHaveCount(1);
+  await expect(menu.locator('[aria-selected="true"]')).toContainText('Nocturne');
+  for (const l of await lignes.all()) expect((await box(l)).height).toBeGreaterThanOrEqual(44);
+  // Un clic choisit le thème, referme le menu et enregistre la scène.
+  await menu.locator('[data-theme="aurore"]').click();
+  await expect(menu).toBeHidden();
+  await expect(bouton).toContainText('Aurore');
+  const saved = await lastSaved(page);
+  expect(saved.name).toBe('Démarrage');
+  expect(saved.items[0]!.kind).toEqual({ type: 'Background', theme: 'aurore', clip: 'starting' });
+  // Les autres scènes gardent leur thème.
+  await sceneBtn(page, 'Pause').click();
+  await item(page, 'background').click({ position: { x: 5, y: 5 } });
+  await expect(bouton).toContainText('Nocturne');
+});
+
+test('Paramètres : « Couper le micro en Pause » est désactivé par défaut, se règle et s\'enregistre', async ({ page }) => {
+  await open(page);
+  await page.locator('#reglages-bouton').click();
+  const bouton = page.locator('#pause-muet');
+  await expect(bouton).toBeVisible();
+  await expect(bouton).toHaveAttribute('aria-pressed', 'false');
+  expect((await box(bouton)).height).toBeGreaterThanOrEqual(44);
+  await bouton.click();
+  await expect(bouton).toHaveAttribute('aria-pressed', 'true');
+  expect(await calls(page, 'set_pause_mute')).toEqual([{ cmd: 'set_pause_mute', args: { enabled: true } }]);
+  await bouton.click();
+  await expect(bouton).toHaveAttribute('aria-pressed', 'false');
+  expect((await calls(page, 'set_pause_mute')).at(-1)!.args).toEqual({ enabled: false });
 });

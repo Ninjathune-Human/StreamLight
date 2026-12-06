@@ -1,6 +1,6 @@
 //! Enregistrement des scènes dans un fichier JSON voisin de la configuration.
 //!
-//! Format : `{"version": 1, "scenes": [SceneDto...]}`. L'écriture est atomique (fichier
+//! Format : `{"version": 2, "scenes": [SceneDto...]}` (la version 1 est migrée : voir `migrate_v1_to_v2`). L'écriture est atomique (fichier
 //! temporaire voisin, synchronisation, renommage), comme `Config::save_to`.
 
 use std::fs;
@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde::{Deserialize, Serialize};
 use studio_core::config::Config;
-use studio_core::scene::{default_scenes, Scene};
+use studio_core::scene::{default_scenes, migrate_v1_to_v2, Scene};
 
 use crate::dto::{validate_scene_list, SceneDto};
 use crate::error::CommandError;
@@ -19,7 +19,7 @@ static TMP_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 /// Taille maximale acceptée pour le fichier de scènes (au-delà : fichier jugé illisible).
 const MAX_FILE_BYTES: u64 = 5 * 1024 * 1024;
-const FORMAT_VERSION: u32 = 1;
+const FORMAT_VERSION: u32 = 2;
 
 #[derive(Serialize, Deserialize)]
 struct FileFormat {
@@ -32,6 +32,8 @@ struct FileFormat {
 pub struct Loaded {
     pub scenes: Vec<Scene>,
     pub warning: Option<String>,
+    /// Vrai si un fichier de version 1 vient d'être migré en mémoire (l'appelant le réécrit).
+    pub migrated: bool,
 }
 
 /// `<dossier de configuration>/obs-leger/scenes.json`, à côté de `config.json`.
@@ -40,7 +42,7 @@ pub fn default_scenes_path() -> Option<PathBuf> {
 }
 
 fn fallback(warning: &str) -> Loaded {
-    Loaded { scenes: default_scenes(), warning: Some(warning.to_string()) }
+    Loaded { scenes: default_scenes(), warning: Some(warning.to_string()), migrated: false }
 }
 
 const ACCESS_WARNING: &str =
@@ -59,7 +61,8 @@ fn corrupt<E>(_: E) -> ReadError {
     ReadError::Corrupt
 }
 
-fn read(path: &Path) -> Result<Vec<Scene>, ReadError> {
+/// Scènes lues et vrai si elles viennent d'un fichier de version 1 (migré).
+fn read(path: &Path) -> Result<(Vec<Scene>, bool), ReadError> {
     let meta = fs::metadata(path).map_err(|_| ReadError::Io)?;
     if meta.len() > MAX_FILE_BYTES {
         return Err(ReadError::Corrupt);
@@ -70,17 +73,21 @@ fn read(path: &Path) -> Result<Vec<Scene>, ReadError> {
         _ => ReadError::Io,
     })?;
     let file: FileFormat = serde_json::from_str(&text).map_err(corrupt)?;
-    if file.version != FORMAT_VERSION {
+    if file.version != FORMAT_VERSION && file.version != 1 {
         return Err(ReadError::Corrupt);
     }
-    let scenes = file
+    let from_v1 = file.version == 1;
+    let mut scenes = file
         .scenes
         .into_iter()
         .map(SceneDto::into_scene)
         .collect::<Result<Vec<_>, _>>()
         .map_err(corrupt)?;
     validate_scene_list(&scenes).map_err(corrupt)?;
-    Ok(scenes)
+    if from_v1 {
+        migrate_v1_to_v2(&mut scenes);
+    }
+    Ok((scenes, from_v1))
 }
 
 /// Nom de sauvegarde `<fichier>.illisible-<secondes Unix>` (suffixe numérique si déjà pris) :
@@ -109,13 +116,19 @@ fn backup_path(path: &Path) -> PathBuf {
 pub fn load_scenes(path: &Path) -> Loaded {
     match fs::metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Loaded { scenes: default_scenes(), warning: None }
+            return Loaded { scenes: default_scenes(), warning: None, migrated: false }
         }
         Err(_) => return fallback(ACCESS_WARNING),
         Ok(_) => {}
     }
     match read(path) {
-        Ok(scenes) => Loaded { scenes, warning: None },
+        Ok((scenes, migrated)) => {
+            if migrated {
+                // L'ancien fichier est gardé tel quel avant la première réécriture en version 2.
+                let _ = fs::copy(path, path.with_file_name("scenes.json.avant-v2"));
+            }
+            Loaded { scenes, warning: None, migrated }
+        }
         Err(ReadError::Io) => fallback(ACCESS_WARNING),
         Err(ReadError::Corrupt) => {
             let _ = fs::rename(path, backup_path(path));

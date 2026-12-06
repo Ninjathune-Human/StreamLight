@@ -1,11 +1,10 @@
-// Formats et conversions de temps, purs. Même règle que Countdown::display (crates/core/src/countdown.rs).
+// Formats et conversions de temps, purs. Même règle d'arrondi que Countdown::display (crates/core/src/countdown.rs).
 
 const pad = (n: number): string => String(n).padStart(2, '0');
 
-/** MM:SS, ou HH:MM:SS à partir d'une heure. Fractions arrondies au-dessus ; cible passée ou invalide : 00:00. */
-export function formatCountdown(targetUnixSecs: number, nowMs: number): string {
-  const remainingMs = Number.isFinite(targetUnixSecs) ? Math.max(0, targetUnixSecs * 1000 - nowMs) : 0;
-  const secs = Math.ceil(remainingMs / 1000);
+/** MM:SS, ou HH:MM:SS à partir d'une heure : la durée entière d'un compte à rebours, figée (hors direct). */
+export function formatCountdown(durationSecs: number): string {
+  const secs = Number.isFinite(durationSecs) ? Math.max(0, Math.ceil(durationSecs)) : 0;
   const h = Math.floor(secs / 3600);
   const m = Math.floor(secs / 60) % 60;
   const s = secs % 60;
@@ -29,13 +28,13 @@ export function parseMinutes(text: string): number | null {
   return n >= 1 && n <= MAX_MINUTES ? n : null;
 }
 
-/** Cible en secondes Unix, `minutes` à partir de maintenant. */
-export function targetFromMinutes(minutes: number, nowMs: number): number {
-  return Math.floor(nowMs / 1000) + Math.round(minutes * 60);
+/** Durée en secondes pour des minutes saisies. */
+export function secondsFromMinutes(minutes: number): number {
+  return Math.round(minutes * 60);
 }
 
-/** Minutes restantes arrondies au-dessus, 5 si la cible est passée ou non définie. */
-export function minutesFromTarget(targetUnixSecs: number, nowMs: number): number {
-  const remaining = Number.isFinite(targetUnixSecs) ? targetUnixSecs - nowMs / 1000 : 0;
-  return remaining > 0 ? Math.min(MAX_MINUTES, Math.ceil(remaining / 60)) : DEFAULT_MINUTES;
+/** Minutes de la durée, arrondies au-dessus (1 au moins, 1440 au plus) ; 5 si la durée est invalide ou nulle. */
+export function minutesFromSeconds(durationSecs: number): number {
+  if (!Number.isFinite(durationSecs) || durationSecs <= 0) return DEFAULT_MINUTES;
+  return Math.min(MAX_MINUTES, Math.ceil(durationSecs / 60));
 }

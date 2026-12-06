@@ -1,5 +1,5 @@
-import { errorCode, errorMessage, selectApi, toError, type Api, type Channel, type Config, type ResultFrame, type Scene, type SceneItem, type StatsSnapshot, type Status } from './api';
-import { formatCountdown, formatDuration, minutesFromTarget, parseMinutes, targetFromMinutes, DEFAULT_MINUTES } from './clock';
+import { errorCode, errorMessage, selectApi, toError, type Api, type Channel, type Config, type ResultFrame, type Scene, type SceneItem, type StatsSnapshot, type Status, type ThemeInfo } from './api';
+import { formatCountdown, formatDuration, minutesFromSeconds, parseMinutes, secondsFromMinutes, DEFAULT_MINUTES } from './clock';
 import { ArmedConfirm } from './confirm';
 import { HANDLES, SNAP_PX, moveRect, resizeRect, snapMove, snapResize, type Handle, type Rect } from './geometry';
 import { safeSvgDataUrl } from './qr';
@@ -33,7 +33,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
   return e;
 }
 
-const kindKey = (it: SceneItem): 'screen' | 'webcam' | 'text' | 'countdown' => it.kind.type.toLowerCase() as 'screen';
+const kindKey = (it: SceneItem): 'screen' | 'webcam' | 'text' | 'countdown' | 'background' => it.kind.type.toLowerCase() as 'screen';
 const pct = (v: number): string => `${(v * 100).toFixed(4)}%`;
 
 function withTimeout<T>(p: Promise<T>, ms = REQUEST_TIMEOUT_MS): Promise<T> {
@@ -224,6 +224,14 @@ function main(): void {
 
   // ---------------------------------------------------------------- aperçu
 
+  /** Thèmes connus (livrés et de l'utilisateur) ; chargés au démarrage. */
+  let themes: ThemeInfo[] = [];
+  /** Affiche d'une boucle d'un thème : seulement une image `data:` JPEG ou PNG (jamais une adresse). */
+  function posterOf(theme: string, clip: string): string | null {
+    const p = themes.find((t) => t.id === theme)?.posters[clip];
+    return p && /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(p) ? p : null;
+  }
+
   const itemEls = (): HTMLElement[] => [...cadre.querySelectorAll<HTMLElement>(':scope > .item')];
   const itemAt = (i: number): HTMLElement | undefined => itemEls()[i];
 
@@ -242,6 +250,7 @@ function main(): void {
       case 'Webcam': return 'Webcam';
       case 'Text': return `Texte : ${it.kind.text.slice(0, 40)}`;
       case 'Countdown': return 'Compte à rebours';
+      case 'Background': return 'Fond';
     }
   }
 
@@ -275,7 +284,24 @@ function main(): void {
           t = el('span', 'chrono');
           inner.replaceChildren(t);
         }
-        t.textContent = formatCountdown(it.kind.targetUnixSecs, Date.now());
+        // Hors direct la durée entière reste figée ; le défilement se voit dans « Résultat » (image réelle du moteur).
+        t.textContent = formatCountdown(it.kind.durationSecs);
+        break;
+      }
+      case 'Background': {
+        // Affiche du thème en fond discret : pour placer les textes sans la vidéo.
+        const poster = posterOf(it.kind.theme, it.kind.clip);
+        let img = inner.querySelector<HTMLImageElement>('.fond-affiche');
+        if (!poster) {
+          inner.replaceChildren(el('span', 'etiquette', `Fond : ${it.kind.theme}`));
+          break;
+        }
+        if (!img) {
+          img = el('img', 'fond-affiche');
+          img.alt = '';
+          inner.replaceChildren(img);
+        }
+        if (img.getAttribute('src') !== poster) img.src = poster;
         break;
       }
     }
@@ -306,7 +332,8 @@ function main(): void {
       e.dataset.selected = String(sel);
       e.setAttribute('aria-pressed', String(sel));
       const has = e.querySelector('.poignee') !== null;
-      if (sel && !has) {
+      const fixe = e.dataset.kind === 'background';
+      if (sel && !has && !fixe) {
         for (const h of HANDLES) {
           const p = el('div', 'poignee');
           p.dataset.handle = h;
@@ -395,6 +422,8 @@ function main(): void {
     const handle = target.closest<HTMLElement>('.poignee')?.dataset.handle as Handle | undefined;
     if (state.selected !== index) select(index);
     const scene = currentScene(state);
+    // Le fond est plein cadre et fixe : on le sélectionne (menu Thème), on ne le déplace pas.
+    if (scene?.items[index]?.kind.type === 'Background') return;
     const start = scene?.items[index]?.transform;
     if (!start) return;
     const f = cadre.getBoundingClientRect();
@@ -480,7 +509,7 @@ function main(): void {
     }
     const arrows: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
     const dir = arrows[ev.key];
-    if (!dir || state.selected !== index) return;
+    if (!dir || state.selected !== index || currentScene(state)?.items[index]?.kind.type === 'Background') return;
     ev.preventDefault();
     const step = ev.shiftKey ? NUDGE_LARGE : NUDGE;
     const t = currentScene(state)!.items[index]!.transform;
@@ -488,20 +517,6 @@ function main(): void {
     setGeometry(e, currentScene(state)!.items[index]!.transform);
     persist();
   });
-
-  // Les comptes à rebours défilent une fois par seconde.
-  window.setInterval(() => {
-    const scene = currentScene(state);
-    if (!scene) return;
-    itemEls().forEach((e, i) => {
-      const it = scene.items[i];
-      if (it?.kind.type === 'Countdown') {
-        const t = e.querySelector('.chrono');
-        const text = formatCountdown(it.kind.targetUnixSecs, Date.now());
-        if (t && t.textContent !== text) t.textContent = text;
-      }
-    });
-  }, 1000);
 
   // ---------------------------------------------------------------- barre d'outils de l'élément
 
@@ -511,6 +526,8 @@ function main(): void {
   const outilChamp = $<HTMLInputElement>('outil-champ');
   const outilSupprimer = $('outil-supprimer');
   const outilMiroir = $('outil-miroir');
+  const themeAncre = $('theme-ancre');
+  const themeNom = $('theme-nom');
 
   function selectedItem(): SceneItem | undefined {
     return state.selected === null ? undefined : currentScene(state)?.items[state.selected];
@@ -528,13 +545,19 @@ function main(): void {
     // Miroir : propre à l'élément Webcam de la scène (la source est partagée entre les scènes).
     outilMiroir.hidden = k.type !== 'Webcam';
     outilMiroir.setAttribute('aria-pressed', String(it.mirror === true));
-    outilLabel.textContent = k.type === 'Text' ? 'Texte' : k.type === 'Countdown' ? 'Durée en minutes' : k.type === 'Screen' ? 'Écran' : 'Webcam';
+    // Fond : un menu « Thème » à la place du champ (même place dans tous les modes).
+    themeAncre.hidden = k.type !== 'Background';
+    if (k.type === 'Background') {
+      closeMenu(themeMenu);
+      themeNom.textContent = themes.find((t) => t.id === k.theme)?.name ?? k.theme;
+    }
+    outilLabel.textContent = k.type === 'Text' ? 'Texte' : k.type === 'Countdown' ? 'Durée en minutes' : k.type === 'Screen' ? 'Écran' : k.type === 'Background' ? 'Fond' : 'Webcam';
     if (k.type === 'Text') {
       outilChamp.inputMode = 'text';
       if (refill) outilChamp.value = k.text;
     } else if (k.type === 'Countdown') {
       outilChamp.inputMode = 'numeric';
-      if (refill) outilChamp.value = String(minutesFromTarget(k.targetUnixSecs, Date.now()));
+      if (refill) outilChamp.value = String(minutesFromSeconds(k.durationSecs));
     }
   }
 
@@ -596,11 +619,11 @@ function main(): void {
     } else if (it.kind.type === 'Countdown') {
       const minutes = parseMinutes(outilChamp.value);
       if (minutes === null) {
-        // Valeur refusée : on garde la cible et on réaffiche la durée restante.
-        outilChamp.value = String(minutesFromTarget(it.kind.targetUnixSecs, Date.now()));
+        // Valeur refusée : on garde la durée enregistrée et on la réaffiche.
+        outilChamp.value = String(minutesFromSeconds(it.kind.durationSecs));
         return;
       }
-      dispatch({ type: 'setCountdown', index, targetUnixSecs: targetFromMinutes(minutes, Date.now()) });
+      dispatch({ type: 'setCountdown', index, durationSecs: secondsFromMinutes(minutes) });
       const e = itemAt(index);
       const now = selectedItem();
       if (e && now) paintContent(e, now);
@@ -690,6 +713,50 @@ function main(): void {
     }
   }, true);
 
+  // Thème du fond sélectionné : une ligne par thème (affiche et nom), un clic.
+  const themeMenu: Menu = { button: $('theme-bouton'), panel: $('theme-menu'), onOpen: () => void fillThemes() };
+  menus.push(themeMenu);
+  themeMenu.button.addEventListener('click', () => toggle(themeMenu));
+  async function fillThemes(): Promise<void> {
+    try {
+      themes = await api.listThemes();
+    } catch (e) {
+      showError(e);
+    }
+    const it = selectedItem();
+    if (it?.kind.type !== 'Background') return;
+    const { theme, clip } = it.kind;
+    themeMenu.panel.replaceChildren(...themes.map((t) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn theme-ligne';
+      b.dataset.variant = 'discret';
+      b.dataset.theme = t.id;
+      b.setAttribute('role', 'option');
+      b.setAttribute('aria-selected', String(t.id === theme));
+      const poster = posterOf(t.id, clip);
+      if (poster) {
+        const img = el('img', 'theme-affiche');
+        img.alt = '';
+        img.src = poster;
+        b.append(img);
+      }
+      b.append(el('span', '', t.name));
+      b.addEventListener('click', () => {
+        closeMenu(themeMenu, true);
+        const index = state.selected;
+        if (index === null) return;
+        dispatch({ type: 'setTheme', index, theme: t.id });
+        const e = itemAt(index);
+        const now = selectedItem();
+        if (e && now) paintContent(e, now);
+        renderTools(false);
+        persist();
+      });
+      return b;
+    }));
+  }
+
   // Ajouter
 
   const ajouter: Menu = { button: $('ajouter-bouton'), panel: $('ajouter-menu') };
@@ -708,7 +775,7 @@ function main(): void {
     afterAdd();
   });
   $('ajouter-chrono').addEventListener('click', () => {
-    dispatch({ type: 'addCountdown', targetUnixSecs: targetFromMinutes(DEFAULT_MINUTES, Date.now()) });
+    dispatch({ type: 'addCountdown', durationSecs: secondsFromMinutes(DEFAULT_MINUTES) });
     afterAdd();
   });
 
@@ -1231,6 +1298,13 @@ function main(): void {
     window.setTimeout(loop, 300);
   }
 
+  const pauseMuet = $('pause-muet');
+  const showPauseMute = (on: boolean): void => pauseMuet.setAttribute('aria-pressed', String(on));
+  pauseMuet.addEventListener('click', () => {
+    const on = pauseMuet.getAttribute('aria-pressed') !== 'true';
+    api.setPauseMute(on).then(() => showPauseMute(on)).catch((e: unknown) => showError(e));
+  });
+
   const microBouton = $('micro-bouton');
   const microMenu = $('micro-menu');
   const microNom = $('micro-nom');
@@ -1520,6 +1594,7 @@ function main(): void {
     try {
       // Un état indisponible ne doit jamais empêcher le chargement des scènes : le sondage rattrapera.
       let statusError: unknown = null;
+      themes = await api.listThemes().catch(() => []);
       const [scenes, initial] = await Promise.all([
         api.listScenes(),
         api.getStatus().catch((e: unknown) => {
@@ -1552,6 +1627,7 @@ function main(): void {
     api.listMicrophones().then((w) => {
       microNom.textContent = microLabel(w.selected);
     }).catch(() => undefined);
+    api.getPauseMute().then(showPauseMute).catch(() => undefined);
   }
 
   void (async () => {

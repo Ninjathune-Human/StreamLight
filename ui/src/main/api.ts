@@ -9,7 +9,9 @@
 //
 // Les types de scène reflètent crates/core/src/scene.rs (coordonnées normalisées 0..1) ;
 // la conversion serde est dans crates/app/src/dto.rs
-// (ItemKind::Countdown(Countdown { target: SystemTime }) <-> { type: 'Countdown', targetUnixSecs }).
+// (ItemKind::Countdown(Countdown { duration }) <-> { type: 'Countdown', durationSecs } : la durée est enregistrée,
+// jamais une échéance ; l'instant de départ est un état d'exécution du moteur).
+// ItemKind::Background { theme, clip } <-> { type: 'Background', theme, clip } (élément « Fond »).
 //
 // Erreurs : le backend rejette avec l'objet `{ code, message }` (CommandError, crates/app/src/error.rs),
 // que `tauriApi` transforme en `ApiError` (le message français et le code sont conservés).
@@ -66,8 +68,10 @@ export type ItemKind =
   | { type: 'Screen' }
   | { type: 'Webcam' }
   | { type: 'Text'; text: string }
-  /** `targetUnixSecs` 0 = non définie (UNIX_EPOCH côté Rust) : affichée 00:00. */
-  | { type: 'Countdown'; targetUnixSecs: number };
+  /** Durée en secondes (0 à 86400). Hors direct le compte à rebours affiche la durée entière, figée. */
+  | { type: 'Countdown'; durationSecs: number }
+  /** Fond plein cadre d'un thème (boucle `clip` : starting, pause ou ending), au plus bas, non déplaçable. */
+  | { type: 'Background'; theme: string; clip: string };
 
 export interface SceneItem {
   kind: ItemKind;
@@ -131,6 +135,13 @@ export interface ResultFrame {
   height: number;
   /** Faux : masquer l'affichage natif (menu ou boîte de dialogue par-dessus le cadre). */
   visible: boolean;
+}
+
+/** Un thème d'écrans d'attente : affiches (images `data:` JPEG) par boucle (starting, pause, ending). */
+export interface ThemeInfo {
+  id: string;
+  name: string;
+  posters: Record<string, string>;
 }
 
 /** Réponse de `list_microphones` : micros vus par libobs et micro choisi (`null` : défaut de Windows). */
@@ -206,6 +217,12 @@ export interface Api {
   listMicrophones(): Promise<Microphones>;
   /** Commande `set_microphone { name }` : choisit le micro pour toutes les scènes (`null` : défaut de Windows). */
   setMicrophone(name: string | null): Promise<void>;
+  /** Commande `list_themes` -> ThemeInfo[] : thèmes livrés et thèmes de l'utilisateur (l'utilisateur prévaut). */
+  listThemes(): Promise<ThemeInfo[]>;
+  /** Commande `get_pause_mute` -> { enabled } : « Couper le micro en Pause » (désactivé par défaut). */
+  getPauseMute(): Promise<boolean>;
+  /** Commande `set_pause_mute { enabled }` */
+  setPauseMute(enabled: boolean): Promise<void>;
   /** Commande `set_muted { channel, muted }` */
   setMuted(channel: Channel, muted: boolean): Promise<void>;
   /** Commande `get_levels` -> Levels */
@@ -263,6 +280,9 @@ export function tauriApi(tauri: TauriGlobal): Api {
     setWebcam: (name) => call('set_webcam', { name }),
     listMicrophones: () => call('list_microphones'),
     setMicrophone: (name) => call('set_microphone', { name }),
+    listThemes: () => call('list_themes'),
+    getPauseMute: async () => (await call<{ enabled?: boolean } | null>('get_pause_mute'))?.enabled === true,
+    setPauseMute: (enabled) => call('set_pause_mute', { enabled }),
     setMuted: (channel, muted) => call('set_muted', { channel, muted }),
     getLevels: () => call('get_levels'),
     openPreviewWindow: () => call('open_preview_window'),
@@ -328,14 +348,27 @@ declare const __MOCK__: boolean;
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
-function defaultScenes(nowSecs: number): Scene[] {
+/** Image d'un pixel (violet) : les affiches factices s'étirent sur tout le cadre. */
+const MOCK_POSTER = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+const MOCK_THEMES: ThemeInfo[] = [
+  { id: 'nocturne', name: 'Nocturne', posters: { starting: MOCK_POSTER, pause: MOCK_POSTER, ending: MOCK_POSTER } },
+  { id: 'aurore', name: 'Aurore', posters: { starting: MOCK_POSTER, pause: MOCK_POSTER, ending: MOCK_POSTER } },
+];
+
+/** Mêmes scènes que `default_scenes()` (crates/core/src/scene.rs). */
+function defaultScenes(): Scene[] {
   const full = { x: 0, y: 0, w: 1, h: 1 };
+  const fond = (clip: string): SceneItem => ({ kind: { type: 'Background', theme: 'nocturne', clip }, transform: full });
+  const texte = (text: string, x: number, y: number, w: number, h: number): SceneItem => ({ kind: { type: 'Text', text }, transform: { x, y, w, h } });
+  const chrono = (x: number, y: number, w: number, h: number): SceneItem => ({ kind: { type: 'Countdown', durationSecs: 300 }, transform: { x, y, w, h } });
   return [
     {
       name: 'Démarrage',
       items: [
-        { kind: { type: 'Countdown', targetUnixSecs: nowSecs + 300 }, transform: { x: 0.25, y: 0.4, w: 0.5, h: 0.2 } },
-        { kind: { type: 'Text', text: 'La session commence bientôt' }, transform: { x: 0.1, y: 0.2, w: 0.8, h: 0.15 } },
+        fond('starting'),
+        texte('Le direct commence bientôt', 0.1, 0.12, 0.8, 0.16),
+        chrono(0.3, 0.42, 0.4, 0.16),
+        texte('Bienvenue', 0.15, 0.64, 0.7, 0.1),
       ],
     },
     { name: 'Jeu', items: [{ kind: { type: 'Screen' }, transform: full }] },
@@ -348,8 +381,22 @@ function defaultScenes(nowSecs: number): Scene[] {
     },
     { name: 'Webcam', items: [{ kind: { type: 'Webcam' }, transform: full }] },
     {
+      name: 'Pause',
+      items: [
+        fond('pause'),
+        texte('Pause', 0.1, 0.12, 0.8, 0.16),
+        texte('Je reviens dans quelques minutes', 0.15, 0.3, 0.7, 0.08),
+        texte('Retour dans', 0.35, 0.4, 0.3, 0.06),
+        chrono(0.3, 0.47, 0.4, 0.16),
+      ],
+    },
+    {
       name: 'Fin',
-      items: [{ kind: { type: 'Text', text: "Merci d'avoir regardé" }, transform: { x: 0.1, y: 0.4, w: 0.8, h: 0.2 } }],
+      items: [
+        fond('ending'),
+        texte("Merci d'avoir regardé", 0.1, 0.12, 0.8, 0.16),
+        texte('À bientôt pour le prochain direct', 0.15, 0.64, 0.7, 0.1),
+      ],
     },
   ];
 }
@@ -360,7 +407,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   let statusFailures = o.failFirstStatus ? 1 : 0;
   let current = o.currentScene;
   const wait = () => (o.latencyMs > 0 ? new Promise<void>((r) => setTimeout(r, o.latencyMs)) : Promise.resolve());
-  let scenes = defaultScenes(Math.floor(Date.now() / 1000));
+  let scenes = defaultScenes();
   const volumes: Record<Channel, number> = { Mic: 0.8, Desktop: 0.6 };
   let streaming = false;
   let startedAt = 0;
@@ -370,6 +417,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   let previewWindowError: string | null = null;
   let previewDetached = false;
   let micChoice: string | null = null;
+  let pauseMute = false;
   const muted: Record<Channel, boolean> = { Mic: false, Desktop: false };
   let mockLevels = { available: true, mic: 0.5, desktop: 0.25 };
   let webcamChoice: string | null = null;
@@ -392,6 +440,18 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     async setMicrophone(name) {
       log('set_microphone', { name });
       micChoice = name;
+    },
+    async listThemes() {
+      log('list_themes');
+      return clone(MOCK_THEMES);
+    },
+    async getPauseMute() {
+      log('get_pause_mute');
+      return pauseMute;
+    },
+    async setPauseMute(enabled) {
+      log('set_pause_mute', { enabled });
+      pauseMute = enabled;
     },
     async setMuted(channel, m) {
       log('set_muted', { channel, muted: m });

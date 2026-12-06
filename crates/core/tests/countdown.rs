@@ -1,8 +1,8 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use studio_core::countdown::Countdown;
 
-fn at(now: SystemTime, secs: u64) -> Countdown {
-    Countdown { target: now + Duration::from_secs(secs) }
+fn cd(secs: u64) -> Countdown {
+    Countdown::new(Duration::from_secs(secs))
 }
 
 fn now() -> SystemTime {
@@ -10,65 +10,48 @@ fn now() -> SystemTime {
 }
 
 #[test]
-fn ninety_seconds() {
-    assert_eq!(at(now(), 90).display(now()), "01:30");
+fn sans_depart_la_duree_entiere_est_figee() {
+    assert_eq!(cd(90).display(None, now()), "01:30");
+    assert_eq!(cd(90).display(None, now() + Duration::from_secs(3600)), "01:30");
+    assert_eq!(cd(300).remaining(None, now()), Duration::from_secs(300));
 }
 
 #[test]
-fn past_target_is_zero() {
-    let c = Countdown { target: now() - Duration::from_secs(10) };
-    assert_eq!(c.display(now()), "00:00");
-    assert_eq!(c.remaining(now()), Duration::ZERO);
+fn depuis_le_depart_il_decroit() {
+    let c = cd(300);
+    assert_eq!(c.display(Some(now()), now()), "05:00");
+    assert_eq!(c.display(Some(now()), now() + Duration::from_secs(10)), "04:50");
+    assert_eq!(c.display(Some(now()), now() + Duration::from_secs(299)), "00:01");
 }
 
 #[test]
-fn over_one_hour() {
-    assert_eq!(at(now(), 3661).display(now()), "01:01:01");
+fn a_zero_il_reste_a_zero() {
+    let c = cd(60);
+    assert_eq!(c.display(Some(now()), now() + Duration::from_secs(60)), "00:00");
+    assert_eq!(c.display(Some(now()), now() + Duration::from_secs(10_000)), "00:00");
+    assert_eq!(c.remaining(Some(now()), now() + Duration::from_secs(10_000)), Duration::ZERO);
 }
 
 #[test]
-fn exactly_one_hour() {
-    assert_eq!(at(now(), 3600).display(now()), "01:00:00");
+fn plus_d_une_heure_affiche_les_heures() {
+    assert_eq!(cd(3661).display(None, now()), "01:01:01");
+    assert_eq!(cd(3600).display(None, now()), "01:00:00");
+    assert_eq!(cd(59).display(None, now()), "00:59");
+    assert_eq!(cd(0).display(None, now()), "00:00");
 }
 
 #[test]
-fn fifty_nine_seconds() {
-    assert_eq!(at(now(), 59).display(now()), "00:59");
-}
-
-#[test]
-fn target_equal_to_now() {
-    assert_eq!(at(now(), 0).display(now()), "00:00");
-}
-
-#[test]
-fn clock_before_epoch_does_not_panic() {
+fn l_horloge_qui_recule_ne_fait_pas_paniquer_et_garde_la_duree_entiere() {
+    let c = cd(120);
+    assert_eq!(c.display(Some(now()), now() - Duration::from_secs(50)), "02:00");
     let early = UNIX_EPOCH - Duration::from_secs(1000);
-    let c = Countdown { target: UNIX_EPOCH + Duration::from_secs(4_000_000_000) };
-    let _ = c.display(early);
-    assert!(c.remaining(early) > Duration::ZERO);
+    let _ = c.display(Some(UNIX_EPOCH + Duration::from_secs(4_000_000_000)), early);
 }
 
 #[test]
-fn now_before_target_gives_remaining() {
-    let c = at(now(), 90);
-    assert_eq!(c.display(now() - Duration::from_secs(10)), "01:40");
-}
-
-#[test]
-fn sub_second_rounds_up() {
-    let c = Countdown { target: now() + Duration::from_millis(500) };
-    assert_eq!(c.display(now()), "00:01");
-}
-
-#[test]
-fn just_under_one_hour_rounds_up_to_hour() {
-    let c = Countdown { target: now() + Duration::from_millis(3_599_500) };
-    assert_eq!(c.display(now()), "01:00:00");
-}
-
-#[test]
-fn just_under_one_minute_rounds_up_to_minute() {
-    let c = Countdown { target: now() + Duration::from_millis(59_500) };
-    assert_eq!(c.display(now()), "01:00");
+fn les_fractions_de_seconde_sont_arrondies_au_dessus() {
+    let c = Countdown::new(Duration::from_millis(1500));
+    assert_eq!(c.display(None, now()), "00:02");
+    assert_eq!(Countdown::new(Duration::from_millis(3_599_500)).display(None, now()), "01:00:00");
+    assert_eq!(Countdown::new(Duration::from_millis(59_500)).display(None, now()), "01:00");
 }

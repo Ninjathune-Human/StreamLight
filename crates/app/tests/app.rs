@@ -25,16 +25,17 @@ fn norm(v: &Value) -> Value {
 fn le_json_de_reference_du_contrat_typescript_fait_l_aller_retour() {
     // Le fichier fixtures/scenes.json est copié des types de ui/src/main/api.ts (defaultScenes).
     let dtos: Vec<SceneDto> = serde_json::from_str(FIXTURE).unwrap();
-    assert_eq!(dtos.len(), 5);
+    assert_eq!(dtos.len(), 6);
     let scenes: Vec<Scene> = dtos.into_iter().map(|d| d.into_scene().unwrap()).collect();
     validate_scene_list(&scenes).unwrap();
     let back: Vec<SceneDto> = scenes.iter().map(SceneDto::from).collect();
     let out = serde_json::to_value(&back).unwrap();
     assert_eq!(norm(&out), norm(&serde_json::from_str::<Value>(FIXTURE).unwrap()));
-    // Les noms de champs et la balise `type` sont ceux du TypeScript, nombres entiers pour l'échéance.
-    let first = &out[0]["items"][0]["kind"];
+    // Les noms de champs et la balise `type` sont ceux du TypeScript, nombres entiers pour la durée.
+    let first = &out[0]["items"][2]["kind"];
     assert_eq!(first["type"], "Countdown");
-    assert_eq!(first["targetUnixSecs"], json!(1_796_400_000u64));
+    assert_eq!(first["durationSecs"], json!(300u64));
+    assert!(first.get("targetUnixSecs").is_none(), "l'échéance n'est plus enregistrée");
     assert!(out[1]["items"][0]["kind"].as_object().unwrap().len() == 1);
 }
 
@@ -79,31 +80,31 @@ fn nan_et_infini_dans_un_transform_sont_refuses_sans_panique() {
 }
 
 #[test]
-fn echeances_hostiles_du_compte_a_rebours() {
-    let kind = |secs: &str| format!(r#"{{"name":"S","items":[{{"kind":{{"type":"Countdown","targetUnixSecs":{secs}}},"transform":{{"x":0,"y":0,"w":1,"h":1}}}}]}}"#);
-    for ok in ["0", "1796400000", "1796400000.9", "253402300799"] {
+fn durees_hostiles_du_compte_a_rebours() {
+    let kind = |secs: &str| format!(r#"{{"name":"S","items":[{{"kind":{{"type":"Countdown","durationSecs":{secs}}},"transform":{{"x":0,"y":0,"w":1,"h":1}}}}]}}"#);
+    for ok in ["0", "300", "300.9", "86400"] {
         let d: SceneDto = serde_json::from_str(&kind(ok)).unwrap();
         assert!(d.into_scene().is_ok(), "{ok}");
     }
-    for bad in ["-1", "-9223372036854775808", "1e30", "253402300800", "18446744073709551616", "1e400", "\"12\"", "null"] {
-        let parsed = serde_json::from_str::<SceneDto>(&kind(bad));
+    for bad in ["-1", "-9223372036854775808", "1e30", "86401", "18446744073709551616", "1e400", "\"12\"", "null"] {
+        let parsed = serde_json::from_str::<SceneDto>(&kind(bad)).and_then(|d| {
+            d.into_scene().map_err(|e| serde::de::Error::custom(e.to_string()))
+        });
         assert!(parsed.is_err(), "{bad} aurait dû être refusé");
     }
     // Construit à la main (hors JSON) : le même plafond s'applique.
-    for huge in [u64::MAX, MAX_TARGET_UNIX_SECS + 1] {
-        let r = dto_with(ItemKindDto::Countdown { target_unix_secs: huge }, [0.0, 0.0, 1.0, 1.0]).into_scene();
+    for huge in [u64::MAX, MAX_DURATION_SECS + 1] {
+        let r = dto_with(ItemKindDto::Countdown { duration_secs: huge }, [0.0, 0.0, 1.0, 1.0]).into_scene();
         assert!(r.is_err(), "{huge}");
     }
-    // Sens inverse : une échéance avant 1970 donne 0, jamais de panique.
-    let before = std::time::UNIX_EPOCH - std::time::Duration::from_secs(10);
-    let s = Scene {
-        name: "S".into(),
-        items: vec![SceneItem { kind: ItemKind::Countdown(Countdown { target: before }), transform: Transform::FULL, mirror: false }],
-    };
-    assert_eq!(
-        SceneDto::from(&s).items[0].kind,
-        ItemKindDto::Countdown { target_unix_secs: 0 }
-    );
+}
+
+#[test]
+fn un_ancien_fichier_a_echeance_absolue_reste_lisible_avec_cinq_minutes() {
+    // Format d'avant : seulement `targetUnixSecs`. La durée est inconnue : 5 minutes ; l'échéance est ignorée.
+    let old = r#"{"name":"S","items":[{"kind":{"type":"Countdown","targetUnixSecs":1796400000},"transform":{"x":0,"y":0,"w":1,"h":1}}]}"#;
+    let scene = serde_json::from_str::<SceneDto>(old).unwrap().into_scene().unwrap();
+    assert_eq!(scene.items[0].kind, ItemKind::Countdown(Countdown::new(Duration::from_secs(300))));
 }
 
 #[test]
@@ -277,6 +278,9 @@ impl StreamEngine for RecEngine {
         self.ticks.fetch_add(1, Ordering::SeqCst);
         self.inner.tick_countdowns(now)
     }
+    fn set_countdown_start(&mut self, start: Option<std::time::SystemTime>) {
+        self.inner.set_countdown_start(start)
+    }
     fn webcam_present(&self) -> bool {
         self.inner.webcam_present()
     }
@@ -409,6 +413,7 @@ struct Env {
     started: Arc<Mutex<Option<StreamConfig>>>,
     starts: Arc<AtomicUsize>,
     ticks: Arc<AtomicUsize>,
+    texts: Arc<Mutex<Vec<String>>>,
     dir: PathBuf,
 }
 
@@ -458,6 +463,7 @@ fn env(o: Opts) -> Env {
     } else {
         FakeEngine::without_webcam()
     };
+    let texts = inner.countdown_texts_handle();
     let engine = RecEngine { inner, started: started.clone(), starts: starts.clone(), ticks: ticks.clone(), fail_start: o.fail_start };
     let chat = Arc::new(FakeChat { catalog: Mutex::new(Ok(HashMap::new())) });
     let mut deps = AppDeps::new(
@@ -472,7 +478,8 @@ fn env(o: Opts) -> Env {
     deps.clock = clock.clock();
     deps.settings.chat_host = Some(IpAddr::V4(Ipv4Addr::LOCALHOST));
     deps.settings.chat_port = 0;
-    Env { app: Arc::new(AppCore::new(deps)), twitch, store, clock, started, starts, ticks, dir }
+    deps.settings.builtin_theme_dirs = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../themes")];
+    Env { app: Arc::new(AppCore::new(deps)), twitch, store, clock, started, starts, ticks, texts, dir }
 }
 
 fn scene_dto(name: &str) -> SceneDto {
@@ -490,7 +497,7 @@ async fn list_scenes_donne_les_scenes_par_defaut_au_premier_lancement() {
     let e = env(Opts::default());
     let list = e.app.list_scenes();
     let names: Vec<&str> = list.iter().map(|s| s.name.as_str()).collect();
-    assert_eq!(names, ["Démarrage", "Jeu", "Jeu + Webcam", "Webcam", "Fin"]);
+    assert_eq!(names, ["Démarrage", "Jeu", "Jeu + Webcam", "Webcam", "Pause", "Fin"]);
     assert!(e.app.get_status().await.warning.is_none());
 }
 
@@ -507,12 +514,83 @@ async fn la_scene_initiale_est_appliquee_au_moteur_une_seule_fois() {
 }
 
 #[tokio::test]
-async fn le_compte_a_rebours_par_defaut_vise_dans_cinq_minutes() {
+async fn le_compte_a_rebours_par_defaut_dure_cinq_minutes() {
     let e = env(Opts::default());
-    let now = e.clock.0.lock().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
     let json = serde_json::to_value(e.app.list_scenes()).unwrap();
-    let target = json[0]["items"][0]["kind"]["targetUnixSecs"].as_u64().expect("cible");
-    assert_eq!(target, now + 300, "{json}");
+    assert_eq!(json[0]["items"][2]["kind"]["durationSecs"].as_u64(), Some(300), "{json}");
+}
+
+fn texts(e: &Env) -> Vec<String> {
+    e.texts.lock().unwrap().clone()
+}
+
+#[tokio::test]
+async fn le_compte_a_rebours_demarre_a_pleine_duree_au_lancement_du_direct() {
+    // Défaut d'origine : l'appli est lancée, 10 minutes passent, puis le direct démarre.
+    let e = env(Opts::default());
+    e.app.apply_initial_scene();
+    e.clock.advance(Duration::from_secs(600));
+    e.app.tick_countdowns();
+    assert_eq!(texts(&e), ["05:00"], "hors antenne : durée entière, figée");
+    e.app.start_stream().await.unwrap();
+    assert_eq!(texts(&e), ["05:00"], "au lancement : pleine durée");
+    e.clock.advance(Duration::from_secs(10));
+    e.app.tick_countdowns();
+    assert_eq!(texts(&e), ["04:50"]);
+    e.clock.advance(Duration::from_secs(10_000));
+    e.app.tick_countdowns();
+    assert_eq!(texts(&e), ["00:00"], "à zéro il reste à 00:00");
+    // Arrêt du direct : retour à la durée entière, figée.
+    e.app.stop_stream();
+    assert_eq!(texts(&e), ["05:00"]);
+    e.clock.advance(Duration::from_secs(60));
+    e.app.tick_countdowns();
+    assert_eq!(texts(&e), ["05:00"]);
+}
+
+#[tokio::test]
+async fn le_compte_a_rebours_repart_a_chaque_arrivee_de_sa_scene_pendant_le_direct() {
+    let e = env(Opts::default());
+    e.app.apply_initial_scene();
+    e.app.start_stream().await.unwrap();
+    e.clock.advance(Duration::from_secs(120));
+    e.app.tick_countdowns();
+    assert_eq!(texts(&e), ["03:00"]);
+    // Pause arrive à l'antenne : son compte à rebours part à pleine durée.
+    e.app.apply_scene("Pause").unwrap();
+    assert_eq!(texts(&e), ["05:00"]);
+    e.clock.advance(Duration::from_secs(30));
+    e.app.tick_countdowns();
+    assert_eq!(texts(&e), ["04:30"]);
+    // Ré-appliquer la même scène sans la changer ne le relance pas.
+    e.app.apply_scene("Pause").unwrap();
+    assert_eq!(texts(&e), ["04:30"]);
+    // Retour à Démarrage : il repart aussi.
+    e.app.apply_scene("Jeu").unwrap();
+    e.clock.advance(Duration::from_secs(50));
+    e.app.apply_scene("Démarrage").unwrap();
+    assert_eq!(texts(&e), ["05:00"]);
+}
+
+#[tokio::test]
+async fn modifier_la_duree_pendant_qu_il_tourne_le_relance_a_la_nouvelle_duree() {
+    let e = env(Opts::default());
+    e.app.apply_initial_scene();
+    e.app.start_stream().await.unwrap();
+    e.clock.advance(Duration::from_secs(100));
+    e.app.tick_countdowns();
+    assert_eq!(texts(&e), ["03:20"]);
+    let mut dto = e.app.list_scenes().into_iter().find(|s| s.name == "Démarrage").unwrap();
+    for it in &mut dto.items {
+        if let ItemKindDto::Countdown { duration_secs } = &mut it.kind {
+            *duration_secs = 600;
+        }
+    }
+    e.app.save_scene(dto).unwrap();
+    assert_eq!(texts(&e), ["10:00"]);
+    // La durée enregistrée est la durée saisie, pas une échéance.
+    let json = serde_json::to_string(&e.app.list_scenes()).unwrap();
+    assert!(json.contains("\"durationSecs\":600") && !json.contains("targetUnixSecs"), "{json}");
 }
 
 #[tokio::test]
@@ -567,14 +645,14 @@ async fn save_scene_remplace_persiste_et_reapplique_si_active() {
     e.app.save_scene(s.clone()).unwrap();
     let got = e.app.list_scenes().into_iter().find(|x| x.name == "Jeu").unwrap();
     assert_eq!(got, s);
-    assert_eq!(e.app.list_scenes().len(), 5, "remplacement, pas d'ajout");
+    assert_eq!(e.app.list_scenes().len(), 6, "remplacement, pas d'ajout");
     // Nouvelle scène : ajoutée à la fin.
     e.app.save_scene(scene_dto("Nouvelle")).unwrap();
     assert_eq!(e.app.list_scenes().last().unwrap().name, "Nouvelle");
     // Le fichier a été écrit : un nouveau coeur relit les mêmes scènes.
     let from_disk = SceneFile::new(e.dir.join("scenes.json")).load();
     assert!(from_disk.warning.is_none());
-    assert_eq!(from_disk.scenes.len(), 6);
+    assert_eq!(from_disk.scenes.len(), 7);
 }
 
 #[tokio::test]
@@ -639,7 +717,7 @@ async fn fichier_de_scenes_corrompu_retombe_sur_les_defauts_avec_avertissement()
     for bad in ["{pas du json", "", r#"{"version":9,"scenes":[]}"#, r#"{"version":1,"scenes":[{"name":"A","items":[]},{"name":"A","items":[]}]}"#] {
         std::fs::write(&path, bad).unwrap();
         let loaded = SceneFile::new(path.clone()).load();
-        assert_eq!(loaded.scenes.len(), 5, "{bad}");
+        assert_eq!(loaded.scenes.len(), 6, "{bad}");
         let w = loaded.warning.expect("avertissement");
         assert!(w.contains("illisible"), "{w}");
         let backups: Vec<_> = std::fs::read_dir(&dir)
@@ -665,7 +743,7 @@ async fn fichier_de_scenes_corrompu_retombe_sur_les_defauts_avec_avertissement()
     let app = AppCore::new(deps);
     let st = app.get_status().await;
     assert!(st.warning.unwrap().contains("illisible"));
-    assert_eq!(app.list_scenes().len(), 5);
+    assert_eq!(app.list_scenes().len(), 6);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1210,7 +1288,7 @@ async fn deux_commandes_simultanees_ne_se_bloquent_pas() {
     })
     .await
     .expect("aucun blocage pendant start_stream");
-    assert_eq!(res, (false, 5));
+    assert_eq!(res, (false, 6));
     tokio::time::timeout(Duration::from_secs(5), start).await.expect("fin de start_stream").unwrap().unwrap();
     assert!(e.app.get_status().await.streaming);
 
@@ -1392,7 +1470,7 @@ async fn les_noms_de_scene_sont_rognes_et_comparés_rognes() {
     e.app.save_scene(scene_dto("Jeu ")).unwrap();
     let names: Vec<String> = e.app.list_scenes().into_iter().map(|s| s.name).collect();
     assert_eq!(names.iter().filter(|n| n.as_str() == "Jeu").count(), 1);
-    assert_eq!(names.len(), 5, "« Jeu  » remplace « Jeu », pas de doublon");
+    assert_eq!(names.len(), 6, "« Jeu  » remplace « Jeu », pas de doublon");
     assert!(names.iter().all(|n| n == n.trim()));
     let two = [
         studio_core::scene::Scene { name: "A".into(), items: vec![] },
@@ -1588,4 +1666,68 @@ async fn l_etat_detache_de_l_apercu_est_lu_dans_get_status() {
     assert_eq!(json["previewDetached"], serde_json::json!(true), "{json}");
     e.app.set_preview_detached(false);
     assert!(!e.app.get_status().await.preview_detached);
+}
+
+#[tokio::test]
+async fn couper_le_micro_en_pause_est_desactive_par_defaut_puis_coupe_et_retablit() {
+    use studio_app::ChannelDto;
+    let e = env(Opts::default());
+    assert!(!e.app.get_pause_mute().enabled, "désactivé par défaut");
+    e.app.apply_scene("Pause").unwrap();
+    assert!(!e.app.get_levels().mic_muted, "option éteinte : le micro n'est pas touché");
+    e.app.apply_scene("Jeu").unwrap();
+
+    e.app.set_pause_mute(true).unwrap();
+    e.app.apply_scene("Pause").unwrap();
+    assert!(e.app.get_levels().mic_muted, "la Pause coupe le micro");
+    e.app.apply_scene("Jeu").unwrap();
+    assert!(!e.app.get_levels().mic_muted, "quitter la Pause le rétablit");
+
+    // Un micro déjà coupé par l'utilisateur le reste en quittant la Pause.
+    e.app.set_muted(ChannelDto::Mic, true);
+    e.app.apply_scene("Pause").unwrap();
+    e.app.apply_scene("Jeu").unwrap();
+    assert!(e.app.get_levels().mic_muted);
+    e.app.set_muted(ChannelDto::Mic, false);
+
+    // Le réglage survit à un redémarrage (fichier pause.json à côté de scenes.json).
+    assert!(e.dir.join("pause.json").exists());
+    e.app.set_pause_mute(false).unwrap();
+    assert!(!e.dir.join("pause.json").exists());
+}
+
+#[tokio::test]
+async fn les_themes_sont_listes_avec_leurs_affiches_et_le_catalogue_invalide_est_ignore() {
+    let e = env(Opts::default());
+    let themes = e.app.list_themes();
+    let nocturne = themes.iter().find(|t| t.id == "nocturne").expect("thème livré Nocturne");
+    assert_eq!(nocturne.name, "Nocturne");
+    for clip in ["starting", "pause", "ending"] {
+        assert!(nocturne.posters[clip].starts_with("data:image/jpeg;base64,"), "{clip}");
+    }
+    // Un dossier sans theme.json (ici `themes/raccourcis`, des images) est ignoré, jamais proposé.
+    assert!(themes.iter().all(|t| t.id != "raccourcis"));
+    let json = serde_json::to_value(&themes).unwrap();
+    assert!(json[0]["posters"].is_object() && json[0]["id"].is_string(), "{}", json.to_string().len());
+}
+
+#[test]
+fn un_fichier_de_scenes_v1_est_migre_et_l_ancien_est_garde() {
+    let dir = temp_dir();
+    let path = dir.join("scenes.json");
+    let v1 = r#"{"version":1,"scenes":[
+      {"name":"Démarrage","items":[{"kind":{"type":"Text","text":"Mon titre"},"transform":{"x":0.1,"y":0.1,"w":0.8,"h":0.2}}]},
+      {"name":"Jeu","items":[{"kind":{"type":"Screen"},"transform":{"x":0,"y":0,"w":1,"h":1}}]},
+      {"name":"Fin","items":[{"kind":{"type":"Text","text":"Au revoir"},"transform":{"x":0.1,"y":0.1,"w":0.8,"h":0.2}}]}]}"#;
+    std::fs::write(&path, v1).unwrap();
+    let loaded = SceneFile::new(path.clone()).load();
+    assert!(loaded.migrated && loaded.warning.is_none());
+    let names: Vec<&str> = loaded.scenes.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["Démarrage", "Jeu", "Pause", "Fin"]);
+    assert!(dir.join("scenes.json.avant-v2").exists(), "l'ancien fichier est gardé");
+    // Une fois réécrit en version 2, il n'est plus migré : la suppression d'un fond par l'utilisateur tient.
+    SceneFile::new(path.clone()).save(&loaded.scenes).unwrap();
+    let again = SceneFile::new(path).load();
+    assert!(!again.migrated);
+    assert_eq!(again.scenes.len(), 4);
 }

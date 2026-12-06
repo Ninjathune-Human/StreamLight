@@ -94,6 +94,10 @@
           <label id="outil-label" class="outil-label" for="outil-champ"></label>
           <input id="outil-champ" class="champ" type="text" autocomplete="off" spellcheck="false" maxlength="200">
           <button id="outil-miroir" class="btn" data-variant="discret" type="button" aria-pressed="false" hidden><span>Miroir</span></button>
+          <div id="theme-ancre" class="ancre" hidden>
+            <button id="theme-bouton" class="btn" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="theme-menu"><span>Thème : <span id="theme-nom">Nocturne</span></span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+            <div id="theme-menu" class="popover" role="listbox" aria-label="Choix du thème" hidden></div>
+          </div>
           <button id="outil-supprimer" class="btn" data-variant="discret" type="button"><span>Supprimer</span></button>
         </div>
       </div>
@@ -127,6 +131,7 @@
             <button id="micro-bouton" class="btn" data-variant="discret" type="button" aria-expanded="false" aria-controls="micro-menu"><span id="micro-nom">automatique</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
             <div id="micro-menu" class="popover" role="listbox" aria-label="Choix du micro" hidden></div>
           </div></dd></div>
+          <div><dt>Pause</dt><dd><button id="pause-muet" class="btn" data-variant="discret" type="button" aria-pressed="false"><span>Couper le micro en Pause</span></button></dd></div>
         </dl>
       </section>
       <section class="stats">

@@ -69,6 +69,11 @@ jobs:
         working-directory: ui
       - name: Fichiers de l'orchestrateur
         run: bash orchestrator/check-orchestrator.sh
+      # Contrôle du thème livré (codec, taille, images par seconde, raccord de boucle) : ffprobe et ffmpeg sont requis.
+      - name: Thème Nocturne (vidéos 1080p60, boucles sans raccord)
+        run: |
+          command -v ffprobe >/dev/null && command -v ffmpeg >/dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg; }
+          node tools/themes/verifier.mjs themes/nocturne
 
   windows:
     name: Moteur libobs et enveloppe Tauri (Windows)
@@ -154,7 +159,7 @@ jobs:
       - name: Construction de l'installateur
         shell: pwsh
         run: |
-          Set-Content -Path obs-resources.conf.json -Value '{ "bundle": { "resources": { "obs-runtime": "" } } }'
+          Set-Content -Path obs-resources.conf.json -Value '{ "bundle": { "resources": { "obs-runtime": "", "../themes/nocturne": "themes/nocturne" } } }'
           cargo tauri build --config obs-resources.conf.json
         working-directory: src-tauri
       - uses: actions/upload-artifact@v7
@@ -173,6 +178,11 @@ jobs:
           $exe = Get-ChildItem C:\obs-installe -Filter *.exe | Where-Object { $_.Name -notlike 'uninstall*' } | Select-Object -First 1
           if (-not $exe) { Write-Error "aucun exécutable installé"; exit 1 }
           if (-not (Test-Path (Join-Path $exe.DirectoryName 'obs.dll'))) { Write-Error "obs.dll n'est pas à côté de $($exe.Name)"; exit 1 }
+          # Le thème Nocturne doit être installé à côté de l'exécutable (dossier themes\nocturne : manifeste, 3 vidéos, 3 affiches).
+          $nocturne = Join-Path $exe.DirectoryName 'themes\nocturne'
+          foreach ($f in 'theme.json','starting.mp4','pause.mp4','ending.mp4','starting.jpg','pause.jpg','ending.jpg') {
+            if (-not (Test-Path (Join-Path $nocturne $f))) { Write-Error "thème Nocturne incomplet : $f absent de $nocturne"; exit 1 }
+          }
       # Essai de démarrage : l'application installée doit rester ouverte 15 s (sans obs.dll Windows la ferme aussitôt).
       - name: Essai de démarrage de l'application installée
         continue-on-error: true

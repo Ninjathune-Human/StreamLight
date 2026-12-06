@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime};
 use studio_chat_server::{generate_token, pairing_url, pump, qr_svg, serve_listener, AppState};
 use studio_core::bots::BotFilter;
 use studio_core::config::Config;
-use studio_core::scene::{set_unset_countdowns, Scene};
+use studio_core::scene::{ItemKind, Scene};
 use studio_engine::{snapshot, EngineError, StreamConfig, StreamEngine};
 use studio_twitch::auth::{
     http_client, poll_device_flow, refresh_and_store, start_device_flow, AuthError, DeviceCode,
@@ -24,7 +24,7 @@ use tokio::task::JoinHandle;
 use crate::chat::{ChatBackend, ChatRuntime};
 use crate::dto::{
     validate_scene_list, ChannelDto, ChatPairingDto, DeviceCodeDto, LoginPollDto, LoginState,
-    LevelsDto, MicrophonesDto, PreviewWindowDto, SceneDto, StatsDto, StatusDto, WebcamsDto, MAX_SCENES,
+    LevelsDto, MicrophonesDto, PauseMuteDto, PreviewWindowDto, SceneDto, StatsDto, StatusDto, ThemeDto, WebcamsDto, MAX_SCENES,
 };
 use crate::error::CommandError;
 use crate::net::lan_address;
@@ -59,6 +59,8 @@ pub struct AppSettings {
     pub viewer_poll_interval: Duration,
     /// Un jeton qui expire dans moins que cette durée est renouvelé avant usage.
     pub token_margin: Duration,
+    /// Dossiers des thèmes livrés (ressources de l'installateur), par ordre de préférence.
+    pub builtin_theme_dirs: Vec<PathBuf>,
 }
 
 impl Default for AppSettings {
@@ -70,8 +72,36 @@ impl Default for AppSettings {
             chat_port: DEFAULT_CHAT_PORT,
             viewer_poll_interval: DEFAULT_VIEWER_POLL,
             token_margin: Duration::from_secs(300),
+            builtin_theme_dirs: default_builtin_theme_dirs(),
         }
     }
+}
+
+/// Comptes à rebours : instant de départ commun aux comptes de la scène à l'antenne (`None` : figés à leur
+/// durée entière) et empreinte de cette scène (nom, durées) pour savoir quand repartir.
+#[derive(Default)]
+struct CountdownRun {
+    start: Option<SystemTime>,
+    key: Option<(String, Vec<u64>)>,
+}
+
+fn countdown_key(scene: &Scene) -> (String, Vec<u64>) {
+    let durations = scene
+        .items
+        .iter()
+        .filter_map(|i| if let ItemKind::Countdown(c) = &i.kind { Some(c.duration.as_secs()) } else { None })
+        .collect();
+    (scene.name.clone(), durations)
+}
+
+/// Thèmes livrés : dossier `themes/` à côté de l'exécutable installé, puis `themes/` du dossier courant (développement).
+fn default_builtin_theme_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("themes"))) {
+        dirs.push(dir);
+    }
+    dirs.push(PathBuf::from("themes"));
+    dirs
 }
 
 /// Dépendances injectées (aucune variable globale).
@@ -168,6 +198,15 @@ pub struct AppCore {
     /// Fichier et dernière géométrie connue de la fenêtre d'aperçu natif.
     window_path: PathBuf,
     window_geometry: Mutex<Option<PreviewWindowDto>>,
+    /// Thèmes d'écrans d'attente trouvés au lancement.
+    themes: Vec<studio_core::theme::Theme>,
+    /// Option « Couper le micro en Pause » et fichier qui la garde.
+    pause_mute: std::sync::atomic::AtomicBool,
+    pause_path: PathBuf,
+    /// Vrai quand c'est la Pause qui a coupé le micro (donc c'est elle qui le rétablit en la quittant).
+    muted_by_pause: std::sync::atomic::AtomicBool,
+    /// État d'exécution des comptes à rebours (jamais enregistré).
+    countdown_run: Mutex<CountdownRun>,
     /// Aperçu natif sorti dans sa propre fenêtre (état lu par l'interface dans `get_status`).
     preview_detached: std::sync::atomic::AtomicBool,
     webcam_pref: Mutex<Option<String>>,
@@ -306,7 +345,6 @@ impl Drop for PollGuard<'_> {
 }
 
 /// Délai du compte à rebours de la scène Démarrage par défaut.
-const COUNTDOWN_DEFAULT: Duration = Duration::from_secs(300);
 
 impl AppCore {
     pub fn new(deps: AppDeps) -> Self {
@@ -319,18 +357,42 @@ impl AppCore {
             .ok()
             .and_then(|t| serde_json::from_str::<PreviewWindowDto>(&t).ok())
             .filter(PreviewWindowDto::is_sane);
+        let pause_path = deps.scenes_path.with_file_name("pause.json");
+        let pause_mute = std::fs::read_to_string(&pause_path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .and_then(|v| v.get("muteInPause").and_then(serde_json::Value::as_bool))
+            .unwrap_or(false);
+        // Thèmes : livrés puis ceux de l'utilisateur (ils prévalent) ; un thème invalide est ignoré avec une ligne de journal.
+        let user_themes = deps.scenes_path.with_file_name("themes");
+        let mut theme_log = Vec::new();
+        let themes = studio_core::theme::load_catalog(&deps.settings.builtin_theme_dirs, Some(&user_themes), &mut theme_log);
+        for line in &theme_log {
+            studio_engine::diag::warn(line);
+        }
+        studio_engine::diag::info(&format!(
+            "thèmes : {} trouvé(s) ({})",
+            themes.len(),
+            themes.iter().map(|t| t.id.as_str()).collect::<Vec<_>>().join(", ")
+        ));
+        let mut engine = deps.engine;
+        engine.set_theme_catalog(themes.clone());
         let scene_file = SceneFile::new(deps.scenes_path);
-        let mut loaded = scene_file.load();
+        let loaded = scene_file.load();
+        if loaded.migrated {
+            // Version 1 migrée : réécrite tout de suite en version 2 (l'ancien fichier est gardé à côté).
+            studio_engine::diag::info("scènes : fichier de version 1 migré (Pause et fonds ajoutés)");
+            let _ = scene_file.save(&loaded.scenes);
+        }
         // Le compte à rebours par défaut vise « maintenant + 5 minutes » à chaque lancement (la cible enregistrée
         // d'une session passée est périmée).
-        set_unset_countdowns(&mut loaded.scenes, (deps.clock)(), COUNTDOWN_DEFAULT);
         let filter = Arc::new(Mutex::new(BotFilter::new(
             COMMUNITY_BOTS.iter().map(|s| s.to_string()).collect(),
             vec![],
         )));
         let chat_state = AppState::new(deps.twitch.clone(), filter);
         Self {
-            engine: Mutex::new(deps.engine),
+            engine: Mutex::new(engine),
             book: Mutex::new(SceneBook { scenes: loaded.scenes, current: None, warning: loaded.warning }),
             scene_file,
             webcam_path,
@@ -338,6 +400,11 @@ impl AppCore {
             mic_pref: Mutex::new(mic_pref),
             window_path,
             window_geometry: Mutex::new(window_geometry),
+            themes,
+            pause_mute: std::sync::atomic::AtomicBool::new(pause_mute),
+            pause_path,
+            muted_by_pause: std::sync::atomic::AtomicBool::new(false),
+            countdown_run: Mutex::new(CountdownRun::default()),
             preview_detached: std::sync::atomic::AtomicBool::new(false),
             webcam_pref: Mutex::new(webcam_pref),
             twitch: deps.twitch,
@@ -384,9 +451,94 @@ impl AppCore {
             .cloned()
             .ok_or_else(|| CommandError::new("scene_inconnue", "Cette scène n'existe pas."))?;
         let mut engine = lock(&self.engine);
-        engine.apply_scene(&scene).map_err(|e| engine_error(&e, None))?;
+        self.put_on_air(&mut **engine, &scene)?;
+        // « Couper le micro en Pause » : la Pause coupe le micro et le rétablit en la quittant, sans toucher
+        // à un micro que l'utilisateur avait coupé lui-même.
+        if scene.name == "Pause" {
+            if self.pause_mute.load(std::sync::atomic::Ordering::SeqCst) && !engine.muted(studio_engine::AudioChannel::Mic) {
+                engine.set_muted(studio_engine::AudioChannel::Mic, true);
+                self.muted_by_pause.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        } else if self.muted_by_pause.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            engine.set_muted(studio_engine::AudioChannel::Mic, false);
+        }
+        drop(engine);
         lock(&self.book).current = Some(scene.name);
         Ok(())
+    }
+
+    /// Met `scene` à l'antenne et règle le départ des comptes à rebours : figés hors direct ; pendant un direct
+    /// ils repartent à pleine durée à chaque arrivée de la scène à l'antenne et quand une durée est modifiée
+    /// (une même scène ré-appliquée sans changement de durée ne repart pas).
+    /// Appelée avec le verrou du moteur pris ; en cas d'échec l'état précédent est conservé.
+    fn put_on_air(&self, engine: &mut dyn StreamEngine, scene: &Scene) -> Result<(), CommandError> {
+        let now = self.now();
+        let live = matches!(*lock(&self.phase), Phase::Live(_));
+        let key = countdown_key(scene);
+        let (old_start, old_key) = {
+            let run = lock(&self.countdown_run);
+            (run.start, run.key.clone())
+        };
+        let start = if !live {
+            None
+        } else if old_key.as_ref() == Some(&key) && old_start.is_some() {
+            old_start
+        } else {
+            Some(now)
+        };
+        engine.set_countdown_start(start);
+        if let Err(e) = engine.apply_scene(scene) {
+            engine.set_countdown_start(old_start);
+            return Err(engine_error(&e, None));
+        }
+        engine.tick_countdowns(now);
+        let mut run = lock(&self.countdown_run);
+        run.start = start;
+        run.key = Some(key);
+        Ok(())
+    }
+
+    /// Commande `list_themes` : thèmes trouvés, avec leurs affiches (images `data:`).
+    pub fn list_themes(&self) -> Vec<ThemeDto> {
+        use base64::Engine as _;
+        let b64 = base64::engine::general_purpose::STANDARD;
+        self.themes
+            .iter()
+            .map(|t| ThemeDto {
+                id: t.id.clone(),
+                name: t.name.clone(),
+                posters: t
+                    .clips
+                    .iter()
+                    .filter_map(|(k, c)| {
+                        let bytes = std::fs::read(&c.poster).ok()?;
+                        Some((k.clone(), format!("data:image/jpeg;base64,{}", b64.encode(bytes))))
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+
+    /// Commande `get_pause_mute`.
+    pub fn get_pause_mute(&self) -> PauseMuteDto {
+        PauseMuteDto { enabled: self.pause_mute.load(std::sync::atomic::Ordering::SeqCst) }
+    }
+
+    /// Commande `set_pause_mute { enabled }` : enregistre l'option ; la désactiver rétablit un micro coupé par la Pause.
+    pub fn set_pause_mute(&self, enabled: bool) -> Result<(), CommandError> {
+        self.pause_mute.store(enabled, std::sync::atomic::Ordering::SeqCst);
+        if !enabled && self.muted_by_pause.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            lock(&self.engine).set_muted(studio_engine::AudioChannel::Mic, false);
+        }
+        let saved = if enabled {
+            std::fs::write(&self.pause_path, serde_json::json!({ "muteInPause": true }).to_string())
+        } else {
+            match std::fs::remove_file(&self.pause_path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            }
+        };
+        saved.map_err(|_| CommandError::new("enregistrement", "Le réglage n'a pas pu être enregistré sur le disque."))
     }
 
     /// Met la première scène (Démarrage) à l'antenne si aucune n'y est : sans cela l'interface affiche une
@@ -457,7 +609,8 @@ impl AppCore {
             book.current.as_deref() == Some(scene.name.as_str())
         };
         if active {
-            lock(&self.engine).apply_scene(&scene).map_err(|e| engine_error(&e, None))?;
+            let mut engine = lock(&self.engine);
+            self.put_on_air(&mut **engine, &scene)?;
         }
         Ok(())
     }
@@ -625,7 +778,12 @@ impl AppCore {
             return Err(Self::cancelled_error());
         }
         engine.start_stream(cfg).map_err(|e| engine_error(&e, Some(&secret)))?;
-        *lock(&self.phase) = Phase::Live(self.now());
+        let now = self.now();
+        *lock(&self.phase) = Phase::Live(now);
+        // Le direct démarre : les comptes à rebours de la scène à l'antenne partent à pleine durée.
+        lock(&self.countdown_run).start = Some(now);
+        engine.set_countdown_start(Some(now));
+        engine.tick_countdowns(now);
         guard.committed = true;
         Ok(())
     }
@@ -640,6 +798,10 @@ impl AppCore {
     pub fn stop_stream(&self) {
         let mut engine = lock(&self.engine);
         engine.stop_stream();
+        // Fin du direct : retour à la durée entière, figée.
+        lock(&self.countdown_run).start = None;
+        engine.set_countdown_start(None);
+        engine.tick_countdowns(self.now());
         {
             let mut phase = lock(&self.phase);
             *phase = match *phase {

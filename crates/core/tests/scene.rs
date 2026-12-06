@@ -1,10 +1,10 @@
 use studio_core::scene::{default_scenes, ItemKind, Transform};
 
 #[test]
-fn default_scenes_are_the_five_expected() {
+fn default_scenes_are_the_six_expected() {
     let scenes = default_scenes();
     let names: Vec<&str> = scenes.iter().map(|s| s.name.as_str()).collect();
-    assert_eq!(names, ["Démarrage", "Jeu", "Jeu + Webcam", "Webcam", "Fin"]);
+    assert_eq!(names, ["Démarrage", "Jeu", "Jeu + Webcam", "Webcam", "Pause", "Fin"]);
 
     let jeu = &scenes[1];
     assert_eq!(jeu.items.len(), 1);
@@ -28,8 +28,8 @@ fn default_scenes_are_the_five_expected() {
     assert!(start
         .items
         .iter()
-        .any(|i| i.kind == ItemKind::Text("La session commence bientôt".into())));
-    assert!(scenes[4]
+        .any(|i| i.kind == ItemKind::Text("Le direct commence bientôt".into())));
+    assert!(scenes[5]
         .items
         .iter()
         .any(|i| i.kind == ItemKind::Text("Merci d'avoir regardé".into())));
@@ -46,20 +46,38 @@ fn transform_is_clamped_inside_frame() {
 }
 
 #[test]
-fn les_comptes_a_rebours_non_definis_recoivent_now_plus_delai() {
-    use std::time::{Duration, SystemTime};
-    use studio_core::scene::{default_scenes, set_unset_countdowns, ItemKind};
-    let mut scenes = default_scenes();
-    let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
-    set_unset_countdowns(&mut scenes, now, Duration::from_secs(300));
-    let targets: Vec<SystemTime> = scenes
+fn les_comptes_a_rebours_par_defaut_durent_cinq_minutes() {
+    use std::time::Duration;
+    use studio_core::scene::{default_scenes, ItemKind};
+    let durations: Vec<Duration> = default_scenes()
         .iter()
         .flat_map(|s| s.items.iter())
-        .filter_map(|i| if let ItemKind::Countdown(c) = &i.kind { Some(c.target) } else { None })
+        .filter_map(|i| if let ItemKind::Countdown(c) = &i.kind { Some(c.duration) } else { None })
         .collect();
-    assert_eq!(targets, vec![now + Duration::from_secs(300)]);
-    // Une cible déjà définie n'est jamais touchée.
-    set_unset_countdowns(&mut scenes, now + Duration::from_secs(60), Duration::from_secs(300));
-    let again = scenes.iter().flat_map(|s| s.items.iter()).find_map(|i| if let ItemKind::Countdown(c) = &i.kind { Some(c.target) } else { None });
-    assert_eq!(again, Some(now + Duration::from_secs(300)));
+    assert_eq!(durations, vec![Duration::from_secs(300); 2], "Démarrage et Pause");
+}
+
+#[test]
+fn la_migration_ajoute_pause_et_fonds_sans_rien_toucher_d_autre() {
+    use studio_core::scene::{migrate_v1_to_v2, Scene, SceneItem};
+    let plain = |name: &str, kind: ItemKind| Scene {
+        name: name.into(),
+        items: vec![SceneItem { kind, transform: Transform::FULL, mirror: false }],
+    };
+    let mut scenes = vec![
+        plain("Démarrage", ItemKind::Text("Mon titre".into())),
+        plain("Jeu", ItemKind::Screen),
+        plain("Fin", ItemKind::Text("Au revoir".into())),
+    ];
+    assert!(migrate_v1_to_v2(&mut scenes));
+    let names: Vec<&str> = scenes.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["Démarrage", "Jeu", "Pause", "Fin"]);
+    // Le fond est ajouté en bas, le contenu de l'utilisateur est intact, Jeu n'est pas touché.
+    assert!(matches!(scenes[0].items[0].kind, ItemKind::Background { .. }));
+    assert_eq!(scenes[0].items[1].kind, ItemKind::Text("Mon titre".into()));
+    assert_eq!(scenes[1].items.len(), 1);
+    assert!(matches!(scenes[3].items[0].kind, ItemKind::Background { .. }));
+    assert_eq!(scenes[3].items[1].kind, ItemKind::Text("Au revoir".into()));
+    // Une seconde passe ne change plus rien.
+    assert!(!migrate_v1_to_v2(&mut scenes));
 }

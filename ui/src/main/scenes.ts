@@ -16,10 +16,11 @@ export type Action =
   | { type: 'selectItem'; index: number | null }
   | { type: 'setTransform'; index: number; transform: Transform }
   | { type: 'addText'; text?: string }
-  | { type: 'addCountdown'; targetUnixSecs: number }
+  | { type: 'addCountdown'; durationSecs: number }
   | { type: 'setText'; index: number; text: string }
   | { type: 'setMirror'; index: number; mirror: boolean }
-  | { type: 'setCountdown'; index: number; targetUnixSecs: number }
+  | { type: 'setCountdown'; index: number; durationSecs: number }
+  | { type: 'setTheme'; index: number; theme: string }
   | { type: 'deleteItem'; index: number };
 
 export const MAX_TEXT = 200;
@@ -58,7 +59,8 @@ export function reduce(s: State, a: Action): State {
       if (a.index === null) return s.selected === null ? s : { ...s, selected: null };
       return valid(a.index) ? { ...s, selected: a.index } : s;
     case 'setTransform': {
-      if (!valid(a.index)) return s;
+      // Le fond reste plein cadre : il ne se déplace ni ne se redimensionne.
+      if (!valid(a.index) || items[a.index]!.kind.type === 'Background') return s;
       const next = items.map((it, i) => (i === a.index ? { ...it, transform: clampTransform(a.transform) } : it));
       return withItems(s, next, s.selected);
     }
@@ -73,7 +75,7 @@ export function reduce(s: State, a: Action): State {
     case 'addCountdown': {
       if (!scene) return s;
       const item: SceneItem = {
-        kind: { type: 'Countdown', targetUnixSecs: a.targetUnixSecs },
+        kind: { type: 'Countdown', durationSecs: a.durationSecs },
         transform: clampTransform(COUNTDOWN_FRAME),
       };
       return withItems(s, [...items, item], items.length);
@@ -97,8 +99,14 @@ export function reduce(s: State, a: Action): State {
     case 'setCountdown': {
       if (!valid(a.index) || items[a.index]!.kind.type !== 'Countdown') return s;
       const next = items.map((it, i) =>
-        i === a.index ? { ...it, kind: { type: 'Countdown' as const, targetUnixSecs: a.targetUnixSecs } } : it,
+        i === a.index ? { ...it, kind: { type: 'Countdown' as const, durationSecs: a.durationSecs } } : it,
       );
+      return withItems(s, next, s.selected);
+    }
+    case 'setTheme': {
+      const it = items[a.index];
+      if (!valid(a.index) || it?.kind.type !== 'Background') return s;
+      const next = items.map((x, i) => (i === a.index ? { ...x, kind: { ...it.kind, theme: a.theme } } : x));
       return withItems(s, next, s.selected);
     }
     case 'deleteItem': {
