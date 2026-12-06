@@ -167,6 +167,12 @@ async function audit44(page: Page, label: string): Promise<void> {
     for (const el of document.querySelectorAll<HTMLElement>(sel)) {
       const r = el.getBoundingClientRect();
       if (r.width === 0 || r.height === 0) continue;
+      if (el.id === 'separateur') {
+        // Séparateur de 12 px : la zone de toucher (::before) s'étend à 44 px.
+        const b = getComputedStyle(el, '::before');
+        if (parseFloat(b.width) < 43.9 || parseFloat(b.height) < 43.9) out.push(`SEPARATEUR zone ${b.width}x${b.height}`);
+        continue;
+      }
       if (el.classList.contains('item')) {
         // Contenu de l'aperçu : le dessin garde la géométrie du flux, la zone d'appui (::before) s'étend à 44 px.
         const b = getComputedStyle(el, '::before');
@@ -2142,6 +2148,156 @@ test('Résultat : côte à côte avec le plan en large (plus large que le plan),
   // Titres lisibles pour les deux vues.
   await expect(page.getByRole('heading', { name: 'Plan' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Résultat' })).toBeVisible();
+});
+
+// ---------------------------------------------------------------------------
+// Séparateur Plan / Résultat (reprise Régie, lot R1)
+
+const SPLIT_VP = { width: 1280, height: 800 };
+const colonnes = async (page: Page) => {
+  const plan = await docBox(page.locator('#vue-plan'));
+  const res = await docBox(page.locator('#vue-resultat'));
+  return { plan: plan.width, res: res.width, part: plan.width / (plan.width + res.width) };
+};
+const centre = (b: Box) => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
+
+for (const type of ['mouse', 'touch', 'pen'] as const) {
+  test(`séparateur : glisser de 200 px avec ${type} élargit le Plan d'environ 200 px et le Résultat se resserre @paysage`, async ({ page }) => {
+    await page.setViewportSize(SPLIT_VP);
+    await open(page);
+    const avant = await colonnes(page);
+    const c = centre(await docBox(page.locator('#separateur')));
+    const p = await pointer(page, type);
+    await p.down(c.x, c.y);
+    await p.move(c.x + 200, c.y);
+    await p.up();
+    await p.detach();
+    const apres = await colonnes(page);
+    expect(Math.abs(apres.plan - avant.plan - 200)).toBeLessThanOrEqual(4);
+    expect(Math.abs(apres.res - (avant.res - 200))).toBeLessThanOrEqual(4);
+  });
+}
+
+test('séparateur : bornes, glisser très loin à gauche ou à droite ne dépasse pas 0,24 et 0,7', async ({ page }) => {
+  await page.setViewportSize(SPLIT_VP);
+  await open(page);
+  const c = centre(await docBox(page.locator('#separateur')));
+  const p = await pointer(page, 'mouse');
+  await p.down(c.x, c.y);
+  await p.move(5, c.y);
+  await p.up();
+  expect((await colonnes(page)).part).toBeCloseTo(0.24, 2);
+  const c2 = centre(await docBox(page.locator('#separateur')));
+  await p.down(c2.x, c2.y);
+  await p.move(SPLIT_VP.width - 5, c2.y);
+  await p.up();
+  await p.detach();
+  expect((await colonnes(page)).part).toBeCloseTo(0.7, 2);
+});
+
+test('séparateur : flèches au clavier (2 % par appui), double-clic pour des parts égales, position gardée après rechargement', async ({ page }) => {
+  await page.setViewportSize(SPLIT_VP);
+  await open(page);
+  const sep = page.locator('#separateur');
+  expect(await sep.evaluate((e) => e.tagName)).toBe('BUTTON');
+  await expect(sep).toHaveAttribute('aria-label', 'Redimensionner le plan et le résultat. Double-clic : parts égales');
+  expect((await colonnes(page)).part).toBeCloseTo(0.36, 2);
+  await sep.focus();
+  await page.keyboard.press('ArrowRight');
+  expect((await colonnes(page)).part).toBeCloseTo(0.38, 2);
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowLeft');
+  expect((await colonnes(page)).part).toBeCloseTo(0.38, 2);
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowLeft');
+  expect((await colonnes(page)).part).toBeCloseTo(0.34, 2);
+  await sep.dblclick();
+  const egales = await colonnes(page);
+  expect(Math.abs(egales.plan - egales.res)).toBeLessThanOrEqual(2);
+  await page.reload();
+  await expect(page.locator('#scenes .scene-btn')).toHaveCount(6);
+  const relu = await colonnes(page);
+  expect(Math.abs(relu.plan - relu.res)).toBeLessThanOrEqual(2);
+  // Une position glissée est aussi gardée.
+  const c = centre(await docBox(page.locator('#separateur')));
+  const p = await pointer(page, 'mouse');
+  await p.down(c.x, c.y);
+  await p.move(c.x - 150, c.y);
+  await p.up();
+  await p.detach();
+  const glisse = await colonnes(page);
+  await page.reload();
+  await expect(page.locator('#scenes .scene-btn')).toHaveCount(6);
+  expect(Math.abs((await colonnes(page)).part - glisse.part)).toBeLessThan(0.004);
+});
+
+for (const [nom, init] of [
+  ['texte', "localStorage.setItem('streamlight.split', 'abc')"],
+  ['NaN', "localStorage.setItem('streamlight.split', 'NaN')"],
+  ['hors bornes', "localStorage.setItem('streamlight.split', '7')"],
+  ['stockage qui lève', "Storage.prototype.getItem = () => { throw new Error('indisponible'); }; Storage.prototype.setItem = () => { throw new Error('plein'); }"],
+] as const) {
+  test(`séparateur : valeur enregistrée invalide (${nom}), retour à 0,36 ou aux bornes sans erreur`, async ({ page }) => {
+    await page.setViewportSize(SPLIT_VP);
+    await page.addInitScript(init);
+    await open(page);
+    const part = (await colonnes(page)).part;
+    expect(part).toBeGreaterThanOrEqual(0.239);
+    expect(part).toBeLessThanOrEqual(0.701);
+    if (nom !== 'hors bornes') expect(part).toBeCloseTo(0.36, 2);
+    // Le séparateur reste utilisable, même si rien ne peut être enregistré.
+    await page.locator('#separateur').focus();
+    await page.keyboard.press('ArrowRight');
+    expect((await colonnes(page)).part).toBeGreaterThan(part - 0.001);
+  });
+}
+
+test('séparateur : la zone de toucher fait 44 px et touch-action est désactivé', async ({ page }) => {
+  await page.setViewportSize(SPLIT_VP);
+  await open(page);
+  const sep = page.locator('#separateur');
+  const z = await sep.evaluate((e) => {
+    const b = getComputedStyle(e, '::before');
+    return { w: parseFloat(b.width), h: parseFloat(b.height), ta: getComputedStyle(e).touchAction };
+  });
+  expect(z.w).toBeGreaterThanOrEqual(43.9);
+  expect(z.h).toBeGreaterThanOrEqual(43.9);
+  expect(z.ta).toBe('none');
+  await expect(sep).toBeVisible();
+  await page.setViewportSize({ width: 820, height: 1180 });
+  await expect(sep).toBeHidden();
+});
+
+test.describe('séparateur : rectangle du Résultat envoyé en pixels physiques', () => {
+  for (const dsf of [1, 1.5, 1.25]) {
+    test.describe(`échelle ${dsf}`, () => {
+      test.use({ deviceScaleFactor: dsf });
+      test(`après un glisser, le dernier set_result_frame vaut le rectangle du cadre multiplié par ${dsf}`, async ({ page }) => {
+        await page.setViewportSize(SPLIT_VP);
+        await open(page);
+        await expect.poll(async () => (await frameCalls(page)).length).toBeGreaterThan(0);
+        const c = centre(await docBox(page.locator('#separateur')));
+        const p = await pointer(page, 'mouse');
+        await p.down(c.x, c.y);
+        await p.move(c.x + 137, c.y);
+        await p.up();
+        await p.detach();
+        await page.waitForTimeout(500);
+        const dpr = await page.evaluate(() => window.devicePixelRatio);
+        expect(dpr).toBe(dsf);
+        const f = (await frameCalls(page)).at(-1)!;
+        const r = await page.locator('#resultat-cadre').evaluate((e) => {
+          const b = e.getBoundingClientRect();
+          return { x: b.left, y: b.top, right: b.right, bottom: b.bottom };
+        });
+        expect(Math.abs(f.x - Math.round(r.x * dpr))).toBeLessThanOrEqual(1);
+        expect(Math.abs(f.y - Math.round(r.y * dpr))).toBeLessThanOrEqual(1);
+        expect(Math.abs(f.x + f.width - Math.round(r.right * dpr))).toBeLessThanOrEqual(1);
+        expect(Math.abs(f.y + f.height - Math.round(r.bottom * dpr))).toBeLessThanOrEqual(1);
+        expect(f.visible).toBe(true);
+      });
+    });
+  }
 });
 
 // ---------------------------------------------------------------------------

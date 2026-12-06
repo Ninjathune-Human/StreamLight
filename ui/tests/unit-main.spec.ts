@@ -12,6 +12,7 @@ import {
 } from '../src/main/geometry';
 import { formatCountdown, formatDuration, minutesFromSeconds, parseMinutes, secondsFromMinutes } from '../src/main/clock';
 import { initialState, reduce, currentScene, type State } from '../src/main/scenes';
+import { SPLIT_CLE, SPLIT_DEFAUT, SPLIT_MAX, SPLIT_MIN, bornerSplit, ecrireSplit, lireSplit } from '../src/main/split';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -490,5 +491,44 @@ test.describe('contrat : la fenêtre et le backend parlent des mêmes données',
     expect(await api.getConfig()).toEqual({ clientId: 'abc', channelLogin: 'moncanal', configured: true });
     expect((await createMockApi().getStatus()).warning).toBeUndefined();
     await expect(createMockApi().setConfig('', 'x')).rejects.toMatchObject({ code: 'configuration_invalide' });
+  });
+});
+
+test.describe('séparateur Plan / Résultat : position bornée et mémorisée', () => {
+  test('constantes : 0,36 par défaut, entre 0,24 et 0,7', () => {
+    expect([SPLIT_DEFAUT, SPLIT_MIN, SPLIT_MAX]).toEqual([0.36, 0.24, 0.7]);
+    expect(SPLIT_CLE).toBe('streamlight.split');
+  });
+  test('bornerSplit : une valeur invalide ou non numérique redonne 0,36', () => {
+    for (const v of ['abc', NaN, null, undefined, Infinity, -Infinity, {}, [], true, '']) expect(bornerSplit(v)).toBe(0.36);
+  });
+  test('bornerSplit : ramené entre 0,24 et 0,7, valeur valide inchangée', () => {
+    expect(bornerSplit(0.1)).toBe(0.24);
+    expect(bornerSplit(0.9)).toBe(0.7);
+    expect(bornerSplit(-3)).toBe(0.24);
+    expect(bornerSplit(0.5)).toBe(0.5);
+    expect(bornerSplit(0.24)).toBe(0.24);
+    expect(bornerSplit(0.7)).toBe(0.7);
+  });
+  test('lireSplit : stockage absent, vide, illisible ou qui lève redonne 0,36', () => {
+    expect(lireSplit(null)).toBe(0.36);
+    expect(lireSplit({ getItem: () => null })).toBe(0.36);
+    expect(lireSplit({ getItem: () => '' })).toBe(0.36);
+    expect(lireSplit({ getItem: () => 'NaN' })).toBe(0.36);
+    expect(lireSplit({ getItem: () => 'texte' })).toBe(0.36);
+    expect(lireSplit({ getItem: () => { throw new Error('indisponible'); } })).toBe(0.36);
+  });
+  test('lireSplit : valeur enregistrée relue et bornée', () => {
+    expect(lireSplit({ getItem: (k) => (k === 'streamlight.split' ? '0.5' : null) })).toBe(0.5);
+    expect(lireSplit({ getItem: () => '0.95' })).toBe(0.7);
+    expect(lireSplit({ getItem: () => '0.01' })).toBe(0.24);
+  });
+  test('ecrireSplit : écrit la valeur bornée, avale toute exception', () => {
+    const vu: [string, string][] = [];
+    ecrireSplit({ setItem: (k, v) => void vu.push([k, v]) }, 0.45);
+    ecrireSplit({ setItem: (k, v) => void vu.push([k, v]) }, 5);
+    expect(vu).toEqual([['streamlight.split', '0.45'], ['streamlight.split', '0.7']]);
+    expect(() => ecrireSplit(null, 0.4)).not.toThrow();
+    expect(() => ecrireSplit({ setItem: () => { throw new Error('quota'); } }, 0.4)).not.toThrow();
   });
 });

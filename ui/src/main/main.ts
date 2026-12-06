@@ -3,6 +3,7 @@ import { formatCountdown, formatDuration, minutesFromSeconds, parseMinutes, seco
 import { ArmedConfirm } from './confirm';
 import { HANDLES, SNAP_PX, moveRect, resizeRect, snapMove, snapResize, type Handle, type Rect } from './geometry';
 import { safeSvgDataUrl } from './qr';
+import { bornerSplit, ecrireSplit, lireSplit } from './split';
 import { currentScene, initialState, reduce, MAX_TEXT, type Action, type State } from './scenes';
 
 const STATUS_POLL_MS = 2000;
@@ -1564,6 +1565,67 @@ function main(): void {
     );
   });
 
+  // ---------------------------------------------------------------- séparateur Plan / Résultat
+
+  // La part du Plan (0,24 à 0,7) s'écrit sur #vues en deux variables `fr` ; la vidéo native suit par le
+  // mécanisme existant (ResizeObserver du cadre, puis set_result_frame en pixels physiques).
+  const vues = $('vues');
+  const separateur = $('separateur');
+  const stockage = (): Storage | null => {
+    try {
+      return window.localStorage;
+    } catch {
+      return null;
+    }
+  };
+  let part = lireSplit(stockage());
+  const PAS_CLAVIER = 0.02;
+
+  function appliquerPart(v: number): void {
+    part = bornerSplit(v);
+    vues.style.setProperty('--plan', `${part}fr`);
+    vues.style.setProperty('--resultat', `${1 - part}fr`);
+  }
+
+  function startSeparateur(): void {
+    appliquerPart(part);
+    let geste: { id: number; x0: number; part0: number; total: number } | null = null;
+    const largeurs = (): number => $('vue-plan').getBoundingClientRect().width + $('vue-resultat').getBoundingClientRect().width;
+    separateur.addEventListener('pointerdown', (ev) => {
+      if (ev.button !== 0 || geste !== null) return;
+      const total = largeurs();
+      if (total <= 0) return;
+      ev.preventDefault();
+      geste = { id: ev.pointerId, x0: ev.clientX, part0: part, total };
+      separateur.setPointerCapture(ev.pointerId);
+      separateur.dataset.actif = 'true';
+    });
+    separateur.addEventListener('pointermove', (ev) => {
+      if (geste === null || ev.pointerId !== geste.id) return;
+      appliquerPart(geste.part0 + (ev.clientX - geste.x0) / geste.total);
+    });
+    const fin = (ev: PointerEvent): void => {
+      if (geste === null || ev.pointerId !== geste.id) return;
+      geste = null;
+      delete separateur.dataset.actif;
+      ecrireSplit(stockage(), part);
+    };
+    separateur.addEventListener('pointerup', fin);
+    separateur.addEventListener('pointercancel', fin);
+    separateur.addEventListener('lostpointercapture', fin);
+    separateur.addEventListener('keydown', (ev) => {
+      const sens = ev.key === 'ArrowRight' ? 1 : ev.key === 'ArrowLeft' ? -1 : 0;
+      if (sens === 0) return;
+      ev.preventDefault();
+      appliquerPart(part + sens * PAS_CLAVIER);
+      ecrireSplit(stockage(), part);
+    });
+    separateur.addEventListener('dblclick', () => {
+      appliquerPart(0.5);
+      ecrireSplit(stockage(), part);
+    });
+  }
+
   function startResultFrame(): void {
     let scheduled = false;
     const schedule = (): void => {
@@ -1619,6 +1681,7 @@ function main(): void {
     }
     await refreshStatus();
     window.setInterval(() => void refreshStatus(), STATUS_POLL_MS);
+    startSeparateur();
     startResultFrame();
     startLevels();
     api.listWebcams().then((w) => {

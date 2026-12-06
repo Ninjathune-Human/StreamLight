@@ -52,8 +52,13 @@ h1, h2, p, dl, dd { margin: 0; }
 @media (min-width: 960px) {
   .regie { grid-template-columns: minmax(0, 1fr) 320px; }
   .vues { grid-template-columns: minmax(0, var(--plan)) 12px minmax(0, var(--resultat)); }
-  .separateur { display: block; position: relative; }
-  .separateur::before { content: ""; position: absolute; inset-block: 12px; inset-inline-start: 5.5px; inline-size: 1px; background: var(--line); }
+  /* Séparateur : filet et poignée visibles de 12 px ; zone de toucher de 44 px centrée (::before) */
+  .separateur { display: block; position: relative; padding: 0; border: 0; background: transparent; cursor: col-resize; touch-action: none; -webkit-tap-highlight-color: transparent; }
+  .separateur::before { content: ""; position: absolute; inset-block: 0; inset-inline: -16px; }
+  .separateur::after { content: ""; position: absolute; inset-block: 12px; inset-inline-start: 5.5px; inline-size: 1px; background: var(--line); }
+  .separateur > span { position: absolute; inset-inline-start: 3px; inset-block-start: calc(50% - 24px); inline-size: 6px; block-size: 48px; border-radius: 3px; background: #70767d; transition: background-color .15s; }
+  .separateur:hover > span, .separateur[data-actif="true"] > span { background: var(--accent); }
+  .separateur:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 4px; }
   .lateral {
     margin: 0 12px 12px 4px; border-radius: 16px; background: var(--surface-2); overflow-y: auto; scrollbar-width: thin;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, .05), 0 0 0 1px var(--surface);
