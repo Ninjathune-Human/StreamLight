@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>StreamLight, régie, évolution</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&amp;display=swap">
+<style>
+body{margin:0;background:#232528}
+button{font:inherit;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;transition:background-color .15s,box-shadow .2s,transform .15s,color .15s}
+button:active{transform:scale(.97)}
+button:focus-visible,input:focus-visible{outline:2px solid #a98bff;outline-offset:2px}
+@media (hover:hover){.tuile:hover{transform:translateY(-3px)}.doux:hover{background-color:#383c42!important}}
+.fader{writing-mode:vertical-lr;direction:rtl;appearance:none;-webkit-appearance:none;width:44px;height:100%;margin:0;background:linear-gradient(#0f1011,#0f1011) center/4px 100% no-repeat;border-radius:2px;cursor:ns-resize;touch-action:none}
+.fader::-webkit-slider-thumb{-webkit-appearance:none;width:40px;height:22px;border-radius:5px;background:linear-gradient(#f4f5f6 0 45%,#17181a 45% 55%,#c9ccd1 55%);box-shadow:0 0 0 1px #0c0d0e,0 6px 12px rgba(0,0,0,.6)}
+.fader::-moz-range-thumb{width:40px;height:22px;border:0;border-radius:5px;background:linear-gradient(#f4f5f6 0 45%,#17181a 45% 55%,#c9ccd1 55%);box-shadow:0 0 0 1px #0c0d0e,0 6px 12px rgba(0,0,0,.6)}
+@keyframes pouls{50%{opacity:.25}}
+.pouls{animation:pouls 1.6s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</helmet>
+<div style="min-height: 100vh; display: flex; flex-direction: column; background: #232528; color: #eceef0; font-family: Archivo, 'Segoe UI', system-ui, sans-serif; font-size: 15px; line-height: 1.35; font-variant-numeric: tabular-nums">
+
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; min-height: 60px; padding: 0 20px">
+  <svg viewBox="0 0 24 24" aria-hidden="true" style="width: 24px; height: 24px"><circle cx="12" cy="12" r="9.5" style="fill: none; stroke: #a98bff; stroke-width: 2"></circle><circle cx="12" cy="12" r="4" style="fill: #5ad7e6"></circle></svg>
+  <div style="font-size: 18px; font-weight: 700; font-stretch: 114%">StreamLight</div>
+  <button type="button" class="doux" aria-expanded="false" style="display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 8px 0 14px; border: 0; border-radius: 18px; background: transparent; color: #a9aeb5; font-size: 14px">
+    <span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: #45e08f; box-shadow: 0 0 8px rgba(69, 224, 143, .7)"></span>
+    <span>Twitch, ninjathune</span>
+    <svg viewBox="0 0 20 20" aria-hidden="true" style="width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round"><path d="M5 8l5 5 5-5"></path></svg>
+  </button>
+  <div style="flex: 1"></div>
+  <div aria-label="Durée du direct" style="display: flex; align-items: center; gap: 10px; font-size: 26px; font-weight: 500; font-stretch: 116%; color: {{tcColor}}">
+    <span aria-hidden="true" class="{{poulsClass}}" style="width: 9px; height: 9px; border-radius: 50%; background: {{dotBg}}"></span>
+    <span>{{timecode}}</span>
+  </div>
+  <button type="button" class="doux" aria-expanded="false" style="display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 8px 0 16px; border: 0; border-radius: 18px; background: #2e3136; color: #eceef0; font-weight: 500">
+    <span>Paramètres</span>
+    <svg viewBox="0 0 20 20" aria-hidden="true" style="width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round"><path d="M5 8l5 5 5-5"></path></svg>
+  </button>
+  <button type="button" onClick="{{toggleDirect}}" style="width: 208px; height: 40px; padding: 0 16px; border: 0; border-radius: 20px; background: {{directBg}}; color: {{directFg}}; box-shadow: {{directRing}}; font-weight: 650">{{directLabel}}</button>
+</header>
+
+<div style="flex: 1; display: flex; flex-wrap: wrap; min-height: 0">
+<main style="flex: 999 1 640px; min-width: 0; display: flex; flex-direction: column">
+
+<div style="flex: 1; display: grid; grid-template-columns: {{cols}}; padding: 0 8px">
+
+  <section aria-label="Plan de la scène" style="min-width: 0; padding: 0 12px 16px; display: flex; flex-direction: column; gap: 12px">
+    <div style="display: flex; align-items: center; justify-content: space-between; height: 48px">
+      <h2 style="margin: 0; font-size: 14px; font-weight: 600; font-stretch: 108%; color: #a9aeb5">Plan</h2>
+      <button type="button" class="doux" aria-expanded="false" style="display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 8px 0 16px; border: 0; border-radius: 18px; background: #2e3136; color: #eceef0; font-weight: 500">
+        <span>Ajouter</span>
+        <svg viewBox="0 0 20 20" aria-hidden="true" style="width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round"><path d="M5 8l5 5 5-5"></path></svg>
+      </button>
+    </div>
+    <div style="position: relative; aspect-ratio: 16 / 9; border-radius: 8px; background: #121314; box-shadow: 0 0 0 1px #383b40, inset 0 0 40px rgba(0, 0, 0, .5); overflow: hidden">
+      <sc-if value="{{poster}}" hint-placeholder-val="{{true}}">
+        <img src="{{poster}}" alt="" style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .38">
+      </sc-if>
+      <sc-for list="{{items}}" as="it" hint-placeholder-count="3">
+        <button type="button" aria-pressed="{{it.on}}" aria-label="{{it.label}}" onClick="{{it.pick}}" style="position: absolute; left: {{it.x}}; top: {{it.y}}; width: {{it.w}}; height: {{it.h}}; padding: 0; border: 0; background: {{it.bg}}; color: #eceef0; font-size: 12px; font-weight: 500; box-shadow: 0 0 0 {{it.ring}}">
+          <span>{{it.planLabel}}</span>
+          <sc-if value="{{it.poignees}}" hint-placeholder-val="{{false}}">
+            <span aria-hidden="true" style="position: absolute; left: -5px; top: -5px; width: 9px; height: 9px; background: #a98bff; box-shadow: 0 0 0 1.5px #121314"></span>
+            <span aria-hidden="true" style="position: absolute; right: -5px; top: -5px; width: 9px; height: 9px; background: #a98bff; box-shadow: 0 0 0 1.5px #121314"></span>
+            <span aria-hidden="true" style="position: absolute; left: -5px; bottom: -5px; width: 9px; height: 9px; background: #a98bff; box-shadow: 0 0 0 1.5px #121314"></span>
+            <span aria-hidden="true" style="position: absolute; right: -5px; bottom: -5px; width: 9px; height: 9px; background: #a98bff; box-shadow: 0 0 0 1.5px #121314"></span>
+          </sc-if>
+        </button>
+      </sc-for>
+    </div>
+    <div style="display: flex; flex-direction: column">
+      <h3 style="margin: 4px 0 6px; font-size: 14px; font-weight: 600; font-stretch: 108%; color: #a9aeb5">Calques</h3>
+      <sc-for list="{{items}}" as="it" hint-placeholder-count="3">
+        <div style="display: flex; align-items: center; gap: 4px; min-height: 42px; border-radius: 8px; background: {{it.row}}; box-shadow: {{it.rowRing}}">
+          <button type="button" aria-pressed="true" aria-label="Afficher ou masquer le calque" style="width: 42px; height: 42px; padding: 0; border: 0; background: transparent; color: #a9aeb5; display: grid; place-items: center">
+            <svg viewBox="0 0 20 20" aria-hidden="true" style="width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round"><path d="M2 10s3-5.5 8-5.5S18 10 18 10s-3 5.5-8 5.5S2 10 2 10z"></path><circle cx="10" cy="10" r="2.2"></circle></svg>
+          </button>
+          <button type="button" onClick="{{it.pick}}" style="flex: 1; min-width: 0; height: 42px; padding: 0 8px; border: 0; background: transparent; color: #eceef0; font-weight: {{it.wght}}; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{it.label}}</button>
+          <span style="padding-right: 14px; font-size: 13px; color: #a9aeb5; white-space: nowrap">{{it.detail}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <button type="button" aria-label="Redimensionner le plan et le résultat. Double-clic : parts égales" onPointerDown="{{splitDown}}" onPointerMove="{{splitMove}}" onPointerUp="{{splitUp}}" onDoubleClick="{{splitReset}}" onKeyDown="{{splitKey}}" style="position: relative; width: 12px; padding: 0; border: 0; background: transparent; cursor: col-resize; touch-action: none; transform: none">
+    <span aria-hidden="true" style="position: absolute; left: 5.5px; top: 12px; bottom: 12px; width: 1px; background: #383b40"></span>
+    <span aria-hidden="true" style="position: absolute; left: 3px; top: calc(50% - 24px); width: 6px; height: 48px; border-radius: 3px; background: #70767d"></span>
+  </button>
+
+  <section aria-label="Résultat envoyé sur Twitch" style="min-width: 0; padding: 0 12px 16px; display: flex; flex-direction: column">
+    <div style="display: flex; align-items: center; justify-content: space-between; height: 48px">
+      <h2 style="margin: 0; font-size: 14px; font-weight: 600; font-stretch: 108%; color: #a9aeb5">Résultat</h2>
+      <button type="button" class="doux" style="height: 36px; padding: 0 16px; border: 0; border-radius: 18px; background: transparent; color: #eceef0; font-weight: 500">Détacher</button>
+    </div>
+    <div role="status" aria-label="{{tallyAria}}" style="height: 34px; display: flex; align-items: center; justify-content: center; background: {{tallyBg}}; color: {{tallyFg}}; box-shadow: {{tallyGlow}}; font-size: 16px; font-weight: 800; font-stretch: 125%; letter-spacing: .34em; text-indent: .34em; transition: background-color .25s, color .25s">ON AIR</div>
+    <div style="position: relative; aspect-ratio: 16 / 9; background: #000; overflow: hidden; container-type: inline-size">
+      <sc-if value="{{poster}}" hint-placeholder-val="{{true}}">
+        <img src="{{poster}}" alt="" style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover">
+        <div style="position: absolute; left: 0; right: 0; top: 22%; text-align: center; font-size: 4.6cqw; font-weight: 600">{{titre}}</div>
+        <div style="position: absolute; left: 0; right: 0; top: 40%; text-align: center; font-size: 10.5cqw; font-weight: 600; font-stretch: 110%; line-height: 1">{{compte}}</div>
+        <div style="position: absolute; left: 0; right: 0; top: {{sousTop}}; text-align: center; font-size: 2cqw; color: #c9cdd2">{{sous}}</div>
+      </sc-if>
+      <sc-if value="{{ecran}}" hint-placeholder-val="{{false}}">
+        <div style="position: absolute; inset: 0; display: grid; place-items: center; background: #1b2026; color: #8a9199; font-size: 2.6cqw">Image du jeu</div>
+      </sc-if>
+      <sc-if value="{{cam}}" hint-placeholder-val="{{false}}">
+        <div style="position: absolute; left: {{camX}}; top: {{camY}}; width: {{camW}}; height: {{camH}}; display: grid; place-items: center; background: #3a3632; color: #d7d3cd; font-size: 2cqw">Webcam</div>
+      </sc-if>
+    </div>
+    <div style="position: relative; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px 28px; padding: 16px 0 0">
+      <div style="display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 14px 0 12px; border-radius: 15px; background: #2e3136; font-size: 13px; font-weight: 600">
+        <span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: {{santeDot}}"></span>
+        <span>{{sante}}</span>
+      </div>
+      <div style="display: flex; align-items: flex-end; gap: 10px">
+        <div><div style="font-size: 12px; color: #a9aeb5">Débit, kb/s</div><div style="font-size: 22px; font-weight: 550; font-stretch: 112%; line-height: 1.15">{{debit}}</div></div>
+        <svg viewBox="0 0 120 28" role="img" aria-label="Débit des dernières secondes" style="width: 120px; height: 28px; fill: none; stroke: #45e08f; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round"><polyline points="{{spark}}"></polyline></svg>
+      </div>
+      <div><div style="font-size: 12px; color: #a9aeb5">Images perdues</div><div style="font-size: 22px; font-weight: 550; font-stretch: 112%; line-height: 1.15">0</div></div>
+      <div><div style="font-size: 12px; color: #a9aeb5">Spectateurs</div><div style="font-size: 22px; font-weight: 550; font-stretch: 112%; line-height: 1.15">{{spectateurs}}</div></div>
+      <div><div style="font-size: 12px; color: #a9aeb5">Images par seconde</div><div style="font-size: 22px; font-weight: 550; font-stretch: 112%; line-height: 1.15">60</div></div>
+      <div><div style="font-size: 12px; color: #a9aeb5">Processeur, carte graphique</div><div style="font-size: 22px; font-weight: 550; font-stretch: 112%; line-height: 1.15">{{charge}}</div></div>
+    </div>
+  </section>
+</div>
+
+<nav aria-label="Scènes" style="position: relative; display: flex; gap: 14px; padding: 16px 20px 18px; overflow-x: auto">
+  <sc-for list="{{scenes}}" as="s" hint-placeholder-count="6">
+    <button type="button" class="tuile" aria-pressed="{{s.on}}" onClick="{{s.pick}}" style="flex: 0 0 164px; padding: 0; border: 0; background: none; color: {{s.fg}}; text-align: left; display: flex; flex-direction: column; gap: 9px">
+      <span style="position: relative; display: block; aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden; background: #2e3136; box-shadow: {{s.ring}}">
+        <sc-if value="{{s.poster}}" hint-placeholder-val="{{false}}"><img src="{{s.poster}}" alt="" style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover"></sc-if>
+        <sc-if value="{{s.ecran}}" hint-placeholder-val="{{false}}"><span style="position: absolute; inset: 14% 11%; box-shadow: inset 0 0 0 1.5px #8a9199; border-radius: 3px"></span></sc-if>
+        <sc-if value="{{s.cam}}" hint-placeholder-val="{{false}}"><span style="position: absolute; right: 16%; bottom: 20%; width: 22%; height: 26%; background: #a98bff; border-radius: 3px"></span></sc-if>
+        <sc-if value="{{s.camGrand}}" hint-placeholder-val="{{false}}"><span style="position: absolute; left: 37%; top: 24%; width: 26%; aspect-ratio: 1; border-radius: 50%; background: #a98bff"></span></sc-if>
+      </span>
+      <span style="display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: {{s.wght}}">
+        <span style="min-width: 20px; height: 20px; border-radius: 5px; background: #2e3136; color: #a9aeb5; font-size: 12px; font-weight: 600; display: grid; place-items: center">{{s.num}}</span>
+        <span style="flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{s.name}}</span>
+        <span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: {{s.dot}}"></span>
+      </span>
+    </button>
+  </sc-for>
+  <button type="button" class="doux" aria-label="Ajouter une scène" style="flex: 0 0 164px; align-self: flex-start; aspect-ratio: 16 / 9; padding: 0; border: 0; border-radius: 8px; background: transparent; color: #a9aeb5; box-shadow: inset 0 0 0 1px #4a4e54; display: grid; place-items: center">
+    <svg viewBox="0 0 20 20" aria-hidden="true" style="width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round"><path d="M10 4v12M4 10h12"></path></svg>
+  </button>
+</nav>
+</main>
+
+<aside style="flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; margin: 0 12px 12px 4px; border-radius: 16px; background: #1a1b1d; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .05), 0 0 0 1px #2e3136">
+  <section aria-label="Mixeur" style="padding: 0 20px 20px; box-shadow: inset 0 -1px 0 #2e3136">
+    <h2 style="margin: 0; height: 48px; display: flex; align-items: center; font-size: 14px; font-weight: 600; font-stretch: 108%; color: #a9aeb5">Mixeur</h2>
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px">
+
+      <div style="display: flex; flex-direction: column; gap: 12px">
+        <div style="display: flex; align-items: baseline; justify-content: space-between"><span style="font-weight: 600">Micro</span><span style="font-size: 13px; color: {{micDbFg}}">{{micDb}}</span></div>
+        <div style="display: flex; justify-content: center; gap: 8px; height: 216px">
+          <div aria-hidden="true" style="position: relative; width: 22px; font-size: 11px; color: #8a9199; text-align: right"><span style="position: absolute; right: 0; top: -6px">0</span><span style="position: absolute; right: 0; top: calc(10% - 6px)">6</span><span style="position: absolute; right: 0; top: calc(20% - 6px)">12</span><span style="position: absolute; right: 0; top: calc(40% - 6px)">24</span><span style="position: absolute; right: 0; top: calc(80% - 6px)">48</span></div>
+          <div role="meter" aria-label="Niveau du micro" aria-valuemin="-60" aria-valuemax="0" aria-valuenow="{{micNow}}" style="display: flex; gap: 3px; filter: drop-shadow(0 0 7px rgba(69, 224, 143, {{micLueur}}))">
+            <div style="position: relative; width: 9px; border-radius: 2px; overflow: hidden; background: #0c0d0e"><div style="position: absolute; inset: 0; background: linear-gradient(to top, #45e08f 0 66%, #ffc247 66% 86%, #ff4433 86%); opacity: .15"></div><div style="position: absolute; inset: 0; background: linear-gradient(to top, #45e08f 0 66%, #ffc247 66% 86%, #ff4433 86%); clip-path: inset({{micClipG}} 0 0 0)"></div><div style="position: absolute; inset: 0; background: repeating-linear-gradient(to bottom, transparent 0 4px, #1a1b1d 4px 6px)"></div><div style="position: absolute; left: 0; right: 0; height: 2px; bottom: {{micPicG}}; background: #ffffff"></div></div>
+            <div style="position: relative; width: 9px; border-radius: 2px; overflow: hidden; background: #0c0d0e"><div style="position: absolute; inset: 0; background: linear-gradient(to top, #45e08f 0 66%, #ffc247 66% 86%, #ff4433 86%); opacity: .15"></div><div style="position: absolute; inset: 0; background: linear-gradient(to top, #45e08f 0 66%, #ffc247 66% 86%, #ff4433 86%); clip-path: inset({{micClipD}} 0 0 0)"></div><div style="position: absolute; inset: 0; background: repeating-linear-gradient(to bottom, transparent 0 4px, #1a1b1d 4px 6px)"></div><div style="position: absolute; left: 0; right: 0; height: 2px; bottom: {{micPicD}}; background: #ffffff"></div></div>
+          </div>
+          <div aria-hidden="true" style="width: 6px; margin-left: 4px; background: repeating-linear-gradient(to bottom, #565b62 0 1px, transparent 1px 10%)"></div>
+          <input class="fader" type="range" min="0" max="100" value="{{volMic}}" onChange="{{setMic}}" aria-label="Volume du micro">
+        </div>
+        <button type="button" aria-pressed="{{muetMic}}" onClick="{{toggleMic}}" style="display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 36px; padding: 0 14px 0 8px; border: 0; border-radius: 18px; background: {{micBg}}; color: {{micFg}}; font-weight: 550">
+          <svg viewBox="0 0 20 20" aria-hidden="true" style="width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round"><rect x="7.5" y="3" width="5" height="9" rx="2.5"></rect><path d="M5 9.5a5 5 0 0 0 10 0M10 14.5V17"></path></svg>
+          <span>{{micLabel}}</span>
+        </button>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 12px">
+        <div style="display: flex; align-items: baseline; justify-content: space-between"><span style="font-weight: 600">Jeu</span><span style="font-size: 13px; color: {{jeuDbFg}}">{{jeuDb}}</span></div>
+        <div style="display: flex; justify-content: center; gap: 8px; height: 216px">
+          <div aria-hidden="true" style="position: relative; width: 22px; font-size: 11px; color: #8a9199; text-align: right"><span style="position: absolute; right: 0; top: -6px">0</span><span style="position: absolute; right: 0; top: calc(10% - 6px)">6</span><span style="position: absolute; right: 0; top: calc(20% - 6px)">12</span><span style="position: absolute; right: 0; top: calc(40% - 6px)">24</span><span style="position: absolute; right: 0; top: calc(80% - 6px)">48</span></div>
+          <div role="meter" aria-label="Niveau du son du jeu" aria-valuemin="-60" aria-valuemax="0" aria-valuenow="{{jeuNow}}" style="display: flex; gap: 3px; filter: drop-shadow(0 0 7px rgba(69, 224, 143, {{jeuLueur}}))">
+            <div style="position: relative; width: 9px; border-radius: 2px; overflow: hidden; background: #0c0d0e"><div style="position: absolute; inset: 0; background: linear-gradient(to top, #45e08f 0 66%, #ffc247 66% 86%, #ff4433 86%); opacity: .15"></div><div style="position: absolute; inset: 0; background: linear-gradient(to top, #45e08f 0 66%, #ffc247 66% 86%, #ff4433 86%); clip-path: inset({{jeuClipG}} 0 0 0)"></div><div style="position: absolute; inset: 0; background: repeating-linear-gradient(to bottom, transparent 0 4px, #1a1b1d 4px 6px)"></div><div style="position: absolute; left: 0; right: 0; height: 2px; bottom: {{jeuPicG}}; background: #ffffff"></div></div>
+            <div style="position: relative; width: 9px; border-radius: 2px; overflow: hidden; background: #0c0d0e"><div style="position: absolute; inset: 0; background: linear-gradient(to top, #45e08f 0 66%, #ffc247 66% 86%, #ff4433 86%); opacity: .15"></div><div style="position: absolute; inset: 0; background: linear-gradient(to top, #45e08f 0 66%, #ffc247 66% 86%, #ff4433 86%); clip-path: inset({{jeuClipD}} 0 0 0)"></div><div style="position: absolute; inset: 0; background: repeating-linear-gradient(to bottom, transparent 0 4px, #1a1b1d 4px 6px)"></div><div style="position: absolute; left: 0; right: 0; height: 2px; bottom: {{jeuPicD}}; background: #ffffff"></div></div>
+          </div>
+          <div aria-hidden="true" style="width: 6px; margin-left: 4px; background: repeating-linear-gradient(to bottom, #565b62 0 1px, transparent 1px 10%)"></div>
+          <input class="fader" type="range" min="0" max="100" value="{{volJeu}}" onChange="{{setJeu}}" aria-label="Volume du jeu">
+        </div>
+        <button type="button" aria-pressed="{{muetJeu}}" onClick="{{toggleJeu}}" style="display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 36px; padding: 0 14px 0 8px; border: 0; border-radius: 18px; background: {{jeuBg}}; color: {{jeuFg}}; font-weight: 550">
+          <svg viewBox="0 0 20 20" aria-hidden="true" style="width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round"><path d="M3.5 8v4h3l4 3.5v-11L6.5 8h-3zM13.5 7.5a3.5 3.5 0 0 1 0 5M15.5 5.5a6.5 6.5 0 0 1 0 9"></path></svg>
+          <span>{{jeuLabel}}</span>
+        </button>
+      </div>
+    </div>
+  </section>
+  <section aria-label="Tchat" style="flex: 1; min-height: 240px; display: flex; flex-direction: column; padding: 0 20px 18px">
+    <div style="display: flex; align-items: center; justify-content: space-between; height: 48px">
+      <h2 style="margin: 0; font-size: 14px; font-weight: 600; font-stretch: 108%; color: #a9aeb5">Tchat</h2>
+      <span style="font-size: 13px; color: #a9aeb5">{{spectateurs}} spectateurs</span>
+    </div>
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px; font-size: 14px">
+      <p style="margin: 0"><span style="font-weight: 650; color: #a98bff">maelle_dessine</span> bonsoir tout le monde</p>
+      <p style="margin: 0"><span style="font-weight: 650; color: #ffc247">kori_42</span> le fond animé est superbe</p>
+      <p style="margin: 0"><span style="font-weight: 650; color: #5ad7e6">tibo_06</span> on joue à quoi ce soir ?</p>
+      <p style="margin: 0"><span style="font-weight: 650; color: #a98bff">maelle_dessine</span> le son est nickel</p>
+    </div>
+    <div style="display: flex; gap: 8px">
+      <input type="text" aria-label="Écrire dans le tchat" placeholder="Écrire dans le tchat" style="flex: 1; min-width: 0; height: 36px; padding: 0 14px; border: 0; border-radius: 8px; background: #0f1011; color: #eceef0; font: inherit; box-shadow: inset 0 0 0 1px #383b40">
+      <button type="button" class="doux" style="height: 36px; padding: 0 16px; border: 0; border-radius: 18px; background: #2e3136; color: #eceef0; font-weight: 500">Envoyer</button>
+    </div>
+  </section>
+</aside>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+const P = ['/_blob/61b832cd9d876ef786760d04a8748bc4', '/_blob/62e141f82983d9c71bf69b6a3564a1e7', '/_blob/122f824b78440bf80a076df4f1dde42a'];
+const FOND = { label: 'Fond', detail: 'Nocturne', x: '0%', y: '0%', w: '100%', h: '100%', fond: true };
+const SCENES = [
+  { name: 'Démarrage', poster: P[0], titre: 'Le direct commence bientôt', sous: 'Ninjathune', compte: true,
+    items: [FOND, { label: 'Titre', detail: 'Texte', x: '14%', y: '20%', w: '72%', h: '14%' }, { label: 'Compte à rebours', detail: '5 min', x: '30%', y: '39%', w: '40%', h: '22%' }, { label: 'Sous-titre', detail: 'Texte', x: '30%', y: '66%', w: '40%', h: '8%' }] },
+  { name: 'Jeu', ecran: true, items: [{ label: 'Écran', detail: 'Moniteur principal', x: '0%', y: '0%', w: '100%', h: '100%', fond: true }] },
+  { name: 'Jeu + Webcam', ecran: true, cam: true,
+    items: [{ label: 'Écran', detail: 'Moniteur principal', x: '0%', y: '0%', w: '100%', h: '100%', fond: true }, { label: 'Webcam', detail: 'Facecam', x: '72%', y: '70%', w: '26%', h: '26%' }] },
+  { name: 'Webcam', cam: true, camGrand: true, items: [{ label: 'Webcam', detail: 'Facecam', x: '0%', y: '0%', w: '100%', h: '100%', fond: true }] },
+  { name: 'Pause', poster: P[1], titre: 'Pause', sous: 'Je reviens dans quelques minutes', compte: true,
+    items: [FOND, { label: 'Titre', detail: 'Texte', x: '30%', y: '20%', w: '40%', h: '14%' }, { label: 'Compte à rebours', detail: '5 min', x: '30%', y: '39%', w: '40%', h: '22%' }, { label: 'Sous-titre', detail: 'Texte', x: '22%', y: '66%', w: '56%', h: '8%' }] },
+  { name: 'Fin', poster: P[2], titre: 'Merci d’avoir regardé', sous: 'À très bientôt',
+    items: [FOND, { label: 'Titre', detail: 'Texte', x: '14%', y: '20%', w: '72%', h: '14%' }, { label: 'Sous-titre', detail: 'Texte', x: '30%', y: '44%', w: '40%', h: '8%' }] },
+];
+const DEFAUT = { direct: true, scene: 0, sel: 2, split: 0.36, volMic: 82, volJeu: 64, muetMic: false, muetJeu: false };
+const deux = (n) => String(Math.floor(n)).padStart(2, '0');
+const borne = (v) => Math.max(0, Math.min(1, v));
+const pct = (v) => Math.round(v * 1000) / 10 + '%';
+class Component extends DCLogic {
+  componentDidMount() {
+    this.t0 = Date.now() - 754000; this.s0 = Date.now() - 97000;
+    this.lv = [0, 0, 0, 0]; this.pk = [0, 0, 0, 0]; this.pkT = [0, 0, 0, 0];
+    this.hist = Array.from({ length: 40 }, (_, i) => 6000 + 9 * Math.sin(i / 2.3) + 5 * Math.sin(i * 1.7));
+    this.n = 0;
+    this.iv = setInterval(() => { this.pas(); this.setState({ now: Date.now() }); }, 60);
+  }
+  componentWillUnmount() { clearInterval(this.iv); }
+  // Balistique des niveaux : montée immédiate, descente lente, crête tenue 0,9 s.
+  pas() {
+    const s = Object.assign({}, DEFAUT, this.state || {}), now = Date.now(), t = now / 1000;
+    const voix = Math.max(0, Math.sin(t * 1.3) * Math.sin(t * 0.37) + 0.2) * (0.62 + 0.38 * Math.abs(Math.sin(t * 9.7)));
+    const jeu = 0.7 + 0.16 * Math.sin(t * 0.9) * Math.sin(t * 2.3) + 0.08 * Math.sin(t * 13);
+    const cible = [voix * 0.92, voix * (0.86 + 0.08 * Math.sin(t * 5)), jeu, jeu * (0.9 + 0.1 * Math.sin(t * 3.3))]
+      .map((v, i) => (i < 2 ? (s.muetMic ? 0 : v * (0.4 + 0.6 * s.volMic / 100)) : (s.muetJeu ? 0 : v * (0.4 + 0.6 * s.volJeu / 100))));
+    cible.forEach((c, i) => {
+      this.lv[i] = borne(Math.max(c, this.lv[i] - 0.04));
+      if (this.lv[i] >= this.pk[i]) { this.pk[i] = this.lv[i]; this.pkT[i] = now; }
+      else if (now - this.pkT[i] > 900) this.pk[i] = Math.max(this.lv[i], this.pk[i] - 0.015);
+    });
+    if (++this.n % 10 === 0) { this.hist.push(6000 + 14 * Math.sin(t / 2) + 8 * Math.sin(t * 1.9)); this.hist.shift(); }
+  }
+  renderVals() {
+    const s = Object.assign({ now: Date.now() }, DEFAUT, this.state || {});
+    const sc = SCENES[s.scene], live = s.direct;
+    const lv = this.lv || [0, 0, 0, 0], pk = this.pk || [0, 0, 0, 0], hist = this.hist || [6000, 6000];
+    const ecoule = live ? Math.max(0, (s.now - (this.t0 || s.now)) / 1000) : 0;
+    const reste = live ? Math.max(0, 300 - (s.now - (this.s0 || s.now)) / 1000) : 300;
+    const db = (v) => v <= 0.001 ? 'silence' : Math.round(-60 + v * 60) + ' dB';
+    const muet = (on) => ({ bg: on ? '#ff4433' : '#2e3136', fg: on ? '#1a0806' : '#eceef0' });
+    const m1 = muet(s.muetMic), m2 = muet(s.muetJeu), grand = sc.camGrand;
+    const dernier = hist[hist.length - 1];
+    return {
+      timecode: deux(ecoule / 3600) + ':' + deux((ecoule / 60) % 60) + ':' + deux(ecoule % 60),
+      tcColor: live ? '#eceef0' : '#8a9199', dotBg: live ? '#ff4433' : '#4a4e54', poulsClass: live ? 'pouls' : '',
+      directLabel: live ? 'Arrêter le direct' : 'Démarrer le direct',
+      directBg: live ? 'transparent' : 'linear-gradient(#bda8ff, #9778ff)', directFg: live ? '#ffb4ab' : '#150d2b',
+      directRing: live ? 'inset 0 0 0 1.5px #ff4433' : '0 8px 26px rgba(151, 120, 255, .4), inset 0 1px 0 rgba(255, 255, 255, .45)',
+      toggleDirect: () => { this.t0 = Date.now(); this.s0 = Date.now(); this.setState({ direct: !live }); },
+      cols: 'minmax(0, ' + s.split + 'fr) 12px minmax(0, ' + (1 - s.split) + 'fr)',
+      splitDown: (e) => { e.currentTarget.setPointerCapture(e.pointerId); this.drag = true; },
+      splitMove: (e) => { if (!this.drag) return; const r = e.currentTarget.parentElement.getBoundingClientRect(); this.setState({ split: Math.min(0.7, Math.max(0.24, (e.clientX - r.left) / r.width)) }); },
+      splitUp: () => { this.drag = false; },
+      splitReset: () => this.setState({ split: 0.5 }),
+      splitKey: (e) => { const d = e.key === 'ArrowLeft' ? -0.02 : e.key === 'ArrowRight' ? 0.02 : 0; if (d) this.setState({ split: Math.min(0.7, Math.max(0.24, s.split + d)) }); },
+      tallyAria: live ? 'En direct' : 'Hors antenne',
+      tallyBg: live ? '#ff4433' : '#2e3136', tallyFg: live ? '#1a0806' : '#8a9199',
+      tallyGlow: live ? '0 0 28px rgba(255, 68, 51, .45)' : 'none',
+      poster: sc.poster || false, titre: sc.titre || '', sous: sc.sous || '', sousTop: sc.compte ? '66%' : '44%',
+      compte: sc.compte ? deux(reste / 60) + ':' + deux(reste % 60) : '',
+      ecran: !!sc.ecran, cam: !!sc.cam,
+      camX: grand ? '0%' : '72%', camY: grand ? '0%' : '70%', camW: grand ? '100%' : '26%', camH: grand ? '100%' : '26%',
+      sante: live ? 'Flux stable' : 'Hors antenne', santeDot: live ? '#45e08f' : '#70767d',
+      debit: live ? String(Math.round(dernier)) : '0',
+      spark: hist.map((v, i) => (i * 120 / (hist.length - 1)).toFixed(1) + ',' + (live ? 14 - (v - 6000) * 0.5 : 26).toFixed(1)).join(' '),
+      spectateurs: live ? '14' : '0', charge: live ? '6 %, 18 %' : '4 %, 9 %',
+      items: sc.items.map((it, i) => { const on = i === s.sel; return Object.assign({}, it, { on, pick: () => this.setState({ sel: i }),
+        ring: on ? '2px #a98bff' : (it.fond ? '0 transparent' : '1px rgba(236, 238, 240, .45)'), poignees: on && !it.fond,
+        bg: it.fond ? 'transparent' : 'rgba(35, 37, 40, .55)', planLabel: it.fond && sc.poster ? '' : it.label,
+        row: on ? 'rgba(169, 139, 255, .14)' : 'transparent', rowRing: on ? 'inset 0 0 0 1px rgba(169, 139, 255, .5)' : 'none', wght: on ? 600 : 400 }); }),
+      scenes: SCENES.map((x, i) => { const on = i === s.scene; return { name: x.name, num: i + 1, on, poster: x.poster || false, ecran: !!x.ecran, cam: !!x.cam && !x.camGrand, camGrand: !!x.camGrand,
+        ring: on ? (live ? '0 0 0 2px #ff4433, 0 0 22px rgba(255, 68, 51, .5)' : '0 0 0 2px #eceef0') : '0 0 0 1px #383b40',
+        fg: on ? '#eceef0' : '#a9aeb5', wght: on ? 650 : 500, dot: on && live ? '#ff4433' : 'transparent',
+        pick: () => { this.s0 = Date.now(); this.setState({ scene: i, sel: Math.min(1, x.items.length - 1) }); } }; }),
+      volMic: s.volMic, volJeu: s.volJeu, muetMic: s.muetMic, muetJeu: s.muetJeu,
+      setMic: (e) => this.setState({ volMic: Number(e.target.value) }), setJeu: (e) => this.setState({ volJeu: Number(e.target.value) }),
+      toggleMic: () => this.setState({ muetMic: !s.muetMic }), toggleJeu: () => this.setState({ muetJeu: !s.muetJeu }),
+      micLabel: s.muetMic ? 'Coupé' : 'Actif', jeuLabel: s.muetJeu ? 'Coupé' : 'Actif',
+      micBg: m1.bg, micFg: m1.fg, jeuBg: m2.bg, jeuFg: m2.fg,
+      micDb: s.muetMic ? 'coupé' : db(Math.max(pk[0], pk[1])), jeuDb: s.muetJeu ? 'coupé' : db(Math.max(pk[2], pk[3])),
+      micDbFg: Math.max(pk[0], pk[1]) > 0.86 ? '#ff8a7d' : '#a9aeb5', jeuDbFg: Math.max(pk[2], pk[3]) > 0.86 ? '#ff8a7d' : '#a9aeb5',
+      micNow: Math.round(-60 + lv[0] * 60), jeuNow: Math.round(-60 + lv[2] * 60),
+      micLueur: (0.15 + 0.5 * lv[0]).toFixed(2), jeuLueur: (0.15 + 0.5 * lv[2]).toFixed(2),
+      micClipG: pct(1 - lv[0]), micClipD: pct(1 - lv[1]), jeuClipG: pct(1 - lv[2]), jeuClipD: pct(1 - lv[3]),
+      micPicG: pct(pk[0]), micPicD: pct(pk[1]), jeuPicG: pct(pk[2]), jeuPicD: pct(pk[3]),
+    };
+  }
+}
+</script>
+</body>
+</html>

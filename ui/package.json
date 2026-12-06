@@ -24,5 +24,8 @@
     "esbuild": "0.28.2",
     "typescript": "7.0.2",
     "ws": "8.23.1"
+  },
+  "dependencies": {
+    "@fontsource-variable/archivo": "5.3.1"
   }
 }

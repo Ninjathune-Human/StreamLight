@@ -69,6 +69,16 @@ async function openFrozen(page: Page, query = ''): Promise<void> {
   await page.clock.pauseAt(new Date(T0.getTime() + 60_000));
 }
 
+/** Zone de clic d'un bouton : le dessin (36 px à la souris) ou son ::before de 44 px, le plus grand. */
+async function hit(l: Locator): Promise<{ width: number; height: number }> {
+  const b = await box(l);
+  const z = await l.evaluate((e) => {
+    const c = getComputedStyle(e, '::before');
+    return c.position === 'absolute' ? { width: parseFloat(c.width) || 0, height: parseFloat(c.height) || 0 } : { width: 0, height: 0 };
+  });
+  return { width: Math.max(b.width, z.width), height: Math.max(b.height, z.height) };
+}
+
 async function box(l: Locator): Promise<Box> {
   // La page peut dépasser la fenêtre (plan et résultat empilés en étroit) : on mesure l'élément à l'écran.
   await l.scrollIntoViewIfNeeded();
@@ -154,6 +164,13 @@ async function audit44(page: Page, label: string): Promise<void> {
         // Contenu de l'aperçu : le dessin garde la géométrie du flux, la zone d'appui (::before) s'étend à 44 px.
         const b = getComputedStyle(el, '::before');
         if (parseFloat(b.width) < 43.9 || parseFloat(b.height) < 43.9) out.push(`ITEM zone d'appui ${b.width}x${b.height}`);
+        continue;
+      }
+      if (el.classList.contains('btn') && r.width >= 35.99 && r.height >= 35.99) {
+        // Pilule de 36 px à la souris : la zone de clic (::before) s'étend à 44 px.
+        const b = getComputedStyle(el, '::before');
+        if (r.height >= 43.99 && r.width >= 43.99) continue;
+        if (parseFloat(b.width) < 43.9 || parseFloat(b.height) < 43.9) out.push(`BTN zone de clic ${b.width}x${b.height} ${el.id}`);
         continue;
       }
       if (r.width < 43.99 || r.height < 43.99) out.push(`${el.tagName}#${el.id}.${el.className} ${r.width}x${r.height}`);
@@ -612,7 +629,7 @@ test('le mixeur a exactement deux curseurs 0 à 100 et transmet le volume par l\
   for (const s of [mic, bureau]) {
     await expect(s).toHaveAttribute('min', '0');
     await expect(s).toHaveAttribute('max', '100');
-    expect((await box(s)).height).toBeGreaterThanOrEqual(44);
+    expect((await hit(s)).height).toBeGreaterThanOrEqual(44);
   }
   // Valeurs initiales lues par get_volume.
   await expect(mic).toHaveValue('80');
@@ -1358,7 +1375,7 @@ test('l\'avertissement du backend est un bandeau sobre, fermé par un seul bouto
   await expect(page.locator('#avis-texte')).toHaveText('Version de développement : le moteur est simulé, rien n\'est diffusé.');
   await expect(avis.locator('button')).toHaveCount(1);
   const bouton = page.getByRole('button', { name: 'Masquer' });
-  expect((await box(bouton)).height).toBeGreaterThanOrEqual(44);
+  expect((await hit(bouton)).height).toBeGreaterThanOrEqual(44);
   await audit44(page, 'avertissement');
   await bouton.click();
   await expect(avis).toBeHidden();
@@ -1670,7 +1687,7 @@ test('menu Ajouter : encoche, panneau entièrement dans la fenêtre, trois entr�
     const fits = await e.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
     expect(fits, 'texte coupé').toBe(true);
     const bx = await box(e);
-    expect(bx.height).toBeGreaterThanOrEqual(44);
+    expect((await hit(e)).height).toBeGreaterThanOrEqual(44);
   }
   // Capture avec le menu ouvert, avant d'ajouter quoi que ce soit : un second compte à rebours se poserait
   // exactement sur le premier et donnerait des chiffres superposés (ce n'est pas un double rendu).
@@ -1936,7 +1953,7 @@ test('mixeur : curseurs, muet, niveaux en direct et choix du micro avec encoche'
 
   // Muet : un bouton par ligne, état lu sur le moteur, cible de 44 px.
   const muetMic = page.locator('#muet-mic');
-  expect((await box(muetMic)).height).toBeGreaterThanOrEqual(43.9);
+  expect((await hit(muetMic)).height).toBeGreaterThanOrEqual(43.9);
   await expect(muetMic).toHaveAttribute('aria-pressed', 'false');
   await muetMic.click();
   await expect(muetMic).toHaveAttribute('aria-pressed', 'true');
@@ -2003,7 +2020,7 @@ test('Paramètres : un seul menu regroupe caméra et micro, au même endroit', a
   await expect(panneau).toBeVisible();
   for (const id of ['camera-bouton', 'micro-bouton']) {
     await expect(panneau.locator(`#${id}`)).toBeVisible();
-    expect((await box(panneau.locator(`#${id}`))).height).toBeGreaterThanOrEqual(43.9);
+    expect((await hit(panneau.locator(`#${id}`))).height).toBeGreaterThanOrEqual(43.9);
   }
   // Plus rien de ces réglages dans Statistiques, ni sous le mixeur.
   await expect(page.locator('#stats-panneau #micro-bouton, #stats-panneau #camera-bouton')).toHaveCount(0);
@@ -2074,7 +2091,7 @@ test('miroir de la webcam : bascule du panneau de l\'élément, désactivée par
   await expect(miroir).toBeVisible();
   await expect(miroir).toHaveText('Miroir');
   await expect(miroir).toHaveAttribute('aria-pressed', 'false');
-  expect((await box(miroir)).height).toBeGreaterThanOrEqual(43.9);
+  expect((await hit(miroir)).height).toBeGreaterThanOrEqual(43.9);
   await miroir.click();
   await expect(miroir).toHaveAttribute('aria-pressed', 'true');
   const dernier = async () => {
@@ -2180,7 +2197,7 @@ test('Détacher et Rattacher : même bouton au même endroit, l\'état suit le b
   await open(page);
   const bouton = page.locator('#resultat-detacher');
   await expect(bouton).toHaveText('Détacher');
-  expect((await box(bouton)).height).toBeGreaterThanOrEqual(43.9);
+  expect((await hit(bouton)).height).toBeGreaterThanOrEqual(43.9);
   const place = await box(bouton);
   await bouton.click();
   await expect.poll(async () => (await calls(page, 'open_preview_window')).length).toBe(1);
@@ -2283,7 +2300,7 @@ test('menu Thème du Fond : encoche, une ligne par thème avec affiche, un clic 
   await expect(lignes).toHaveCount(2);
   await expect(lignes.first().locator('img.theme-affiche')).toHaveCount(1);
   await expect(menu.locator('[aria-selected="true"]')).toContainText('Nocturne');
-  for (const l of await lignes.all()) expect((await box(l)).height).toBeGreaterThanOrEqual(44);
+  for (const l of await lignes.all()) expect((await hit(l)).height).toBeGreaterThanOrEqual(44);
   // Un clic choisit le thème, referme le menu et enregistre la scène.
   await menu.locator('[data-theme="aurore"]').click();
   await expect(menu).toBeHidden();
@@ -2303,11 +2320,33 @@ test('Paramètres : « Couper le micro en Pause » est désactivé par défaut, 
   const bouton = page.locator('#pause-muet');
   await expect(bouton).toBeVisible();
   await expect(bouton).toHaveAttribute('aria-pressed', 'false');
-  expect((await box(bouton)).height).toBeGreaterThanOrEqual(44);
+  expect((await hit(bouton)).height).toBeGreaterThanOrEqual(44);
   await bouton.click();
   await expect(bouton).toHaveAttribute('aria-pressed', 'true');
   expect(await calls(page, 'set_pause_mute')).toEqual([{ cmd: 'set_pause_mute', args: { enabled: true } }]);
   await bouton.click();
   await expect(bouton).toHaveAttribute('aria-pressed', 'false');
   expect((await calls(page, 'set_pause_mute')).at(-1)!.args).toEqual({ enabled: false });
+});
+
+// ---------------------------------------------------------------------------
+// Régie R1, tâche 1 : jetons, Archivo, bouton
+
+test('habillage : Archivo, sombre seul, bouton de 36 px à la souris et 44 px au toucher', async ({ page }, info) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await open(page);
+  const body = await page.evaluate(() => ({
+    famille: getComputedStyle(document.body).fontFamily,
+    fond: getComputedStyle(document.body).backgroundColor,
+    police: document.fonts.check('600 16px Archivo'),
+    schema: getComputedStyle(document.documentElement).colorScheme,
+    familles: ['h1', 'h2', '.btn'].map((q) => getComputedStyle(document.querySelector(q)!).fontFamily),
+  }));
+  expect(body.famille.startsWith('Archivo')).toBe(true);
+  expect(body.police).toBe(true);
+  expect(body.fond).toBe('rgb(35, 37, 40)');
+  expect(body.schema).toBe('dark');
+  for (const f of body.familles) expect(f).not.toMatch(/Fraunces|Inter/);
+  const h = (await box(page.locator('#ajouter-bouton'))).height;
+  expect(h).toBe(info.project.name === 'main-desktop' ? 36 : 44);
 });

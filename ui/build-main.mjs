@@ -14,11 +14,10 @@ const mock = argv.includes('--mock');
 const outArg = argv.indexOf('--out');
 const out = resolve(root, outArg >= 0 ? argv[outArg + 1] : 'dist/main');
 
-// Mêmes polices que la page de tchat (DECISIONS.md, tâche 11a) : Inter 400 et 500, Fraunces 400, licence OFL-1.1.
+// Une seule famille pour la fenêtre principale : Archivo variable (graisse 100 à 900, largeur 62 à 125), licence OFL-1.1.
+// La page de tchat de l'iPad garde ses polices (build-chat.mjs).
 const fonts = [
-  { family: 'Inter', weight: 400, pkg: '@fontsource/inter', file: 'inter-latin-400-normal.woff2' },
-  { family: 'Inter', weight: 500, pkg: '@fontsource/inter', file: 'inter-latin-500-normal.woff2' },
-  { family: 'Fraunces', weight: 400, pkg: '@fontsource/fraunces', file: 'fraunces-latin-400-normal.woff2' },
+  { family: 'Archivo', weight: '100 900', stretch: '62% 125%', pkg: '@fontsource-variable/archivo', file: 'archivo-latin-wdth-normal.woff2' },
 ];
 
 const target = ['safari15', 'chrome100'];
@@ -42,7 +41,7 @@ await build({
 const faces = fonts
   .map((f) => {
     copyFileSync(resolve(root, 'node_modules', f.pkg, 'files', f.file), resolve(out, 'fonts', f.file));
-    return `@font-face{font-family:${f.family};font-style:normal;font-weight:${f.weight};font-display:block;src:url(fonts/${f.file}) format("woff2")}`;
+    return `@font-face{font-family:${f.family};font-style:normal;font-weight:${f.weight};font-stretch:${f.stretch};font-display:block;src:url(fonts/${f.file}) format("woff2")}`;
   })
   .join('\n');
 const css = (
