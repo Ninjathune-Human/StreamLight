@@ -2276,6 +2276,8 @@ test('ON AIR : grisÃ© au repos, rouge et lumineux en direct, de retour au gris Ã
   await direct(page).click();
   await expect(onAir).toHaveAttribute('data-actif', 'true', { timeout: 5000 });
   await expect(onAir).toHaveAttribute('aria-label', 'En direct');
+  // Le bandeau change de couleur par une transition de 0,25 s : attendre sa couleur finale avant de la lire.
+  await expect(onAir).toHaveCSS('background-color', 'rgb(255, 68, 51)');
   const live = await onAir.evaluate((e) => ({ c: getComputedStyle(e).color, s: getComputedStyle(e).boxShadow, h: e.getBoundingClientRect().height, y: e.getBoundingClientRect().y }));
   expect(live.c).not.toBe(repos.c);
   expect(live.s).not.toBe(repos.s);
