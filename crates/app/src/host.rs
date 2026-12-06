@@ -18,7 +18,7 @@ use studio_twitch::HttpTwitch;
 
 use crate::chat::HttpChatBackend;
 use crate::core::{AppCore, AppDeps};
-use crate::dto::{ChatPairingDto, LoginPollDto, LoginState, PreviewDto, StatusDto, WebcamsDto};
+use crate::dto::{ChatPairingDto, LoginPollDto, LevelsDto, LoginState, MicrophonesDto, PreviewDto, StatusDto, WebcamsDto};
 use crate::error::CommandError;
 use crate::persist::default_scenes_path;
 
@@ -273,6 +273,27 @@ impl AppHost {
     /// Commande `set_webcam`.
     pub fn set_webcam(&self, name: Option<String>) -> Result<(), CommandError> {
         self.core()?.set_webcam(name)
+    }
+
+    /// Commande `list_microphones`.
+    pub fn list_microphones(&self) -> Result<MicrophonesDto, CommandError> {
+        Ok(self.core()?.list_microphones())
+    }
+
+    /// Commande `set_microphone`.
+    pub fn set_microphone(&self, name: Option<String>) -> Result<(), CommandError> {
+        self.core()?.set_microphone(name)
+    }
+
+    /// Commande `set_muted`.
+    pub fn set_muted(&self, channel: crate::dto::ChannelDto, muted: bool) -> Result<(), CommandError> {
+        self.core()?.set_muted(channel, muted);
+        Ok(())
+    }
+
+    /// Commande `get_levels`.
+    pub fn get_levels(&self) -> Result<LevelsDto, CommandError> {
+        Ok(self.core()?.get_levels())
     }
 
     /// Commande `get_preview`.

@@ -24,7 +24,7 @@ use tokio::task::JoinHandle;
 use crate::chat::{ChatBackend, ChatRuntime};
 use crate::dto::{
     validate_scene_list, ChannelDto, ChatPairingDto, DeviceCodeDto, LoginPollDto, LoginState,
-    PreviewDto, PreviewWindowDto, SceneDto, StatsDto, StatusDto, WebcamsDto, MAX_SCENES,
+    LevelsDto, MicrophonesDto, PreviewDto, PreviewWindowDto, SceneDto, StatsDto, StatusDto, WebcamsDto, MAX_SCENES,
 };
 use crate::error::CommandError;
 use crate::net::lan_address;
@@ -162,6 +162,9 @@ pub struct AppCore {
     scene_file: SceneFile,
     /// Fichier du choix de caméra (à côté des scènes) et choix courant.
     webcam_path: PathBuf,
+    /// Réglages audio (micro choisi) à côté de webcam.json.
+    audio_path: PathBuf,
+    mic_pref: Mutex<Option<String>>,
     /// Fichier et dernière géométrie connue de la fenêtre d'aperçu natif.
     window_path: PathBuf,
     window_geometry: Mutex<Option<PreviewWindowDto>>,
@@ -201,9 +204,14 @@ fn scrub(msg: &str, secret: Option<&str>) -> String {
 
 /// Choix de caméra enregistré (`{"name": "..."}`) ; tout fichier absent ou illisible vaut « automatique ».
 fn read_webcam_choice(path: &std::path::Path) -> Option<String> {
+    read_saved_name(path, "name")
+}
+
+/// Nom enregistré sous `key` dans un petit fichier JSON ; absent, illisible ou démesuré : `None`.
+fn read_saved_name(path: &std::path::Path, key: &str) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
     let v: serde_json::Value = serde_json::from_str(&text).ok()?;
-    v.get("name")?.as_str().map(str::trim).filter(|n| !n.is_empty() && n.chars().count() <= 200).map(str::to_string)
+    v.get(key)?.as_str().map(str::trim).filter(|n| !n.is_empty() && n.chars().count() <= 200).map(str::to_string)
 }
 
 fn engine_error(e: &EngineError, secret: Option<&str>) -> CommandError {
@@ -302,6 +310,8 @@ impl AppCore {
     pub fn new(deps: AppDeps) -> Self {
         let webcam_path = deps.scenes_path.with_file_name("webcam.json");
         let webcam_pref = read_webcam_choice(&webcam_path);
+        let audio_path = deps.scenes_path.with_file_name("audio.json");
+        let mic_pref = read_saved_name(&audio_path, "microphone");
         let window_path = deps.scenes_path.with_file_name("preview_window.json");
         let window_geometry = std::fs::read_to_string(&window_path)
             .ok()
@@ -322,6 +332,8 @@ impl AppCore {
             book: Mutex::new(SceneBook { scenes: loaded.scenes, current: None, warning: loaded.warning }),
             scene_file,
             webcam_path,
+            audio_path,
+            mic_pref: Mutex::new(mic_pref),
             window_path,
             window_geometry: Mutex::new(window_geometry),
             webcam_pref: Mutex::new(webcam_pref),
@@ -381,6 +393,8 @@ impl AppCore {
         // Le choix de caméra de l'utilisateur est transmis avant la première scène.
         let pref = lock(&self.webcam_pref).clone();
         let _ = lock(&self.engine).set_webcam_device(pref);
+        let mic = lock(&self.mic_pref).clone();
+        let _ = lock(&self.engine).set_microphone_device(mic);
         let first = {
             let book = lock(&self.book);
             if book.current.is_some() {
@@ -451,6 +465,51 @@ impl AppCore {
     /// Commande `get_volume { channel }`.
     pub fn get_volume(&self, channel: ChannelDto) -> f32 {
         lock(&self.engine).volume(channel.into())
+    }
+
+    /// Commande `list_microphones` : micros vus par libobs (dernière énumération) et choix enregistré.
+    pub fn list_microphones(&self) -> MicrophonesDto {
+        let devices = lock(&self.engine).microphone_devices();
+        MicrophonesDto { devices, selected: lock(&self.mic_pref).clone() }
+    }
+
+    /// Commande `set_microphone { name }` : choisit le micro (`None` : défaut de Windows), à chaud, et
+    /// enregistre le choix dans `audio.json`. Le choix vaut pour toutes les scènes.
+    pub fn set_microphone(&self, name: Option<String>) -> Result<(), CommandError> {
+        let name = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+        if let Some(n) = &name {
+            if n.chars().count() > 200 || n.chars().any(char::is_control) {
+                return Err(CommandError::new("configuration_invalide", "Nom de micro invalide."));
+            }
+        }
+        lock(&self.engine).set_microphone_device(name.clone()).map_err(|e| engine_error(&e, None))?;
+        let saved = match &name {
+            Some(n) => std::fs::write(&self.audio_path, serde_json::json!({ "microphone": n }).to_string()),
+            None => match std::fs::remove_file(&self.audio_path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            },
+        };
+        *lock(&self.mic_pref) = name;
+        saved.map_err(|_| CommandError::new("enregistrement", "Le choix du micro n'a pas pu être enregistré sur le disque."))
+    }
+
+    /// Commande `set_muted { channel, muted }`.
+    pub fn set_muted(&self, channel: ChannelDto, muted: bool) {
+        lock(&self.engine).set_muted(channel.into(), muted);
+    }
+
+    /// Commande `get_levels` : niveaux en direct et état muet (sans appel réseau).
+    pub fn get_levels(&self) -> LevelsDto {
+        let mut engine = lock(&self.engine);
+        let levels = engine.levels();
+        LevelsDto {
+            available: levels.is_some(),
+            mic: levels.map_or(0.0, |l| l.0),
+            desktop: levels.map_or(0.0, |l| l.1),
+            mic_muted: engine.muted(studio_engine::AudioChannel::Mic),
+            desktop_muted: engine.muted(studio_engine::AudioChannel::Desktop),
+        }
     }
 
     /// Commande `set_volume { channel, v }` (borné à 0..1 par le moteur).

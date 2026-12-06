@@ -91,12 +91,20 @@
         <div class="curseur">
           <label for="vol-mic">Micro</label>
           <output id="vol-mic-val" for="vol-mic" class="valeur">0</output>
+          <button id="muet-mic" class="btn btn-muet" data-variant="discret" type="button" aria-pressed="false" aria-label="Couper le micro"><span>Muet</span></button>
           <input id="vol-mic" type="range" min="0" max="100" step="1" value="0">
+          <div id="niveau-mic" class="niveau" role="meter" aria-label="Niveau du micro" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-absent="true"><span></span></div>
         </div>
         <div class="curseur">
-          <label for="vol-bureau">Bureau</label>
+          <label for="vol-bureau">Jeu</label>
           <output id="vol-bureau-val" for="vol-bureau" class="valeur">0</output>
+          <button id="muet-bureau" class="btn btn-muet" data-variant="discret" type="button" aria-pressed="false" aria-label="Couper le son du jeu"><span>Muet</span></button>
           <input id="vol-bureau" type="range" min="0" max="100" step="1" value="0">
+          <div id="niveau-bureau" class="niveau" role="meter" aria-label="Niveau du son du jeu" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-absent="true"><span></span></div>
+        </div>
+        <div class="ancre ancre-micro">
+          <button id="micro-bouton" class="btn" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="micro-menu"><span id="micro-nom">Micro : automatique</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+          <div id="micro-menu" class="popover" role="listbox" aria-label="Choix du micro" hidden></div>
         </div>
       </section>
       <section class="stats">

@@ -1,10 +1,10 @@
 # État
 
-Généré par orchestrator/run-checks.sh le 2026-12-05T18:45:34Z.
+Généré par orchestrator/run-checks.sh le 2026-12-06T09:33:39Z.
 
 ## Critères
 
-Résultat : 29 réussis sur 29.
+Résultat : 30 réussis sur 30.
 
 | Id | Description | État |
 |---|---|---|
@@ -37,6 +37,7 @@ Résultat : 29 réussis sur 29.
 | C27 | Choix de la caméra (liste vue par libobs, choix global enregistré à côté des scènes, panneau de l'élément Webcam avec encoche), aperçu de la webcam impossible signalé dans l'interface, cadence de l'aperçu hors direct et en direct | réussi |
 | C28 | Fenêtre d'aperçu native : entrée dans le menu Statistiques, attache, redimensionnement et retrait de l'affichage, géométrie mémorisée, retrait avant destruction de la fenêtre (le rendu GPU et la fenêtre Tauri ne se vérifient que sous Windows) | réussi |
 | C29 | Webcam partagée : une seule source webcam pour toutes les scènes, la caméra n'est ouverte qu'une fois (modèle d'une caméra DirectShow exclusive, moteur factice qui refuse une seconde ouverture ; la réouverture réelle ne se vérifie que sous Windows) | réussi |
+| C30 | Choix du micro et mixeur visible : choix explicite (Broadcast et périphériques virtuels choisissables, repli sur le défaut si absent), enregistrement dans audio.json, muet, niveaux en direct, menu avec encoche, curseurs (la mesure réelle par libobs et le changement de périphérique à chaud ne se vérifient que sous Windows) | réussi |
 
 ## Tâches
 

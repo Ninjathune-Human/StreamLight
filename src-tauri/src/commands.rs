@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use studio_app::{
-    AppHost, ChannelDto, ChatPairingDto, CommandError, ConfigDto, DeviceCodeDto, LoginPollDto, PreviewDto,
+    AppHost, ChannelDto, ChatPairingDto, CommandError, ConfigDto, DeviceCodeDto, LevelsDto, LoginPollDto, MicrophonesDto, PreviewDto,
     PreviewWindowDto, SceneDto, StatsDto, StatusDto, WebcamsDto,
 };
 use tauri::{Manager, State};
@@ -127,6 +127,26 @@ async fn list_webcams(host: State<'_, Arc<AppHost>>) -> Result<WebcamsDto, Comma
 #[tauri::command]
 async fn set_webcam(host: State<'_, Arc<AppHost>>, name: Option<String>) -> Result<(), CommandError> {
     host.inner().set_webcam(name)
+}
+
+#[tauri::command]
+async fn list_microphones(host: State<'_, Arc<AppHost>>) -> Result<MicrophonesDto, CommandError> {
+    host.inner().list_microphones()
+}
+
+#[tauri::command]
+async fn set_microphone(host: State<'_, Arc<AppHost>>, name: Option<String>) -> Result<(), CommandError> {
+    host.inner().set_microphone(name)
+}
+
+#[tauri::command]
+async fn set_muted(host: State<'_, Arc<AppHost>>, channel: ChannelDto, muted: bool) -> Result<(), CommandError> {
+    host.inner().set_muted(channel, muted)
+}
+
+#[tauri::command]
+async fn get_levels(host: State<'_, Arc<AppHost>>) -> Result<LevelsDto, CommandError> {
+    host.inner().get_levels()
 }
 
 /// Géométrie de la fenêtre d'aperçu en pixels physiques (position extérieure, taille intérieure).
@@ -290,5 +310,9 @@ pub fn install<R: tauri::Runtime>(builder: tauri::Builder<R>, host: Arc<AppHost>
         set_webcam,
         open_preview_window,
         close_preview_window,
+        list_microphones,
+        set_microphone,
+        set_muted,
+        get_levels,
     ])
 }

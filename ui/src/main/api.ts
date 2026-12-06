@@ -128,6 +128,21 @@ export interface Preview {
   unavailable?: string;
 }
 
+/** Réponse de `list_microphones` : micros vus par libobs et micro choisi (`null` : défaut de Windows). */
+export interface Microphones {
+  devices: string[];
+  selected: string | null;
+}
+
+/** Réponse de `get_levels` : niveaux en direct (0 à 1) et état muet ; `available` faux si le moteur ne mesure rien. */
+export interface Levels {
+  available: boolean;
+  mic: number;
+  desktop: number;
+  micMuted: boolean;
+  desktopMuted: boolean;
+}
+
 /** Réponse de `list_webcams` : caméras vues par libobs et caméra choisie (`null` : automatique). */
 export interface Webcams {
   devices: string[];
@@ -182,6 +197,14 @@ export interface Api {
   listWebcams(): Promise<Webcams>;
   /** Commande `set_webcam { name }` : choisit la caméra pour toutes les scènes (`null` : automatique, caméra physique d'abord). */
   setWebcam(name: string | null): Promise<void>;
+  /** Commande `list_microphones` -> Microphones */
+  listMicrophones(): Promise<Microphones>;
+  /** Commande `set_microphone { name }` : choisit le micro pour toutes les scènes (`null` : défaut de Windows). */
+  setMicrophone(name: string | null): Promise<void>;
+  /** Commande `set_muted { channel, muted }` */
+  setMuted(channel: Channel, muted: boolean): Promise<void>;
+  /** Commande `get_levels` -> Levels */
+  getLevels(): Promise<Levels>;
   /** Commande `open_preview_window` : ouvre (ou ramène au premier plan) la fenêtre d'aperçu natif, dessinée par le GPU. */
   openPreviewWindow(): Promise<void>;
   /** Commande `close_preview_window` : referme cette fenêtre (jamais l'application ni le direct). */
@@ -233,6 +256,10 @@ export function tauriApi(tauri: TauriGlobal): Api {
     getPreview: (item, reset) => call('get_preview', { item, reset }),
     listWebcams: () => call('list_webcams'),
     setWebcam: (name) => call('set_webcam', { name }),
+    listMicrophones: () => call('list_microphones'),
+    setMicrophone: (name) => call('set_microphone', { name }),
+    setMuted: (channel, muted) => call('set_muted', { channel, muted }),
+    getLevels: () => call('get_levels'),
     openPreviewWindow: () => call('open_preview_window'),
     closePreviewWindow: () => call('close_preview_window'),
     quitAfterStop: () => call('quit_after_stop'),
@@ -287,6 +314,8 @@ export interface MockApi extends Api {
   setPreviewUnavailable(reason: string | null): void;
   /** Pour les tests : l'ouverture de la fenêtre d'aperçu échoue avec ce message (`null` : elle réussit). */
   setPreviewWindowError(message: string | null): void;
+  /** Pour les tests : le moteur mesure (ou non) les niveaux ; `mic` et `desktop` valent 0 à 1. */
+  setLevels(levels: { available: boolean; mic: number; desktop: number }): void;
   /** Simule la demande de fermeture de la fenêtre pendant le direct. */
   requestClose(): void;
 }
@@ -338,6 +367,9 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   let previewOff: string | null = null;
   let previewUnavailable: string | null = null;
   let previewWindowError: string | null = null;
+  let micChoice: string | null = null;
+  const muted: Record<Channel, boolean> = { Mic: false, Desktop: false };
+  let mockLevels = { available: true, mic: 0.5, desktop: 0.25 };
   let webcamChoice: string | null = null;
   const calls: MockCall[] = [];
   let closeHandler: (() => void) | null = null;
@@ -353,6 +385,24 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     },
     setPreviewWindowError: (message) => {
       previewWindowError = message;
+    },
+    setLevels: (l) => {
+      mockLevels = l;
+    },
+    async listMicrophones() {
+      log('list_microphones');
+      return { devices: ['Microphone (Realtek Audio)', 'Microphone (NVIDIA Broadcast)'], selected: micChoice };
+    },
+    async setMicrophone(name) {
+      log('set_microphone', { name });
+      micChoice = name;
+    },
+    async setMuted(channel, m) {
+      log('set_muted', { channel, muted: m });
+      muted[channel] = m;
+    },
+    async getLevels() {
+      return { available: mockLevels.available, mic: muted.Mic ? 0 : mockLevels.mic, desktop: muted.Desktop ? 0 : mockLevels.desktop, micMuted: muted.Mic, desktopMuted: muted.Desktop };
     },
     async openPreviewWindow() {
       log('open_preview_window');

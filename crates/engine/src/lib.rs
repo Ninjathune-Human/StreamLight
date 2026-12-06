@@ -3,6 +3,7 @@
 //! `StreamEngine` est l'interface commune. `FakeEngine` sert aux tests et au développement
 //! sans libobs ; `ObsEngine` (Windows uniquement) s'appuie sur libobs.
 
+pub mod audio;
 pub mod camera;
 pub mod diag;
 mod fake;
@@ -160,6 +161,24 @@ pub trait StreamEngine {
     /// Vrai quand un affichage natif est actif.
     fn native_preview_active(&self) -> bool {
         false
+    }
+    /// Micros (périphériques d'entrée) vus par libobs, tous choisissables (NVIDIA Broadcast compris).
+    fn microphone_devices(&self) -> Vec<String> {
+        Vec::new()
+    }
+    /// Choisit le micro par son nom (`None` : défaut de Windows), à chaud sur la source. Un micro
+    /// absent donne un avertissement et un repli sur le défaut.
+    fn set_microphone_device(&mut self, _name: Option<String>) -> Result<(), EngineError> {
+        Ok(())
+    }
+    /// Coupe ou rétablit un canal audio (muet).
+    fn set_muted(&mut self, _ch: AudioChannel, _muted: bool) {}
+    fn muted(&self, _ch: AudioChannel) -> bool {
+        false
+    }
+    /// Niveaux en direct (micro, bureau), de 0 à 1 ; `None` si le moteur n'en mesure pas.
+    fn levels(&mut self) -> Option<(f32, f32)> {
+        None
     }
     /// Met à jour le texte des comptes à rebours de la scène à l'antenne (appelée chaque seconde).
     /// Sans effet par défaut : seul le moteur réel dessine un texte.

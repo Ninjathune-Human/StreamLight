@@ -25,11 +25,13 @@ use libobs_wrapper::enums::{ObsAlignment, ObsBoundsType, ObsLogLevel};
 use libobs_wrapper::logger::ObsLogger;
 use libobs_wrapper::graphics::Vec2;
 use libobs_wrapper::scenes::{ObsSceneItemRef, ObsSceneRef, ObsTransformInfoBuilder, SceneItemTrait};
-use libobs_wrapper::sources::{ObsSourceAudioExt, ObsSourceRef};
+use libobs_wrapper::signals::SignalReceiver;
+use libobs_wrapper::sources::{ObsFaderScale, ObsPeakMeterType, ObsSourceAudioExt, ObsSourceRef, ObsVolumeMeter, VolumeMeterFrame};
 use libobs_wrapper::utils::{ObsError, ObsPath, SourceInfo};
 use studio_core::countdown::Countdown;
 use studio_core::scene::{ItemKind, Scene, SceneItem};
 
+use crate::audio::{level_from_db, pick_audio_device, selectable_names};
 use crate::camera::{CameraStep, SharedCamera};
 use crate::diag;
 use crate::preview::{encode_bgra_jpeg, quality_for, PreviewBudget, PreviewOutcome};
@@ -143,6 +145,17 @@ pub struct ObsEngine {
     camera: RefCell<SharedCamera>,
     /// Avertissements de la configuration de la caméra, recopiés dans chaque scène qui la réutilise.
     webcam_issues: RefCell<Vec<String>>,
+    /// Micro et son du bureau : une source partagée par toutes les scènes (comme la webcam), donc un
+    /// seul périphérique, un seul état muet et un seul indicateur de niveau.
+    mic_src: RefCell<Option<ObsSourceRef>>,
+    desktop_src: RefCell<Option<ObsSourceRef>>,
+    /// Avertissements de chaque source audio (micro, bureau), recopiés dans les scènes qui la réutilisent.
+    audio_issues: RefCell<[Vec<String>; 2]>,
+    mic_pref: Option<String>,
+    mic_names: RefCell<Vec<String>>,
+    muted: [bool; 2],
+    meters: RefCell<[Option<(ObsVolumeMeter, SignalReceiver<VolumeMeterFrame>)>; 2]>,
+    last_levels: [f32; 2],
 }
 
 impl Drop for ObsEngine {
@@ -214,6 +227,14 @@ impl ObsEngine {
             webcam_src: RefCell::new(None),
             camera: RefCell::new(SharedCamera::default()),
             webcam_issues: RefCell::new(Vec::new()),
+            mic_src: RefCell::new(None),
+            desktop_src: RefCell::new(None),
+            audio_issues: RefCell::new([Vec::new(), Vec::new()]),
+            mic_pref: None,
+            mic_names: RefCell::new(Vec::new()),
+            muted: [false; 2],
+            meters: RefCell::new([None, None]),
+            last_levels: [0.0; 2],
         })
     }
 
@@ -294,19 +315,80 @@ impl ObsEngine {
         for (i, it) in s.items.iter().enumerate() {
             self.add_item(slot, key, i, it)?;
         }
-        let mic_settings = self.device_settings()?;
-        let mic = self
-            .add_source(&mut slot.scene, SRC_MIC, format!("{key}::micro"), Some(mic_settings))
-            .map_err(|e| self.failed("micro", e))?;
-        self.route_audio(&mic, "micro", "Aucun micro n'a été trouvé : branchez-en un ou vérifiez Windows.", &mut slot.issues);
-        slot.mic = Some(mic);
-        let desktop_settings = self.device_settings()?;
-        let desktop = self
-            .add_source(&mut slot.scene, SRC_DESKTOP, format!("{key}::bureau"), Some(desktop_settings))
-            .map_err(|e| self.failed("son du bureau", e))?;
-        self.route_audio(&desktop, "son du bureau", "Aucune sortie audio n'a été trouvée pour le son du bureau.", &mut slot.issues);
-        slot.desktop = Some(desktop);
+        slot.mic = Some(self.audio_item(slot, key, false)?);
+        slot.desktop = Some(self.audio_item(slot, key, true)?);
         Ok(())
+    }
+
+    /// Micro (`desktop` faux) ou son du bureau : la première scène crée la source, les suivantes y
+    /// ajoutent la même, sans rouvrir le périphérique.
+    fn audio_item(&self, slot: &mut Slot, key: &str, desktop: bool) -> Result<SourceItem, EngineError> {
+        let (cell, id, label, name, none_message, index) = if desktop {
+            (&self.desktop_src, SRC_DESKTOP, "son du bureau", format!("{key}::bureau"), "Aucune sortie audio n'a été trouvée pour le son du bureau.", 1)
+        } else {
+            (&self.mic_src, SRC_MIC, "micro", format!("{key}::micro"), "Aucun micro n'a été trouvé : branchez-en un ou vérifiez Windows.", 0)
+        };
+        let shared = cell.borrow().clone();
+        if let Some(src) = shared {
+            diag::info(&format!("scène « {key} » : {label} partagé réutilisé"));
+            let item = slot.scene.add(src).map_err(|e| self.failed(label, e))?;
+            slot.issues.extend(self.audio_issues.borrow()[index].iter().cloned());
+            return Ok(item);
+        }
+        let settings = self.device_settings()?;
+        let item = self.add_source(&mut slot.scene, id, name, Some(settings)).map_err(|e| self.failed(label, e))?;
+        let mut issues = Vec::new();
+        self.route_audio(&item, label, none_message, &mut issues);
+        if !desktop {
+            self.configure_microphone(item.inner_source(), false, &mut issues);
+        }
+        slot.issues.extend(issues.iter().cloned());
+        self.audio_issues.borrow_mut()[index] = issues;
+        let src = item.inner_source().clone();
+        if self.muted[index] {
+            let _ = src.set_muted(true);
+        }
+        match src.create_volume_meter(ObsFaderScale::Iec, ObsPeakMeterType::SamplePeak) {
+            Ok(meter) => {
+                let rx = meter.on_update();
+                diag::info(&format!("{label} : indicateur de niveau branché, {} canaux", meter.channel_count()));
+                // Les mesures sont rangées par `levels`, appelée depuis le même fil que le reste du moteur.
+                self.meters.borrow_mut()[index] = Some((meter, rx));
+            }
+            Err(e) => diag::warn(&format!("{label} : indicateur de niveau indisponible : {e}")),
+        }
+        *cell.borrow_mut() = Some(src);
+        Ok(item)
+    }
+
+    /// Règle le périphérique du micro d'après le choix de l'utilisateur ; sans choix, le défaut de Windows.
+    /// `force` réécrit le réglage même sans choix (retour à « Automatique »).
+    fn configure_microphone(&self, src: &ObsSourceRef, force: bool, issues: &mut Vec<String>) {
+        let devices = list_devices(src, "device_id").unwrap_or_else(|e| {
+            diag::warn(&format!("micro : liste des périphériques illisible : {e}"));
+            Vec::new()
+        });
+        diag::info(&format!("micro : périphériques vus par libobs : {}", describe(&devices)));
+        *self.mic_names.borrow_mut() = selectable_names(&devices);
+        let (picked, missing) = pick_audio_device(&devices, self.mic_pref.as_deref());
+        if missing {
+            let wanted = self.mic_pref.clone().unwrap_or_default();
+            diag::warn(&format!("micro : le micro choisi \"{wanted}\" est absent, repli sur le micro par défaut"));
+            issues.push(format!("Le micro choisi ({wanted}) est absent : repli sur le micro par défaut."));
+        }
+        if picked.is_none() && !missing && !force {
+            return;
+        }
+        let id = picked.map(|i| devices[i].id.clone()).unwrap_or_else(|| "default".to_string());
+        diag::info(&format!("micro : périphérique réglé sur \"{id}\""));
+        let result = self.context.data().and_then(|mut data| {
+            data.bulk_update().set_string("device_id", id.as_str()).apply()?;
+            src.update_settings(data)
+        });
+        if let Err(e) = result {
+            diag::error(&format!("micro : réglage du périphérique refusé : {e}"));
+            issues.push("Le micro choisi n'a pas pu être réglé.".to_string());
+        }
     }
 
     /// Journalise l'échec de création d'une source et le transmet.
@@ -625,6 +707,66 @@ impl StreamEngine for ObsEngine {
 
     fn webcam_devices(&self) -> Vec<String> {
         self.webcam_names.borrow().clone()
+    }
+
+    fn microphone_devices(&self) -> Vec<String> {
+        self.mic_names.borrow().clone()
+    }
+
+    fn set_microphone_device(&mut self, name: Option<String>) -> Result<(), EngineError> {
+        diag::info(&format!("micro : choix de l'utilisateur : {}", name.as_deref().unwrap_or("automatique")));
+        self.mic_pref = name;
+        // À chaud : la source est partagée, on change son périphérique en place (aucune reconstruction de source).
+        let shared = self.mic_src.borrow().clone();
+        if let Some(src) = shared {
+            let mut issues = Vec::new();
+            self.configure_microphone(&src, true, &mut issues);
+            self.audio_issues.borrow_mut()[0] = issues;
+            // Les scènes recopient les nouveaux avertissements ; celle à l'antenne est refaite tout de suite.
+            let current_def = self.current.as_ref().and_then(|k| self.slots.get(k)).and_then(|s| s.def.clone());
+            for slot in self.slots.values_mut() {
+                slot.def = None;
+            }
+            if let Some(def) = current_def {
+                return self.apply_scene(&def);
+            }
+        }
+        Ok(())
+    }
+
+    fn set_muted(&mut self, ch: AudioChannel, muted: bool) {
+        let index = matches!(ch, AudioChannel::Desktop) as usize;
+        self.muted[index] = muted;
+        let cell = if index == 1 { &self.desktop_src } else { &self.mic_src };
+        if let Some(src) = cell.borrow().as_ref() {
+            if let Err(e) = src.set_muted(muted) {
+                diag::warn(&format!("muet : réglage refusé : {e}"));
+            }
+        }
+    }
+
+    fn muted(&self, ch: AudioChannel) -> bool {
+        self.muted[matches!(ch, AudioChannel::Desktop) as usize]
+    }
+
+    fn levels(&mut self) -> Option<(f32, f32)> {
+        let meters = self.meters.borrow();
+        if meters.iter().all(Option::is_none) {
+            return None;
+        }
+        for (i, m) in meters.iter().enumerate() {
+            let Some((meter, rx)) = m else { continue };
+            let mut last = None;
+            while let Ok(frame) = rx.try_recv() {
+                last = Some(frame);
+            }
+            if let Some(f) = last {
+                let n = meter.channel_count().max(1).min(f.peak.len());
+                let peak = f.peak[..n].iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+                self.last_levels[i] = level_from_db(peak);
+            }
+        }
+        Some((self.last_levels[0], self.last_levels[1]))
     }
 
     fn set_webcam_device(&mut self, name: Option<String>) -> Result<(), EngineError> {

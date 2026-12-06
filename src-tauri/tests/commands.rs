@@ -191,3 +191,16 @@ fn close_preview_window_sans_fenetre_ne_fait_rien() {
     let (_app, w) = window(true);
     invoke(&w, "close_preview_window", json!({})).unwrap();
 }
+
+#[test]
+fn micro_muet_et_niveaux_ont_les_bonnes_cles_camel_case() {
+    let (_app, w) = window(true);
+    let l = invoke(&w, "list_microphones", json!({})).unwrap();
+    assert!(l.get("devices").is_some() && l.get("selected").is_some(), "{l}");
+    invoke(&w, "set_microphone", json!({ "name": "Microphone (NVIDIA Broadcast)" })).unwrap();
+    assert_eq!(invoke(&w, "list_microphones", json!({})).unwrap()["selected"], json!("Microphone (NVIDIA Broadcast)"));
+    invoke(&w, "set_muted", json!({ "channel": "Mic", "muted": true })).unwrap();
+    let lv = invoke(&w, "get_levels", json!({})).unwrap();
+    assert_eq!(lv["micMuted"], json!(true), "{lv}");
+    assert!(lv.get("available").is_some() && lv.get("desktopMuted").is_some());
+}

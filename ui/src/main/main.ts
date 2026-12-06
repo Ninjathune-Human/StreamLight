@@ -1115,6 +1115,90 @@ function main(): void {
       }).catch(showError);
     };
   }
+  // Muet, niveaux en direct et choix du micro. L'état muet et les niveaux viennent du moteur (une seule source de vérité).
+  const muteButtons: Record<Channel, HTMLElement> = { Mic: $('muet-mic'), Desktop: $('muet-bureau') };
+  const meterEls: Record<Channel, HTMLElement> = { Mic: $('niveau-mic'), Desktop: $('niveau-bureau') };
+  const muteState: Record<Channel, boolean> = { Mic: false, Desktop: false };
+  function paintMute(channel: Channel): void {
+    const b = muteButtons[channel];
+    b.setAttribute('aria-pressed', String(muteState[channel]));
+    const what = channel === 'Mic' ? 'le micro' : 'le son du jeu';
+    b.setAttribute('aria-label', muteState[channel] ? `Rétablir ${what}` : `Couper ${what}`);
+    (b.querySelector('span') as HTMLElement).textContent = muteState[channel] ? 'Rétabli' : 'Muet';
+  }
+  for (const channel of ['Mic', 'Desktop'] as const) {
+    muteButtons[channel].addEventListener('click', () => {
+      muteState[channel] = !muteState[channel];
+      paintMute(channel);
+      api.setMuted(channel, muteState[channel]).catch((e: unknown) => {
+        muteState[channel] = !muteState[channel];
+        paintMute(channel);
+        showError(e);
+      });
+    });
+    paintMute(channel);
+  }
+  async function levelsTick(): Promise<number> {
+    if (document.visibilityState === 'hidden') return 500;
+    try {
+      const l = await api.getLevels();
+      const values: Record<Channel, number> = { Mic: l.mic, Desktop: l.desktop };
+      muteState.Mic = l.micMuted;
+      muteState.Desktop = l.desktopMuted;
+      for (const channel of ['Mic', 'Desktop'] as const) {
+        paintMute(channel);
+        const el = meterEls[channel];
+        el.dataset.absent = String(!l.available);
+        const v = Math.min(1, Math.max(0, values[channel]));
+        el.style.setProperty('--niv', String(v));
+        el.setAttribute('aria-valuenow', String(Math.round(v * 100)));
+        el.dataset.fort = String(v > 0.92);
+      }
+      return 100;
+    } catch {
+      return 1000;
+    }
+  }
+  function startLevels(): void {
+    const loop = (): void => {
+      void levelsTick().then((d) => window.setTimeout(loop, d), () => window.setTimeout(loop, 1000));
+    };
+    window.setTimeout(loop, 300);
+  }
+
+  const microBouton = $('micro-bouton');
+  const microMenu = $('micro-menu');
+  const microNom = $('micro-nom');
+  const micro: Menu = { button: microBouton, panel: microMenu, onOpen: () => void fillMicrophones() };
+  menus.push(micro);
+  microBouton.addEventListener('click', () => toggle(micro));
+  const microLabel = (name: string | null): string => (name ? `Micro : ${name}` : 'Micro : automatique');
+  async function fillMicrophones(): Promise<void> {
+    try {
+      const w = await api.listMicrophones();
+      microNom.textContent = microLabel(w.selected);
+      const choices: Array<[string | null, string]> = [[null, 'Automatique (micro par défaut)'], ...w.devices.map((d): [string, string] => [d, d])];
+      microMenu.replaceChildren(...choices.map(([value, label]) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn';
+        b.dataset.variant = 'discret';
+        b.setAttribute('role', 'option');
+        b.setAttribute('aria-selected', String(value === w.selected));
+        b.append(el('span', '', label));
+        b.addEventListener('click', () => {
+          closeMenu(micro, true);
+          api.setMicrophone(value).then(() => {
+            microNom.textContent = microLabel(value);
+            return refreshStatus();
+          }).catch((e: unknown) => showError(e));
+        });
+        return b;
+      }));
+    } catch (e) {
+      showError(e);
+    }
+  }
   const loadVolumes = [setupSlider('vol-mic', 'vol-mic-val', 'Mic'), setupSlider('vol-bureau', 'vol-bureau-val', 'Desktop')];
 
   // ---------------------------------------------------------------- premier lancement
@@ -1392,6 +1476,10 @@ function main(): void {
     await refreshStatus();
     window.setInterval(() => void refreshStatus(), STATUS_POLL_MS);
     startPreview();
+    startLevels();
+    api.listMicrophones().then((w) => {
+      microNom.textContent = microLabel(w.selected);
+    }).catch(() => undefined);
   }
 
   void (async () => {

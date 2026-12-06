@@ -619,8 +619,8 @@ test('le mixeur a exactement deux curseurs 0 à 100 et transmet le volume par l\
   await open(page);
   const sliders = page.locator('input[type="range"]');
   await expect(sliders).toHaveCount(2);
-  const mic = page.getByLabel('Micro');
-  const bureau = page.getByLabel('Bureau');
+  const mic = page.getByLabel('Micro', { exact: true });
+  const bureau = page.getByLabel('Jeu', { exact: true });
   for (const s of [mic, bureau]) {
     await expect(s).toHaveAttribute('min', '0');
     await expect(s).toHaveAttribute('max', '100');
@@ -647,7 +647,7 @@ test('le mixeur a exactement deux curseurs 0 à 100 et transmet le volume par l\
 
 test('un glissement rapide du curseur n\'inonde pas l\'API mais envoie la valeur finale', async ({ page }) => {
   await open(page);
-  const mic = page.getByLabel('Micro');
+  const mic = page.getByLabel('Micro', { exact: true });
   const b = await box(mic);
   await page.mouse.move(b.x + 30, b.y + b.height / 2);
   const t0 = Date.now();
@@ -1169,7 +1169,7 @@ test('désélectionner : Échap n\'importe où, ou toucher le tapis autour du ca
   await expect(page.locator('#app')).toHaveAttribute('data-mode', 'idle');
   // Échap depuis un autre contrôle.
   await selectItem(page, 'screen');
-  await page.getByLabel('Micro').focus();
+  await page.getByLabel('Micro', { exact: true }).focus();
   await page.keyboard.press('Escape');
   await expect(page.locator('#app')).toHaveAttribute('data-mode', 'idle');
 });
@@ -2021,4 +2021,60 @@ test('fenêtre d\'aperçu : entrée dans le menu Statistiques, ouverture, messag
   await bouton.click();
   await expect(page.locator('#apercu-etat')).toHaveText("La fenêtre d'aperçu n'a pas pu s'ouvrir : test.");
   await expect(page.locator('#apercu-bascule')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('mixeur : curseurs, muet, niveaux en direct et choix du micro avec encoche', async ({ page }) => {
+  await open(page);
+  // Niveaux : visibles et mis à jour depuis le moteur.
+  const niveauMic = page.locator('#niveau-mic');
+  await expect(niveauMic).toBeVisible();
+  await expect.poll(async () => Number(await niveauMic.getAttribute('aria-valuenow'))).toBe(50);
+  await expect.poll(async () => Number(await page.locator('#niveau-bureau').getAttribute('aria-valuenow'))).toBe(25);
+  await page.evaluate(() => (window as unknown as { __mock: { setLevels(l: object): void } }).__mock.setLevels({ available: true, mic: 0.8, desktop: 0.1 }));
+  await expect.poll(async () => Number(await niveauMic.getAttribute('aria-valuenow'))).toBe(80);
+
+  // Muet : un bouton par ligne, état lu sur le moteur, cible de 44 px.
+  const muetMic = page.locator('#muet-mic');
+  expect((await box(muetMic)).height).toBeGreaterThanOrEqual(43.9);
+  await expect(muetMic).toHaveAttribute('aria-pressed', 'false');
+  await muetMic.click();
+  await expect(muetMic).toHaveAttribute('aria-pressed', 'true');
+  expect((await calls(page, 'set_muted')).at(-1)!.args).toEqual({ channel: 'Mic', muted: true });
+  await expect.poll(async () => Number(await niveauMic.getAttribute('aria-valuenow'))).toBe(0);
+  await expect(page.locator('#muet-bureau')).toHaveAttribute('aria-pressed', 'false');
+  await muetMic.click();
+  await expect(muetMic).toHaveAttribute('aria-pressed', 'false');
+  expect((await calls(page, 'set_muted')).at(-1)!.args).toEqual({ channel: 'Mic', muted: false });
+
+  // Curseur : toujours envoyé au moteur.
+  await page.locator('#vol-mic').fill('30');
+  await expect.poll(async () => (await calls(page, 'set_volume')).at(-1)?.args).toEqual({ channel: 'Mic', v: 0.3 });
+
+  // Moteur sans mesure : les barres disparaissent, curseurs et muet restent.
+  await page.evaluate(() => (window as unknown as { __mock: { setLevels(l: object): void } }).__mock.setLevels({ available: false, mic: 0, desktop: 0 }));
+  await expect(niveauMic).toBeHidden();
+  await expect(muetMic).toBeVisible();
+  await page.evaluate(() => (window as unknown as { __mock: { setLevels(l: object): void } }).__mock.setLevels({ available: true, mic: 0.5, desktop: 0.25 }));
+
+  // Choix du micro : menu avec encoche, Broadcast choisissable, choix coché à la réouverture.
+  const bouton = page.locator('#micro-bouton');
+  await expect(bouton).toContainText('automatique');
+  await bouton.click();
+  const menu = page.locator('#micro-menu');
+  await expect(menu).toBeVisible();
+  const options = menu.locator('[role="option"]');
+  await expect(options).toHaveText(['Automatique (micro par défaut)', 'Microphone (Realtek Audio)', 'Microphone (NVIDIA Broadcast)']);
+  expect(await menu.evaluate((e) => getComputedStyle(e, '::before').clipPath)).toContain('polygon');
+  const m = await box(menu);
+  const vp = page.viewportSize()!;
+  expect(m.x).toBeGreaterThanOrEqual(0);
+  expect(m.x + m.width).toBeLessThanOrEqual(vp.width + 1);
+  await options.nth(2).click();
+  await expect(menu).toBeHidden();
+  expect((await calls(page, 'set_microphone')).at(-1)!.args).toEqual({ name: 'Microphone (NVIDIA Broadcast)' });
+  await expect(bouton).toContainText('NVIDIA Broadcast');
+  await bouton.click();
+  await expect(options.nth(2)).toHaveAttribute('aria-selected', 'true');
+  await options.first().click();
+  expect((await calls(page, 'set_microphone')).at(-1)!.args).toEqual({ name: null });
 });

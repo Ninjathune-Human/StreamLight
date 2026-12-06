@@ -190,7 +190,7 @@ h1, h2, p, dl, dd { margin: 0; }
 
 /* Mixeur */
 .mixeur { display: grid; gap: 4px; }
-.curseur { display: grid; grid-template-columns: 1fr auto; align-items: baseline; row-gap: 0; }
+.curseur { display: grid; grid-template-columns: 1fr auto auto; align-items: center; column-gap: 12px; row-gap: 0; }
 .curseur label { font-size: .9375rem; }
 .valeur { font-variant-numeric: tabular-nums; color: var(--text-2); font-size: .9375rem; }
 .curseur input { grid-column: 1 / -1; }
@@ -324,3 +324,19 @@ input[type="range"]:focus-visible { outline: 2px solid var(--focus); outline-off
 #camera-nom { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-inline-size: 0; }
 #camera-menu { inline-size: max-content; max-inline-size: min(24rem, calc(100vw - 24px)); }
 #camera-menu .btn span { overflow-wrap: anywhere; white-space: normal; }
+
+/* Mixeur : bouton muet, indicateur de niveau et choix du micro */
+.btn-muet[aria-pressed="true"] { --btn-bg: var(--danger); --btn-fg: var(--on-danger); }
+.niveau { grid-column: 1 / -1; block-size: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin-block-end: 8px; }
+.niveau[data-absent="true"] { visibility: hidden; }
+.niveau > span { display: block; block-size: 100%; inline-size: 100%; background: var(--ok); transform-origin: left center; transform: scaleX(var(--niv, 0)); }
+.niveau[data-fort="true"] > span { background: var(--danger); }
+.ancre-micro { justify-content: flex-start; min-inline-size: 0; }
+#micro-bouton { max-inline-size: 100%; min-inline-size: 44px; }
+#micro-nom { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-inline-size: 0; }
+#micro-menu { inline-size: max-content; max-inline-size: min(24rem, calc(100vw - 24px)); }
+#micro-menu::before {
+  content: ""; position: absolute; inset-block-start: -6px; inset-inline-start: 22px; inline-size: 12px; block-size: 6px;
+  background: var(--surface); clip-path: polygon(50% 0, 100% 100%, 0 100%); pointer-events: none;
+}
+#micro-menu .btn span { overflow-wrap: anywhere; white-space: normal; }

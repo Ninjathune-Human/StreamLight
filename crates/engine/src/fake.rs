@@ -15,6 +15,8 @@ pub struct FakeEngine {
     issues: Vec<String>,
     webcam_choice: Option<String>,
     native: Option<(isize, u32, u32)>,
+    mic_choice: Option<String>,
+    muted: [bool; 2],
     camera: crate::camera::CameraDevice,
     shared: crate::camera::SharedCamera,
 }
@@ -31,7 +33,7 @@ const FAKE_STATS: EngineStats = EngineStats {
 impl FakeEngine {
     /// Moteur avec webcam disponible.
     pub fn new() -> Self {
-        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, camera: Default::default(), shared: Default::default() }
+        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, mic_choice: None, muted: [false; 2], camera: Default::default(), shared: Default::default() }
     }
 
     /// Moteur dont la scène à l'antenne signale ces problèmes de sources.
@@ -51,6 +53,11 @@ impl FakeEngine {
 
     pub fn is_streaming(&self) -> bool {
         self.streaming
+    }
+
+    /// Dernier micro choisi par nom.
+    pub fn chosen_microphone(&self) -> Option<&str> {
+        self.mic_choice.as_deref()
     }
 
     /// Nombre d'ouvertures de la caméra simulée (1 tant que la source est partagée).
@@ -155,6 +162,28 @@ impl StreamEngine for FakeEngine {
 
     fn native_preview_active(&self) -> bool {
         self.native.is_some()
+    }
+
+    fn microphone_devices(&self) -> Vec<String> {
+        vec!["Microphone (Realtek)".to_string(), "Microphone (NVIDIA Broadcast)".to_string()]
+    }
+
+    fn set_microphone_device(&mut self, name: Option<String>) -> Result<(), EngineError> {
+        self.mic_choice = name;
+        Ok(())
+    }
+
+    fn set_muted(&mut self, ch: AudioChannel, muted: bool) {
+        self.muted[matches!(ch, AudioChannel::Desktop) as usize] = muted;
+    }
+
+    fn muted(&self, ch: AudioChannel) -> bool {
+        self.muted[matches!(ch, AudioChannel::Desktop) as usize]
+    }
+
+    fn levels(&mut self) -> Option<(f32, f32)> {
+        let l = |m: bool, v: f32| if m { 0.0 } else { v };
+        Some((l(self.muted[0], 0.5), l(self.muted[1], 0.25)))
     }
 
     fn webcam_devices(&self) -> Vec<String> {

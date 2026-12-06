@@ -298,6 +298,25 @@ impl PreviewWindowDto {
     }
 }
 
+/// `list_microphones` : micros vus par libobs et micro choisi (`None` : défaut de Windows).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MicrophonesDto {
+    pub devices: Vec<String>,
+    pub selected: Option<String>,
+}
+
+/// `get_levels` : niveaux en direct (0 à 1) et état muet. `available` est faux quand le moteur ne mesure rien.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LevelsDto {
+    pub available: bool,
+    pub mic: f32,
+    pub desktop: f32,
+    pub mic_muted: bool,
+    pub desktop_muted: bool,
+}
+
 /// `list_webcams` : caméras vues par libobs et caméra choisie par l'utilisateur (`None` : automatique).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

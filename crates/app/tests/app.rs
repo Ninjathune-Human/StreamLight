@@ -226,6 +226,21 @@ impl StreamEngine for RecEngine {
     fn webcam_devices(&self) -> Vec<String> {
         self.inner.webcam_devices()
     }
+    fn microphone_devices(&self) -> Vec<String> {
+        self.inner.microphone_devices()
+    }
+    fn set_microphone_device(&mut self, name: Option<String>) -> Result<(), EngineError> {
+        self.inner.set_microphone_device(name)
+    }
+    fn set_muted(&mut self, ch: AudioChannel, muted: bool) {
+        self.inner.set_muted(ch, muted)
+    }
+    fn muted(&self, ch: AudioChannel) -> bool {
+        self.inner.muted(ch)
+    }
+    fn levels(&mut self) -> Option<(f32, f32)> {
+        self.inner.levels()
+    }
     fn native_preview_attach(&mut self, hwnd: isize, width: u32, height: u32) -> Result<(), EngineError> {
         self.inner.native_preview_attach(hwnd, width, height)
     }
@@ -1533,4 +1548,39 @@ async fn la_geometrie_de_la_fenetre_d_apercu_est_memorisee_et_relue_sans_croire_
     e.app.remember_preview_window(PreviewWindowDto { x: 0, y: 0, width: 10, height: 10 }, true);
     e.app.remember_preview_window(PreviewWindowDto { x: 0, y: 0, width: 99_999, height: 720 }, true);
     assert_eq!(e.app.preview_window_geometry(), Some(g));
+}
+
+#[tokio::test]
+async fn le_choix_du_micro_est_valide_enregistre_retire_et_les_virtuels_restent_choisissables() {
+    let e = env(Opts::default());
+    let m = e.app.list_microphones();
+    assert_eq!(m.selected, None);
+    assert!(m.devices.iter().any(|d| d.contains("NVIDIA Broadcast")), "{:?}", m.devices);
+    e.app.set_microphone(Some("  Microphone (NVIDIA Broadcast) ".into())).unwrap();
+    assert_eq!(e.app.list_microphones().selected.as_deref(), Some("Microphone (NVIDIA Broadcast)"));
+    let saved = std::fs::read_to_string(e.dir.join("audio.json")).expect("choix enregistré à côté des scènes");
+    assert!(saved.contains("\"microphone\"") && saved.contains("Broadcast"), "{saved}");
+    assert!(e.app.set_microphone(Some("a\nb".into())).is_err());
+    assert!(e.app.set_microphone(Some("x".repeat(201))).is_err());
+    assert!(e.app.list_microphones().selected.is_some());
+    e.app.set_microphone(None).unwrap();
+    assert_eq!(e.app.list_microphones().selected, None);
+    assert!(!e.dir.join("audio.json").exists());
+}
+
+#[tokio::test]
+async fn le_muet_et_les_niveaux_suivent_le_moteur_sans_toucher_au_direct() {
+    use studio_app::ChannelDto;
+    let e = env(Opts::default());
+    e.app.start_stream().await.unwrap();
+    let l = e.app.get_levels();
+    assert!(l.available && l.mic > 0.0 && !l.mic_muted && !l.desktop_muted);
+    e.app.set_muted(ChannelDto::Mic, true);
+    let l = e.app.get_levels();
+    assert!(l.mic_muted && !l.desktop_muted && l.mic == 0.0 && l.desktop > 0.0);
+    let json = serde_json::to_string(&l).unwrap();
+    assert!(json.contains("\"micMuted\":true") && json.contains("\"desktopMuted\":false"), "{json}");
+    e.app.set_muted(ChannelDto::Mic, false);
+    assert!(!e.app.get_levels().mic_muted);
+    assert!(e.app.get_status().await.streaming);
 }
