@@ -1487,7 +1487,7 @@ test('modifier l\'identifiant pendant un direct : refusé, le message reste dans
   await expect(page.locator('#config')).toBeVisible();
 });
 
-test('aperçu réel : une image par source, bascule dans le menu Statistiques, coupure par le backend et fenêtre masquée', async ({ page }) => {
+test('aperçu réel : une image par source, bascule dans le menu Paramètres, coupure par le backend et fenêtre masquée', async ({ page }) => {
   await open(page, '?scene=Jeu%20%2B%20Webcam');
   const img = page.locator('#cadre .item[data-kind="screen"] img.apercu');
   await expect(img).toHaveCount(1, { timeout: 5000 });
@@ -1499,7 +1499,7 @@ test('aperçu réel : une image par source, bascule dans le menu Statistiques, c
   expect(first.args).toEqual({ item: expect.any(Number), reset: false });
 
   // Bascule : plus aucune demande, images retirées ; rallumée, la première demande porte reset.
-  await page.locator('#stats-bouton').click();
+  await page.locator('#reglages-bouton').click();
   const bascule = page.locator('#apercu-bascule');
   await expect(bascule).toHaveAttribute('aria-pressed', 'true');
   await bascule.click();
@@ -1941,13 +1941,16 @@ test('le backend sans scène courante : cliquer la scène affichée l\'applique 
   expect((await calls(page, 'apply_scene')).length).toBe(1);
 });
 
-test('webcam : choix de la caméra dans le panneau de l\'élément, avec encoche, et choix enregistré', async ({ page }) => {
+test('webcam : choix de la caméra dans le menu Paramètres, avec encoche, et choix enregistré', async ({ page }) => {
   await open(page, '?scene=Jeu%20%2B%20Webcam');
   // Rien dans le panneau d'un élément qui n'est pas une webcam.
-  await selectItem(page, 'screen');
-  await expect(page.locator('#camera-bouton')).toBeHidden();
-  await selectItem(page, 'webcam');
+  await page.locator('#reglages-bouton').click();
   const bouton = page.locator('#camera-bouton');
+  await expect(bouton).toBeVisible();
+  // Le choix de la caméra ne vit que dans Paramètres, jamais dans le panneau de l'élément.
+  await expect(page.locator('#reglages-panneau #camera-bouton')).toHaveCount(1);
+  await expect(page.locator('#camera-bouton')).toHaveCount(1);
+  await selectItem(page, 'webcam');
   await expect(bouton).toBeVisible();
   await expect(bouton).toHaveAttribute('aria-expanded', 'false');
   await bouton.click();
@@ -2004,11 +2007,11 @@ test('aperçu : cadence de 100 ms hors direct, 250 ms ou plus pendant le direct'
   expect(live).toBeLessThanOrEqual(5);
 });
 
-test('fenêtre d\'aperçu : entrée dans le menu Statistiques, ouverture, message clair en cas d\'échec', async ({ page }) => {
+test('fenêtre d\'aperçu : entrée dans le menu Paramètres, ouverture, message clair en cas d\'échec', async ({ page }) => {
   await open(page);
-  // Aucun bouton hors menu : l'entrée n'existe que dans le panneau Statistiques.
+  // Aucun bouton hors menu : l'entrée n'existe que dans le panneau Paramètres.
   await expect(page.locator('#apercu-fenetre')).toBeHidden();
-  await page.locator('#stats-bouton').click();
+  await page.locator('#reglages-bouton').click();
   const bouton = page.locator('#apercu-fenetre');
   await expect(bouton).toBeVisible();
   await expect(bouton).toHaveText('Ouvrir');
@@ -2028,10 +2031,19 @@ test('mixeur : curseurs, muet, niveaux en direct et choix du micro avec encoche'
   // Niveaux : visibles et mis à jour depuis le moteur.
   const niveauMic = page.locator('#niveau-mic');
   await expect(niveauMic).toBeVisible();
-  await expect.poll(async () => Number(await niveauMic.getAttribute('aria-valuenow'))).toBe(50);
-  await expect.poll(async () => Number(await page.locator('#niveau-bureau').getAttribute('aria-valuenow'))).toBe(25);
+  await expect.poll(async () => Number(await niveauMic.getAttribute('aria-valuenow'))).toBe(-30);
+  await expect.poll(async () => Number(await page.locator('#niveau-bureau').getAttribute('aria-valuenow'))).toBe(-45);
   await page.evaluate(() => (window as unknown as { __mock: { setLevels(l: object): void } }).__mock.setLevels({ available: true, mic: 0.8, desktop: 0.1 }));
-  await expect.poll(async () => Number(await niveauMic.getAttribute('aria-valuenow'))).toBe(80);
+  await expect.poll(async () => Number(await niveauMic.getAttribute('aria-valuenow'))).toBe(-12);
+  // Vumètre : 24 segments, 19 allumés à 0,8, graduation discrète, hauteur d'au moins 12 px.
+  await expect(niveauMic).toHaveAttribute('role', 'meter');
+  await expect(niveauMic).toHaveAttribute('aria-valuemin', '-60');
+  await expect(niveauMic).toHaveAttribute('aria-valuemax', '0');
+  await expect(niveauMic.locator('.vu-segments > span')).toHaveCount(24);
+  await expect(niveauMic.locator('.vu-segments > span[data-on="1"]')).toHaveCount(19);
+  await expect(niveauMic.locator('.vu-echelle > span')).toHaveText(['-60', '-40', '-20', '-10', '0']);
+  expect((await box(niveauMic.locator('.vu-segments'))).height).toBeGreaterThanOrEqual(12);
+  await expect(niveauMic.locator('.vu-ecrete')).toHaveAttribute('data-on', 'false');
 
   // Muet : un bouton par ligne, état lu sur le moteur, cible de 44 px.
   const muetMic = page.locator('#muet-mic');
@@ -2040,7 +2052,7 @@ test('mixeur : curseurs, muet, niveaux en direct et choix du micro avec encoche'
   await muetMic.click();
   await expect(muetMic).toHaveAttribute('aria-pressed', 'true');
   expect((await calls(page, 'set_muted')).at(-1)!.args).toEqual({ channel: 'Mic', muted: true });
-  await expect.poll(async () => Number(await niveauMic.getAttribute('aria-valuenow'))).toBe(0);
+  await expect.poll(async () => Number(await niveauMic.getAttribute('aria-valuenow'))).toBe(-60);
   await expect(page.locator('#muet-bureau')).toHaveAttribute('aria-pressed', 'false');
   await muetMic.click();
   await expect(muetMic).toHaveAttribute('aria-pressed', 'false');
@@ -2050,13 +2062,25 @@ test('mixeur : curseurs, muet, niveaux en direct et choix du micro avec encoche'
   await page.locator('#vol-mic').fill('30');
   await expect.poll(async () => (await calls(page, 'set_volume')).at(-1)?.args).toEqual({ channel: 'Mic', v: 0.3 });
 
-  // Moteur sans mesure : les barres disparaissent, curseurs et muet restent.
+  // Écrêtage : le témoin s'allume à -1 dB ou plus et reste allumé quelques secondes.
+  await page.evaluate(() => (window as unknown as { __mock: { setLevels(l: object): void } }).__mock.setLevels({ available: true, mic: 1, desktop: 0.1 }));
+  await expect(niveauMic.locator('.vu-ecrete')).toHaveAttribute('data-on', 'true');
+  await page.evaluate(() => (window as unknown as { __mock: { setLevels(l: object): void } }).__mock.setLevels({ available: true, mic: 0.2, desktop: 0.1 }));
+  await page.waitForTimeout(400);
+  await expect(niveauMic.locator('.vu-ecrete')).toHaveAttribute('data-on', 'true');
+
+  // Moteur sans mesure : le vumètre reste visible mais éteint, avec « pas de signal ».
   await page.evaluate(() => (window as unknown as { __mock: { setLevels(l: object): void } }).__mock.setLevels({ available: false, mic: 0, desktop: 0 }));
-  await expect(niveauMic).toBeHidden();
+  await expect(niveauMic).toBeVisible();
+  await expect(niveauMic).toHaveAttribute('data-absent', 'true');
+  await expect(niveauMic.locator('.vu-etat')).toBeVisible();
+  await expect(niveauMic.locator('.vu-etat')).toHaveText('pas de signal');
+  await expect(niveauMic.locator('.vu-segments > span[data-on="1"]')).toHaveCount(0);
   await expect(muetMic).toBeVisible();
   await page.evaluate(() => (window as unknown as { __mock: { setLevels(l: object): void } }).__mock.setLevels({ available: true, mic: 0.5, desktop: 0.25 }));
 
   // Choix du micro : menu avec encoche, Broadcast choisissable, choix coché à la réouverture.
+  await page.locator('#reglages-bouton').click();
   const bouton = page.locator('#micro-bouton');
   await expect(bouton).toContainText('automatique');
   await bouton.click();
@@ -2101,4 +2125,57 @@ test('aperçu de la webcam : un « impossible » passager se rétablit tout seul
   const webcamCalls = (await calls(page, 'get_preview')).slice(before).filter((c) => (c.args as { item: number }).item === webcamIndex);
   expect(webcamCalls.length).toBeGreaterThanOrEqual(1);
   expect(webcamCalls.length).toBeLessThanOrEqual(3);
+});
+
+test('Paramètres : un seul menu regroupe aperçu, caméra et micro, au même endroit', async ({ page }) => {
+  await open(page);
+  const bouton = page.locator('#reglages-bouton');
+  await expect(bouton).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#reglages-panneau')).toBeHidden();
+  await bouton.click();
+  await expect(bouton).toHaveAttribute('aria-expanded', 'true');
+  const panneau = page.locator('#reglages-panneau');
+  await expect(panneau).toBeVisible();
+  for (const id of ['apercu-bascule', 'apercu-fenetre', 'camera-bouton', 'micro-bouton']) {
+    await expect(panneau.locator(`#${id}`)).toBeVisible();
+    expect((await box(panneau.locator(`#${id}`))).height).toBeGreaterThanOrEqual(43.9);
+  }
+  // Plus rien de ces réglages dans Statistiques, ni sous le mixeur.
+  await expect(page.locator('#stats-panneau #apercu-bascule, #stats-panneau #micro-bouton, #stats-panneau #camera-bouton')).toHaveCount(0);
+  await expect(page.locator('#niveau-mic ~ #micro-bouton')).toHaveCount(0);
+  // Le mixeur reste visible hors du menu.
+  await expect(page.locator('#vol-mic')).toBeVisible();
+  await expect(page.locator('#muet-mic')).toBeVisible();
+  await expect(page.locator('#niveau-mic')).toBeVisible();
+  await bouton.click();
+  await expect(panneau).toBeHidden();
+});
+
+test('ON AIR : grisé au repos, rouge et lumineux en direct, de retour au gris à l\'arrêt', async ({ page }) => {
+  await open(page);
+  const onAir = page.locator('#on-air');
+  await expect(onAir).toBeVisible();
+  await expect(onAir).toHaveText('ON AIR');
+  await expect(onAir).toHaveAttribute('role', 'status');
+  await expect(onAir).toHaveAttribute('aria-label', 'Hors antenne');
+  await expect(onAir).toHaveAttribute('data-actif', 'false');
+  const repos = await onAir.evaluate((e) => ({ c: getComputedStyle(e).color, s: getComputedStyle(e).boxShadow, h: e.getBoundingClientRect().height, y: e.getBoundingClientRect().y }));
+  expect(repos.s).not.toContain('rgba(226, 60, 50, 0.45)');
+  await direct(page).click();
+  await expect(onAir).toHaveAttribute('data-actif', 'true', { timeout: 5000 });
+  await expect(onAir).toHaveAttribute('aria-label', 'En direct');
+  const live = await onAir.evaluate((e) => ({ c: getComputedStyle(e).color, s: getComputedStyle(e).boxShadow, h: e.getBoundingClientRect().height, y: e.getBoundingClientRect().y }));
+  expect(live.c).not.toBe(repos.c);
+  expect(live.s).not.toBe(repos.s);
+  // Aucun décalage de mise en page entre les deux états.
+  expect(live.h).toBe(repos.h);
+  expect(live.y).toBe(repos.y);
+  // L'arrêt demande une confirmation armée : premier appui, délai d'armement, second appui.
+  await direct(page).click();
+  await expect(direct(page)).toHaveText("Confirmer l'arrêt");
+  await expect(onAir).toHaveAttribute('data-actif', 'true');
+  await expect(direct(page)).not.toHaveAttribute('aria-disabled', 'true', { timeout: 3000 });
+  await direct(page).click();
+  await expect(onAir).toHaveAttribute('data-actif', 'false', { timeout: 5000 });
+  await expect(onAir).toHaveAttribute('aria-label', 'Hors antenne');
 });

@@ -71,6 +71,7 @@ function main(): void {
   const direct = $('direct');
   const directTexte = $('direct-texte');
   const badgeDirect = $('badge-direct');
+  const onAir = $('on-air');
 
   // ---------------------------------------------------------------- annonces d'erreur
 
@@ -124,6 +125,9 @@ function main(): void {
     const mode = status.streaming ? 'streaming' : state.selected !== null ? 'editing' : 'idle';
     app.dataset.mode = mode;
     badgeDirect.hidden = !status.streaming;
+    // « ON AIR » suit l'état réel du direct (status.streaming), jamais le clic sur le bouton.
+    onAir.dataset.actif = String(status.streaming);
+    onAir.setAttribute('aria-label', status.streaming ? 'En direct' : 'Hors antenne');
   }
 
   // ---------------------------------------------------------------- barre de scènes
@@ -529,8 +533,6 @@ function main(): void {
     const k = it.kind;
     const editable = k.type === 'Text' || k.type === 'Countdown';
     outilChamp.hidden = !editable;
-    cameraAncre.hidden = k.type !== 'Webcam';
-    if (k.type === 'Webcam' && refill) void fillCameras();
     outilLabel.textContent = k.type === 'Text' ? 'Texte' : k.type === 'Countdown' ? 'Durée en minutes' : k.type === 'Screen' ? 'Écran' : 'Webcam';
     if (k.type === 'Text') {
       outilChamp.inputMode = 'text';
@@ -542,7 +544,6 @@ function main(): void {
   }
 
   // Choix de la caméra (global, enregistré par le backend) : uniquement dans le panneau de la webcam.
-  const cameraAncre = $('camera-ancre');
   const cameraBouton = $('camera-bouton');
   const cameraMenu = $('camera-menu');
   const cameraNom = $('camera-nom');
@@ -552,7 +553,7 @@ function main(): void {
     try {
       const w = await api.listWebcams();
       cameraEtat.selected = w.selected;
-      cameraNom.textContent = w.selected ? `Caméra : ${w.selected}` : 'Caméra : automatique';
+      cameraNom.textContent = w.selected ?? 'automatique';
       const choices: Array<[string | null, string]> = [[null, 'Automatique (caméra physique)'], ...w.devices.map((d): [string, string] => [d, d])];
       cameraMenu.replaceChildren(...choices.map(([value, label]) => {
         const b = document.createElement('button');
@@ -567,7 +568,7 @@ function main(): void {
           closeMenu(camera, true);
           api.setWebcam(value).then(() => {
             cameraEtat.selected = value;
-            cameraNom.textContent = value ? `Caméra : ${value}` : 'Caméra : automatique';
+            cameraNom.textContent = value ?? 'automatique';
             apercuReset = true;
             return refreshStatus();
           }).catch((e: unknown) => showError(e));
@@ -724,6 +725,11 @@ function main(): void {
   let statsTimer: number | undefined;
   menus.push(statsMenu);
   statsMenu.button.addEventListener('click', () => toggle(statsMenu));
+
+  // Paramètres : aperçu, caméra et micro dans un seul menu déployable, à côté des statistiques.
+  const reglagesMenu: Menu = { button: $('reglages-bouton'), panel: $('reglages-panneau') };
+  menus.push(reglagesMenu);
+  reglagesMenu.button.addEventListener('click', () => toggle(reglagesMenu));
 
   const fmt = new Intl.NumberFormat('fr-FR');
   function paintStats(s: StatsSnapshot): void {
@@ -1138,6 +1144,67 @@ function main(): void {
     });
     paintMute(channel);
   }
+  // Vumètres : 24 segments sur -60 à 0 dB (les niveaux 0..1 du moteur sont linéaires en dB), repère de crête
+  // qui retombe après 1 s, témoin d'écrêtage (-1 dB ou plus) gardé 3 s. Rien ne change de taille en route.
+  const VU_SEGMENTS = 24;
+  const VU_HOLD_MS = 1000;
+  const VU_CLIP_MS = 3000;
+  const VU_CLIP_LEVEL = 59 / 60;
+  interface Vu {
+    root: HTMLElement;
+    segs: HTMLElement[];
+    clip: HTMLElement;
+    shown: number;
+    peak: number;
+    peakAt: number;
+    clipUntil: number;
+  }
+  function buildVu(root: HTMLElement): Vu {
+    const holder = root.querySelector<HTMLElement>('.vu-segments')!;
+    const segs: HTMLElement[] = [];
+    for (let i = 0; i < VU_SEGMENTS; i++) {
+      const s = document.createElement('span');
+      // Couleur d'après le bord bas du segment : vert sous -18 dB, jaune sous -6 dB, rouge au-dessus.
+      const low = -60 + (60 / VU_SEGMENTS) * i;
+      s.className = low < -18 ? 'vu-v' : low < -6 ? 'vu-j' : 'vu-r';
+      segs.push(s);
+    }
+    holder.replaceChildren(...segs);
+    const echelle = root.querySelector<HTMLElement>('.vu-echelle')!;
+    echelle.replaceChildren(...[-60, -40, -20, -10, 0].map((db) => {
+      const t = document.createElement('span');
+      t.textContent = String(db);
+      t.style.setProperty('--x', String(((db + 60) / 60) * 100));
+      return t;
+    }));
+    return { root, segs, clip: root.querySelector<HTMLElement>('.vu-ecrete')!, shown: 0, peak: -1, peakAt: 0, clipUntil: 0 };
+  }
+  const vus: Record<Channel, Vu> = { Mic: buildVu(meterEls.Mic), Desktop: buildVu(meterEls.Desktop) };
+  function paintVu(vu: Vu, level: number, available: boolean, now: number): void {
+    vu.root.dataset.absent = String(!available);
+    const lit = available ? Math.round(Math.min(1, Math.max(0, level)) * VU_SEGMENTS) : 0;
+    // Repère de crête : maintenu 1 s, puis retombe d'un segment par relevé.
+    if (lit > vu.peak) {
+      vu.peak = lit;
+      vu.peakAt = now;
+    } else if (now - vu.peakAt > VU_HOLD_MS && vu.peak > lit) {
+      vu.peak -= 1;
+    }
+    const peakIndex = vu.peak > 0 ? vu.peak - 1 : -1;
+    vu.segs.forEach((seg, i) => {
+      const on = i < lit ? '1' : '0';
+      if (seg.dataset.on !== on) seg.dataset.on = on;
+      const pic = i === peakIndex && peakIndex >= lit ? '1' : '0';
+      if (seg.dataset.pic !== pic) seg.dataset.pic = pic;
+    });
+    if (available && level >= VU_CLIP_LEVEL) vu.clipUntil = now + VU_CLIP_MS;
+    const clip = String(now < vu.clipUntil);
+    if (vu.clip.dataset.on !== clip) vu.clip.dataset.on = clip;
+    const db = Math.round(Math.min(1, Math.max(0, level)) * 60 - 60);
+    vu.root.setAttribute('aria-valuenow', String(available ? db : -60));
+    vu.root.setAttribute('aria-valuetext', available ? `${db} dB` : 'pas de signal');
+  }
+  for (const channel of ['Mic', 'Desktop'] as const) paintVu(vus[channel], 0, false, 0);
   async function levelsTick(): Promise<number> {
     if (document.visibilityState === 'hidden') return 500;
     try {
@@ -1145,16 +1212,12 @@ function main(): void {
       const values: Record<Channel, number> = { Mic: l.mic, Desktop: l.desktop };
       muteState.Mic = l.micMuted;
       muteState.Desktop = l.desktopMuted;
+      const now = Date.now();
       for (const channel of ['Mic', 'Desktop'] as const) {
         paintMute(channel);
-        const el = meterEls[channel];
-        el.dataset.absent = String(!l.available);
-        const v = Math.min(1, Math.max(0, values[channel]));
-        el.style.setProperty('--niv', String(v));
-        el.setAttribute('aria-valuenow', String(Math.round(v * 100)));
-        el.dataset.fort = String(v > 0.92);
+        paintVu(vus[channel], values[channel], l.available, now);
       }
-      return 100;
+      return 80;
     } catch {
       return 1000;
     }
@@ -1172,7 +1235,7 @@ function main(): void {
   const micro: Menu = { button: microBouton, panel: microMenu, onOpen: () => void fillMicrophones() };
   menus.push(micro);
   microBouton.addEventListener('click', () => toggle(micro));
-  const microLabel = (name: string | null): string => (name ? `Micro : ${name}` : 'Micro : automatique');
+  const microLabel = (name: string | null): string => name ?? 'automatique';
   async function fillMicrophones(): Promise<void> {
     try {
       const w = await api.listMicrophones();
@@ -1489,6 +1552,9 @@ function main(): void {
     window.setInterval(() => void refreshStatus(), STATUS_POLL_MS);
     startPreview();
     startLevels();
+    api.listWebcams().then((w) => {
+      cameraNom.textContent = w.selected ?? 'automatique';
+    }).catch(() => undefined);
     api.listMicrophones().then((w) => {
       microNom.textContent = microLabel(w.selected);
     }).catch(() => undefined);

@@ -33,3 +33,47 @@ pub fn level_from_db(db: f32) -> f32 {
     }
     ((db + 60.0) / 60.0).clamp(0.0, 1.0)
 }
+
+/// Événement de diagnostic du vumètre, à écrire une seule fois dans le journal.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum MeterEvent {
+    /// Premiers niveaux non nuls reçus ; la crête brute sert à confirmer l'unité (dB attendus).
+    FirstLevels { raw_peak: f32 },
+    /// Aucune mesure reçue 3 s après l'ouverture de la source.
+    NoFrames,
+}
+
+/// Délai sans mesure après lequel on signale un vumètre muet.
+pub const METER_SILENCE_MS: u64 = 3000;
+
+/// Suivi d'une source mesurée : décide quand écrire « niveaux reçus » ou l'avertissement.
+#[derive(Debug, Default, Clone)]
+pub struct MeterDiag {
+    opened_ms: Option<u64>,
+    got_frames: bool,
+    reported_levels: bool,
+    reported_silence: bool,
+}
+
+impl MeterDiag {
+    /// La source vient d'être ouverte (ou rouverte) à l'instant `now_ms`.
+    pub fn opened(&mut self, now_ms: u64) {
+        *self = Self { opened_ms: Some(now_ms), ..Self::default() };
+    }
+
+    /// Appelée à chaque relevé : `frames` mesures reçues depuis le dernier relevé et leur crête brute.
+    pub fn observe(&mut self, now_ms: u64, frames: usize, raw_peak: f32) -> Option<MeterEvent> {
+        let opened = self.opened_ms?;
+        if frames > 0 {
+            self.got_frames = true;
+            if !self.reported_levels && raw_peak.is_finite() && raw_peak > -60.0 {
+                self.reported_levels = true;
+                return Some(MeterEvent::FirstLevels { raw_peak });
+            }
+        } else if !self.got_frames && !self.reported_silence && now_ms.saturating_sub(opened) >= METER_SILENCE_MS {
+            self.reported_silence = true;
+            return Some(MeterEvent::NoFrames);
+        }
+        None
+    }
+}

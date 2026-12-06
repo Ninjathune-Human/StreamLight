@@ -8,7 +8,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 use libobs_simple::output::streaming::ObsContextStreamingExt;
 use libobs_wrapper::context::ObsContext;
@@ -31,7 +31,7 @@ use libobs_wrapper::utils::{ObsError, ObsPath, SourceInfo};
 use studio_core::countdown::Countdown;
 use studio_core::scene::{ItemKind, Scene, SceneItem};
 
-use crate::audio::{level_from_db, pick_audio_device, selectable_names};
+use crate::audio::{level_from_db, pick_audio_device, selectable_names, MeterDiag, MeterEvent};
 use crate::camera::{CameraStep, SharedCamera};
 use crate::diag;
 use crate::preview::{encode_bgra_jpeg, quality_for, PreviewBudget, PreviewOutcome, SizeLog};
@@ -158,6 +158,8 @@ pub struct ObsEngine {
     muted: [bool; 2],
     meters: RefCell<[Option<(ObsVolumeMeter, SignalReceiver<VolumeMeterFrame>)>; 2]>,
     last_levels: [f32; 2],
+    meter_diag: RefCell<[MeterDiag; 2]>,
+    started: Instant,
 }
 
 impl Drop for ObsEngine {
@@ -238,6 +240,8 @@ impl ObsEngine {
             muted: [false; 2],
             meters: RefCell::new([None, None]),
             last_levels: [0.0; 2],
+            meter_diag: RefCell::new([MeterDiag::default(), MeterDiag::default()]),
+            started: Instant::now(),
         })
     }
 
@@ -357,6 +361,7 @@ impl ObsEngine {
                 diag::info(&format!("{label} : indicateur de niveau branché, {} canaux", meter.channel_count()));
                 // Les mesures sont rangées par `levels`, appelée depuis le même fil que le reste du moteur.
                 self.meters.borrow_mut()[index] = Some((meter, rx));
+                self.meter_diag.borrow_mut()[index].opened(self.started.elapsed().as_millis() as u64);
             }
             Err(e) => diag::warn(&format!("{label} : indicateur de niveau indisponible : {e}")),
         }
@@ -764,14 +769,28 @@ impl StreamEngine for ObsEngine {
         }
         for (i, m) in meters.iter().enumerate() {
             let Some((meter, rx)) = m else { continue };
-            let mut last = None;
-            while let Ok(frame) = rx.try_recv() {
-                last = Some(frame);
-            }
-            if let Some(f) = last {
+            // Plusieurs mesures peuvent s'être accumulées entre deux relevés : on garde la plus forte,
+            // sinon une crête courte tomberait entre deux lectures.
+            let mut frames = 0usize;
+            let mut raw = f32::NEG_INFINITY;
+            while let Ok(f) = rx.try_recv() {
+                frames += 1;
                 let n = meter.channel_count().max(1).min(f.peak.len());
-                let peak = f.peak[..n].iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-                self.last_levels[i] = level_from_db(peak);
+                raw = f.peak[..n].iter().cloned().fold(raw, f32::max);
+            }
+            if frames > 0 {
+                self.last_levels[i] = level_from_db(raw);
+            }
+            let label = if i == 0 { "micro" } else { "son du bureau" };
+            let now = self.started.elapsed().as_millis() as u64;
+            match self.meter_diag.borrow_mut()[i].observe(now, frames, raw) {
+                Some(MeterEvent::FirstLevels { raw_peak }) => {
+                    diag::info(&format!("niveaux {label} reçus (première crête brute : {raw_peak:.1}, attendue en dB)"))
+                }
+                Some(MeterEvent::NoFrames) => {
+                    diag::warn(&format!("ATTENTION : {label} : aucune mesure de niveau reçue 3 s après l'ouverture de la source"))
+                }
+                None => {}
             }
         }
         Some((self.last_levels[0], self.last_levels[1]))

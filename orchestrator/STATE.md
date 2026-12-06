@@ -1,10 +1,10 @@
 # État
 
-Généré par orchestrator/run-checks.sh le 2026-12-06T13:41:25Z.
+Généré par orchestrator/run-checks.sh le 2026-12-06T15:19:31Z.
 
 ## Critères
 
-Résultat : 31 réussis sur 31.
+Résultat : 33 réussis sur 33.
 
 | Id | Description | État |
 |---|---|---|
@@ -39,6 +39,8 @@ Résultat : 31 réussis sur 31.
 | C29 | Webcam partagée : une seule source webcam pour toutes les scènes, la caméra n'est ouverte qu'une fois (modèle d'une caméra DirectShow exclusive, moteur factice qui refuse une seconde ouverture ; la réouverture réelle ne se vérifie que sous Windows) | réussi |
 | C30 | Choix du micro et mixeur visible : choix explicite (Broadcast et périphériques virtuels choisissables, repli sur le défaut si absent), enregistrement dans audio.json, muet, niveaux en direct, menu avec encoche, curseurs (la mesure réelle par libobs et le changement de périphérique à chaud ne se vérifient que sous Windows) | réussi |
 | C31 | Aperçu de la webcam : un aperçu impossible passager (caméra en cours d'ouverture) est réessayé au plus toutes les 3 s et se rétablit, et le journal des redimensionnements de la fenêtre native est limité (une ligne par 500 ms au plus, dernière taille conservée) | réussi |
+| C32 | Vumètres du micro et du jeu (24 segments de -60 à 0 dB, repère de crête, témoin d'écrêtage, graduation, « pas de signal » quand le moteur ne renvoie rien) et menu Paramètres qui regroupe aperçu, caméra et micro, avec diagnostic des niveaux (la mesure réelle par libobs et son unité ne se vérifient que sous Windows) | réussi |
+| C33 | ON AIR en haut du Stream : grisé hors direct, rouge lumineux en direct d'après l'état réel, role status avec libellé En direct ou Hors antenne, sans décalage de mise en page | réussi |
 
 ## Tâches
 

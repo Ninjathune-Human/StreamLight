@@ -296,8 +296,8 @@ input[type="range"]:focus-visible { outline: 2px solid var(--focus); outline-off
 }
 
 /* Menu Ajouter : s'ouvre vers le haut (jamais sur les curseurs ni hors de la fenêtre), avec une encoche sur son bouton */
-#ajouter-menu, #camera-menu { inset-block-start: auto; inset-block-end: calc(100% + 8px); min-inline-size: max-content; }
-#ajouter-menu::before, #camera-menu::before {
+#ajouter-menu, #camera-menu, #micro-menu { inset-block-start: auto; inset-block-end: calc(100% + 8px); min-inline-size: max-content; }
+#ajouter-menu::before, #camera-menu::before, #micro-menu::before {
   content: ""; position: absolute; inset-block-end: -6px; inset-inline-start: 22px; inline-size: 12px; block-size: 6px;
   background: var(--surface); clip-path: polygon(0 0, 100% 0, 50% 100%); pointer-events: none;
 }
@@ -318,25 +318,35 @@ input[type="range"]:focus-visible { outline: 2px solid var(--focus); outline-off
   :root { --poignee: 32px; }
 }
 
-/* Choix de la caméra : le nom s'abrège plutôt que de pousser la rangée hors de la fenêtre */
-#camera-ancre { flex: 1 1 0; min-inline-size: 44px; justify-content: flex-start; }
-#camera-bouton { max-inline-size: 100%; min-inline-size: 44px; }
-#camera-nom { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-inline-size: 0; }
-#camera-menu { inline-size: max-content; max-inline-size: min(24rem, calc(100vw - 24px)); }
-#camera-menu .btn span { overflow-wrap: anywhere; white-space: normal; }
+/* Paramètres : caméra et micro (menus qui s'ouvrent vers le haut, avec encoche) */
+.ancre-reglage { justify-content: flex-end; min-inline-size: 0; max-inline-size: 100%; }
+.reglages-liste dd { min-inline-size: 0; }
+#camera-bouton, #micro-bouton { max-inline-size: 100%; min-inline-size: 44px; }
+#camera-nom, #micro-nom { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-inline-size: 0; max-inline-size: 12rem; }
+#camera-menu, #micro-menu { inline-size: max-content; max-inline-size: min(24rem, calc(100vw - 24px)); inset-inline-start: auto; inset-inline-end: 0; }
+#camera-menu::before, #micro-menu::before { inset-inline-start: auto; inset-inline-end: 22px; }
+#camera-menu .btn span, #micro-menu .btn span { overflow-wrap: anywhere; white-space: normal; }
 
-/* Mixeur : bouton muet, indicateur de niveau et choix du micro */
+/* Mixeur : bouton muet et vumètres */
 .btn-muet[aria-pressed="true"] { --btn-bg: var(--danger); --btn-fg: var(--on-danger); }
-.niveau { grid-column: 1 / -1; block-size: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin-block-end: 8px; }
-.niveau[data-absent="true"] { visibility: hidden; }
-.niveau > span { display: block; block-size: 100%; inline-size: 100%; background: var(--ok); transform-origin: left center; transform: scaleX(var(--niv, 0)); }
-.niveau[data-fort="true"] > span { background: var(--danger); }
-.ancre-micro { justify-content: flex-start; min-inline-size: 0; }
-#micro-bouton { max-inline-size: 100%; min-inline-size: 44px; }
-#micro-nom { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-inline-size: 0; }
-#micro-menu { inline-size: max-content; max-inline-size: min(24rem, calc(100vw - 24px)); }
-#micro-menu::before {
-  content: ""; position: absolute; inset-block-start: -6px; inset-inline-start: 22px; inline-size: 12px; block-size: 6px;
-  background: var(--surface); clip-path: polygon(50% 0, 100% 100%, 0 100%); pointer-events: none;
-}
-#micro-menu .btn span { overflow-wrap: anywhere; white-space: normal; }
+.vu { grid-column: 1 / -1; position: relative; display: grid; grid-template-columns: 1fr 10px; column-gap: 8px; align-items: center; margin-block-end: 10px; pointer-events: none; }
+.vu-segments { display: grid; grid-template-columns: repeat(24, 1fr); gap: 2px; block-size: 14px; }
+.vu-segments > span { border-radius: 2px; background: var(--line); }
+.vu-segments > .vu-v { --vu: #3f9b5a; }
+.vu-segments > .vu-j { --vu: #d4a017; }
+.vu-segments > .vu-r { --vu: var(--danger); }
+.vu-segments > span[data-on="1"] { background: var(--vu); }
+.vu-segments > span[data-pic="1"] { background: var(--vu); opacity: .7; }
+.vu-ecrete { inline-size: 10px; block-size: 10px; border-radius: 50%; background: var(--line); }
+.vu-ecrete[data-on="true"] { background: var(--danger); box-shadow: 0 0 6px var(--danger); }
+.vu-echelle { grid-column: 1; position: relative; block-size: 14px; margin-block-start: 2px; font-size: .625rem; line-height: 14px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.vu-echelle > span { position: absolute; inset-inline-start: calc(var(--x) * 1%); transform: translateX(-50%); }
+.vu-echelle > span:first-child { transform: none; }
+.vu-echelle > span:last-child { transform: translateX(-100%); }
+.vu-etat { position: absolute; inset-inline-start: 0; inset-block-start: 0; block-size: 14px; display: flex; align-items: center; padding-inline-start: 8px; font-size: .6875rem; color: var(--text-2); visibility: hidden; }
+.vu[data-absent="true"] .vu-etat { visibility: visible; }
+
+/* ON AIR : suit l'état réel du direct ; même cadre dans les deux états, seules les couleurs changent */
+.on-air { justify-self: start; display: inline-flex; align-items: center; padding: 4px 14px; border-radius: 99px; box-shadow: inset 0 0 0 1px var(--line); color: var(--text-2); font: 500 .8125rem/1.2 var(--sans); letter-spacing: .24em; text-transform: uppercase; }
+.on-air[data-actif="true"] { color: var(--danger); box-shadow: inset 0 0 0 1px var(--danger), 0 0 14px rgba(226, 60, 50, .45); text-shadow: 0 0 10px rgba(226, 60, 50, .7); }
+@media (prefers-color-scheme: dark) { .on-air[data-actif="true"] { box-shadow: inset 0 0 0 1px var(--danger), 0 0 16px rgba(226, 118, 107, .5); text-shadow: 0 0 10px rgba(226, 118, 107, .75); } }

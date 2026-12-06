@@ -61,6 +61,7 @@
   <div id="corps" class="corps">
     <main class="principal">
       <nav id="scenes" class="scenes" role="toolbar" aria-label="Scènes"></nav>
+      <div id="on-air" class="on-air" role="status" aria-label="Hors antenne" data-actif="false"><span>ON AIR</span></div>
       <div id="scene-zone" class="scene-zone">
         <div id="cadre" class="cadre" role="group" aria-label="Aperçu de la scène"></div>
         <span id="badge-direct" class="badge-direct" hidden><span class="pastille" aria-hidden="true"></span>En direct</span>
@@ -77,10 +78,6 @@
         <div id="outils-actif" class="outils-actif" hidden>
           <label id="outil-label" class="outil-label" for="outil-champ"></label>
           <input id="outil-champ" class="champ" type="text" autocomplete="off" spellcheck="false" maxlength="200">
-          <div id="camera-ancre" class="ancre" hidden>
-            <button id="camera-bouton" class="btn" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="camera-menu"><span id="camera-nom">Caméra : automatique</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
-            <div id="camera-menu" class="popover" role="listbox" aria-label="Caméra" hidden></div>
-          </div>
           <button id="outil-supprimer" class="btn" data-variant="discret" type="button"><span>Supprimer</span></button>
         </div>
       </div>
@@ -93,19 +90,31 @@
           <output id="vol-mic-val" for="vol-mic" class="valeur">0</output>
           <button id="muet-mic" class="btn btn-muet" data-variant="discret" type="button" aria-pressed="false" aria-label="Couper le micro"><span>Muet</span></button>
           <input id="vol-mic" type="range" min="0" max="100" step="1" value="0">
-          <div id="niveau-mic" class="niveau" role="meter" aria-label="Niveau du micro" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-absent="true"><span></span></div>
+          <div id="niveau-mic" class="vu" role="meter" aria-label="Niveau du micro" aria-valuemin="-60" aria-valuemax="0" aria-valuenow="-60" data-absent="true"><div class="vu-segments"></div><i class="vu-ecrete" aria-hidden="true"></i><div class="vu-echelle" aria-hidden="true"></div><span class="vu-etat">pas de signal</span></div>
         </div>
         <div class="curseur">
           <label for="vol-bureau">Jeu</label>
           <output id="vol-bureau-val" for="vol-bureau" class="valeur">0</output>
           <button id="muet-bureau" class="btn btn-muet" data-variant="discret" type="button" aria-pressed="false" aria-label="Couper le son du jeu"><span>Muet</span></button>
           <input id="vol-bureau" type="range" min="0" max="100" step="1" value="0">
-          <div id="niveau-bureau" class="niveau" role="meter" aria-label="Niveau du son du jeu" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-absent="true"><span></span></div>
+          <div id="niveau-bureau" class="vu" role="meter" aria-label="Niveau du son du jeu" aria-valuemin="-60" aria-valuemax="0" aria-valuenow="-60" data-absent="true"><div class="vu-segments"></div><i class="vu-ecrete" aria-hidden="true"></i><div class="vu-echelle" aria-hidden="true"></div><span class="vu-etat">pas de signal</span></div>
         </div>
-        <div class="ancre ancre-micro">
-          <button id="micro-bouton" class="btn" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="micro-menu"><span id="micro-nom">Micro : automatique</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
-          <div id="micro-menu" class="popover" role="listbox" aria-label="Choix du micro" hidden></div>
-        </div>
+      </section>
+      <section class="stats reglages">
+        <button id="reglages-bouton" class="btn" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="reglages-panneau"><span>Paramètres</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+        <dl id="reglages-panneau" class="stats-liste reglages-liste" hidden>
+          <div><dt>Aperçu de l'écran et de la webcam</dt><dd><button id="apercu-bascule" class="btn" data-variant="discret" type="button" aria-pressed="true"><span>Activé</span></button></dd></div>
+          <div><dt>Fenêtre d'aperçu (image fluide, second écran)</dt><dd><button id="apercu-fenetre" class="btn" data-variant="discret" type="button"><span>Ouvrir</span></button></dd></div>
+          <div class="stats-apercu-etat"><dt class="legende" id="apercu-etat" role="status"></dt></div>
+          <div><dt>Caméra</dt><dd><div class="ancre ancre-reglage">
+            <button id="camera-bouton" class="btn" data-variant="discret" type="button" aria-expanded="false" aria-controls="camera-menu"><span id="camera-nom">automatique</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+            <div id="camera-menu" class="popover" role="listbox" aria-label="Choix de la caméra" hidden></div>
+          </div></dd></div>
+          <div><dt>Micro</dt><dd><div class="ancre ancre-reglage">
+            <button id="micro-bouton" class="btn" data-variant="discret" type="button" aria-expanded="false" aria-controls="micro-menu"><span id="micro-nom">automatique</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+            <div id="micro-menu" class="popover" role="listbox" aria-label="Choix du micro" hidden></div>
+          </div></dd></div>
+        </dl>
       </section>
       <section class="stats">
         <button id="stats-bouton" class="btn" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="stats-panneau"><span>Statistiques</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
@@ -117,9 +126,6 @@
           <div><dt>Images perdues</dt><dd data-stat="dropped"></dd></div>
           <div><dt>Processeur</dt><dd data-stat="cpu"></dd></div>
           <div><dt>Carte graphique</dt><dd data-stat="gpu"></dd></div>
-          <div><dt>Aperçu de l'écran et de la webcam</dt><dd><button id="apercu-bascule" class="btn" data-variant="discret" type="button" aria-pressed="true"><span>Activé</span></button></dd></div>
-          <div><dt>Fenêtre d'aperçu (image fluide, second écran)</dt><dd><button id="apercu-fenetre" class="btn" data-variant="discret" type="button"><span>Ouvrir</span></button></dd></div>
-          <div class="stats-apercu-etat"><dt class="legende" id="apercu-etat" role="status"></dt></div>
         </dl>
       </section>
       <section class="ipad">

@@ -43,3 +43,28 @@ fn les_niveaux_en_db_vont_de_0_a_1_sur_60_db() {
     assert_eq!(level_from_db(6.0), 1.0);
     assert!((level_from_db(-30.0) - 0.5).abs() < 1e-6);
 }
+
+#[test]
+fn le_diagnostic_du_vumetre_ecrit_une_seule_fois_les_premiers_niveaux() {
+    use studio_engine::audio::{MeterDiag, MeterEvent};
+    let mut m = MeterDiag::default();
+    assert_eq!(m.observe(0, 1, -20.0), None, "source non ouverte : rien");
+    m.opened(100);
+    assert_eq!(m.observe(200, 2, f32::NEG_INFINITY), None, "silence pur : mesures reçues, pas de niveaux");
+    assert_eq!(m.observe(300, 1, -24.5), Some(MeterEvent::FirstLevels { raw_peak: -24.5 }));
+    assert_eq!(m.observe(400, 1, -10.0), None, "une seule ligne par source");
+    assert_eq!(m.observe(5000, 0, f32::NEG_INFINITY), None, "des mesures sont déjà venues : pas d'alerte");
+}
+
+#[test]
+fn le_diagnostic_du_vumetre_alerte_apres_3_s_sans_mesure_puis_se_tait() {
+    use studio_engine::audio::{MeterDiag, MeterEvent};
+    let mut m = MeterDiag::default();
+    m.opened(1000);
+    assert_eq!(m.observe(3999, 0, f32::NEG_INFINITY), None);
+    assert_eq!(m.observe(4000, 0, f32::NEG_INFINITY), Some(MeterEvent::NoFrames));
+    assert_eq!(m.observe(9000, 0, f32::NEG_INFINITY), None, "une seule alerte");
+    // Rouverte (autre micro) : le suivi repart de zéro.
+    m.opened(10_000);
+    assert_eq!(m.observe(10_500, 1, -30.0), Some(MeterEvent::FirstLevels { raw_peak: -30.0 }));
+}
