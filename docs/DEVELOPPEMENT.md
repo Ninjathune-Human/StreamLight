@@ -10,17 +10,13 @@ Vérifié sur un PC Windows réel (installateur construit par la chaîne d'inté
 
 - le lancement, la connexion Twitch par code d'appareil, le tchat sur l'iPad ;
 - un direct Twitch avec encodage NVENC, vidéo, son et webcam ;
-- l'aperçu dans l'application, pour l'écran et pour la webcam.
+- l'aperçu dans l'application, pour l'écran et pour la webcam ;
+- la fenêtre d'aperçu native, très fluide, rendue directement par libobs ;
+- la scène « Webcam » en plein écran, la source webcam partagée entre les scènes, le choix de la caméra et du micro, le mixeur (muet, niveaux).
 
-Écrit et testé sur Linux, mais pas encore essayé sous Windows (portes humaines 12 à 15 dans `orchestrator/human-gates.md`) :
+Tests automatiques : `cargo test --workspace` pour le coeur, et `cd ui && npx playwright test` pour la fenêtre principale avec une API simulée. Le moteur libobs et l'enveloppe Tauri sont compilés et testés sous Windows par le workflow `.github/workflows/build.yml`. Le détail des décisions est dans `orchestrator/DECISIONS.md`, la liste des essais humains dans `orchestrator/human-gates.md`.
 
-- la scène « Webcam » en plein écran et la source webcam partagée entre les scènes ;
-- la fenêtre d'aperçu native, rendue directement par libobs ;
-- le choix de la caméra et du micro, le mixeur (muet, niveaux).
-
-Tests automatiques : `cargo test --workspace` pour le coeur, et `cd ui && npx playwright test` pour la fenêtre principale avec une API simulée. Le moteur libobs et l'enveloppe Tauri sont compilés et testés sous Windows par le workflow `.github/workflows/build.yml`. Le détail des décisions est dans `orchestrator/DECISIONS.md`.
-
-Limites connues : le flux mort n'est pas détecté (l'interface reste « en direct »), et une capture qui reste noire sans erreur n'est signalée que dans le journal.
+Limites connues : le flux mort n'est pas détecté (l'interface reste « en direct »), les statistiques de processeur, de carte graphique et d'images par seconde sont « indisponibles », et une capture qui reste noire sans erreur n'est signalée que dans le journal.
 
 ## Organisation
 

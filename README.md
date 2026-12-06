@@ -13,7 +13,7 @@ Un studio de diffusion Twitch léger pour Windows : choisir une scène, régler 
 ### Pourquoi
 
 - Deux sources seulement, l'écran et la webcam, et cinq scènes prêtes : Démarrage (avec compte à rebours), Jeu, Jeu + Webcam, Webcam, Fin.
-- Un mixeur simple (micro, jeu) et un aperçu en direct.
+- Un mixeur simple (micro, jeu) et un aperçu fluide en fenêtre native.
 - Le tchat Twitch sur l'iPad en second écran : lire, écrire, bannir, nommer modérateur, masquer les bots.
 
 ### Fonctionnement
@@ -37,7 +37,7 @@ A lightweight Twitch streaming studio for Windows: pick a scene, set the sound, 
 ### Why
 
 - Two sources only, the screen and the webcam, and five ready scenes: Starting (with countdown), Game, Game + Webcam, Webcam, Ending.
-- A simple mixer (microphone, game) and a live preview.
+- A simple mixer (microphone, game) and a smooth preview in a native window.
 - Twitch chat on an iPad as a second screen: read, write, ban, make moderator, hide bots.
 
 ### How it works
