@@ -22,20 +22,43 @@ body {
 }
 h1, h2, p, dl, dd { margin: 0; }
 
-/* Mise en page : en-tête, puis aperçu et colonne latérale */
-#app { max-inline-size: 1560px; margin-inline: auto; padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
+/* Mise en page pleine fenêtre : barre du haut, puis l'atelier (Plan, séparateur, Résultat, scènes) et la console */
+#app { min-block-size: 100dvh; display: flex; flex-direction: column; padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
+@media (min-width: 960px) { #app { block-size: 100dvh; overflow: hidden; } }
 .entete {
-  display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 12px 20px;
-  padding: calc(16px + env(safe-area-inset-top)) var(--gouttiere) 16px;
+  display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 8px 20px; flex: none; min-block-size: 60px;
+  padding: calc(8px + env(safe-area-inset-top)) var(--gouttiere) 8px;
 }
 .titre { font: 700 1.125rem/1.1 var(--sans); font-stretch: 114%; }
-.corps { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; padding: 0 var(--gouttiere) calc(32px + env(safe-area-inset-bottom)); }
-@media (min-width: 960px) { .corps { grid-template-columns: minmax(0, 1fr) 320px; align-items: start; } }
 @media (max-width: 640px) {
   :root { --gouttiere: 12px; }
 }
-.principal { display: grid; gap: 16px; min-inline-size: 0; }
-.lateral { display: grid; gap: 28px; min-inline-size: 0; }
+/* Large : atelier à gauche, console à droite. Étroit : une colonne, dans l'ordre Résultat, Scènes, Mixeur, Plan. */
+.regie { flex: 1; min-block-size: 0; display: grid; grid-template-columns: minmax(0, 1fr); padding-block-end: env(safe-area-inset-bottom); }
+.atelier { min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column; }
+.vues { flex: 1; min-block-size: 0; display: grid; grid-template-columns: minmax(0, 1fr); padding-inline: 8px; --bandeau-h: 40px; --plan: .36fr; --resultat: .64fr; }
+.vue { min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column; padding: 0 12px 16px; }
+.separateur { display: none; }
+.lateral { min-inline-size: 0; display: grid; align-content: start; gap: 28px; padding: 16px 20px 20px; }
+@media (max-width: 959.98px) {
+  .regie { display: flex; flex-direction: column; }
+  .atelier, .vues { display: contents; }
+  #vue-resultat { order: 1; }
+  #scenes { order: 2; }
+  #console { order: 3; }
+  #vue-plan { order: 4; }
+  .vue { padding-inline: var(--gouttiere); }
+}
+@media (min-width: 960px) {
+  .regie { grid-template-columns: minmax(0, 1fr) 320px; }
+  .vues { grid-template-columns: minmax(0, var(--plan)) 12px minmax(0, var(--resultat)); }
+  .separateur { display: block; position: relative; }
+  .separateur::before { content: ""; position: absolute; inset-block: 12px; inset-inline-start: 5.5px; inline-size: 1px; background: var(--line); }
+  .lateral {
+    margin: 0 12px 12px 4px; border-radius: 16px; background: var(--surface-2); overflow-y: auto; scrollbar-width: thin;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .05), 0 0 0 1px var(--surface);
+  }
+}
 .rubrique { font: 600 .875rem/1.2 var(--sans); font-stretch: 108%; color: var(--text-2); }
 
 /* Bouton (cahier des charges design, chapitre 2) : copie de la page de tchat */
@@ -97,7 +120,8 @@ h1, h2, p, dl, dd { margin: 0; }
 .code { font: 500 2rem/1.2 var(--sans); letter-spacing: .12em; font-variant-numeric: tabular-nums; user-select: all; -webkit-user-select: all; }
 
 /* Barre de scènes : ne dépend jamais du mode */
-.scenes { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding-block: 2px; margin-inline: -2px; padding-inline: 2px; }
+.scenes { flex: none; display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 8px 20px 16px; }
+@media (max-width: 959.98px) { .scenes { padding-inline: var(--gouttiere); } }
 .scenes::-webkit-scrollbar { display: none; }
 .scene-btn {
   --btn-h: 2.75rem; position: relative; flex: 1 1 0; min-inline-size: max-content;
@@ -113,13 +137,19 @@ h1, h2, p, dl, dd { margin: 0; }
 .avert { position: absolute; inset-block-start: 6px; inset-inline-end: 10px; inline-size: 10px; block-size: 10px; background: var(--warn); clip-path: polygon(50% 0, 100% 100%, 0 100%); pointer-events: none; }
 
 /* Aperçu : cadre 16:9, éléments placés en pourcentages */
-.scene-zone { position: relative; padding: var(--poignee) calc(var(--poignee) / 2 + 12px); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
+/* Le Plan garde la place de ses poignées (transparente) ; le Résultat n'a aucune marge. */
+.scene-zone { position: relative; padding: calc(var(--poignee) / 2 + 6px); }
 @media (max-width: 640px) { .scene-zone { padding: calc(var(--poignee) + 6px); margin-inline: calc(var(--gouttiere) * -1); } }
 .cadre {
-  position: relative; aspect-ratio: 16 / 9; margin-inline: auto;
-  inline-size: min(100%, calc((100dvh - 380px) * 16 / 9)); min-inline-size: min(100%, 280px);
+  position: relative; aspect-ratio: 16 / 9; inline-size: 100%; margin-inline: auto;
   background: var(--toile); box-shadow: 0 0 0 1px var(--toile-ligne);
   -webkit-user-select: none; user-select: none;
+}
+@media (min-width: 960px) {
+  /* Les cadres se dimensionnent par la place disponible, en largeur comme en hauteur. */
+  .scene-zone, .moniteur-zone { flex: 1; min-block-size: 0; container-type: size; display: grid; justify-content: center; align-content: start; }
+  #cadre { inline-size: min(100cqw, calc(100cqh * 16 / 9)); }
+  .moniteur { inline-size: min(100cqw, calc((100cqh - var(--bandeau-h)) * 16 / 9)); }
 }
 .item {
   position: absolute; touch-action: none; cursor: grab; outline: 0;
@@ -165,7 +195,7 @@ h1, h2, p, dl, dd { margin: 0; }
 .guide[data-axe="y"] { inset-inline: 0; block-size: 1px; translate: 0 -.5px; }
 
 /* Rangée d'outils sous l'aperçu : « Ajouter » ne bouge jamais */
-.outils { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-block-size: 44px; }
+.outils { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-block-size: 44px; flex: none; }
 .aide { flex: 1 1 14rem; font-size: .875rem; color: var(--text-2); }
 .outils-actif { flex: 1 1 18rem; display: flex; align-items: center; gap: 12px; min-inline-size: 0; }
 .outil-label { font-size: .875rem; color: var(--text-2); white-space: nowrap; }
@@ -284,9 +314,15 @@ input[type="range"]:focus-visible { outline: 2px solid var(--focus); outline-off
   background: var(--surface); clip-path: polygon(50% 0, 100% 100%, 0 100%); pointer-events: none;
 }
 
-/* Menu Ajouter : s'ouvre vers le haut (jamais sur les curseurs ni hors de la fenêtre), avec une encoche sur son bouton */
-#ajouter-menu, #theme-menu, #camera-menu, #micro-menu { inset-block-start: auto; inset-block-end: calc(100% + 8px); min-inline-size: max-content; }
-#ajouter-menu::before, #theme-menu::before, #camera-menu::before, #micro-menu::before {
+/* Menu Ajouter : dans l'en-tête du Plan, il s'ouvre vers le bas, encoche vers le haut, alignée sur le bord droit du bouton */
+#ajouter-menu { inset-inline-start: auto; inset-inline-end: 0; min-inline-size: max-content; }
+#ajouter-menu::before {
+  content: ""; position: absolute; inset-block-start: -6px; inset-inline-end: 22px; inline-size: 12px; block-size: 6px;
+  background: var(--surface); clip-path: polygon(50% 0, 100% 100%, 0 100%); pointer-events: none;
+}
+/* Menus Thème, caméra et micro : s'ouvrent vers le haut (jamais hors de la fenêtre), avec une encoche sur leur bouton */
+#theme-menu, #camera-menu, #micro-menu { inset-block-start: auto; inset-block-end: calc(100% + 8px); min-inline-size: max-content; }
+#theme-menu::before, #camera-menu::before, #micro-menu::before {
   content: ""; position: absolute; inset-block-end: -6px; inset-inline-start: 22px; inline-size: 12px; block-size: 6px;
   background: var(--surface); clip-path: polygon(0 0, 100% 0, 50% 100%); pointer-events: none;
 }
@@ -340,15 +376,13 @@ input[type="range"]:focus-visible { outline: 2px solid var(--focus); outline-off
 .vu-etat { position: absolute; inset-inline-start: 0; inset-block-start: 0; block-size: 14px; display: flex; align-items: center; padding-inline-start: 8px; font-size: .6875rem; color: var(--text-2); visibility: hidden; }
 .vu[data-absent="true"] .vu-etat { visibility: visible; }
 
-/* ON AIR : suit l'état réel du direct ; même cadre dans les deux états, seules les couleurs changent */
-.on-air { justify-self: start; display: inline-flex; align-items: center; margin-block: -6px; padding: 6px 24px; border-radius: 99px; box-shadow: inset 0 0 0 2px var(--line); color: var(--text-2); font: 500 1.5rem/1.2 var(--sans); letter-spacing: .24em; text-transform: uppercase; }
+/* ON AIR : bandeau collé au-dessus de la vidéo Résultat, même largeur ; mêmes dimensions dans les deux états, seules les couleurs changent */
+.moniteur { display: grid; grid-template-columns: minmax(0, 1fr); margin-inline: auto; min-inline-size: 0; }
+.on-air { display: flex; align-items: center; justify-content: center; block-size: var(--bandeau-h); border-radius: 0; box-shadow: inset 0 0 0 2px var(--line); color: var(--text-2); font: 500 1.5rem/1 var(--sans); letter-spacing: .24em; text-transform: uppercase; }
 .on-air[data-actif="true"] { color: var(--danger); box-shadow: inset 0 0 0 2px var(--danger), 0 0 24px rgba(226, 60, 50, .45); text-shadow: 0 0 16px rgba(226, 60, 50, .7); }
 
-/* Plan et Résultat : côte à côte en large, empilés en étroit ; le rapport 16:9 de chaque cadre est conservé */
-.vues { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-inline-size: 0; }
-@media (min-width: 1100px) { .vues { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.vue { display: grid; align-content: start; gap: 8px; min-inline-size: 0; }
-.vue-entete { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-block-size: 44px; }
+/* Plan et Résultat */
+.vue-entete { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-block-size: 48px; flex: none; }
 .vue-entete .rubrique { margin: 0; }
 #resultat-detacher { min-inline-size: 8.5rem; }
 .resultat-cadre { display: grid; place-items: center; text-align: center; }

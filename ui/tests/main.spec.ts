@@ -87,9 +87,16 @@ async function box(l: Locator): Promise<Box> {
   return b;
 }
 
+/** Position dans la page (indépendante du défilement), pour comparer des états successifs. */
+const docBox = (l: Locator): Promise<Box> =>
+  l.evaluate((e) => {
+    const r = e.getBoundingClientRect();
+    return { x: r.x + window.scrollX, y: r.y + window.scrollY, width: r.width, height: r.height };
+  });
+
 async function sceneBoxes(page: Page): Promise<Box[]> {
   const out: Box[] = [];
-  for (const b of await page.locator('#scenes .scene-btn').all()) out.push(await box(b));
+  for (const b of await page.locator('#scenes .scene-btn').all()) out.push(await docBox(b));
   return out;
 }
 
@@ -251,7 +258,7 @@ test('barre de scènes au clavier : flèches, Début, Fin, Entrée', async ({ pa
 test('les boutons de scène gardent exactement leur place au repos, en édition et en direct @paysage', async ({ page }) => {
   await open(page);
   const idle = await sceneBoxes(page);
-  const startBox = await box(direct(page));
+  const startBox = await docBox(direct(page));
   expect(idle).toHaveLength(6);
   await expect(page.locator('#app')).toHaveAttribute('data-mode', 'idle');
 
@@ -259,12 +266,12 @@ test('les boutons de scène gardent exactement leur place au repos, en édition 
   await selectItem(page, 'webcam');
   await expect(page.locator('#app')).toHaveAttribute('data-mode', 'editing');
   expect(await sceneBoxes(page)).toEqual(idle);
-  expect(await box(direct(page))).toEqual(startBox);
+  expect(await docBox(direct(page))).toEqual(startBox);
 
   await direct(page).click();
   await expect(page.locator('#app')).toHaveAttribute('data-mode', 'streaming');
   expect(await sceneBoxes(page)).toEqual(idle);
-  expect(await box(direct(page))).toEqual(startBox);
+  expect(await docBox(direct(page))).toEqual(startBox);
 
   // En direct, avec un élément sélectionné ou non, après changement de scène.
   await sceneBtn(page, 'Fin').click();
@@ -277,7 +284,7 @@ test('les boutons de scène gardent exactement leur place au repos, en édition 
   await page.getByRole('button', { name: 'Ajouter' }).click();
   await page.getByRole('button', { name: 'Statistiques' }).click();
   expect(await sceneBoxes(page)).toEqual(idle);
-  expect(await box(direct(page))).toEqual(startBox);
+  expect(await docBox(direct(page))).toEqual(startBox);
 });
 
 test('la barre de scènes ne bouge pas quand la webcam est absente', async ({ page }) => {
@@ -1251,16 +1258,16 @@ test('la section iPad s\'ouvre comme les statistiques : encoche, un seul bouton,
 
 test('le bouton iPad garde sa place au repos, en édition et en direct', async ({ page }) => {
   await open(page);
-  const rest = await box(ipadButton(page));
+  const rest = await docBox(ipadButton(page));
   await sceneBtn(page, 'Jeu + Webcam').click();
   await selectItem(page, 'webcam');
-  expect(await box(ipadButton(page))).toEqual(rest);
+  expect(await docBox(ipadButton(page))).toEqual(rest);
   await page.keyboard.press('Escape');
   await direct(page).click();
   await expect(direct(page)).toHaveText('Arrêter le direct');
-  expect(await box(ipadButton(page))).toEqual(rest);
+  expect(await docBox(ipadButton(page))).toEqual(rest);
   // Sous les statistiques, dans la colonne latérale.
-  const stats = await box(page.getByRole('button', { name: 'Statistiques' }));
+  const stats = await docBox(page.getByRole('button', { name: 'Statistiques' }));
   expect(rest.y).toBeGreaterThan(stats.y);
   expect(rest.x).toBeCloseTo(stats.x, 0);
 });
@@ -1404,7 +1411,7 @@ test('premier lancement : deux champs et un bouton, rien n\'est demandé au back
   await expect(section.locator('input')).toHaveCount(2);
   await expect(section.locator('button:visible')).toHaveCount(1);
   await expect(page.getByLabel('Identifiant client Twitch')).toBeFocused();
-  await expect(page.locator('#corps')).toBeHidden();
+  await expect(page.locator('#regie')).toBeHidden();
   await expect(direct(page)).toBeHidden();
   await audit44(page, 'premier lancement');
   const sent = (await calls(page)).map((c) => c.cmd);
@@ -1424,7 +1431,7 @@ test('premier lancement : deux champs et un bouton, rien n\'est demandé au back
   await page.getByLabel('Nom de la chaîne').press('Enter');
   await expect(section).toBeHidden();
   await expect(page.locator('#scenes .scene-btn')).toHaveCount(6);
-  await expect(page.locator('#corps')).toBeVisible();
+  await expect(page.locator('#regie')).toBeVisible();
   await expect(direct(page)).toBeVisible();
   const order = (await calls(page)).map((c) => c.cmd);
   expect(order.indexOf('set_config')).toBeGreaterThan(order.indexOf('get_config'));
@@ -1672,13 +1679,16 @@ test('menu Ajouter : encoche, panneau entièrement dans la fenêtre, trois entr�
   expect(notch.clip).toContain('polygon');
   expect(notch.w).toBeGreaterThan(0);
   expect(notch.h).toBeGreaterThan(0);
-  // Le panneau reste au-dessus du bouton : il ne recouvre ni le mixeur ni les statistiques.
-  const m = await box(menu);
-  const bb = await box(bouton);
-  expect(m.y + m.height).toBeLessThanOrEqual(bb.y);
-  const mixeur = await box(page.locator('#vol-mic'));
-  const overlap = m.x < mixeur.x + mixeur.width && mixeur.x < m.x + m.width && m.y < mixeur.y + mixeur.height && mixeur.y < m.y + m.height;
-  expect(overlap, 'le panneau recouvre le curseur').toBe(false);
+  // Le bouton est dans l'en-tête du Plan : le panneau s'ouvre sous lui, encoche vers le haut, et ne recouvre ni le Résultat ni la console.
+  const m = await docBox(menu);
+  const bb = await docBox(bouton);
+  expect(m.y).toBeGreaterThanOrEqual(bb.y + bb.height);
+  for (const autre of ['#resultat-cadre', '#vol-mic']) {
+    const o = await docBox(page.locator(autre));
+    const overlap = m.x < o.x + o.width && o.x < m.x + m.width && m.y < o.y + o.height && o.y < m.y + m.height;
+    expect(overlap, `le panneau recouvre ${autre}`).toBe(false);
+  }
+  expect(await menu.evaluate((e) => parseFloat(getComputedStyle(e, '::before').top))).toBeLessThan(0);
   // Entrées entièrement visibles (texte non coupé) et cliquables.
   const entrees = menu.locator('.btn');
   await expect(entrees).toHaveCount(2);
@@ -1789,18 +1799,20 @@ test('poignées iPhone : petit élément, quatre coins seuls à égale distance,
   expect(hit).toBe('webcam');
 });
 
-test('rangée Ajouter, nom, Supprimer : une seule ligne à 390 px, sans débordement', async ({ page }) => {
+test('en-tête du Plan et rangée nom, Supprimer : une seule ligne à 390 px, sans débordement', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page);
   await sceneBtn(page, 'Jeu + Webcam').click();
   await selectItem(page, 'webcam');
-  const ajouter = await box(page.getByRole('button', { name: 'Ajouter' }));
-  const supprimer = await box(page.locator('#outil-supprimer'));
-  const nom = await box(page.locator('#outil-label'));
+  // Ajouter est dans l'en-tête du Plan, au-dessus du cadre ; le nom et Supprimer tiennent sur une ligne sous le cadre.
+  const ajouter = await docBox(page.getByRole('button', { name: 'Ajouter' }));
+  const cadre = await docBox(page.locator('#cadre'));
+  expect(ajouter.y + ajouter.height).toBeLessThanOrEqual(cadre.y + 1);
+  const supprimer = await docBox(page.locator('#outil-supprimer'));
+  const nom = await docBox(page.locator('#outil-label'));
   const cy = (b: Box) => b.y + b.height / 2;
-  expect(Math.abs(cy(ajouter) - cy(supprimer))).toBeLessThanOrEqual(2);
-  expect(Math.abs(cy(ajouter) - cy(nom))).toBeLessThanOrEqual(2);
-  expect(ajouter.x + ajouter.width).toBeLessThanOrEqual(nom.x + 1);
+  expect(cy(supprimer)).toBeGreaterThan(cadre.y + cadre.height);
+  expect(Math.abs(cy(nom) - cy(supprimer))).toBeLessThanOrEqual(2);
   expect(nom.x + nom.width).toBeLessThanOrEqual(supprimer.x + 1);
   expect(supprimer.x + supprimer.width).toBeLessThanOrEqual(390);
   const ov = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -1808,8 +1820,8 @@ test('rangée Ajouter, nom, Supprimer : une seule ligne à 390 px, sans déborde
   // Un élément texte ajoute son champ : la rangée tient toujours sur une ligne.
   await page.getByRole('button', { name: 'Ajouter' }).click();
   await page.locator('#ajouter-texte').click();
-  const champ = await box(page.locator('#outil-champ'));
-  const supprimer2 = await box(page.locator('#outil-supprimer'));
+  const champ = await docBox(page.locator('#outil-champ'));
+  const supprimer2 = await docBox(page.locator('#outil-supprimer'));
   expect(Math.abs(cy(champ) - cy(supprimer2))).toBeLessThanOrEqual(2);
   expect(champ.width).toBeGreaterThan(40);
   const ov2 = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -1859,18 +1871,19 @@ test('le compte à rebours n\'est dessiné qu\'une fois dans l\'aperçu', async 
   expect(nodes2).toBe(1);
 });
 
-test('menu Ajouter sur iPhone : dans la fenêtre, au-dessus du bouton, sans déborder', async ({ page }) => {
+test('menu Ajouter sur iPhone : dans la fenêtre, sous le bouton, sans déborder', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page);
   const bouton = page.getByRole('button', { name: 'Ajouter' });
+  await bouton.evaluate((e) => e.scrollIntoView({ block: 'start' }));
   await bouton.click();
   const menu = page.locator('#ajouter-menu');
   await expect(menu).toBeVisible();
   await settled(bouton);
   await insideViewport(page, menu, 'menu Ajouter iPhone');
-  const m = await box(menu);
-  const bb = await box(bouton);
-  expect(m.y + m.height).toBeLessThanOrEqual(bb.y);
+  const m = await docBox(menu);
+  const bb = await docBox(bouton);
+  expect(m.y).toBeGreaterThanOrEqual(bb.y + bb.height);
   const ov = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(ov).toBeLessThanOrEqual(0);
   mkdirSync(shots, { recursive: true });
@@ -2113,24 +2126,71 @@ test('miroir de la webcam : bascule du panneau de l\'élément, désactivée par
 
 const frameCalls = async (page: Page) => (await calls(page, 'set_result_frame')).map((c) => c.args as { x: number; y: number; width: number; height: number; visible: boolean });
 
-test('Résultat : côte à côte avec le plan en large, empilé en étroit, 16:9 conservé', async ({ page }) => {
-  await open(page);
+test('Résultat : côte à côte avec le plan en large (plus large que le plan), au-dessus du plan en étroit, 16:9 conservé', async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
+  await open(page);
   const plan = await box(page.locator('#cadre'));
   const res = await box(page.locator('#resultat-cadre'));
-  expect(Math.abs(plan.y - res.y)).toBeLessThan(1.5);
   expect(res.x).toBeGreaterThan(plan.x + plan.width - 1);
   for (const b of [plan, res]) expect(Math.abs(b.width / b.height - 16 / 9)).toBeLessThan(0.03);
-  expect(Math.abs(plan.width - res.width)).toBeLessThan(1.5);
+  expect(res.width).toBeGreaterThan(plan.width);
   await page.setViewportSize({ width: 800, height: 1100 });
   const plan2 = await box(page.locator('#cadre'));
   const res2 = await box(page.locator('#resultat-cadre'));
-  expect(res2.y).toBeGreaterThan(plan2.y + plan2.height - 1);
+  expect(plan2.y).toBeGreaterThan(res2.y + res2.height - 1);
   for (const b of [plan2, res2]) expect(Math.abs(b.width / b.height - 16 / 9)).toBeLessThan(0.03);
   // Titres lisibles pour les deux vues.
   await expect(page.getByRole('heading', { name: 'Plan' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Résultat' })).toBeVisible();
 });
+
+// ---------------------------------------------------------------------------
+// Structure pleine fenêtre (reprise Régie, lot R1)
+
+test('structure : à 2560 x 1080 la vidéo Résultat dépasse 1100 px et la page ne défile pas en largeur', async ({ page }) => {
+  await page.setViewportSize({ width: 2560, height: 1080 });
+  await open(page);
+  expect((await box(page.locator('#resultat-cadre'))).width).toBeGreaterThanOrEqual(1100);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight)).toBe(true);
+});
+
+for (const [w, h] of [[1440, 900], [1280, 600], [3440, 1440]] as const) {
+  test(`structure : à ${w} x ${h} le Résultat et la bande de scènes tiennent dans la fenêtre sans défilement`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h });
+    await open(page);
+    const res = await box(page.locator('#resultat-cadre'));
+    const scenes = await box(page.locator('#scenes'));
+    expect(res.y + res.height).toBeLessThanOrEqual(h + 0.5);
+    expect(scenes.y + scenes.height).toBeLessThanOrEqual(h + 0.5);
+    expect(res.x + res.width).toBeLessThanOrEqual(w + 0.5);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    expect(res.width).toBeGreaterThan(200);
+  });
+}
+
+test('structure : iPad portrait, ordre vertical Résultat, Scènes, Mixeur, Plan', async ({ page }) => {
+  await page.setViewportSize({ width: 820, height: 1180 });
+  await open(page);
+  const y = (sel: string) => page.locator(sel).evaluate((e) => e.getBoundingClientRect().top + window.scrollY);
+  const ys = [await y('#vue-resultat'), await y('#scenes'), await y('#console'), await y('#vue-plan')];
+  expect(ys).toEqual([...ys].sort((a, b) => a - b));
+  expect(new Set(ys.map((v) => Math.round(v))).size).toBe(4);
+});
+
+for (const [w, h] of [[1440, 900], [820, 1180], [390, 844]] as const) {
+  test(`structure : à ${w} px, Ajouter est dans l'en-tête du Plan et Démarrer le direct reste à droite de la barre du haut`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h });
+    await open(page);
+    await expect(page.locator('#vue-plan .vue-entete #ajouter-bouton')).toHaveCount(1);
+    const d = await box(page.locator('#direct'));
+    const barre = await box(page.locator('.entete'));
+    expect(d.x + d.width).toBeGreaterThan(barre.x + barre.width - 40);
+    expect(d.y).toBeLessThan(barre.y + barre.height);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  });
+}
 
 test('Résultat : le rectangle est signalé en pixels physiques et suit la taille et le défilement', async ({ page }) => {
   await open(page);

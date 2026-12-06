@@ -58,51 +58,56 @@
       <button id="config-annuler" class="btn" data-variant="secondaire" type="button" hidden><span>Annuler</span></button>
     </form>
   </section>
-  <div id="corps" class="corps">
-    <main class="principal">
-      <nav id="scenes" class="scenes" role="toolbar" aria-label="Scènes"></nav>
-      <div id="on-air" class="on-air" role="status" aria-label="Hors antenne" data-actif="false"><span>ON AIR</span></div>
-      <div class="vues">
-        <section class="vue" aria-labelledby="plan-titre">
-          <div class="vue-entete"><h2 id="plan-titre" class="rubrique">Plan</h2></div>
+  <div id="regie" class="regie">
+    <main id="atelier" class="atelier">
+      <div id="vues" class="vues">
+        <section id="vue-plan" class="vue" aria-labelledby="plan-titre">
+          <div class="vue-entete">
+            <h2 id="plan-titre" class="rubrique">Plan</h2>
+            <div class="ancre">
+              <button id="ajouter-bouton" class="btn" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="ajouter-menu"><span>Ajouter</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+              <div id="ajouter-menu" class="popover" hidden>
+                <button id="ajouter-texte" class="btn" data-variant="discret" type="button"><span>Texte</span></button>
+                <button id="ajouter-chrono" class="btn" data-variant="discret" type="button"><span>Compte à rebours</span></button>
+              </div>
+            </div>
+          </div>
           <div id="scene-zone" class="scene-zone">
             <div id="cadre" class="cadre" role="group" aria-label="Plan de la scène"></div>
           </div>
+          <div class="outils">
+            <p id="outils-aide" class="aide">Touchez un élément pour le déplacer ou le modifier.</p>
+            <div id="outils-actif" class="outils-actif" hidden>
+              <label id="outil-label" class="outil-label" for="outil-champ"></label>
+              <input id="outil-champ" class="champ" type="text" autocomplete="off" spellcheck="false" maxlength="200">
+              <button id="outil-miroir" class="btn" data-variant="discret" type="button" aria-pressed="false" hidden><span>Miroir</span></button>
+              <div id="theme-ancre" class="ancre" hidden>
+                <button id="theme-bouton" class="btn" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="theme-menu"><span>Thème : <span id="theme-nom">Nocturne</span></span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+                <div id="theme-menu" class="popover" role="listbox" aria-label="Choix du thème" hidden></div>
+              </div>
+              <button id="outil-supprimer" class="btn" data-variant="discret" type="button"><span>Supprimer</span></button>
+            </div>
+          </div>
         </section>
-        <section class="vue" aria-labelledby="resultat-titre">
+        <div id="separateur" class="separateur" aria-hidden="true"></div>
+        <section id="vue-resultat" class="vue" aria-labelledby="resultat-titre">
           <div class="vue-entete">
             <h2 id="resultat-titre" class="rubrique">Résultat</h2>
             <button id="resultat-detacher" class="btn" data-variant="discret" type="button"><span>Détacher</span></button>
           </div>
-          <div class="scene-zone">
-            <div id="resultat-cadre" class="cadre resultat-cadre" role="group" aria-label="Résultat : image réelle envoyée sur Twitch">
-              <p id="resultat-etat" class="resultat-etat" role="status"></p>
+          <div class="moniteur-zone">
+            <div class="moniteur">
+              <div id="on-air" class="on-air" role="status" aria-label="Hors antenne" data-actif="false"><span>ON AIR</span></div>
+              <div id="resultat-cadre" class="cadre resultat-cadre" role="group" aria-label="Résultat : image réelle envoyée sur Twitch">
+                <p id="resultat-etat" class="resultat-etat" role="status"></p>
+              </div>
             </div>
           </div>
         </section>
       </div>
-      <div class="outils">
-        <div class="ancre">
-          <button id="ajouter-bouton" class="btn" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="ajouter-menu"><span>Ajouter</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
-          <div id="ajouter-menu" class="popover" hidden>
-            <button id="ajouter-texte" class="btn" data-variant="discret" type="button"><span>Texte</span></button>
-            <button id="ajouter-chrono" class="btn" data-variant="discret" type="button"><span>Compte à rebours</span></button>
-          </div>
-        </div>
-        <p id="outils-aide" class="aide">Touchez un élément pour le déplacer ou le modifier.</p>
-        <div id="outils-actif" class="outils-actif" hidden>
-          <label id="outil-label" class="outil-label" for="outil-champ"></label>
-          <input id="outil-champ" class="champ" type="text" autocomplete="off" spellcheck="false" maxlength="200">
-          <button id="outil-miroir" class="btn" data-variant="discret" type="button" aria-pressed="false" hidden><span>Miroir</span></button>
-          <div id="theme-ancre" class="ancre" hidden>
-            <button id="theme-bouton" class="btn" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="theme-menu"><span>Thème : <span id="theme-nom">Nocturne</span></span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
-            <div id="theme-menu" class="popover" role="listbox" aria-label="Choix du thème" hidden></div>
-          </div>
-          <button id="outil-supprimer" class="btn" data-variant="discret" type="button"><span>Supprimer</span></button>
-        </div>
-      </div>
+      <nav id="scenes" class="scenes" role="toolbar" aria-label="Scènes"></nav>
     </main>
-    <aside class="lateral">
+    <aside id="console" class="lateral">
       <section class="mixeur" aria-labelledby="mixeur-titre">
         <h2 id="mixeur-titre" class="rubrique">Mixeur</h2>
         <div class="curseur">

@@ -1342,7 +1342,7 @@ function main(): void {
 
   // ---------------------------------------------------------------- premier lancement
 
-  const corps = $('corps');
+  const corps = $('regie');
   const configSection = $('config');
   const configForm = $<HTMLFormElement>('config-form');
   const configId = $<HTMLInputElement>('config-id');
