@@ -54,7 +54,7 @@ fn les_scenes_par_defaut_font_l_aller_retour_sans_bruit_decimal() {
 fn dto_with(kind: ItemKindDto, t: [f64; 4]) -> SceneDto {
     SceneDto {
         name: "S".into(),
-        items: vec![SceneItemDto { kind, transform: TransformDto { x: t[0], y: t[1], w: t[2], h: t[3] } }],
+        items: vec![SceneItemDto { kind, transform: TransformDto { x: t[0], y: t[1], w: t[2], h: t[3] }, mirror: false }],
     }
 }
 
@@ -98,7 +98,7 @@ fn echeances_hostiles_du_compte_a_rebours() {
     let before = std::time::UNIX_EPOCH - std::time::Duration::from_secs(10);
     let s = Scene {
         name: "S".into(),
-        items: vec![SceneItem { kind: ItemKind::Countdown(Countdown { target: before }), transform: Transform::FULL }],
+        items: vec![SceneItem { kind: ItemKind::Countdown(Countdown { target: before }), transform: Transform::FULL, mirror: false }],
     };
     assert_eq!(
         SceneDto::from(&s).items[0].kind,
@@ -108,7 +108,7 @@ fn echeances_hostiles_du_compte_a_rebours() {
 
 #[test]
 fn validation_des_noms_du_texte_et_du_nombre_d_elements() {
-    let item = || SceneItemDto { kind: ItemKindDto::Screen, transform: TransformDto { x: 0.0, y: 0.0, w: 1.0, h: 1.0 } };
+    let item = || SceneItemDto { kind: ItemKindDto::Screen, transform: TransformDto { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, mirror: false };
     let named = |n: &str| SceneDto { name: n.into(), items: vec![] };
     assert!(named("").into_scene().is_err());
     assert!(named("   ").into_scene().is_err());
@@ -481,7 +481,7 @@ fn env(o: Opts) -> Env {
 fn scene_dto(name: &str) -> SceneDto {
     SceneDto {
         name: name.into(),
-        items: vec![SceneItemDto { kind: ItemKindDto::Screen, transform: TransformDto { x: 0.0, y: 0.0, w: 1.0, h: 1.0 } }],
+        items: vec![SceneItemDto { kind: ItemKindDto::Screen, transform: TransformDto { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, mirror: false }],
     }
 }
 
@@ -566,7 +566,7 @@ async fn save_scene_remplace_persiste_et_reapplique_si_active() {
     let e = env(Opts::default());
     e.app.apply_scene("Jeu").unwrap();
     let mut s = scene_dto("Jeu");
-    s.items.push(SceneItemDto { kind: ItemKindDto::Text { text: "Salut".into() }, transform: TransformDto { x: 0.1, y: 0.1, w: 0.5, h: 0.2 } });
+    s.items.push(SceneItemDto { kind: ItemKindDto::Text { text: "Salut".into() }, transform: TransformDto { x: 0.1, y: 0.1, w: 0.5, h: 0.2 }, mirror: false });
     e.app.save_scene(s.clone()).unwrap();
     let got = e.app.list_scenes().into_iter().find(|x| x.name == "Jeu").unwrap();
     assert_eq!(got, s);
@@ -588,11 +588,11 @@ async fn save_scene_refuse_les_scenes_invalides_sans_rien_changer() {
     too_many.items = (0..51).map(|_| scene_dto("x").items.remove(0)).collect();
     let long_text = SceneDto {
         name: "Texte".into(),
-        items: vec![SceneItemDto { kind: ItemKindDto::Text { text: "a".repeat(501) }, transform: TransformDto { x: 0.0, y: 0.0, w: 1.0, h: 1.0 } }],
+        items: vec![SceneItemDto { kind: ItemKindDto::Text { text: "a".repeat(501) }, transform: TransformDto { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, mirror: false }],
     };
     let nan = SceneDto {
         name: "Nan".into(),
-        items: vec![SceneItemDto { kind: ItemKindDto::Screen, transform: TransformDto { x: f64::NAN, y: 0.0, w: 1.0, h: 1.0 } }],
+        items: vec![SceneItemDto { kind: ItemKindDto::Screen, transform: TransformDto { x: f64::NAN, y: 0.0, w: 1.0, h: 1.0 }, mirror: false }],
     };
     for bad in [scene_dto(""), scene_dto("   "), too_many, long_text, nan] {
         let err = e.app.save_scene(bad).unwrap_err();
@@ -608,7 +608,7 @@ async fn save_scene_reapplique_et_signale_la_webcam_absente() {
     let e = env(Opts { webcam: false, ..Opts::default() });
     e.app.apply_scene("Jeu").unwrap();
     let mut s = scene_dto("Jeu");
-    s.items.push(SceneItemDto { kind: ItemKindDto::Webcam, transform: TransformDto { x: 0.7, y: 0.7, w: 0.2, h: 0.2 } });
+    s.items.push(SceneItemDto { kind: ItemKindDto::Webcam, transform: TransformDto { x: 0.7, y: 0.7, w: 0.2, h: 0.2 }, mirror: false });
     let err = e.app.save_scene(s).unwrap_err();
     assert_eq!(err.code, "webcam_absente");
     // La scène est enregistrée ; la scène à l'antenne ne change pas.
@@ -1583,4 +1583,16 @@ async fn le_muet_et_les_niveaux_suivent_le_moteur_sans_toucher_au_direct() {
     e.app.set_muted(ChannelDto::Mic, false);
     assert!(!e.app.get_levels().mic_muted);
     assert!(e.app.get_status().await.streaming);
+}
+
+#[test]
+fn miroir_de_la_webcam_se_conserve_et_les_anciens_fichiers_restent_lisibles() {
+    let json = r#"{"name":"A","items":[{"kind":{"type":"Webcam"},"transform":{"x":0.0,"y":0.0,"w":0.5,"h":0.5},"mirror":true},{"kind":{"type":"Screen"},"transform":{"x":0.0,"y":0.0,"w":1.0,"h":1.0},"mirror":true},{"kind":{"type":"Webcam"},"transform":{"x":0.5,"y":0.5,"w":0.5,"h":0.5}}]}"#;
+    let scene = serde_json::from_str::<SceneDto>(json).unwrap().into_scene().unwrap();
+    assert!(scene.items[0].mirror, "miroir conservé sur la webcam");
+    assert!(!scene.items[1].mirror, "ignoré hors webcam");
+    assert!(!scene.items[2].mirror, "absent : désactivé");
+    let back = serde_json::to_string(&SceneDto::from(&scene)).unwrap();
+    assert_eq!(back.matches("\"mirror\":true").count(), 1);
+    assert_eq!(back.matches("mirror").count(), 1, "omis tant qu'il est désactivé");
 }

@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "nocturne",
+  "name": { "fr": "Nocturne", "en": "Nocturne" },
+  "author": "Claude (Anthropic), pour StreamLight",
+  "licence": "GPL-3.0-only",
+  "fps": 60,
+  "duration_s": 10,
+  "crf": 18,
+  "text_color": "#efeee9",
+  "accent": "#9b6bff",
+  "scenes": {
+    "starting": { "video": "starting.mp4", "poster": "starting.jpg" },
+    "pause": { "video": "pause.mp4", "poster": "pause.jpg" },
+    "ending": { "video": "ending.mp4", "poster": "ending.jpg" }
+  }
+}

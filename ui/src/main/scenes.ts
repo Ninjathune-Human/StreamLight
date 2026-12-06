@@ -18,6 +18,7 @@ export type Action =
   | { type: 'addText'; text?: string }
   | { type: 'addCountdown'; targetUnixSecs: number }
   | { type: 'setText'; index: number; text: string }
+  | { type: 'setMirror'; index: number; mirror: boolean }
   | { type: 'setCountdown'; index: number; targetUnixSecs: number }
   | { type: 'deleteItem'; index: number };
 
@@ -82,6 +83,15 @@ export function reduce(s: State, a: Action): State {
       const next = items.map((it, i) =>
         i === a.index ? { ...it, kind: { type: 'Text' as const, text: a.text.slice(0, MAX_TEXT) } } : it,
       );
+      return withItems(s, next, s.selected);
+    }
+    case 'setMirror': {
+      if (!valid(a.index) || items[a.index]!.kind.type !== 'Webcam') return s;
+      const next = items.map((it, i) => {
+        if (i !== a.index) return it;
+        const { mirror: _ancien, ...reste } = it;
+        return a.mirror ? { ...reste, mirror: true } : reste;
+      });
       return withItems(s, next, s.selected);
     }
     case 'setCountdown': {

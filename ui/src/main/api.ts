@@ -72,6 +72,8 @@ export type ItemKind =
 export interface SceneItem {
   kind: ItemKind;
   transform: Transform;
+  /** Webcam en miroir (retournée horizontalement) ; absent ou faux : image normale. */
+  mirror?: boolean;
 }
 
 export interface Scene {

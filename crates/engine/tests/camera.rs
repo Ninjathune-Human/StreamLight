@@ -4,7 +4,7 @@ use studio_engine::{FakeEngine, StreamEngine};
 
 fn scene(name: &str, webcam: bool) -> Scene {
     let items = if webcam {
-        vec![SceneItem { kind: ItemKind::Webcam, transform: Transform { x: 0.0, y: 0.0, w: 1.0, h: 1.0 } }]
+        vec![SceneItem { kind: ItemKind::Webcam, transform: Transform { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, mirror: false }]
     } else {
         Vec::new()
     };

@@ -34,7 +34,7 @@ use studio_core::scene::{ItemKind, Scene, SceneItem};
 use crate::audio::{level_from_db, pick_audio_device, selectable_names, MeterDiag, MeterEvent};
 use crate::camera::{CameraStep, SharedCamera};
 use crate::diag;
-use crate::preview::{encode_bgra_jpeg, quality_for, PreviewBudget, PreviewOutcome, SizeLog};
+use crate::preview::{encode_bgra_jpeg, item_scale, mirror_bgra_horizontal, quality_for, PreviewBudget, PreviewOutcome, SizeLog};
 use crate::preview_gpu::PreviewGpu;
 use crate::select::{pick_monitor, pick_webcam_preferred, Device};
 use crate::{clamp_volume, to_canvas_rect, AudioChannel, EngineError, EngineStats, StreamConfig, StreamEngine};
@@ -300,10 +300,14 @@ impl ObsEngine {
         scene.add_new_source(SourceInfo::new(id, name, settings, None))
     }
 
-    fn place(&self, item: &SourceItem, t: &studio_core::scene::Transform) -> Result<(), EngineError> {
+    fn place(&self, item: &SourceItem, t: &studio_core::scene::Transform, mirror: bool) -> Result<(), EngineError> {
         let (x, y, w, h) = to_canvas_rect(*t, CANVAS_W, CANVAS_H);
         let info = ObsTransformInfoBuilder::new()
             .set_pos(Vec2::new(x, y))
+            .set_scale({
+                let (sx, sy) = item_scale(mirror);
+                Vec2::new(sx, sy)
+            })
             .set_bounds(Vec2::new(w, h))
             .set_bounds_type(ObsBoundsType::ScaleInner)
             .set_alignment(ObsAlignment::LEFT | ObsAlignment::TOP)
@@ -446,7 +450,7 @@ impl ObsEngine {
                     .add_source(&mut slot.scene, SRC_SCREEN, name, Some(settings))
                     .map_err(|e| self.failed("capture d'écran", e))?;
                 self.configure_screen(&item, &mut slot.issues)?;
-                self.place(&item, &it.transform)?;
+                self.place(&item, &it.transform, false)?;
                 slot.previews.push((index, item));
                 Ok(())
             }
@@ -485,7 +489,7 @@ impl ObsEngine {
                         item
                     }
                 };
-                self.place(&item, &it.transform)?;
+                self.place(&item, &it.transform, it.mirror)?;
                 slot.previews.push((index, item));
                 Ok(())
             }
@@ -494,14 +498,14 @@ impl ObsEngine {
                 let item = self
                     .add_source(&mut slot.scene, SRC_TEXT, name, Some(settings))
                     .map_err(backend)?;
-                self.place(&item, &it.transform)
+                self.place(&item, &it.transform, false)
             }
             ItemKind::Countdown(c) => {
                 let settings = self.text_settings(&c.display(SystemTime::now()))?;
                 let item = self
                     .add_source(&mut slot.scene, SRC_TEXT, name, Some(settings))
                     .map_err(backend)?;
-                self.place(&item, &it.transform)?;
+                self.place(&item, &it.transform, false)?;
                 slot.countdowns.push((c.clone(), item));
                 Ok(())
             }
@@ -603,6 +607,13 @@ impl ObsEngine {
         let Some(frame) = result.frame else { return Ok(PreviewOutcome::Waiting) };
         if self.preview_misses.remove(&item).is_some() || self.preview_notes.remove(&item).is_some() {
             diag::info(&format!("aperçu : élément {item} : image reçue"));
+        }
+        // L'image de la source n'est pas celle de la scène : en miroir, on la retourne ici pour que
+        // l'aperçu intégré montre la même chose que le flux et la fenêtre native.
+        let mut frame = frame;
+        let mirrored = self.current.as_ref().and_then(|k| self.slots.get(k)).and_then(|sl| sl.def.as_ref()).and_then(|d| d.items.get(item)).is_some_and(|it| it.mirror && it.kind == ItemKind::Webcam);
+        if mirrored {
+            mirror_bgra_horizontal(&mut frame.bgra, frame.width, frame.height);
         }
         match encode_bgra_jpeg(&frame.bgra, frame.width, frame.height, quality) {
             Some(jpeg) => Ok(PreviewOutcome::Frame { item: frame.item, jpeg }),

@@ -38,6 +38,8 @@ pub enum ItemKind {
 pub struct SceneItem {
     pub kind: ItemKind,
     pub transform: Transform,
+    /// Image retournée horizontalement (miroir) ; ne concerne que la webcam, désactivé par défaut.
+    pub mirror: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -47,7 +49,7 @@ pub struct Scene {
 }
 
 fn item(kind: ItemKind, transform: Transform) -> SceneItem {
-    SceneItem { kind, transform }
+    SceneItem { kind, transform, mirror: false }
 }
 
 fn scene(name: &str, items: Vec<SceneItem>) -> Scene {

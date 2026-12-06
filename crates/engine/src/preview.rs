@@ -73,6 +73,32 @@ impl PreviewBudget {
     }
 }
 
+/// Échelle horizontale d'un élément de scène : -1 retourne l'image (miroir). Avec des bornes en
+/// `ScaleInner`, libobs 32.1 conserve le signe de l'échelle et garde l'élément à sa place dans
+/// sa boîte (`calculate_bounds_data`, « Makes the item stay in-place in the box if flipped »).
+pub fn item_scale(mirror: bool) -> (f32, f32) {
+    (if mirror { -1.0 } else { 1.0 }, 1.0)
+}
+
+/// Retourne une image BGRA horizontalement, sur place (aperçu intégré d'une webcam en miroir).
+/// Sans effet si le tampon est plus court que `width * height * 4` octets.
+pub fn mirror_bgra_horizontal(bgra: &mut [u8], width: u32, height: u32) {
+    let row = width as usize * 4;
+    if row == 0 || bgra.len() < row * height as usize {
+        return;
+    }
+    for line in bgra.chunks_exact_mut(row).take(height as usize) {
+        let (mut l, mut r) = (0, width as usize - 1);
+        while l < r {
+            for k in 0..4 {
+                line.swap(l * 4 + k, r * 4 + k);
+            }
+            l += 1;
+            r -= 1;
+        }
+    }
+}
+
 /// Encode une image BGRA (4 octets par pixel, sans marge de ligne) en JPEG. `None` si les
 /// dimensions sont nulles, trop grandes pour le format ou incohérentes avec la taille du tampon.
 pub fn encode_bgra_jpeg(bgra: &[u8], width: u32, height: u32, quality: u8) -> Option<Vec<u8>> {

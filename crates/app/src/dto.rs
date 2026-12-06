@@ -76,6 +76,13 @@ pub enum ItemKindDto {
 pub struct SceneItemDto {
     pub kind: ItemKindDto,
     pub transform: TransformDto,
+    /// Miroir de la webcam ; absent des anciens fichiers (donc désactivé) et omis tant qu'il est désactivé.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub mirror: bool,
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -117,6 +124,7 @@ impl From<&Scene> for SceneDto {
                         },
                     },
                     transform: TransformDto::from(&i.transform),
+                    mirror: i.mirror,
                 })
                 .collect(),
         }
@@ -174,7 +182,9 @@ impl SceneDto {
                 h: to_f32("h", t.h)?,
             }
             .clamped();
-            items.push(SceneItem { kind, transform });
+            // Le miroir n'a de sens que pour une webcam : ailleurs il est ignoré.
+            let mirror = it.mirror && kind == ItemKind::Webcam;
+            items.push(SceneItem { kind, transform, mirror });
         }
         Ok(Scene { name, items })
     }

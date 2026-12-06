@@ -1,10 +1,10 @@
 # État
 
-Généré par orchestrator/run-checks.sh le 2026-12-06T15:19:31Z.
+Généré par orchestrator/run-checks.sh le 2026-12-06T16:42:45Z.
 
 ## Critères
 
-Résultat : 33 réussis sur 33.
+Résultat : 34 réussis sur 34.
 
 | Id | Description | État |
 |---|---|---|
@@ -41,6 +41,7 @@ Résultat : 33 réussis sur 33.
 | C31 | Aperçu de la webcam : un aperçu impossible passager (caméra en cours d'ouverture) est réessayé au plus toutes les 3 s et se rétablit, et le journal des redimensionnements de la fenêtre native est limité (une ligne par 500 ms au plus, dernière taille conservée) | réussi |
 | C32 | Vumètres du micro et du jeu (24 segments de -60 à 0 dB, repère de crête, témoin d'écrêtage, graduation, « pas de signal » quand le moteur ne renvoie rien) et menu Paramètres qui regroupe aperçu, caméra et micro, avec diagnostic des niveaux (la mesure réelle par libobs et son unité ne se vérifient que sous Windows) | réussi |
 | C33 | ON AIR en haut du Stream : grisé hors direct, rouge lumineux en direct d'après l'état réel, role status avec libellé En direct ou Hors antenne, sans décalage de mise en page | réussi |
+| C34 | Miroir de la webcam : option par élément Webcam (désactivée par défaut, enregistrée dans scenes.json, anciens fichiers lisibles, ignorée hors webcam), échelle horizontale négative dans la scène et image d'aperçu retournée ; ON AIR agrandi et badge En direct supprimé (le rendu réel du miroir sous Windows ne se vérifie pas ici) | réussi |
 
 ## Tâches
 

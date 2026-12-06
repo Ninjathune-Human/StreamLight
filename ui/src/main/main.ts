@@ -70,7 +70,6 @@ function main(): void {
   const cadre = $('cadre');
   const direct = $('direct');
   const directTexte = $('direct-texte');
-  const badgeDirect = $('badge-direct');
   const onAir = $('on-air');
 
   // ---------------------------------------------------------------- annonces d'erreur
@@ -124,7 +123,6 @@ function main(): void {
   function renderMode(): void {
     const mode = status.streaming ? 'streaming' : state.selected !== null ? 'editing' : 'idle';
     app.dataset.mode = mode;
-    badgeDirect.hidden = !status.streaming;
     // « ON AIR » suit l'état réel du direct (status.streaming), jamais le clic sur le bouton.
     onAir.dataset.actif = String(status.streaming);
     onAir.setAttribute('aria-label', status.streaming ? 'En direct' : 'Hors antenne');
@@ -519,6 +517,7 @@ function main(): void {
   const outilLabel = $('outil-label');
   const outilChamp = $<HTMLInputElement>('outil-champ');
   const outilSupprimer = $('outil-supprimer');
+  const outilMiroir = $('outil-miroir');
 
   function selectedItem(): SceneItem | undefined {
     return state.selected === null ? undefined : currentScene(state)?.items[state.selected];
@@ -533,6 +532,9 @@ function main(): void {
     const k = it.kind;
     const editable = k.type === 'Text' || k.type === 'Countdown';
     outilChamp.hidden = !editable;
+    // Miroir : propre à l'élément Webcam de la scène (la source est partagée entre les scènes).
+    outilMiroir.hidden = k.type !== 'Webcam';
+    outilMiroir.setAttribute('aria-pressed', String(it.mirror === true));
     outilLabel.textContent = k.type === 'Text' ? 'Texte' : k.type === 'Countdown' ? 'Durée en minutes' : k.type === 'Screen' ? 'Écran' : 'Webcam';
     if (k.type === 'Text') {
       outilChamp.inputMode = 'text';
@@ -629,6 +631,13 @@ function main(): void {
     persist();
   }
   outilSupprimer.addEventListener('click', deleteSelected);
+  outilMiroir.addEventListener('click', () => {
+    const it = selectedItem();
+    if (state.selected === null || it?.kind.type !== 'Webcam') return;
+    dispatch({ type: 'setMirror', index: state.selected, mirror: it.mirror !== true });
+    renderTools(false);
+    persist();
+  });
   document.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Delete' && ev.key !== 'Backspace') return;
     if (state.selected === null) return;

@@ -1998,7 +1998,7 @@ test('aperçu : cadence de 100 ms hors direct, 250 ms ou plus pendant le direct'
   expect(idle).toBeGreaterThanOrEqual(6);
   expect(idle).toBeLessThanOrEqual(12);
   await direct(page).click();
-  await expect(page.locator('#badge-direct')).toBeVisible({ timeout: 5000 });
+  await expect(page.locator('#on-air')).toHaveAttribute('data-actif', 'true', { timeout: 5000 });
   await page.waitForTimeout(600);
   const t1 = (await calls(page, 'get_preview')).length;
   await page.waitForTimeout(1000);
@@ -2178,4 +2178,47 @@ test('ON AIR : grisé au repos, rouge et lumineux en direct, de retour au gris �
   await direct(page).click();
   await expect(onAir).toHaveAttribute('data-actif', 'false', { timeout: 5000 });
   await expect(onAir).toHaveAttribute('aria-label', 'Hors antenne');
+});
+
+test('ON AIR : deux fois plus gros, et plus aucun badge « En direct » sur l\'aperçu', async ({ page }) => {
+  await open(page);
+  const onAir = page.locator('#on-air');
+  const taille = await onAir.evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
+  expect(taille).toBeGreaterThanOrEqual(24);
+  await expect(page.locator('#badge-direct')).toHaveCount(0);
+  await expect(page.locator('#scene-zone')).not.toContainText('En direct');
+  await direct(page).click();
+  await expect(onAir).toHaveAttribute('data-actif', 'true', { timeout: 5000 });
+  await expect(page.locator('#scene-zone')).not.toContainText('En direct');
+  // Dans la fenêtre, jamais de débordement horizontal.
+  const b = await box(onAir);
+  expect(b.x).toBeGreaterThanOrEqual(0);
+  expect(b.x + b.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+});
+
+test('miroir de la webcam : bascule du panneau de l\'élément, désactivée par défaut, enregistrée', async ({ page }) => {
+  await open(page, '?scene=Jeu%20%2B%20Webcam');
+  const miroir = page.locator('#outil-miroir');
+  // Seule la webcam propose le miroir.
+  await selectItem(page, 'screen');
+  await expect(miroir).toBeHidden();
+  await selectItem(page, 'webcam');
+  await expect(miroir).toBeVisible();
+  await expect(miroir).toHaveText('Miroir');
+  await expect(miroir).toHaveAttribute('aria-pressed', 'false');
+  expect((await box(miroir)).height).toBeGreaterThanOrEqual(43.9);
+  await miroir.click();
+  await expect(miroir).toHaveAttribute('aria-pressed', 'true');
+  const dernier = async () => {
+    const c = (await calls(page, 'save_scene')).at(-1)!.args as { scene: { items: Array<{ kind: { type: string }; mirror?: boolean }> } };
+    return c.scene.items.map((i) => [i.kind.type, i.mirror === true]);
+  };
+  await expect.poll(dernier).toEqual([['Screen', false], ['Webcam', true]]);
+  // L'option tient à l'élément : reselectionné, le bouton garde son état.
+  await selectItem(page, 'screen');
+  await selectItem(page, 'webcam');
+  await expect(miroir).toHaveAttribute('aria-pressed', 'true');
+  await miroir.click();
+  await expect(miroir).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(dernier).toEqual([['Screen', false], ['Webcam', false]]);
 });

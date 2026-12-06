@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="fr"><meta charset="utf-8">
+<style>
+/*POLICES*/
+html, body { margin: 0; background: #0d0d11; }
+canvas { display: block; }
+</style>
+<canvas id="c" width="1920" height="1080"></canvas>
+<script>
+// Thème Nocturne : rendu(t) dessine l'image à l'instant t (en secondes).
+// Boucle sans raccord : toutes les animations sont périodiques, de période 10 s, 5 s ou 2 s.
+const W = 1920, H = 1080, TAU = Math.PI * 2, DUREE = 10;
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+
+const VIOLET = '125,70,255', CYAN = '90,215,230', BLEU = '60,90,255';
+
+// Réglages par écran : k = nombre de tours de dérive par boucle, dir = sens des anneaux, balayage = passages du filet lumineux par boucle.
+const ECRANS = {
+  starting: { k: 2, anneaux: 1, periodeAnneau: 5, grain: 2, sensGrain: 1, balayage: 2, lueur: 1.0,
+    titre: 'Le direct commence bientôt', compte: '05:00', sous: 'Nom de la chaîne' },
+  pause: { k: 1, anneaux: 0, periodeAnneau: 10, grain: 1, sensGrain: 1, balayage: 1, lueur: 0.78,
+    titre: 'Pause', compte: '05:00', sous: 'Retour dans quelques minutes' },
+  ending: { k: 1, anneaux: -1, periodeAnneau: 10, grain: 1, sensGrain: -1, balayage: 1, lueur: 0.66,
+    titre: 'Merci d’avoir regardé', compte: '', sous: 'À très bientôt' },
+};
+
+function mulberry32(a) {
+  return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+}
+const hasard = mulberry32(20261206);
+
+function calque() { const c = document.createElement('canvas'); c.width = W; c.height = H; return c; }
+
+// Couches fixes, construites une seule fois.
+function grille(alpha) {
+  const c = calque(), g = c.getContext('2d');
+  g.strokeStyle = `rgba(255,255,255,${alpha})`; g.lineWidth = 1;
+  g.beginPath();
+  for (let x = 0; x <= W; x += 96) { g.moveTo(x + .5, 0); g.lineTo(x + .5, H); }
+  for (let y = 0; y <= H; y += 96) { g.moveTo(0, y + .5); g.lineTo(W, y + .5); }
+  g.stroke();
+  g.globalCompositeOperation = 'destination-in';
+  const m = g.createRadialGradient(W / 2, H / 2, 120, W / 2, H / 2, 1150);
+  m.addColorStop(0, 'rgba(0,0,0,1)'); m.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = m; g.fillRect(0, 0, W, H);
+  return c;
+}
+const grilleFine = grille(0.05), grilleVive = grille(0.22);
+const balai = calque(), balaiCtx = balai.getContext('2d');
+
+const cadre = (() => {
+  const c = calque(), g = c.getContext('2d');
+  const v = g.createRadialGradient(W / 2, H / 2, 380, W / 2, H / 2, 1180);
+  v.addColorStop(0, 'rgba(6,6,10,0)'); v.addColorStop(1, 'rgba(6,6,10,.62)');
+  g.fillStyle = v; g.fillRect(0, 0, W, H);
+  return c;
+})();
+
+const bruit = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const g = c.getContext('2d'), d = g.createImageData(256, 256);
+  for (let i = 0; i < d.data.length; i += 4) { const v = 128 + (hasard() - .5) * 90; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = 255; }
+  g.putImageData(d, 0, 0);
+  return ctx.createPattern(c, 'repeat');
+})();
+
+const particules = Array.from({ length: 74 }, () => ({
+  x: hasard() * W, y: hasard() * H, r: 0.8 + hasard() * 1.9,
+  phase: hasard() * TAU, k: 1 + Math.floor(hasard() * 3),
+  teinte: [VIOLET, CYAN, '239,238,233'][Math.floor(hasard() * 3)],
+}));
+
+function lueur(x, y, r, rvb, a) {
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, `rgba(${rvb},${a})`); g.addColorStop(.5, `rgba(${rvb},${a * .35})`); g.addColorStop(1, `rgba(${rvb},0)`);
+  ctx.fillStyle = g; ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
+}
+
+function coins(alpha) {
+  const m = 72, l = 64;
+  ctx.strokeStyle = `rgba(239,238,233,${alpha})`; ctx.lineWidth = 2; ctx.lineCap = 'square';
+  ctx.beginPath();
+  ctx.moveTo(m, m + l); ctx.lineTo(m, m); ctx.lineTo(m + l, m);
+  ctx.moveTo(W - m - l, m); ctx.lineTo(W - m, m); ctx.lineTo(W - m, m + l);
+  ctx.moveTo(m, H - m - l); ctx.lineTo(m, H - m); ctx.lineTo(m + l, H - m);
+  ctx.moveTo(W - m - l, H - m); ctx.lineTo(W - m, H - m); ctx.lineTo(W - m, H - m - l);
+  ctx.stroke();
+}
+
+function rendu(t, nom, avecTextes) {
+  const e = ECRANS[nom], ph = t / DUREE;          // ph : 0 à 1 sur la boucle
+  ctx.globalCompositeOperation = 'source-over';
+  const fond = ctx.createLinearGradient(0, 0, 0, H);
+  fond.addColorStop(0, '#0f0f15'); fond.addColorStop(1, '#0a0a0e');
+  ctx.fillStyle = fond; ctx.fillRect(0, 0, W, H);
+
+  // Lueurs qui dérivent
+  ctx.globalCompositeOperation = 'lighter';
+  const souffle = 1 + 0.12 * Math.sin(TAU * e.k * ph), a = e.lueur * souffle;
+  lueur(1120 + 380 * Math.sin(TAU * e.k * ph + .5), 430 + 170 * Math.sin(TAU * 2 * e.k * ph + 1.1), 820, VIOLET, .34 * a);
+  lueur(700 + 430 * Math.sin(TAU * e.k * ph + 3.6), 720 + 150 * Math.cos(TAU * e.k * ph + .3), 560, CYAN, .13 * a);
+  lueur(960 + 520 * Math.cos(TAU * e.k * ph + 2.2), 250 + 120 * Math.sin(TAU * e.k * ph + 4.1), 640, BLEU, .12 * a);
+  ctx.globalCompositeOperation = 'source-over';
+
+  // Quadrillage et filet lumineux qui le révèle en passant
+  ctx.drawImage(grilleFine, 0, 0);
+  const y = ((e.balayage * ph) % 1) * (H + 460) - 230;
+  balaiCtx.globalCompositeOperation = 'source-over'; balaiCtx.clearRect(0, 0, W, H);
+  balaiCtx.drawImage(grilleVive, 0, 0);
+  balaiCtx.globalCompositeOperation = 'destination-in';
+  const bande = balaiCtx.createLinearGradient(0, y - 230, 0, y + 230);
+  bande.addColorStop(0, 'rgba(0,0,0,0)'); bande.addColorStop(.5, 'rgba(0,0,0,1)'); bande.addColorStop(1, 'rgba(0,0,0,0)');
+  balaiCtx.fillStyle = bande; balaiCtx.fillRect(0, 0, W, H);
+  ctx.drawImage(balai, 0, 0);
+
+  // Anneaux : qui s'élargissent (Démarrage), se resserrent (Fin) ou respirent (Pause)
+  ctx.lineWidth = 2;
+  if (e.anneaux !== 0) {
+    for (const decal of [0, .5]) {
+      let p = ((t / e.periodeAnneau) + decal) % 1;
+      const r = e.anneaux > 0 ? 140 + 900 * p : 1040 - 900 * p;
+      const al = 0.34 * Math.sin(Math.PI * p) * (e.anneaux > 0 ? (1 - p) : (0.25 + p * .75));
+      ctx.strokeStyle = `rgba(${e.anneaux > 0 ? '170,130,255' : CYAN},${Math.max(al, 0)})`;
+      ctx.beginPath(); ctx.arc(W / 2, H / 2, r, 0, TAU); ctx.stroke();
+    }
+  } else {
+    const r = 400 + 34 * Math.sin(TAU * ph);
+    const d = ctx.createRadialGradient(W / 2, H / 2, r * .2, W / 2, H / 2, r);
+    d.addColorStop(0, 'rgba(125,70,255,.10)'); d.addColorStop(1, 'rgba(125,70,255,0)');
+    ctx.fillStyle = d; ctx.beginPath(); ctx.arc(W / 2, H / 2, r, 0, TAU); ctx.fill();
+    ctx.strokeStyle = `rgba(170,130,255,${0.16 + 0.06 * Math.sin(TAU * ph)})`;
+    ctx.beginPath(); ctx.arc(W / 2, H / 2, r, 0, TAU); ctx.stroke();
+  }
+
+  // Particules : montent ou descendent d'un nombre entier de hauteurs par boucle
+  for (const p of particules) {
+    const yy = (((p.y - e.sensGrain * e.grain * H * ph) % H) + H) % H;
+    const al = 0.30 + 0.28 * Math.sin(TAU * p.k * ph + p.phase);
+    ctx.fillStyle = `rgba(${p.teinte},${al * .22})`; ctx.beginPath(); ctx.arc(p.x, yy, p.r * 4, 0, TAU); ctx.fill();
+    ctx.fillStyle = `rgba(${p.teinte},${al})`; ctx.beginPath(); ctx.arc(p.x, yy, p.r, 0, TAU); ctx.fill();
+  }
+
+  // Vignette, coins de viseur, grain fixe contre les bandes de dégradé
+  ctx.drawImage(cadre, 0, 0);
+  coins(0.24 + 0.08 * Math.sin(TAU * 2 * ph));
+  ctx.globalCompositeOperation = 'overlay'; ctx.globalAlpha = .05; ctx.fillStyle = bruit; ctx.fillRect(0, 0, W, H);
+  ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+
+  if (avecTextes) textes(e);
+}
+
+function textes(e) {
+  ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = '#efeee9'; ctx.font = '600 92px Fraunces, serif';
+  ctx.fillText(e.titre, W / 2, 330);
+  if (e.compte) { ctx.font = '600 210px Inter, sans-serif'; ctx.letterSpacing = '6px'; ctx.fillText(e.compte, W / 2, 640); ctx.letterSpacing = '0px'; }
+  ctx.fillStyle = 'rgba(239,238,233,.66)'; ctx.font = '400 38px Inter, sans-serif';
+  ctx.fillText(e.sous, W / 2, e.compte ? 740 : 560);
+}
+
+window.pret = Promise.all([
+  document.fonts.load('600 92px Fraunces'), document.fonts.load('600 210px Inter'), document.fonts.load('400 38px Inter'),
+]);
+window.rendu = rendu;
+window.image = (type, q) => cv.toDataURL(type, q);
+</script>
+</html>

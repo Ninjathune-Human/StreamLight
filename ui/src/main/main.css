@@ -123,16 +123,10 @@ h1, h2, p, dl, dd { margin: 0; }
 @media (max-width: 640px) { .scene-zone { padding: calc(var(--poignee) + 6px); margin-inline: calc(var(--gouttiere) * -1); } }
 .cadre {
   position: relative; aspect-ratio: 16 / 9; margin-inline: auto;
-  inline-size: min(100%, calc((100dvh - 360px) * 16 / 9)); min-inline-size: min(100%, 280px);
+  inline-size: min(100%, calc((100dvh - 380px) * 16 / 9)); min-inline-size: min(100%, 280px);
   background: var(--toile); box-shadow: 0 0 0 1px var(--toile-ligne);
   -webkit-user-select: none; user-select: none;
 }
-.badge-direct {
-  position: absolute; inset-block-start: 12px; inset-inline-start: 14px; display: inline-flex; align-items: center; gap: 8px;
-  padding: 4px 10px; border-radius: 99px; background: var(--danger); color: var(--on-danger); font-size: .75rem; font-weight: 500; letter-spacing: .08em; text-transform: uppercase;
-}
-.badge-direct .pastille { background: currentColor; animation: pulse 1.4s ease-in-out infinite; }
-@keyframes pulse { 50% { opacity: .3; } }
 .item {
   position: absolute; touch-action: none; cursor: grab; outline: 0;
   color: var(--toile-texte); -webkit-tap-highlight-color: transparent;
@@ -347,6 +341,6 @@ input[type="range"]:focus-visible { outline: 2px solid var(--focus); outline-off
 .vu[data-absent="true"] .vu-etat { visibility: visible; }
 
 /* ON AIR : suit l'état réel du direct ; même cadre dans les deux états, seules les couleurs changent */
-.on-air { justify-self: start; display: inline-flex; align-items: center; padding: 4px 14px; border-radius: 99px; box-shadow: inset 0 0 0 1px var(--line); color: var(--text-2); font: 500 .8125rem/1.2 var(--sans); letter-spacing: .24em; text-transform: uppercase; }
-.on-air[data-actif="true"] { color: var(--danger); box-shadow: inset 0 0 0 1px var(--danger), 0 0 14px rgba(226, 60, 50, .45); text-shadow: 0 0 10px rgba(226, 60, 50, .7); }
-@media (prefers-color-scheme: dark) { .on-air[data-actif="true"] { box-shadow: inset 0 0 0 1px var(--danger), 0 0 16px rgba(226, 118, 107, .5); text-shadow: 0 0 10px rgba(226, 118, 107, .75); } }
+.on-air { justify-self: start; display: inline-flex; align-items: center; margin-block: -6px; padding: 6px 24px; border-radius: 99px; box-shadow: inset 0 0 0 2px var(--line); color: var(--text-2); font: 500 1.5rem/1.2 var(--sans); letter-spacing: .24em; text-transform: uppercase; }
+.on-air[data-actif="true"] { color: var(--danger); box-shadow: inset 0 0 0 2px var(--danger), 0 0 24px rgba(226, 60, 50, .45); text-shadow: 0 0 16px rgba(226, 60, 50, .7); }
+@media (prefers-color-scheme: dark) { .on-air[data-actif="true"] { box-shadow: inset 0 0 0 2px var(--danger), 0 0 26px rgba(226, 118, 107, .5); text-shadow: 0 0 16px rgba(226, 118, 107, .75); } }
