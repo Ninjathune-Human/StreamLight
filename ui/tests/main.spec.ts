@@ -2078,3 +2078,27 @@ test('mixeur : curseurs, muet, niveaux en direct et choix du micro avec encoche'
   await options.first().click();
   expect((await calls(page, 'set_microphone')).at(-1)!.args).toEqual({ name: null });
 });
+
+test('aperçu de la webcam : un « impossible » passager se rétablit tout seul, un échec durable est réessayé toutes les 3 s au plus', async ({ page }) => {
+  await open(page, '?scene=Jeu%20%2B%20Webcam');
+  const webcamIndex = await page.evaluate(() => [...document.querySelectorAll('#cadre > .item')].findIndex((e) => (e as HTMLElement).dataset.kind === 'webcam'));
+  const setUnavailable = (reason: string | null) =>
+    page.evaluate((r) => (window as unknown as { __mock: { setPreviewUnavailable(r: string | null): void } }).__mock.setPreviewUnavailable(r), reason);
+  await expect(page.locator('#cadre .item[data-kind="webcam"] img.apercu')).toHaveCount(1, { timeout: 5000 });
+  // La caméra s'ouvre : « pas encore de taille » puis l'image.
+  await setUnavailable("La source n'a pas encore de taille (0 x 0).");
+  await expect(page.locator('#cadre .item[data-kind="webcam"] .etiquette')).toHaveText('Webcam : aperçu impossible', { timeout: 5000 });
+  await setUnavailable(null);
+  await expect(page.locator('#cadre .item[data-kind="webcam"] .etiquette')).toHaveText('Webcam', { timeout: 6000 });
+  await expect(page.locator('#cadre .item[data-kind="webcam"] img.apercu')).toHaveCount(1);
+  await expect(page.locator('#apercu-etat')).toHaveText('');
+
+  // Échec durable : jamais plus d'une demande toutes les 3 s pour la webcam.
+  await setUnavailable("La source n'a pas encore de taille (0 x 0).");
+  await expect(page.locator('#cadre .item[data-kind="webcam"] .etiquette')).toHaveText('Webcam : aperçu impossible', { timeout: 5000 });
+  const before = (await calls(page, 'get_preview')).length;
+  await page.waitForTimeout(7000);
+  const webcamCalls = (await calls(page, 'get_preview')).slice(before).filter((c) => (c.args as { item: number }).item === webcamIndex);
+  expect(webcamCalls.length).toBeGreaterThanOrEqual(1);
+  expect(webcamCalls.length).toBeLessThanOrEqual(3);
+});

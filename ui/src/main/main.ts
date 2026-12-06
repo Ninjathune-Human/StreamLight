@@ -1341,7 +1341,10 @@ function main(): void {
   let apercuReset = false;
   let apercuNext = 0;
   let apercuScene: string | null = null;
-  const apercuImpossibles = new Set<number>();
+  // Un « aperçu impossible » n'est pas définitif (la caméra met un moment à s'ouvrir) : l'élément est
+  // réessayé après ce délai, sans jamais boucler.
+  const APERCU_RETRY_MS = 3000;
+  const apercuImpossibles = new Map<number, number>();
   function clearImpossibles(): void {
     apercuImpossibles.clear();
     const items = currentScene(state)?.items ?? [];
@@ -1395,7 +1398,8 @@ function main(): void {
       clearImpossibles();
     }
     const delay = status.streaming ? 250 : 100;
-    const sources = previewSources().filter((i) => !apercuImpossibles.has(i));
+    const nowMs = Date.now();
+    const sources = previewSources().filter((i) => (apercuImpossibles.get(i) ?? 0) <= nowMs);
     if (!apercuOn || document.visibilityState === 'hidden' || !statusKnown || sources.length === 0) return 500;
     const item = sources[apercuNext++ % sources.length]!;
     const reset = apercuReset;
@@ -1407,7 +1411,7 @@ function main(): void {
         apercuEtat.textContent = p.off;
         paintApercuBascule();
       } else if (p.unavailable !== undefined && p.item !== undefined) {
-        apercuImpossibles.add(p.item);
+        apercuImpossibles.set(p.item, Date.now() + APERCU_RETRY_MS);
         apercuEtat.textContent = p.unavailable;
         const target = itemEls()[p.item];
         const it = currentScene(state)?.items[p.item];
@@ -1419,6 +1423,14 @@ function main(): void {
         const target = itemEls()[p.item];
         const kind = currentScene(state)?.items[p.item]?.kind.type;
         if (target && (kind === 'Screen' || kind === 'Webcam')) {
+          // Une image arrive : la note « impossible » éventuelle est effacée et l'élément repeint.
+          apercuImpossibles.delete(p.item);
+          if (target.dataset.apercuNote !== undefined) {
+            delete target.dataset.apercuNote;
+            const it = currentScene(state)?.items[p.item];
+            if (it) paintContent(target, it);
+            if (!apercuImpossibles.size) apercuEtat.textContent = '';
+          }
           const inner = target.querySelector('.item-contenu')!;
           let img = inner.querySelector<HTMLImageElement>('img.apercu');
           if (!img) {

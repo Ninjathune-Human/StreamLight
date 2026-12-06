@@ -110,3 +110,22 @@ fn encodage_jpeg_valide_et_refus_des_tailles_incoherentes() {
     assert!(encode_bgra_jpeg(&px, 65, 36, 60).is_none(), "tampon trop court");
     assert!(encode_bgra_jpeg(&px, 70_000, 1, 60).is_none(), "trop large pour JPEG");
 }
+
+#[test]
+fn le_journal_des_tailles_ne_suit_pas_chaque_pixel_et_garde_la_derniere() {
+    use std::time::{Duration, Instant};
+    use studio_engine::preview::SizeLog;
+    let t0 = Instant::now();
+    let mut log = SizeLog::default();
+    assert_eq!(log.note(t0, 800, 600), Some((800, 600)), "la première taille est écrite");
+    let mut written = 0;
+    for i in 1..=600u32 {
+        if log.note(t0 + Duration::from_millis(i as u64), 800 + i, 600).is_some() {
+            written += 1;
+        }
+    }
+    assert_eq!(written, 1, "600 tailles en 600 ms : une seule ligne de plus");
+    assert_eq!(log.flush(), Some((1400, 600)), "la dernière taille n'est pas perdue");
+    assert_eq!(log.flush(), None);
+    assert!(log.note(t0 + Duration::from_secs(5), 1000, 700).is_some(), "après un repos on réécrit");
+}

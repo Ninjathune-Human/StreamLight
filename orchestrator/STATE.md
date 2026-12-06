@@ -1,10 +1,10 @@
 # État
 
-Généré par orchestrator/run-checks.sh le 2026-12-06T09:33:39Z.
+Généré par orchestrator/run-checks.sh le 2026-12-06T13:41:25Z.
 
 ## Critères
 
-Résultat : 30 réussis sur 30.
+Résultat : 31 réussis sur 31.
 
 | Id | Description | État |
 |---|---|---|
@@ -38,6 +38,7 @@ Résultat : 30 réussis sur 30.
 | C28 | Fenêtre d'aperçu native : entrée dans le menu Statistiques, attache, redimensionnement et retrait de l'affichage, géométrie mémorisée, retrait avant destruction de la fenêtre (le rendu GPU et la fenêtre Tauri ne se vérifient que sous Windows) | réussi |
 | C29 | Webcam partagée : une seule source webcam pour toutes les scènes, la caméra n'est ouverte qu'une fois (modèle d'une caméra DirectShow exclusive, moteur factice qui refuse une seconde ouverture ; la réouverture réelle ne se vérifie que sous Windows) | réussi |
 | C30 | Choix du micro et mixeur visible : choix explicite (Broadcast et périphériques virtuels choisissables, repli sur le défaut si absent), enregistrement dans audio.json, muet, niveaux en direct, menu avec encoche, curseurs (la mesure réelle par libobs et le changement de périphérique à chaud ne se vérifient que sous Windows) | réussi |
+| C31 | Aperçu de la webcam : un aperçu impossible passager (caméra en cours d'ouverture) est réessayé au plus toutes les 3 s et se rétablit, et le journal des redimensionnements de la fenêtre native est limité (une ligne par 500 ms au plus, dernière taille conservée) | réussi |
 
 ## Tâches
 

@@ -88,3 +88,34 @@ pub fn encode_bgra_jpeg(bgra: &[u8], width: u32, height: u32, quality: u8) -> Op
     jpeg_encoder::Encoder::new(&mut out, quality).encode(&rgb, w, h, jpeg_encoder::ColorType::Rgb).ok()?;
     Some(out)
 }
+
+/// Limite le journal des redimensionnements de la fenêtre native : une ligne au plus par intervalle,
+/// et la dernière taille n'est jamais perdue (`flush` à la fermeture).
+#[derive(Debug, Default)]
+pub struct SizeLog {
+    last: Option<std::time::Instant>,
+    pending: Option<(u32, u32)>,
+}
+
+impl SizeLog {
+    pub const INTERVAL: std::time::Duration = std::time::Duration::from_millis(500);
+
+    /// Note une taille ; rend `Some(taille)` quand il faut écrire une ligne maintenant.
+    pub fn note(&mut self, now: std::time::Instant, width: u32, height: u32) -> Option<(u32, u32)> {
+        let due = self.last.is_none_or(|t| now.duration_since(t) >= Self::INTERVAL);
+        if due {
+            self.last = Some(now);
+            self.pending = None;
+            Some((width, height))
+        } else {
+            self.pending = Some((width, height));
+            None
+        }
+    }
+
+    /// Dernière taille non écrite, s'il y en a une.
+    pub fn flush(&mut self) -> Option<(u32, u32)> {
+        self.last = None;
+        self.pending.take()
+    }
+}

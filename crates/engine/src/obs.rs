@@ -34,7 +34,7 @@ use studio_core::scene::{ItemKind, Scene, SceneItem};
 use crate::audio::{level_from_db, pick_audio_device, selectable_names};
 use crate::camera::{CameraStep, SharedCamera};
 use crate::diag;
-use crate::preview::{encode_bgra_jpeg, quality_for, PreviewBudget, PreviewOutcome};
+use crate::preview::{encode_bgra_jpeg, quality_for, PreviewBudget, PreviewOutcome, SizeLog};
 use crate::preview_gpu::PreviewGpu;
 use crate::select::{pick_monitor, pick_webcam_preferred, Device};
 use crate::{clamp_volume, to_canvas_rect, AudioChannel, EngineError, EngineStats, StreamConfig, StreamEngine};
@@ -139,6 +139,8 @@ pub struct ObsEngine {
     webcam_names: RefCell<Vec<String>>,
     /// Affichage natif du programme (fenêtre d'aperçu), s'il y en a un.
     native_display: Option<ObsDisplayRef>,
+    /// Journal des redimensionnements de la fenêtre native, limité (une ligne par 500 ms au plus).
+    native_size_log: SizeLog,
     /// UNE source webcam pour toutes les scènes (une caméra DirectShow ne s'ouvre qu'une fois) : chaque
     /// scène qui en a besoin y ajoute cette même source, la caméra reste ouverte d'une scène à l'autre.
     webcam_src: RefCell<Option<ObsSourceRef>>,
@@ -224,6 +226,7 @@ impl ObsEngine {
             webcam_pref: None,
             webcam_names: RefCell::new(Vec::new()),
             native_display: None,
+            native_size_log: SizeLog::default(),
             webcam_src: RefCell::new(None),
             camera: RefCell::new(SharedCamera::default()),
             webcam_issues: RefCell::new(Vec::new()),
@@ -684,7 +687,9 @@ impl StreamEngine for ObsEngine {
             // Fenêtre réduite : rien à redimensionner, la taille nulle est refusée par libobs.
             return Ok(());
         }
-        diag::info(&format!("aperçu natif : taille {width}x{height} px"));
+        if let Some((w, h)) = self.native_size_log.note(std::time::Instant::now(), width, height) {
+            diag::info(&format!("aperçu natif : taille {w}x{h} px"));
+        }
         display.set_size(width, height).map_err(|e| {
             diag::warn(&format!("aperçu natif : redimensionnement refusé : {e}"));
             EngineError::Backend(format!("redimensionnement refusé : {e}"))
@@ -693,6 +698,9 @@ impl StreamEngine for ObsEngine {
 
     fn native_preview_detach(&mut self) {
         let Some(display) = self.native_display.take() else { return };
+        if let Some((w, h)) = self.native_size_log.flush() {
+            diag::info(&format!("aperçu natif : taille finale {w}x{h} px"));
+        }
         diag::info("aperçu natif : retrait de l'affichage avant la destruction de la fenêtre");
         match self.context.remove_display(&display) {
             Ok(()) => diag::info("aperçu natif : affichage retiré"),
