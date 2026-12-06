@@ -1,10 +1,10 @@
 # État
 
-Généré par orchestrator/run-checks.sh le 2026-12-06T19:26:52Z.
+Généré par orchestrator/run-checks.sh le 2026-12-06T21:07:02Z.
 
 ## Critères
 
-Résultat : 36 réussis sur 36.
+Résultat : 37 réussis sur 37.
 
 | Id | Description | État |
 |---|---|---|
@@ -39,11 +39,12 @@ Résultat : 36 réussis sur 36.
 | C29 | Webcam partagée : une seule source webcam pour toutes les scènes, la caméra n'est ouverte qu'une fois (modèle d'une caméra DirectShow exclusive, moteur factice qui refuse une seconde ouverture ; la réouverture réelle ne se vérifie que sous Windows) | réussi |
 | C30 | Choix du micro et mixeur visible : choix explicite (Broadcast et périphériques virtuels choisissables, repli sur le défaut si absent), enregistrement dans audio.json, muet, niveaux en direct, menu avec encoche, curseurs (la mesure réelle par libobs et le changement de périphérique à chaud ne se vérifient que sous Windows) | réussi |
 | C31 | Le journal des redimensionnements de la fenêtre native est limité (une ligne par 500 ms au plus, dernière taille conservée) | réussi |
-| C32 | Vumètres du micro et du jeu (24 segments de -60 à 0 dB, repère de crête, témoin d'écrêtage, graduation, « pas de signal » quand le moteur ne renvoie rien) et menu Paramètres qui regroupe caméra et micro, avec diagnostic des niveaux (la mesure réelle par libobs et son unité ne se vérifient que sous Windows) | réussi |
-| C33 | ON AIR en haut du Stream : grisé hors direct, rouge lumineux en direct d'après l'état réel, role status avec libellé En direct ou Hors antenne, sans décalage de mise en page | réussi |
-| C34 | Miroir de la webcam : option par élément Webcam (désactivée par défaut, enregistrée dans scenes.json, anciens fichiers lisibles, ignorée hors webcam), échelle horizontale négative dans la scène (flux Twitch, fenêtre native et cadre Résultat suivent) ; ON AIR agrandi et badge En direct supprimé (le rendu réel du miroir sous Windows ne se vérifie pas ici) | réussi |
+| C32 | Vumètres du micro et du jeu à deux barres de 24 segments de -60 à 0 dB (mêmes valeurs sur les deux barres en attendant les niveaux par canal), repère de crête, témoin d'écrêtage, graduation, « pas de signal » quand le moteur ne renvoie rien, tranches de mixeur avec fader vertical et bouton Actif/Coupé, et menu Paramètres qui regroupe caméra et micro, avec diagnostic des niveaux (la mesure réelle par libobs et son unité ne se vérifient que sous Windows) | réussi |
+| C33 | ON AIR et état du flux sur la vidéo Résultat : bandeau plat collé au-dessus du cadre et de sa largeur, grisé hors direct, rouge en direct d'après l'état réel, role status avec libellé En direct ou Hors antenne, sans décalage ni recouvrement du rectangle natif ; durée du direct dans la barre du haut ; état du flux (stable, images perdues, débit nul, débit, spectateurs, mesures du moteur seulement si elles existent) visible sans clic, logique pure testée à part | réussi |
+| C34 | Miroir de la webcam : option par élément Webcam (désactivée par défaut, enregistrée dans scenes.json, anciens fichiers lisibles, ignorée hors webcam), échelle horizontale négative dans la scène (flux Twitch, fenêtre native et cadre Résultat suivent) ; badge En direct supprimé et ON AIR en bandeau plat sur le Résultat depuis R1 (le rendu réel du miroir sous Windows ne se vérifie pas ici) | réussi |
 | C35 | Aperçu natif intégré : cadre Résultat dans la fenêtre principale (rectangle signalé en pixels physiques, suivi du redimensionnement et du défilement, masqué sous un menu ou une boîte de dialogue), affichage libobs enfant de la fenêtre principale, Détacher et Rattacher, plan et résultat côte à côte en large et empilés en étroit en 16:9 (le rendu, l'échelle d'écran, le second écran et l'ordre des fenêtres ne se vérifient que sous Windows) | réussi |
 | C36 | Scènes animées : élément Fond (plein cadre, au plus bas, fixe), chargeur de thèmes (livrés et utilisateur, l'utilisateur prévaut, thème invalide ignoré avec journal), scène Pause avant Fin, migration de scenes.json en version 2 (ajoute Pause et Fond, une seule fois, ancien fichier gardé), menu Thème avec encoche, option Couper le micro en Pause (désactivée par défaut), compte à rebours en durée (départ à pleine durée au lancement du direct et à chaque arrivée de sa scène, relancé si la durée change, retour à la durée entière à l'arrêt), thème Nocturne conforme (rien du rendu libobs, de la boucle sans raccord, du décodage matériel ni de l'installateur ne se vérifie sous Linux) | réussi |
+| C37 | Régie R1 (interface seule) : pleine fenêtre et séparateur déplaçable et mémorisé, ON AIR collé à la vidéo Résultat, durée et état du flux visibles, scènes en vignettes (touches 1 à 9), calques avec réglage de l'élément, tranches de mixeur et vumètres à deux barres, menu Paramètres unique (caméra, micro, pause, iPad), Archivo et jetons sombres, rectangle de la vidéo native suivant le séparateur en pixels physiques (le rendu réel de la vidéo, la fluidité et la lisibilité d'Archivo ne se vérifient que sous Windows) | réussi |
 
 ## Tâches
 
