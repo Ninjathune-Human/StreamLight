@@ -1,5 +1,6 @@
 // Vignette d'une scène : affiche du Fond et schéma des autres éléments, sans accès au DOM.
 import type { Scene } from './api';
+import { formatCountdown } from './clock';
 
 export type TypeBloc = 'screen' | 'webcam' | 'text' | 'countdown';
 
@@ -10,6 +11,8 @@ export interface BlocVignette {
   y: number;
   w: number;
   h: number;
+  /** Texte réel (titre ou durée formatée) des blocs `text` et `countdown`. */
+  texte?: string;
 }
 
 export interface Vignette {
@@ -35,7 +38,10 @@ export function vignetteDe(scene: Scene): Vignette {
     if (type === undefined) continue;
     const w = fraction(it.transform.w);
     const h = fraction(it.transform.h);
-    blocs.push({ type, x: Math.min(fraction(it.transform.x), 1 - w), y: Math.min(fraction(it.transform.y), 1 - h), w, h });
+    const bloc: BlocVignette = { type, x: Math.min(fraction(it.transform.x), 1 - w), y: Math.min(fraction(it.transform.y), 1 - h), w, h };
+    if (it.kind.type === 'Text') bloc.texte = it.kind.text;
+    else if (it.kind.type === 'Countdown') bloc.texte = formatCountdown(it.kind.durationSecs);
+    blocs.push(bloc);
   }
   return { affiche, blocs };
 }

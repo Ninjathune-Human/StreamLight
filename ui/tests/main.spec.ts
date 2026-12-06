@@ -2626,6 +2626,98 @@ test('scènes : la touche 2 choisit la deuxième scène hors champ de saisie, ri
   expect(await page.locator('#outil-champ').inputValue()).toContain('2');
 });
 
+test('scènes : la vignette est une miniature fidèle du Plan : textes réels, pictogrammes écran et webcam, filet intérieur, aucune barre grise', async ({ page }) => {
+  await open(page);
+  // Démarrage : le vrai titre, le vrai sous-titre et « 05:00 », en blanc Archivo 600, sans fond de barre.
+  const demarrage = sceneBtn(page, 'Démarrage');
+  const blocsTexte = demarrage.locator('.bloc[data-type="text"], .bloc[data-type="countdown"]');
+  await expect(blocsTexte).toHaveCount(3);
+  await expect(demarrage.locator('.vignette')).toContainText('Le direct commence bientôt');
+  await expect(demarrage.locator('.vignette')).toContainText('Bienvenue');
+  await expect(demarrage.locator('.bloc[data-type="countdown"]')).toHaveText('05:00');
+  for (const b of await blocsTexte.all()) {
+    const st = await b.evaluate((e) => {
+      const t = e.querySelector('.bloc-texte') as HTMLElement;
+      const c = getComputedStyle(t);
+      return { couleur: c.color, graisse: c.fontWeight, famille: c.fontFamily, fond: getComputedStyle(e).backgroundColor, ombre: getComputedStyle(e).boxShadow, deborde: t.scrollWidth > t.clientWidth + 1 || t.scrollHeight > t.clientHeight + 1 };
+    });
+    expect(st.couleur).toBe('rgb(255, 255, 255)');
+    expect(st.graisse).toBe('600');
+    expect(st.famille).toContain('Archivo');
+    expect(st.fond).toBe('rgba(0, 0, 0, 0)');
+    expect(st.ombre).toBe('none');
+  }
+  // Le texte est coupé à sa boîte, jamais au-delà de la vignette.
+  const vig = await docBox(demarrage.locator('.vignette'));
+  for (const b of await blocsTexte.all()) {
+    const r = await docBox(b);
+    expect(r.x).toBeGreaterThanOrEqual(vig.x - 0.5);
+    expect(r.x + r.width).toBeLessThanOrEqual(vig.x + vig.width + 0.5);
+  }
+  expect(await demarrage.locator('.vignette').evaluate((e) => e.querySelectorAll('[aria-hidden="true"]').length >= 0 && e.getAttribute('aria-hidden'))).toBe('true');
+  // Jeu : pavé #2e3136 avec un moniteur au trait.
+  const ecran = sceneBtn(page, 'Jeu').locator('.bloc[data-type="screen"]');
+  await expect(ecran.locator('svg')).toHaveCount(1);
+  expect(await ecran.evaluate((e) => getComputedStyle(e).backgroundColor)).toBe('rgb(46, 49, 54)');
+  const traitEcran = await ecran.locator('svg').evaluate((s) => {
+    const forme = s.querySelector('rect, path')!;
+    const c = getComputedStyle(forme);
+    return { fill: c.fill, stroke: c.stroke, w: c.strokeWidth };
+  });
+  expect(traitEcran).toEqual({ fill: 'none', stroke: 'rgb(138, 145, 153)', w: '1.5px' });
+  // Pictogramme centré dans le bloc.
+  const be = await docBox(ecran);
+  const se = await docBox(ecran.locator('svg'));
+  expect(Math.abs(be.x + be.width / 2 - (se.x + se.width / 2))).toBeLessThanOrEqual(1);
+  expect(Math.abs(be.y + be.height / 2 - (se.y + se.height / 2))).toBeLessThanOrEqual(1);
+  // Webcam, seule ou avec l'écran : pavé violet translucide, contour intérieur, personne au trait.
+  for (const nom of ['Webcam', 'Jeu + Webcam']) {
+    const cam = sceneBtn(page, nom).locator('.bloc[data-type="webcam"]');
+    await expect(cam.locator('svg')).toHaveCount(1);
+    const st = await cam.evaluate((e) => ({ fond: getComputedStyle(e).backgroundColor, ombre: getComputedStyle(e).boxShadow }));
+    expect(st.fond).toBe('rgba(169, 139, 255, 0.22)');
+    expect(st.ombre).toContain('rgb(169, 139, 255)');
+    expect(st.ombre).toContain('inset');
+    const trait = await cam.locator('svg').evaluate((s) => {
+      const c = getComputedStyle(s.querySelector('circle, path')!);
+      return { fill: c.fill, stroke: c.stroke };
+    });
+    expect(trait).toEqual({ fill: 'none', stroke: 'rgb(169, 139, 255)' });
+    const bc = await docBox(cam);
+    const sc = await docBox(cam.locator('svg'));
+    expect(Math.abs(bc.x + bc.width / 2 - (sc.x + sc.width / 2))).toBeLessThanOrEqual(1);
+    expect(Math.abs(bc.y + bc.height / 2 - (sc.y + sc.height / 2))).toBeLessThanOrEqual(1);
+  }
+  // Filet intérieur de 1 px sur toutes les vignettes.
+  for (const nom of ['Démarrage', 'Jeu', 'Jeu + Webcam', 'Webcam', 'Pause', 'Fin']) {
+    const filet = await sceneBtn(page, nom).locator('.vignette').evaluate((e) => getComputedStyle(e, '::after').boxShadow);
+    expect(filet, nom).toContain('rgba(255, 255, 255, 0.08)');
+    expect(filet, nom).toContain('inset');
+    expect(Math.abs((await docBox(sceneBtn(page, nom).locator('.vignette'))).width - 164)).toBeLessThanOrEqual(0.5);
+  }
+  // Le Fond garde son affiche, non assombrie.
+  const affiche = sceneBtn(page, 'Démarrage').locator('img.vignette-affiche');
+  expect(await affiche.evaluate((e) => ({ f: getComputedStyle(e).filter, o: getComputedStyle(e).opacity }))).toEqual({ f: 'none', o: '1' });
+  mkdirSync(shots, { recursive: true });
+  await page.screenshot({ path: `${shots}/${test.info().project.name}-vignettes.png`, clip: { x: 0, y: (await docBox(sceneBtn(page, 'Démarrage'))).y - 10, width: Math.min(page.viewportSize()!.width, 1100), height: 150 } });
+});
+
+test('scènes : un titre contenant du HTML reste du texte dans la vignette', async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => {
+    (window as unknown as { __pwned?: number }).__pwned = 0;
+  });
+  await sceneBtn(page, 'Fin').click();
+  await selectItem(page, 'text');
+  const champ = page.locator('#outil-champ');
+  await champ.fill('<img src=x onerror=window.__pwned=1>');
+  await champ.press('Enter');
+  const vig = sceneBtn(page, 'Fin').locator('.vignette');
+  await expect(vig).toContainText('<img src=x onerror=window.__pwned=1>');
+  expect(await vig.locator('img:not(.vignette-affiche)').count()).toBe(0);
+  expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBe(0);
+});
+
 test('scènes : douze scènes défilent dans la bande, vignettes toujours de 164 px, nom de 60 caractères coupé par des points de suspension', async ({ page }) => {
   await page.goto('/?scenes=12');
   await expect(page.locator('#scenes .scene-btn')).toHaveCount(12);

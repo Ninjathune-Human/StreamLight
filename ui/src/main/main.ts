@@ -139,6 +139,29 @@ function main(): void {
 
   const needsWebcam = (s: Scene): boolean => s.items.some((i) => i.kind.type === 'Webcam');
 
+  const NS_SVG = 'http://www.w3.org/2000/svg';
+  type Forme = [string, Record<string, string>];
+  // Pictogrammes au trait, dessinés à la main sur une grille de 24 : un moniteur sur son pied, une tête et des épaules.
+  const MONITEUR: Forme[] = [
+    ['rect', { x: '3', y: '4.5', width: '18', height: '11.5', rx: '2' }],
+    ['path', { d: 'M9 20h6M12 16v4' }],
+  ];
+  const PERSONNE: Forme[] = [
+    ['circle', { cx: '12', cy: '8.5', r: '3.6' }],
+    ['path', { d: 'M4.5 20.5c0-4.2 3.3-6.8 7.5-6.8s7.5 2.6 7.5 6.8' }],
+  ];
+  function pictogramme(formes: Forme[]): SVGSVGElement {
+    const svg = document.createElementNS(NS_SVG, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    for (const [nom, attrs] of formes) {
+      const f = document.createElementNS(NS_SVG, nom);
+      for (const [k, v] of Object.entries(attrs)) f.setAttribute(k, v);
+      svg.append(f);
+    }
+    return svg;
+  }
+
   /** Dessine la vignette d'une scène : affiche du Fond (image `data:` seulement) et schéma des autres éléments. */
   function paintVignette(vig: HTMLElement, scene: Scene): void {
     const v = vignetteDe(scene);
@@ -158,6 +181,9 @@ function main(): void {
       e.style.setProperty('top', pct(bl.y));
       e.style.setProperty('width', pct(bl.w));
       e.style.setProperty('height', pct(bl.h));
+      if (bl.texte !== undefined) e.append(el('span', 'bloc-texte', bl.texte));
+      else if (bl.type === 'screen') e.append(pictogramme(MONITEUR));
+      else if (bl.type === 'webcam') e.append(pictogramme(PERSONNE));
       vig.append(e);
     }
   }

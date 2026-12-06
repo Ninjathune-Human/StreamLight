@@ -640,8 +640,8 @@ test.describe('vignette de scène : affiche du Fond et schéma des éléments', 
     );
     expect(v.affiche).toEqual({ theme: 'nocturne', clip: 'starting' });
     expect(v.blocs).toEqual([
-      { type: 'text', x: 0.1, y: 0.2, w: 0.5, h: 0.1 },
-      { type: 'countdown', x: 0.3, y: 0.4, w: 0.4, h: 0.2 },
+      { type: 'text', x: 0.1, y: 0.2, w: 0.5, h: 0.1, texte: 'Titre' },
+      { type: 'countdown', x: 0.3, y: 0.4, w: 0.4, h: 0.2, texte: '05:00' },
     ]);
   });
   test('scène sans Fond : aucune affiche, tous les éléments en blocs (écran, webcam)', () => {
@@ -654,6 +654,18 @@ test.describe('vignette de scène : affiche du Fond et schéma des éléments', 
     expect(v.affiche).toBeNull();
     expect(v.blocs.map((b) => b.type)).toEqual(['screen', 'webcam']);
     expect(v.blocs[1]).toEqual({ type: 'webcam', x: 0.72, y: 0.7, w: 0.26, h: 0.26 });
+  });
+  test('texte et compte à rebours portent leur texte (durée formatée) ; écran et webcam n\'en ont pas', () => {
+    const v = vignetteDe(
+      scene([
+        { kind: { type: 'Text', text: 'Le direct commence bientôt' }, transform: { x: 0.1, y: 0.1, w: 0.8, h: 0.16 } },
+        { kind: { type: 'Countdown', durationSecs: 300 }, transform: { x: 0.3, y: 0.4, w: 0.4, h: 0.16 } },
+        { kind: { type: 'Countdown', durationSecs: 65 }, transform: { x: 0.3, y: 0.6, w: 0.4, h: 0.16 } },
+        { kind: { type: 'Screen' }, transform: plein },
+        { kind: { type: 'Webcam' }, transform: plein },
+      ]),
+    );
+    expect(v.blocs.map((b) => b.texte)).toEqual(['Le direct commence bientôt', '05:00', '01:05', undefined, undefined]);
   });
   test('scène vide : ni affiche ni bloc', () => {
     expect(vignetteDe(scene([]))).toEqual({ affiche: null, blocs: [] });

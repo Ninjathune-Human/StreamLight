@@ -142,11 +142,18 @@ h1, h2, p, dl, dd { margin: 0; }
 .scene-btn[aria-pressed="true"] .vignette { box-shadow: 0 0 0 2px var(--text); }
 .scene-btn[data-antenne="true"] .vignette { box-shadow: 0 0 0 2px var(--danger), 0 0 14px rgba(255, 68, 51, .5); }
 .vignette-affiche { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: cover; pointer-events: none; }
-.bloc { position: absolute; border-radius: 3px; pointer-events: none; }
-.bloc[data-type="screen"] { box-shadow: inset 0 0 0 1.5px #8a9199; }
-.bloc[data-type="webcam"] { background: var(--accent); }
-.bloc[data-type="text"] { background: rgba(236, 238, 240, .55); }
-.bloc[data-type="countdown"] { box-shadow: inset 0 0 0 1.5px var(--text-2); }
+.vignette::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08); pointer-events: none; }
+/* Blocs : miniature fidèle du Plan. Texte et compte à rebours à la taille de leur boîte (unités de conteneur, comme dans le Plan), coupés s'ils débordent. */
+.bloc { position: absolute; border-radius: 3px; pointer-events: none; container-type: size; display: grid; place-items: center; overflow: hidden; }
+.bloc > svg { inline-size: 64%; block-size: 64%; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.bloc > svg > * { fill: none; stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
+.bloc[data-type="screen"] { background: #2e3136; }
+.bloc[data-type="screen"] > svg > * { stroke: #8a9199; }
+.bloc[data-type="webcam"] { background: rgba(169, 139, 255, .22); box-shadow: inset 0 0 0 1.5px #a98bff; }
+.bloc[data-type="webcam"] > svg > * { stroke: #a98bff; }
+.bloc-texte { display: block; inline-size: 100%; text-align: center; color: #fff; font: 600 clamp(2px, 62cqh, 18cqw)/1 var(--sans); white-space: nowrap; overflow: hidden; }
+.bloc[data-type="text"] .bloc-texte { font-size: clamp(2px, 42cqh, 9cqw); line-height: 1.1; }
+.bloc[data-type="countdown"] .bloc-texte { font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
 .scene-pied { display: flex; align-items: center; gap: 8px; min-inline-size: 0; font-size: .875rem; font-weight: 500; }
 .scene-btn[aria-pressed="true"] .scene-pied { font-weight: 650; }
 .scene-numero { min-inline-size: 20px; block-size: 20px; padding-inline: 4px; display: grid; place-items: center; border-radius: 5px; background: var(--surface); color: var(--text-2); font-size: .75rem; font-weight: 600; flex: none; }
