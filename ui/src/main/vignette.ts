@@ -1,0 +1,48 @@
+// Vignette d'une scène : affiche du Fond et schéma des autres éléments, sans accès au DOM.
+import type { Scene } from './api';
+
+export type TypeBloc = 'screen' | 'webcam' | 'text' | 'countdown';
+
+/** Un élément de la scène, en fractions du cadre (de 0 à 1). */
+export interface BlocVignette {
+  type: TypeBloc;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface Vignette {
+  /** Affiche du thème du Fond (le Fond s'il existe, sinon rien). */
+  affiche: { theme: string; clip: string } | null;
+  /** Les autres éléments, dans l'ordre d'empilement. */
+  blocs: BlocVignette[];
+}
+
+const TYPES: Partial<Record<string, TypeBloc>> = { Screen: 'screen', Webcam: 'webcam', Text: 'text', Countdown: 'countdown' };
+
+const fraction = (v: number): number => (Number.isFinite(v) ? Math.min(Math.max(v, 0), 1) : 0);
+
+export function vignetteDe(scene: Scene): Vignette {
+  let affiche: Vignette['affiche'] = null;
+  const blocs: BlocVignette[] = [];
+  for (const it of scene.items) {
+    if (it.kind.type === 'Background') {
+      if (affiche === null) affiche = { theme: it.kind.theme, clip: it.kind.clip };
+      continue;
+    }
+    const type = TYPES[it.kind.type];
+    if (type === undefined) continue;
+    const w = fraction(it.transform.w);
+    const h = fraction(it.transform.h);
+    blocs.push({ type, x: Math.min(fraction(it.transform.x), 1 - w), y: Math.min(fraction(it.transform.y), 1 - h), w, h });
+  }
+  return { affiche, blocs };
+}
+
+/** Touche « 1 » à « 9 » : indice de la scène (0 à 8) si elle existe, sinon `null`. */
+export function sceneDeTouche(key: string, n: number): number | null {
+  if (!/^[1-9]$/.test(key)) return null;
+  const i = Number(key) - 1;
+  return i < n ? i : null;
+}

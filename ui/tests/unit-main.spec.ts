@@ -13,6 +13,7 @@ import {
 import { formatCountdown, formatDuration, minutesFromSeconds, parseMinutes, secondsFromMinutes } from '../src/main/clock';
 import { initialState, reduce, currentScene, type State } from '../src/main/scenes';
 import { courbe, etatFlux, type Mesure } from '../src/main/flux';
+import { sceneDeTouche, vignetteDe } from '../src/main/vignette';
 import { SPLIT_CLE, SPLIT_DEFAUT, SPLIT_MAX, SPLIT_MIN, bornerSplit, ecrireSplit, lireSplit } from '../src/main/split';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -621,5 +622,72 @@ test.describe('courbe du débit : points d\'une polyligne SVG', () => {
       expect(y).toBeGreaterThanOrEqual(0);
       expect(y).toBeLessThanOrEqual(28);
     }
+  });
+});
+
+test.describe('vignette de scène : affiche du Fond et schéma des éléments', () => {
+  const plein = { x: 0, y: 0, w: 1, h: 1 };
+  const scene = (items: Scene['items']): Scene => ({ name: 'S', items });
+
+  test('scène avec Fond : affiche du thème et de la boucle, blocs des autres éléments dans l\'ordre d\'empilement', () => {
+    const v = vignetteDe(
+      scene([
+        { kind: { type: 'Background', theme: 'nocturne', clip: 'starting' }, transform: plein },
+        { kind: { type: 'Text', text: 'Titre' }, transform: { x: 0.1, y: 0.2, w: 0.5, h: 0.1 } },
+        { kind: { type: 'Countdown', durationSecs: 300 }, transform: { x: 0.3, y: 0.4, w: 0.4, h: 0.2 } },
+      ]),
+    );
+    expect(v.affiche).toEqual({ theme: 'nocturne', clip: 'starting' });
+    expect(v.blocs).toEqual([
+      { type: 'text', x: 0.1, y: 0.2, w: 0.5, h: 0.1 },
+      { type: 'countdown', x: 0.3, y: 0.4, w: 0.4, h: 0.2 },
+    ]);
+  });
+  test('scène sans Fond : aucune affiche, tous les éléments en blocs (écran, webcam)', () => {
+    const v = vignetteDe(
+      scene([
+        { kind: { type: 'Screen' }, transform: plein },
+        { kind: { type: 'Webcam' }, transform: { x: 0.72, y: 0.7, w: 0.26, h: 0.26 }, mirror: true },
+      ]),
+    );
+    expect(v.affiche).toBeNull();
+    expect(v.blocs.map((b) => b.type)).toEqual(['screen', 'webcam']);
+    expect(v.blocs[1]).toEqual({ type: 'webcam', x: 0.72, y: 0.7, w: 0.26, h: 0.26 });
+  });
+  test('scène vide : ni affiche ni bloc', () => {
+    expect(vignetteDe(scene([]))).toEqual({ affiche: null, blocs: [] });
+  });
+  test('valeurs hors de 0 à 1 ou non finies : ramenées dans le cadre, jamais de NaN', () => {
+    const v = vignetteDe(scene([{ kind: { type: 'Screen' }, transform: { x: NaN, y: -2, w: 3, h: Infinity } }]));
+    for (const b of v.blocs) {
+      for (const k of ['x', 'y', 'w', 'h'] as const) {
+        expect(Number.isFinite(b[k])).toBe(true);
+        expect(b[k]).toBeGreaterThanOrEqual(0);
+        expect(b[k]).toBeLessThanOrEqual(1);
+      }
+      expect(b.x + b.w).toBeLessThanOrEqual(1 + 1e-9);
+      expect(b.y + b.h).toBeLessThanOrEqual(1 + 1e-9);
+    }
+  });
+  test('la scène d\'origine n\'est pas modifiée', () => {
+    const sc = scene([{ kind: { type: 'Background', theme: 'nocturne', clip: 'pause' }, transform: plein }, { kind: { type: 'Screen' }, transform: plein }]);
+    const avant = JSON.stringify(sc);
+    vignetteDe(sc);
+    expect(JSON.stringify(sc)).toBe(avant);
+  });
+});
+
+test.describe('touches 1 à 9 : choix d\'une scène', () => {
+  test('1 à 9 donnent l\'indice 0 à 8 tant qu\'il y a assez de scènes', () => {
+    for (let i = 1; i <= 9; i += 1) expect(sceneDeTouche(String(i), 12)).toBe(i - 1);
+  });
+  test('au-delà du nombre de scènes : null', () => {
+    expect(sceneDeTouche('6', 6)).toBe(5);
+    expect(sceneDeTouche('7', 6)).toBeNull();
+    expect(sceneDeTouche('9', 6)).toBeNull();
+    expect(sceneDeTouche('1', 0)).toBeNull();
+  });
+  test('toute autre touche : null (0, lettres, touches nommées, texte de plusieurs caractères, nombres décimaux)', () => {
+    for (const k of ['0', 'a', 'F1', 'Enter', '', '10', '1.5', ' 1', '١', 'Digit1']) expect(sceneDeTouche(k, 12)).toBeNull();
   });
 });

@@ -55,7 +55,8 @@ const lastSaved = async (page: Page) => (await calls(page, 'save_scene')).at(-1)
   items: { kind: { type: string; text?: string; durationSecs?: number }; transform: { x: number; y: number; w: number; h: number } }[];
 };
 
-const sceneBtn = (page: Page, name: string) => page.locator('#scenes .scene-btn', { hasText: new RegExp(`^${name.replace('+', '\\+')}$`) });
+const sceneBtn = (page: Page, name: string) => page.locator(`#scenes .scene-btn[data-scene="${name}"]`);
+const sceneNames = (page: Page) => page.locator('#scenes .scene-btn').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.scene ?? ''));
 const frame = (page: Page) => page.locator('#cadre');
 // Démarrage, Pause et Fin ont plusieurs textes : on prend le premier (le titre).
 const item = (page: Page, kind: string) => page.locator(`#cadre .item[data-kind="${kind}"]`).first();
@@ -95,9 +96,18 @@ const docBox = (l: Locator): Promise<Box> =>
   });
 
 async function sceneBoxes(page: Page): Promise<Box[]> {
-  const out: Box[] = [];
-  for (const b of await page.locator('#scenes .scene-btn').all()) out.push(await docBox(b));
-  return out;
+  // Le survol soulève une vignette de 3 px : le pointeur est écarté et la transition terminée avant de mesurer.
+  await page.mouse.move(1, 1);
+  await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished)).then(() => undefined));
+  // Positions dans le contenu de la bande : indépendantes de son défilement horizontal.
+  return page.locator('#scenes .scene-btn').evaluateAll((els) => {
+    const nav = document.getElementById('scenes')!.getBoundingClientRect();
+    const sx = document.getElementById('scenes')!.scrollLeft;
+    return els.map((e) => {
+      const r = e.getBoundingClientRect();
+      return { x: r.x - nav.x + sx, y: r.y + window.scrollY, width: r.width, height: r.height };
+    });
+  });
 }
 
 /** Attend la fin des animations (état observable, sans délai fixe). */
@@ -198,8 +208,7 @@ async function audit44(page: Page, label: string): Promise<void> {
 
 test('affiche les six scènes par défaut ; le démarrage ne met aucune scène à l\'antenne', async ({ page }) => {
   await open(page);
-  const names = await page.locator('#scenes .scene-btn').allInnerTexts();
-  expect(names.map((n) => n.trim())).toEqual(SCENES);
+  expect(await sceneNames(page)).toEqual(SCENES);
   await expect(sceneBtn(page, 'Démarrage')).toHaveAttribute('aria-pressed', 'true');
   const cmds = (await calls(page)).map((c) => c.cmd);
   expect(cmds.indexOf('list_scenes')).toBeGreaterThanOrEqual(0);
@@ -2382,6 +2391,143 @@ test.describe('séparateur : rectangle du Résultat envoyé en pixels physiques'
 });
 
 // ---------------------------------------------------------------------------
+// Bande de scènes en vignettes (reprise Régie, lot R1)
+
+test('scènes : chaque scène est une vignette 16:9 de 164 px avec son numéro et son nom', async ({ page }) => {
+  await open(page);
+  const boutons = page.locator('#scenes button.scene-btn');
+  await expect(boutons).toHaveCount(6);
+  for (const [i, nom] of SCENES.entries()) {
+    const b = sceneBtn(page, nom);
+    const v = await docBox(b.locator('.vignette'));
+    expect(Math.abs(v.width - 164)).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(v.width / v.height - 16 / 9)).toBeLessThan(0.03);
+    await expect(b.locator('.scene-numero')).toHaveText(String(i + 1));
+    await expect(b.locator('.scene-nom')).toHaveText(nom);
+    await expect(b).toHaveAccessibleName(nom);
+    await expect(b).toHaveAttribute('aria-keyshortcuts', String(i + 1));
+    expect((await docBox(b)).height).toBeGreaterThanOrEqual(44);
+  }
+  // Rayon de 8 px au plus : la pilule est réservée aux commandes.
+  const rayon = await sceneBtn(page, 'Jeu').locator('.vignette').evaluate((e) => parseFloat(getComputedStyle(e).borderTopLeftRadius));
+  expect(rayon).toBeLessThanOrEqual(8);
+  // Affiche du Fond pour Démarrage ; schéma des éléments pour Jeu + Webcam.
+  await expect(sceneBtn(page, 'Démarrage').locator('img.vignette-affiche')).toHaveAttribute('src', /^data:image\/png;base64,/);
+  await expect(sceneBtn(page, 'Jeu').locator('img.vignette-affiche')).toHaveCount(0);
+  await expect(sceneBtn(page, 'Jeu').locator('.bloc[data-type="screen"]')).toHaveCount(1);
+  await expect(sceneBtn(page, 'Jeu + Webcam').locator('.bloc')).toHaveCount(2);
+  await expect(sceneBtn(page, 'Jeu + Webcam').locator('.bloc[data-type="webcam"]')).toHaveCount(1);
+  await expect(sceneBtn(page, 'Démarrage').locator('.bloc[data-type="text"]')).toHaveCount(2);
+});
+
+test('scènes : contour blanc hors antenne, rouge avec point rouge en direct, sur la seule scène choisie', async ({ page }) => {
+  await open(page);
+  const ring = (nom: string) => sceneBtn(page, nom).locator('.vignette').evaluate((e) => getComputedStyle(e).boxShadow);
+  const point = (nom: string) => sceneBtn(page, nom).locator('.scene-point').evaluate((e) => getComputedStyle(e).visibility);
+  await expect(sceneBtn(page, 'Démarrage')).toHaveAttribute('aria-pressed', 'true');
+  await expect(sceneBtn(page, 'Jeu')).toHaveAttribute('aria-pressed', 'false');
+  expect(await ring('Démarrage')).toContain('rgb(236, 238, 240)');
+  expect(await ring('Démarrage')).not.toContain('rgb(255, 68, 51)');
+  expect(await ring('Jeu')).not.toContain('rgb(236, 238, 240)');
+  expect(await point('Démarrage')).toBe('hidden');
+  await direct(page).click();
+  await expect(page.locator('#on-air')).toHaveAttribute('data-actif', 'true', { timeout: 5000 });
+  await expect.poll(() => ring('Démarrage')).toContain('rgb(255, 68, 51)');
+  expect(await point('Démarrage')).toBe('visible');
+  expect(await point('Jeu')).toBe('hidden');
+  await sceneBtn(page, 'Jeu').click();
+  await expect.poll(() => ring('Jeu')).toContain('rgb(255, 68, 51)');
+  expect(await point('Jeu')).toBe('visible');
+  expect(await ring('Démarrage')).not.toContain('rgb(255, 68, 51)');
+  expect(await point('Démarrage')).toBe('hidden');
+  // Les tuiles ne bougent pas entre le repos et le direct (même place dans tous les modes).
+  expect((await docBox(sceneBtn(page, 'Jeu'))).width).toBeCloseTo(164, 0);
+});
+
+test('scènes : la touche 2 choisit la deuxième scène hors champ de saisie, rien dans un champ ni avec un modificateur', async ({ page }) => {
+  await open(page);
+  await page.locator('body').click({ position: { x: 5, y: 300 } });
+  await page.keyboard.press('2');
+  await expect(sceneBtn(page, 'Jeu')).toHaveAttribute('aria-pressed', 'true');
+  expect((await calls(page, 'apply_scene')).at(-1)!.args).toEqual({ name: 'Jeu' });
+  await page.keyboard.press('6');
+  await expect(sceneBtn(page, 'Fin')).toHaveAttribute('aria-pressed', 'true');
+  // Au-delà du nombre de scènes : rien ne change.
+  const n = (await calls(page, 'apply_scene')).length;
+  await page.keyboard.press('9');
+  await page.keyboard.press('0');
+  await page.waitForTimeout(150);
+  await expect(sceneBtn(page, 'Fin')).toHaveAttribute('aria-pressed', 'true');
+  expect((await calls(page, 'apply_scene')).length).toBe(n);
+  // Avec un modificateur : ignoré.
+  await page.keyboard.press('Control+2');
+  await page.waitForTimeout(150);
+  await expect(sceneBtn(page, 'Fin')).toHaveAttribute('aria-pressed', 'true');
+  // Dans un champ de saisie : la touche s'écrit, la scène ne change pas.
+  await sceneBtn(page, 'Démarrage').click();
+  await selectItem(page, 'text');
+  await page.locator('#outil-champ').focus();
+  const avant = (await calls(page, 'apply_scene')).length;
+  await page.keyboard.press('2');
+  await page.waitForTimeout(150);
+  await expect(sceneBtn(page, 'Démarrage')).toHaveAttribute('aria-pressed', 'true');
+  expect((await calls(page, 'apply_scene')).length).toBe(avant);
+  expect(await page.locator('#outil-champ').inputValue()).toContain('2');
+});
+
+test('scènes : douze scènes défilent dans la bande, vignettes toujours de 164 px, nom de 60 caractères coupé par des points de suspension', async ({ page }) => {
+  await page.goto('/?scenes=12');
+  await expect(page.locator('#scenes .scene-btn')).toHaveCount(12);
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  const nav = await page.locator('#scenes').evaluate((e) => ({ defile: e.scrollWidth > e.clientWidth, largeur: e.clientWidth }));
+  expect(nav.defile).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  for (const b of await page.locator('#scenes .scene-btn').all()) {
+    expect(Math.abs((await docBox(b.locator('.vignette'))).width - 164)).toBeLessThanOrEqual(0.5);
+  }
+  const long = page.locator('#scenes .scene-btn').last();
+  const nom = (await sceneNames(page)).at(-1)!;
+  expect(nom).toHaveLength(60);
+  const coupe = await long.locator('.scene-nom').evaluate((e) => ({ trop: e.scrollWidth > e.clientWidth, points: getComputedStyle(e).textOverflow, ws: getComputedStyle(e).whiteSpace }));
+  expect(coupe).toEqual({ trop: true, points: 'ellipsis', ws: 'nowrap' });
+  expect(Math.abs((await docBox(long)).width - 164)).toBeLessThanOrEqual(0.5);
+  // Seules les neuf premières ont un numéro de raccourci.
+  await expect(page.locator('#scenes .scene-btn').nth(8).locator('.scene-numero')).toHaveText('9');
+  await expect(page.locator('#scenes .scene-btn').nth(9).locator('.scene-numero')).toHaveCount(0);
+  await expect(page.locator('#scenes .scene-btn').nth(9)).not.toHaveAttribute('aria-keyshortcuts', /.+/);
+  // La touche 9 choisit la neuvième scène et la bande la rend visible.
+  await page.locator('body').click({ position: { x: 5, y: 300 } });
+  await page.keyboard.press('9');
+  await expect(page.locator('#scenes .scene-btn').nth(8)).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('scènes : l\'avertissement de webcam absente reste visible sur sa vignette', async ({ page }) => {
+  await open(page, '?webcam=0');
+  const b = sceneBtn(page, 'Jeu + Webcam');
+  const mark = b.locator('.avert');
+  await expect(mark).toHaveCount(1);
+  await expect(mark).toBeVisible();
+  const m = await docBox(mark);
+  const v = await docBox(b.locator('.vignette'));
+  expect(m.x).toBeGreaterThanOrEqual(v.x);
+  expect(m.x + m.width).toBeLessThanOrEqual(v.x + v.width + 0.5);
+  expect(m.y).toBeGreaterThanOrEqual(v.y);
+  expect(m.y + m.height).toBeLessThanOrEqual(v.y + v.height + 0.5);
+});
+
+test('scènes : la vignette de la scène choisie suit les modifications du Plan', async ({ page }) => {
+  await open(page);
+  await sceneBtn(page, 'Jeu').click();
+  await expect(sceneBtn(page, 'Jeu').locator('.bloc')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Ajouter' }).click();
+  await page.locator('#ajouter-chrono').click();
+  await expect(sceneBtn(page, 'Jeu').locator('.bloc')).toHaveCount(2);
+  await expect(sceneBtn(page, 'Jeu').locator('.bloc[data-type="countdown"]')).toHaveCount(1);
+  await page.locator('#outil-supprimer').click();
+  await expect(sceneBtn(page, 'Jeu').locator('.bloc')).toHaveCount(1);
+});
+
+// ---------------------------------------------------------------------------
 // Structure pleine fenêtre (reprise Régie, lot R1)
 
 test('structure : à 2560 x 1080 la vidéo Résultat dépasse 1100 px et la page ne défile pas en largeur', async ({ page }) => {
@@ -2539,7 +2685,7 @@ test('Détacher : l\'échec d\'ouverture est dit clairement et le cadre reste en
 
 test('la scène Pause existe avant Fin, avec fond, titre, sous-titre, « Retour dans » et compte à rebours de 5 minutes', async ({ page }) => {
   await open(page);
-  const names = (await page.locator('#scenes .scene-btn').allInnerTexts()).map((n) => n.trim());
+  const names = await sceneNames(page);
   expect(names.indexOf('Pause')).toBe(names.indexOf('Fin') - 1);
   await sceneBtn(page, 'Pause').click();
   await expect(page.locator('#cadre .item')).toHaveCount(5);

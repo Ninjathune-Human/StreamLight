@@ -327,6 +327,8 @@ export interface MockOptions {
   configWarning?: string;
   /** Mesures du moteur absentes (fps, CPU, GPU). */
   mesuresIndisponibles?: boolean;
+  /** Nombre de scènes simulées (au-delà des six par défaut, la dernière porte un nom de 60 caractères). */
+  sceneCount?: number;
 }
 
 export interface MockApi extends Api {
@@ -408,6 +410,10 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   let current = o.currentScene;
   const wait = () => (o.latencyMs > 0 ? new Promise<void>((r) => setTimeout(r, o.latencyMs)) : Promise.resolve());
   let scenes = defaultScenes();
+  for (let i = scenes.length + 1; i <= (o.sceneCount ?? 0); i += 1) {
+    const name = i === o.sceneCount ? 'Scène au nom très long '.repeat(3).slice(0, 60) : `Scène ${i}`;
+    scenes.push({ name, items: [{ kind: { type: 'Screen' }, transform: { x: 0, y: 0, w: 1, h: 1 } }] });
+  }
   const volumes: Record<Channel, number> = { Mic: 0.8, Desktop: 0.6 };
   let streaming = false;
   let startedAt = 0;
@@ -614,6 +620,7 @@ export function selectApi(): Api | null {
       configured: q.get('config') !== '0',
       configWarning: q.get('configavert') === '1' ? 'Le fichier de configuration était illisible : saisissez de nouveau les informations.' : undefined,
       mesuresIndisponibles: q.get('mesures') === 'nd',
+      sceneCount: q.get('scenes') ? Number(q.get('scenes')) : undefined,
       pairingError: q.get('ipad') === 'erreur' ? 'Connexion à Twitch nécessaire : connectez-vous d\'abord.' : undefined,
       latencyMs: latency ? Number(latency) : 0,
     });

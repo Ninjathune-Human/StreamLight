@@ -4,6 +4,7 @@ import { ArmedConfirm } from './confirm';
 import { HANDLES, SNAP_PX, moveRect, resizeRect, snapMove, snapResize, type Handle, type Rect } from './geometry';
 import { courbe, etatFlux, type EtatFlux, type Mesure } from './flux';
 import { safeSvgDataUrl } from './qr';
+import { sceneDeTouche, vignetteDe } from './vignette';
 import { bornerSplit, ecrireSplit, lireSplit } from './split';
 import { currentScene, initialState, reduce, MAX_TEXT, type Action, type State } from './scenes';
 
@@ -93,6 +94,7 @@ function main(): void {
     const scene = currentScene(state);
     if (!scene) return;
     const copy: Scene = JSON.parse(JSON.stringify(scene)) as Scene;
+    repaintVignette(copy);
     saving = saving.then(() => api.saveScene(copy)).catch(showError);
   }
 
@@ -128,6 +130,7 @@ function main(): void {
     // « ON AIR » suit l'état réel du direct (status.streaming), jamais le clic sur le bouton.
     onAir.dataset.actif = String(status.streaming);
     onAir.setAttribute('aria-label', status.streaming ? 'En direct' : 'Hors antenne');
+    syncAntenne();
     syncFlux();
   }
 
@@ -135,17 +138,67 @@ function main(): void {
 
   const needsWebcam = (s: Scene): boolean => s.items.some((i) => i.kind.type === 'Webcam');
 
+  /** Dessine la vignette d'une scène : affiche du Fond (image `data:` seulement) et schéma des autres éléments. */
+  function paintVignette(vig: HTMLElement, scene: Scene): void {
+    const v = vignetteDe(scene);
+    vig.replaceChildren();
+    const poster = v.affiche ? posterOf(v.affiche.theme, v.affiche.clip) : null;
+    if (poster !== null) {
+      const img = el('img', 'vignette-affiche');
+      img.alt = '';
+      img.draggable = false;
+      img.src = poster;
+      vig.append(img);
+    }
+    for (const bl of v.blocs) {
+      const e = el('span', 'bloc');
+      e.dataset.type = bl.type;
+      e.style.setProperty('left', pct(bl.x));
+      e.style.setProperty('top', pct(bl.y));
+      e.style.setProperty('width', pct(bl.w));
+      e.style.setProperty('height', pct(bl.h));
+      vig.append(e);
+    }
+  }
+
+  /** Après une modification du Plan, la vignette de la scène concernée est redessinée. */
+  function repaintVignette(scene: Scene): void {
+    for (const b of scenesNav.querySelectorAll<HTMLButtonElement>('.scene-btn')) {
+      if (b.dataset.scene === scene.name) paintVignette(b.querySelector<HTMLElement>('.vignette')!, scene);
+    }
+  }
+
   function buildSceneBar(): void {
     scenesNav.replaceChildren();
-    for (const s of state.scenes) {
+    for (const [i, s] of state.scenes.entries()) {
       const b = el('button', 'scene-btn');
       b.type = 'button';
       b.dataset.scene = s.name;
-      b.append(el('span', undefined, s.name));
+      const vig = el('span', 'vignette');
+      vig.setAttribute('aria-hidden', 'true');
+      paintVignette(vig, s);
+      const pied = el('span', 'scene-pied');
+      if (i < 9) {
+        b.setAttribute('aria-keyshortcuts', String(i + 1));
+        const num = el('span', 'scene-numero', String(i + 1));
+        num.setAttribute('aria-hidden', 'true');
+        pied.append(num);
+      }
+      const point = el('span', 'scene-point');
+      point.setAttribute('aria-hidden', 'true');
+      pied.append(el('span', 'scene-nom', s.name), point);
+      b.append(vig, pied);
       b.addEventListener('click', () => chooseScene(s.name));
       scenesNav.append(b);
     }
     syncSceneBar();
+  }
+
+  /** La scène choisie est « à l'antenne » (contour et point rouges) tant que le direct est en cours. */
+  function syncAntenne(): void {
+    for (const b of scenesNav.querySelectorAll<HTMLButtonElement>('.scene-btn')) {
+      b.dataset.antenne = String(status.streaming && b.dataset.scene === state.current);
+    }
   }
 
   function syncSceneBar(): void {
@@ -167,6 +220,7 @@ function main(): void {
       if (warn) b.setAttribute('aria-label', `${name}, webcam absente`);
       else b.removeAttribute('aria-label');
     }
+    syncAntenne();
   }
 
   scenesNav.addEventListener('keydown', (e) => {
@@ -181,6 +235,20 @@ function main(): void {
     if (to < 0) return;
     e.preventDefault();
     buttons[to]!.focus();
+  });
+
+  // Touches 1 à 9 : choix de la scène correspondante, sauf dans un champ de saisie, avec un modificateur,
+  // pendant une boîte de dialogue ou tant que l'écran de première configuration est affiché.
+  document.addEventListener('keydown', (ev) => {
+    if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey || ev.repeat || ev.isComposing) return;
+    const i = sceneDeTouche(ev.key, state.scenes.length);
+    if (i === null) return;
+    const a = document.activeElement;
+    const inField = a instanceof HTMLInputElement || a instanceof HTMLTextAreaElement || a instanceof HTMLSelectElement || (a as HTMLElement | null)?.isContentEditable;
+    if (inField) return;
+    if ($('regie').hidden || !$('fermeture').hidden) return;
+    ev.preventDefault();
+    chooseScene(state.scenes[i]!.name);
   });
 
   // Numéro du dernier choix de scène : un rattrapage après échec ne doit jamais écraser un choix plus récent.
