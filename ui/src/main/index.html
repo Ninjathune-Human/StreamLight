@@ -127,19 +127,39 @@
     <aside id="console" class="lateral">
       <section class="mixeur" aria-labelledby="mixeur-titre">
         <h2 id="mixeur-titre" class="rubrique">Mixeur</h2>
-        <div class="curseur">
-          <label for="vol-mic">Micro</label>
-          <output id="vol-mic-val" for="vol-mic" class="valeur">0</output>
-          <button id="muet-mic" class="btn btn-muet" data-variant="discret" type="button" aria-pressed="false" aria-label="Couper le micro"><span>Muet</span></button>
-          <input id="vol-mic" type="range" min="0" max="100" step="1" value="0">
-          <div id="niveau-mic" class="vu" role="meter" aria-label="Niveau du micro" aria-valuemin="-60" aria-valuemax="0" aria-valuenow="-60" data-absent="true"><div class="vu-segments"></div><i class="vu-ecrete" aria-hidden="true"></i><div class="vu-echelle" aria-hidden="true"></div><span class="vu-etat">pas de signal</span></div>
+        <div class="tranches">
+        <div class="tranche" data-canal="Mic">
+          <div class="tranche-entete"><label for="vol-mic">Micro</label><span id="niveau-mic-db" class="tranche-db" aria-hidden="true">pas de signal</span></div>
+          <div class="tranche-corps">
+            <div class="tranche-echelle" aria-hidden="true"><span class="e0">0</span><span class="e6">6</span><span class="e12">12</span><span class="e24">24</span><span class="e48">48</span></div>
+            <div id="niveau-mic" class="vu" role="meter" aria-label="Niveau du micro" aria-valuemin="-60" aria-valuemax="0" aria-valuenow="-60" data-absent="true">
+              <div class="vu-barre"><i class="vu-eteint"></i><i class="vu-allume"></i><i class="vu-masque"></i><i class="vu-pic"></i></div>
+              <div class="vu-barre"><i class="vu-eteint"></i><i class="vu-allume"></i><i class="vu-masque"></i><i class="vu-pic"></i></div>
+            </div>
+            <div class="tranche-graduation" aria-hidden="true"></div>
+            <input id="vol-mic" class="fader" type="range" min="0" max="100" step="1" value="0" aria-orientation="vertical">
+          </div>
+          <div class="tranche-pied">
+            <output id="vol-mic-val" for="vol-mic" class="valeur">0</output>
+            <button id="muet-mic" class="btn btn-muet" data-variant="secondaire" type="button" aria-pressed="false" aria-label="Couper le micro"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7.5" y="3" width="5" height="9" rx="2.5"/><path d="M5 9.5a5 5 0 0 0 10 0M10 14.5V17"/></svg><span>Actif</span></button>
+          </div>
         </div>
-        <div class="curseur">
-          <label for="vol-bureau">Jeu</label>
-          <output id="vol-bureau-val" for="vol-bureau" class="valeur">0</output>
-          <button id="muet-bureau" class="btn btn-muet" data-variant="discret" type="button" aria-pressed="false" aria-label="Couper le son du jeu"><span>Muet</span></button>
-          <input id="vol-bureau" type="range" min="0" max="100" step="1" value="0">
-          <div id="niveau-bureau" class="vu" role="meter" aria-label="Niveau du son du jeu" aria-valuemin="-60" aria-valuemax="0" aria-valuenow="-60" data-absent="true"><div class="vu-segments"></div><i class="vu-ecrete" aria-hidden="true"></i><div class="vu-echelle" aria-hidden="true"></div><span class="vu-etat">pas de signal</span></div>
+        <div class="tranche" data-canal="Desktop">
+          <div class="tranche-entete"><label for="vol-bureau">Jeu</label><span id="niveau-bureau-db" class="tranche-db" aria-hidden="true">pas de signal</span></div>
+          <div class="tranche-corps">
+            <div class="tranche-echelle" aria-hidden="true"><span class="e0">0</span><span class="e6">6</span><span class="e12">12</span><span class="e24">24</span><span class="e48">48</span></div>
+            <div id="niveau-bureau" class="vu" role="meter" aria-label="Niveau du son du jeu" aria-valuemin="-60" aria-valuemax="0" aria-valuenow="-60" data-absent="true">
+              <div class="vu-barre"><i class="vu-eteint"></i><i class="vu-allume"></i><i class="vu-masque"></i><i class="vu-pic"></i></div>
+              <div class="vu-barre"><i class="vu-eteint"></i><i class="vu-allume"></i><i class="vu-masque"></i><i class="vu-pic"></i></div>
+            </div>
+            <div class="tranche-graduation" aria-hidden="true"></div>
+            <input id="vol-bureau" class="fader" type="range" min="0" max="100" step="1" value="0" aria-orientation="vertical">
+          </div>
+          <div class="tranche-pied">
+            <output id="vol-bureau-val" for="vol-bureau" class="valeur">0</output>
+            <button id="muet-bureau" class="btn btn-muet" data-variant="secondaire" type="button" aria-pressed="false" aria-label="Couper le son du jeu"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 8v4h3l4 3.5v-11L7 8H4z"/><path d="M14 7a4.5 4.5 0 0 1 0 6"/></svg><span>Actif</span></button>
+          </div>
+        </div>
         </div>
       </section>
       <section class="stats reglages">

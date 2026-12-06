@@ -14,6 +14,7 @@ import { formatCountdown, formatDuration, minutesFromSeconds, parseMinutes, seco
 import { initialState, reduce, currentScene, type State } from '../src/main/scenes';
 import { courbe, etatFlux, type Mesure } from '../src/main/flux';
 import { sceneDeTouche, vignetteDe } from '../src/main/vignette';
+import { avancerVu, dbDe, etatVuInitial, type EtatVu } from '../src/main/vumetre';
 import { SPLIT_CLE, SPLIT_DEFAUT, SPLIT_MAX, SPLIT_MIN, bornerSplit, ecrireSplit, lireSplit } from '../src/main/split';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -689,5 +690,74 @@ test.describe('touches 1 à 9 : choix d\'une scène', () => {
   });
   test('toute autre touche : null (0, lettres, touches nommées, texte de plusieurs caractères, nombres décimaux)', () => {
     for (const k of ['0', 'a', 'F1', 'Enter', '', '10', '1.5', ' 1', '١', 'Digit1']) expect(sceneDeTouche(k, 12)).toBeNull();
+  });
+});
+
+test.describe('vumètre : balistique (montée immédiate, descente lente, crête tenue) et valeur en dB', () => {
+  const depuis = (niveau: number, crete: number, creteT: number, t: number): EtatVu => ({ niveau, crete, creteT, t });
+
+  test('état initial : tout à zéro', () => {
+    expect(etatVuInitial()).toEqual({ niveau: 0, crete: 0, creteT: 0, t: 0 });
+  });
+  test('montée immédiate : le niveau suit la mesure sans attendre, la crête aussi', () => {
+    const e = avancerVu(etatVuInitial(), 0.8, 1000);
+    expect(e.niveau).toBe(0.8);
+    expect(e.crete).toBe(0.8);
+    expect(e.creteT).toBe(1000);
+    expect(avancerVu(e, 0.9, 1010).niveau).toBe(0.9);
+  });
+  test('descente : 0,67 par seconde, donc environ 0,067 après 100 ms', () => {
+    const e = avancerVu(avancerVu(etatVuInitial(), 1, 1000), 0, 1100);
+    expect(e.niveau).toBeCloseTo(1 - 0.067, 3);
+  });
+  test('descente jusqu\'à zéro sans passer sous zéro', () => {
+    const e = avancerVu(avancerVu(etatVuInitial(), 1, 1000), 0, 5000);
+    expect(e.niveau).toBe(0);
+  });
+  test('une mesure plus haute que le niveau retombé remonte aussitôt', () => {
+    const e = avancerVu(avancerVu(avancerVu(etatVuInitial(), 1, 0), 0, 500), 0.9, 510);
+    expect(e.niveau).toBe(0.9);
+  });
+  test('crête tenue 900 ms : encore là à 800 ms, relâchée à 1000 ms', () => {
+    const haut = avancerVu(etatVuInitial(), 1, 1000);
+    expect(avancerVu(haut, 0, 1800).crete).toBe(1);
+    const apres = avancerVu(haut, 0, 2000);
+    expect(apres.crete).toBeLessThan(1);
+    // Descente de 0,25 par seconde, comptée à partir de la fin du maintien (900 ms) : 100 ms plus tard.
+    expect(apres.crete).toBeCloseTo(1 - 0.025, 3);
+  });
+  test('la crête redescend jusqu\'au niveau courant, jamais en dessous', () => {
+    let e = avancerVu(etatVuInitial(), 1, 0);
+    e = avancerVu(e, 0.4, 100);
+    for (let t = 200; t <= 6000; t += 100) e = avancerVu(e, 0.4, t);
+    expect(e.crete).toBeCloseTo(0.4, 6);
+    expect(e.crete).toBeGreaterThanOrEqual(e.niveau);
+  });
+  test('une nouvelle crête plus haute relance le maintien', () => {
+    let e = avancerVu(etatVuInitial(), 0.5, 0);
+    e = avancerVu(e, 0.7, 500);
+    expect(e.creteT).toBe(500);
+    expect(avancerVu(e, 0, 1300).crete).toBe(0.7);
+  });
+  test('mesure non finie, trop haute ou négative : ramenée dans 0 à 1', () => {
+    expect(avancerVu(etatVuInitial(), NaN, 10).niveau).toBe(0);
+    expect(avancerVu(etatVuInitial(), Infinity, 10).niveau).toBe(0);
+    expect(avancerVu(etatVuInitial(), 3, 10).niveau).toBe(1);
+    expect(avancerVu(etatVuInitial(), -1, 10).niveau).toBe(0);
+  });
+  test('horloge qui recule ou temps nul : aucun changement de niveau vers le bas', () => {
+    const e = depuis(0.5, 0.5, 100, 1000);
+    expect(avancerVu(e, 0, 900).niveau).toBe(0.5);
+    expect(avancerVu(e, 0, 1000).niveau).toBe(0.5);
+  });
+  test('dbDe : « silence » à zéro, sinon -60 + 60 v arrondi', () => {
+    expect(dbDe(0)).toBe('silence');
+    expect(dbDe(-1)).toBe('silence');
+    expect(dbDe(NaN)).toBe('silence');
+    expect(dbDe(1)).toBe('0 dB');
+    expect(dbDe(0.5)).toBe('-30 dB');
+    expect(dbDe(0.8)).toBe('-12 dB');
+    expect(dbDe(0.001)).toBe('-60 dB');
+    expect(dbDe(7)).toBe('0 dB');
   });
 });

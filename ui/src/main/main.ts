@@ -5,6 +5,7 @@ import { HANDLES, SNAP_PX, moveRect, resizeRect, snapMove, snapResize, type Hand
 import { courbe, etatFlux, type EtatFlux, type Mesure } from './flux';
 import { safeSvgDataUrl } from './qr';
 import { sceneDeTouche, vignetteDe } from './vignette';
+import { avancerVu, dbDe, etatVuInitial, type EtatVu } from './vumetre';
 import { bornerSplit, ecrireSplit, lireSplit } from './split';
 import { currentScene, initialState, reduce, MAX_TEXT, type Action, type State } from './scenes';
 
@@ -1331,7 +1332,6 @@ function main(): void {
     const paint = (): void => {
       out.textContent = input.value;
       input.setAttribute('aria-valuetext', `${input.value} %`);
-      input.style.setProperty('--pct', `${input.value}%`);
     };
     const send = (v: number): void => {
       last = v;
@@ -1367,9 +1367,7 @@ function main(): void {
   function paintMute(channel: Channel): void {
     const b = muteButtons[channel];
     b.setAttribute('aria-pressed', String(muteState[channel]));
-    const what = channel === 'Mic' ? 'le micro' : 'le son du jeu';
-    b.setAttribute('aria-label', muteState[channel] ? `Rétablir ${what}` : `Couper ${what}`);
-    (b.querySelector('span') as HTMLElement).textContent = muteState[channel] ? 'Rétabli' : 'Muet';
+    (b.querySelector('span') as HTMLElement).textContent = muteState[channel] ? 'Coupé' : 'Actif';
   }
   for (const channel of ['Mic', 'Desktop'] as const) {
     muteButtons[channel].addEventListener('click', () => {
@@ -1383,67 +1381,65 @@ function main(): void {
     });
     paintMute(channel);
   }
-  // Vumètres : 24 segments sur -60 à 0 dB (les niveaux 0..1 du moteur sont linéaires en dB), repère de crête
-  // qui retombe après 1 s, témoin d'écrêtage (-1 dB ou plus) gardé 3 s. Rien ne change de taille en route.
-  const VU_SEGMENTS = 24;
-  const VU_HOLD_MS = 1000;
-  const VU_CLIP_MS = 3000;
-  const VU_CLIP_LEVEL = 59 / 60;
+  // Vumètres : deux barres par tranche, segmentées par le dessin, sur -60 à 0 dB (les niveaux 0..1 du moteur sont
+  // linéaires en dB). Les deux barres reçoivent la même valeur en attendant les niveaux par canal. La balistique
+  // (montée immédiate, descente lente, crête tenue) est calculée par vumetre.ts ; l'animation ne tourne que
+  // tant qu'une barre ou une crête bouge.
   interface Vu {
     root: HTMLElement;
-    segs: HTMLElement[];
-    clip: HTMLElement;
-    shown: number;
-    peak: number;
-    peakAt: number;
-    clipUntil: number;
+    allumes: HTMLElement[];
+    pics: HTMLElement[];
+    db: HTMLElement;
+    etat: EtatVu;
+    mesure: number;
+    disponible: boolean;
   }
-  function buildVu(root: HTMLElement): Vu {
-    const holder = root.querySelector<HTMLElement>('.vu-segments')!;
-    const segs: HTMLElement[] = [];
-    for (let i = 0; i < VU_SEGMENTS; i++) {
-      const s = document.createElement('span');
-      // Couleur d'après le bord bas du segment : vert sous -18 dB, jaune sous -6 dB, rouge au-dessus.
-      const low = -60 + (60 / VU_SEGMENTS) * i;
-      s.className = low < -18 ? 'vu-v' : low < -6 ? 'vu-j' : 'vu-r';
-      segs.push(s);
+  function buildVu(root: HTMLElement, db: HTMLElement): Vu {
+    return {
+      root,
+      allumes: [...root.querySelectorAll<HTMLElement>('.vu-allume')],
+      pics: [...root.querySelectorAll<HTMLElement>('.vu-pic')],
+      db,
+      etat: etatVuInitial(),
+      mesure: 0,
+      disponible: false,
+    };
+  }
+  const vus: Record<Channel, Vu> = { Mic: buildVu(meterEls.Mic, $('niveau-mic-db')), Desktop: buildVu(meterEls.Desktop, $('niveau-bureau-db')) };
+  function paintVu(vu: Vu): void {
+    const { niveau, crete } = vu.etat;
+    const coupe = `inset(${((1 - niveau) * 100).toFixed(2)}% 0 0 0)`;
+    for (const e of vu.allumes) if (e.style.clipPath !== coupe) e.style.clipPath = coupe;
+    for (const e of vu.pics) {
+      e.hidden = crete < 0.005;
+      e.style.setProperty('bottom', `${(crete * 100).toFixed(2)}%`);
     }
-    holder.replaceChildren(...segs);
-    const echelle = root.querySelector<HTMLElement>('.vu-echelle')!;
-    echelle.replaceChildren(...[-60, -40, -20, -10, 0].map((db) => {
-      const t = document.createElement('span');
-      t.textContent = String(db);
-      t.style.setProperty('--x', String(((db + 60) / 60) * 100));
-      return t;
-    }));
-    return { root, segs, clip: root.querySelector<HTMLElement>('.vu-ecrete')!, shown: 0, peak: -1, peakAt: 0, clipUntil: 0 };
+    vu.root.style.setProperty('--lueur', (niveau * 0.6).toFixed(2));
+    vu.root.dataset.absent = String(!vu.disponible);
+    const db = Math.round(Math.min(1, Math.max(0, niveau)) * 60 - 60);
+    vu.root.setAttribute('aria-valuenow', String(vu.disponible ? db : -60));
+    vu.root.setAttribute('aria-valuetext', vu.disponible ? `${db} dB` : 'pas de signal');
+    vu.db.textContent = vu.disponible ? dbDe(crete) : 'pas de signal';
   }
-  const vus: Record<Channel, Vu> = { Mic: buildVu(meterEls.Mic), Desktop: buildVu(meterEls.Desktop) };
-  function paintVu(vu: Vu, level: number, available: boolean, now: number): void {
-    vu.root.dataset.absent = String(!available);
-    const lit = available ? Math.round(Math.min(1, Math.max(0, level)) * VU_SEGMENTS) : 0;
-    // Repère de crête : maintenu 1 s, puis retombe d'un segment par relevé.
-    if (lit > vu.peak) {
-      vu.peak = lit;
-      vu.peakAt = now;
-    } else if (now - vu.peakAt > VU_HOLD_MS && vu.peak > lit) {
-      vu.peak -= 1;
+  let vuFrame = 0;
+  function vuTick(now: number): void {
+    vuFrame = 0;
+    let encore = false;
+    for (const channel of ['Mic', 'Desktop'] as const) {
+      const vu = vus[channel];
+      const cible = vu.disponible ? vu.mesure : 0;
+      const apres = avancerVu(vu.etat, cible, now);
+      const change = apres.niveau !== vu.etat.niveau || apres.crete !== vu.etat.crete;
+      vu.etat = apres;
+      if (change) paintVu(vu);
+      if (apres.niveau !== Math.min(1, Math.max(0, cible)) || apres.crete > apres.niveau) encore = true;
     }
-    const peakIndex = vu.peak > 0 ? vu.peak - 1 : -1;
-    vu.segs.forEach((seg, i) => {
-      const on = i < lit ? '1' : '0';
-      if (seg.dataset.on !== on) seg.dataset.on = on;
-      const pic = i === peakIndex && peakIndex >= lit ? '1' : '0';
-      if (seg.dataset.pic !== pic) seg.dataset.pic = pic;
-    });
-    if (available && level >= VU_CLIP_LEVEL) vu.clipUntil = now + VU_CLIP_MS;
-    const clip = String(now < vu.clipUntil);
-    if (vu.clip.dataset.on !== clip) vu.clip.dataset.on = clip;
-    const db = Math.round(Math.min(1, Math.max(0, level)) * 60 - 60);
-    vu.root.setAttribute('aria-valuenow', String(available ? db : -60));
-    vu.root.setAttribute('aria-valuetext', available ? `${db} dB` : 'pas de signal');
+    if (encore) vuFrame = window.requestAnimationFrame(vuTick);
   }
-  for (const channel of ['Mic', 'Desktop'] as const) paintVu(vus[channel], 0, false, 0);
+  function planVu(): void {
+    if (vuFrame === 0) vuFrame = window.requestAnimationFrame(vuTick);
+  }
+  for (const channel of ['Mic', 'Desktop'] as const) paintVu(vus[channel]);
   async function levelsTick(): Promise<number> {
     if (document.visibilityState === 'hidden') return 500;
     try {
@@ -1451,11 +1447,21 @@ function main(): void {
       const values: Record<Channel, number> = { Mic: l.mic, Desktop: l.desktop };
       muteState.Mic = l.micMuted;
       muteState.Desktop = l.desktopMuted;
-      const now = Date.now();
       for (const channel of ['Mic', 'Desktop'] as const) {
         paintMute(channel);
-        paintVu(vus[channel], values[channel], l.available, now);
+        const vu = vus[channel];
+        const etaitDisponible = vu.disponible;
+        vu.mesure = values[channel];
+        vu.disponible = l.available;
+        // Sans mesure du moteur, la barre est éteinte tout de suite (aucune descente simulée).
+        if (!l.available && etaitDisponible) {
+          vu.etat = { ...etatVuInitial(), t: vu.etat.t };
+          paintVu(vu);
+        } else if (l.available !== etaitDisponible) {
+          paintVu(vu);
+        }
       }
+      planVu();
       return 80;
     } catch {
       return 1000;

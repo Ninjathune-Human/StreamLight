@@ -646,18 +646,32 @@ test('un texte très long est rogné dans son cadre sans agrandir l\'élément',
 });
 
 // ---------------------------------------------------------------------------
-// Mixeur
+// Mixeur : console à tranches (reprise Régie, lot R1)
 
-test('le mixeur a exactement deux curseurs 0 à 100 et transmet le volume par l\'API', async ({ page }) => {
+const setLevels = (page: Page, l: { available: boolean; mic: number; desktop: number }) =>
+  page.evaluate((v) => (window as unknown as { __mock: { setLevels(l: object): void } }).__mock.setLevels(v), l);
+const barres = (page: Page, canal: 'mic' | 'bureau') => page.locator(`#niveau-${canal} .vu-barre`);
+const clipDe = (page: Page, canal: 'mic' | 'bureau', i: number) => barres(page, canal).nth(i).locator('.vu-allume').evaluate((e) => (e as HTMLElement).style.clipPath);
+
+test('le mixeur a deux tranches côte à côte (Micro, Jeu), chacune avec un curseur vertical de 0 à 100 qui transmet le volume par l\'API', async ({ page }) => {
   await open(page);
   const sliders = page.locator('input[type="range"]');
   await expect(sliders).toHaveCount(2);
+  const tranches = page.locator('#console .tranche');
+  await expect(tranches).toHaveCount(2);
+  const a = await docBox(tranches.nth(0));
+  const b = await docBox(tranches.nth(1));
+  expect(Math.abs(a.y - b.y)).toBeLessThanOrEqual(1);
+  expect(b.x).toBeGreaterThan(a.x + a.width - 1);
   const mic = page.getByLabel('Micro', { exact: true });
   const bureau = page.getByLabel('Jeu', { exact: true });
   for (const s of [mic, bureau]) {
     await expect(s).toHaveAttribute('min', '0');
     await expect(s).toHaveAttribute('max', '100');
-    expect((await hit(s)).height).toBeGreaterThanOrEqual(44);
+    await expect(s).toHaveAttribute('aria-orientation', 'vertical');
+    const g = await docBox(s);
+    expect(g.width).toBeGreaterThanOrEqual(43.9);
+    expect(g.height).toBeGreaterThan(g.width * 2);
   }
   // Valeurs initiales lues par get_volume.
   await expect(mic).toHaveValue('80');
@@ -666,37 +680,128 @@ test('le mixeur a exactement deux curseurs 0 à 100 et transmet le volume par l\
   await mic.fill('35');
   await expect(page.locator('#vol-mic-val')).toHaveText('35');
   await expect.poll(async () => (await calls(page, 'set_volume')).at(-1)?.args).toEqual({ channel: 'Mic', v: 0.35 });
+  // Clavier : flèche haut = plus fort, flèche bas = moins fort, Fin et Origine aux extrémités.
   await bureau.focus();
-  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowUp');
   await expect(page.locator('#vol-bureau-val')).toHaveText('61');
   await expect.poll(async () => (await calls(page, 'set_volume')).at(-1)?.args).toEqual({ channel: 'Desktop', v: 0.61 });
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('#vol-bureau-val')).toHaveText('59');
   await page.keyboard.press('End');
   await expect(page.locator('#vol-bureau-val')).toHaveText('100');
   await expect.poll(async () => (await calls(page, 'set_volume')).at(-1)?.args).toEqual({ channel: 'Desktop', v: 1 });
   await page.keyboard.press('Home');
   await expect.poll(async () => (await calls(page, 'set_volume')).at(-1)?.args).toEqual({ channel: 'Desktop', v: 0 });
-  expect(await mic.evaluate((e) => parseInt(getComputedStyle(e, '::-webkit-slider-thumb').height, 10))).toBeGreaterThanOrEqual(44);
 });
 
-test('un glissement rapide du curseur n\'inonde pas l\'API mais envoie la valeur finale', async ({ page }) => {
+for (const type of ['mouse', 'touch', 'pen'] as const) {
+  test(`un glissement rapide du curseur vertical (${type}) n'inonde pas l'API mais envoie la valeur finale`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await open(page);
+    const mic = page.getByLabel('Micro', { exact: true });
+    const g = await docBox(mic);
+    const p = await pointer(page, type);
+    const t0 = Date.now();
+    // Du bas vers le haut : le volume monte jusqu'au maximum.
+    await p.down(g.x + g.width / 2, g.y + g.height - 6);
+    await p.move(g.x + g.width / 2, g.y + 6, 40);
+    await p.up();
+    await p.detach();
+    const elapsed = Date.now() - t0;
+    const v = Number(await mic.inputValue());
+    expect(v).toBeGreaterThan(90);
+    await expect.poll(async () => (await calls(page, 'set_volume')).at(-1)?.args).toEqual({ channel: 'Mic', v: v / 100 });
+    const sent = (await calls(page, 'set_volume')).length;
+    expect(sent).toBeLessThanOrEqual(2 * Math.ceil(elapsed / 50) + 3);
+    expect(sent).toBeLessThanOrEqual(45);
+  });
+}
+
+test('mixeur : deux barres segmentées par tranche, alimentées par la même valeur, graduation, crête en dB et signal absent', async ({ page }) => {
   await open(page);
-  const mic = page.getByLabel('Micro', { exact: true });
-  const b = await box(mic);
-  await page.mouse.move(b.x + 30, b.y + b.height / 2);
-  const t0 = Date.now();
-  await page.mouse.down();
-  await page.mouse.move(b.x + b.width - 30, b.y + b.height / 2, { steps: 60 });
-  await page.mouse.up();
-  const elapsed = Date.now() - t0;
-  const v = Number(await mic.inputValue());
-  expect(v).toBeGreaterThan(80);
-  await expect.poll(async () => (await calls(page, 'set_volume')).at(-1)?.args).toEqual({ channel: 'Mic', v: v / 100 });
-  // Au plus deux envois par fenêtre de 50 ms (le dernier de la fenêtre, puis le premier de la suivante) : la borne
-  // suit la durée réelle du geste pour ne pas dépendre de la charge de la machine. Les 60 déplacements ne font
-  // jamais 60 envois quand le geste est rapide.
-  const sent = (await calls(page, 'set_volume')).length;
-  expect(sent).toBeLessThanOrEqual(2 * Math.ceil(elapsed / 50) + 3);
-  expect(sent).toBeLessThanOrEqual(61);
+  const niveauMic = page.locator('#niveau-mic');
+  await expect(niveauMic).toBeVisible();
+  await expect.poll(async () => Number(await niveauMic.getAttribute('aria-valuenow'))).toBe(-30);
+  await expect.poll(async () => Number(await page.locator('#niveau-bureau').getAttribute('aria-valuenow'))).toBe(-45);
+  await expect(niveauMic).toHaveAttribute('role', 'meter');
+  await expect(niveauMic).toHaveAttribute('aria-valuemin', '-60');
+  await expect(niveauMic).toHaveAttribute('aria-valuemax', '0');
+  // Deux barres, même valeur : la même découpe.
+  for (const canal of ['mic', 'bureau'] as const) {
+    await expect(barres(page, canal)).toHaveCount(2);
+    expect(await clipDe(page, canal, 0)).toBe(await clipDe(page, canal, 1));
+    for (const i of [0, 1]) {
+      const w = await docBox(barres(page, canal).nth(i));
+      expect(w.width).toBe(9);
+      expect(w.height).toBeGreaterThan(100);
+    }
+  }
+  await setLevels(page, { available: true, mic: 0.8, desktop: 0.1 });
+  await expect.poll(async () => Number(await niveauMic.getAttribute('aria-valuenow'))).toBe(-12);
+  expect(await clipDe(page, 'mic', 0)).toMatch(/inset\(20%/);
+  expect(await clipDe(page, 'mic', 1)).toMatch(/inset\(20%/);
+  // Graduation 0, 6, 12, 24, 48 et crête chiffrée.
+  await expect(page.locator('#console .tranche').first().locator('.tranche-echelle > span')).toHaveText(['0', '6', '12', '24', '48']);
+  await expect(page.locator('#niveau-mic-db')).toHaveText('-12 dB');
+  // Le repère de crête se pose à la hauteur du niveau maximal et la valeur de crête tient quand le niveau retombe.
+  const pic = barres(page, 'mic').nth(0).locator('.vu-pic');
+  await expect(pic).toBeVisible();
+  await setLevels(page, { available: true, mic: 0.2, desktop: 0.1 });
+  await expect.poll(async () => Number(await niveauMic.getAttribute('aria-valuenow'))).toBeLessThan(-12);
+  await expect(page.locator('#niveau-mic-db')).toHaveText('-12 dB');
+  // Moteur sans mesure : barres éteintes et « pas de signal ».
+  await setLevels(page, { available: false, mic: 0, desktop: 0 });
+  await expect(niveauMic).toHaveAttribute('data-absent', 'true');
+  await expect(page.locator('#niveau-mic-db')).toHaveText('pas de signal');
+  await expect.poll(() => clipDe(page, 'mic', 0), { timeout: 6000 }).toMatch(/inset\(100%/);
+  await expect(niveauMic).toBeVisible();
+  await expect(page.locator('#muet-mic')).toBeVisible();
+  await setLevels(page, { available: true, mic: 0.5, desktop: 0.25 });
+  await expect(niveauMic).toHaveAttribute('data-absent', 'false');
+});
+
+test('mixeur : la coupure dit son état (Actif ou Coupé), rouge quand le son est coupé, lue sur le moteur', async ({ page }) => {
+  await open(page);
+  for (const [id, nom] of [['muet-mic', 'Micro'], ['muet-bureau', 'Jeu']] as const) {
+    const b = page.locator(`#${id}`);
+    expect((await hit(b)).height).toBeGreaterThanOrEqual(43.9);
+    await expect(b).toHaveText('Actif');
+    await expect(b).toHaveAttribute('aria-pressed', 'false');
+    expect(nom.length).toBeGreaterThan(0);
+  }
+  const muetMic = page.locator('#muet-mic');
+  const niveauMic = page.locator('#niveau-mic');
+  await muetMic.click();
+  await expect(muetMic).toHaveAttribute('aria-pressed', 'true');
+  await expect(muetMic).toHaveText('Coupé');
+  await page.mouse.move(1, 1);
+  await expect(muetMic).toHaveCSS('background-color', 'rgb(255, 68, 51)');
+  expect((await calls(page, 'set_muted')).at(-1)!.args).toEqual({ channel: 'Mic', muted: true });
+  await expect.poll(async () => Number(await niveauMic.getAttribute('aria-valuenow')), { timeout: 6000 }).toBe(-60);
+  await expect(page.locator('#muet-bureau')).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('#muet-bureau')).toHaveText('Actif');
+  await muetMic.click();
+  await expect(muetMic).toHaveAttribute('aria-pressed', 'false');
+  await expect(muetMic).toHaveText('Actif');
+  await expect(muetMic).not.toHaveCSS('background-color', 'rgb(255, 68, 51)');
+  expect((await calls(page, 'set_muted')).at(-1)!.args).toEqual({ channel: 'Mic', muted: false });
+});
+
+test('mixeur : le niveau monte tout de suite et retombe lentement, la crête est tenue puis relâchée', async ({ page }) => {
+  await open(page);
+  const niveauMic = page.locator('#niveau-mic');
+  await expect.poll(async () => Number(await niveauMic.getAttribute('aria-valuenow'))).toBe(-30);
+  await setLevels(page, { available: true, mic: 1, desktop: 0.25 });
+  await expect.poll(async () => Number(await niveauMic.getAttribute('aria-valuenow')), { timeout: 2000 }).toBe(0);
+  await expect(page.locator('#niveau-mic-db')).toHaveText('0 dB');
+  await setLevels(page, { available: true, mic: 0, desktop: 0.25 });
+  // Descente lente : 0,67 par seconde, donc encore audible au bout de 200 ms.
+  await page.waitForTimeout(200);
+  expect(Number(await niveauMic.getAttribute('aria-valuenow'))).toBeGreaterThan(-45);
+  await expect.poll(async () => Number(await niveauMic.getAttribute('aria-valuenow')), { timeout: 4000 }).toBe(-60);
+  // La crête, tenue 0,9 s puis relâchée de 0,25 par seconde, n'est pas encore à zéro peu après.
+  await expect(page.locator('#niveau-mic-db')).not.toHaveText('silence');
 });
 
 // ---------------------------------------------------------------------------
@@ -2014,60 +2119,8 @@ test('webcam : choix de la caméra dans le menu Paramètres, avec encoche, et ch
   await expect(bouton).toContainText('automatique');
 });
 
-test('mixeur : curseurs, muet, niveaux en direct et choix du micro avec encoche', async ({ page }) => {
+test('mixeur : choix du micro dans Paramètres, avec encoche', async ({ page }) => {
   await open(page);
-  // Niveaux : visibles et mis à jour depuis le moteur.
-  const niveauMic = page.locator('#niveau-mic');
-  await expect(niveauMic).toBeVisible();
-  await expect.poll(async () => Number(await niveauMic.getAttribute('aria-valuenow'))).toBe(-30);
-  await expect.poll(async () => Number(await page.locator('#niveau-bureau').getAttribute('aria-valuenow'))).toBe(-45);
-  await page.evaluate(() => (window as unknown as { __mock: { setLevels(l: object): void } }).__mock.setLevels({ available: true, mic: 0.8, desktop: 0.1 }));
-  await expect.poll(async () => Number(await niveauMic.getAttribute('aria-valuenow'))).toBe(-12);
-  // Vumètre : 24 segments, 19 allumés à 0,8, graduation discrète, hauteur d'au moins 12 px.
-  await expect(niveauMic).toHaveAttribute('role', 'meter');
-  await expect(niveauMic).toHaveAttribute('aria-valuemin', '-60');
-  await expect(niveauMic).toHaveAttribute('aria-valuemax', '0');
-  await expect(niveauMic.locator('.vu-segments > span')).toHaveCount(24);
-  await expect(niveauMic.locator('.vu-segments > span[data-on="1"]')).toHaveCount(19);
-  await expect(niveauMic.locator('.vu-echelle > span')).toHaveText(['-60', '-40', '-20', '-10', '0']);
-  expect((await box(niveauMic.locator('.vu-segments'))).height).toBeGreaterThanOrEqual(12);
-  await expect(niveauMic.locator('.vu-ecrete')).toHaveAttribute('data-on', 'false');
-
-  // Muet : un bouton par ligne, état lu sur le moteur, cible de 44 px.
-  const muetMic = page.locator('#muet-mic');
-  expect((await hit(muetMic)).height).toBeGreaterThanOrEqual(43.9);
-  await expect(muetMic).toHaveAttribute('aria-pressed', 'false');
-  await muetMic.click();
-  await expect(muetMic).toHaveAttribute('aria-pressed', 'true');
-  expect((await calls(page, 'set_muted')).at(-1)!.args).toEqual({ channel: 'Mic', muted: true });
-  await expect.poll(async () => Number(await niveauMic.getAttribute('aria-valuenow'))).toBe(-60);
-  await expect(page.locator('#muet-bureau')).toHaveAttribute('aria-pressed', 'false');
-  await muetMic.click();
-  await expect(muetMic).toHaveAttribute('aria-pressed', 'false');
-  expect((await calls(page, 'set_muted')).at(-1)!.args).toEqual({ channel: 'Mic', muted: false });
-
-  // Curseur : toujours envoyé au moteur.
-  await page.locator('#vol-mic').fill('30');
-  await expect.poll(async () => (await calls(page, 'set_volume')).at(-1)?.args).toEqual({ channel: 'Mic', v: 0.3 });
-
-  // Écrêtage : le témoin s'allume à -1 dB ou plus et reste allumé quelques secondes.
-  await page.evaluate(() => (window as unknown as { __mock: { setLevels(l: object): void } }).__mock.setLevels({ available: true, mic: 1, desktop: 0.1 }));
-  await expect(niveauMic.locator('.vu-ecrete')).toHaveAttribute('data-on', 'true');
-  await page.evaluate(() => (window as unknown as { __mock: { setLevels(l: object): void } }).__mock.setLevels({ available: true, mic: 0.2, desktop: 0.1 }));
-  await page.waitForTimeout(400);
-  await expect(niveauMic.locator('.vu-ecrete')).toHaveAttribute('data-on', 'true');
-
-  // Moteur sans mesure : le vumètre reste visible mais éteint, avec « pas de signal ».
-  await page.evaluate(() => (window as unknown as { __mock: { setLevels(l: object): void } }).__mock.setLevels({ available: false, mic: 0, desktop: 0 }));
-  await expect(niveauMic).toBeVisible();
-  await expect(niveauMic).toHaveAttribute('data-absent', 'true');
-  await expect(niveauMic.locator('.vu-etat')).toBeVisible();
-  await expect(niveauMic.locator('.vu-etat')).toHaveText('pas de signal');
-  await expect(niveauMic.locator('.vu-segments > span[data-on="1"]')).toHaveCount(0);
-  await expect(muetMic).toBeVisible();
-  await page.evaluate(() => (window as unknown as { __mock: { setLevels(l: object): void } }).__mock.setLevels({ available: true, mic: 0.5, desktop: 0.25 }));
-
-  // Choix du micro : menu avec encoche, Broadcast choisissable, choix coché à la réouverture.
   await page.locator('#reglages-bouton').click();
   const bouton = page.locator('#micro-bouton');
   await expect(bouton).toContainText('automatique');
@@ -2110,6 +2163,7 @@ test('Paramètres : un seul menu regroupe caméra et micro, au même endroit', a
   await expect(page.locator('#apercu-bascule, #apercu-fenetre, #apercu-etat')).toHaveCount(0);
   await expect(page.locator('img.apercu')).toHaveCount(0);
   await expect(page.locator('#niveau-mic ~ #micro-bouton')).toHaveCount(0);
+  await expect(page.locator('#reglages-panneau #niveau-mic, #reglages-panneau #vol-mic')).toHaveCount(0);
   // Le mixeur reste visible hors du menu.
   await expect(page.locator('#vol-mic')).toBeVisible();
   await expect(page.locator('#muet-mic')).toBeVisible();
