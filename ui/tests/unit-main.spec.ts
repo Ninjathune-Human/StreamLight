@@ -12,6 +12,7 @@ import {
 } from '../src/main/geometry';
 import { formatCountdown, formatDuration, minutesFromSeconds, parseMinutes, secondsFromMinutes } from '../src/main/clock';
 import { initialState, reduce, currentScene, type State } from '../src/main/scenes';
+import { courbe, etatFlux, type Mesure } from '../src/main/flux';
 import { SPLIT_CLE, SPLIT_DEFAUT, SPLIT_MAX, SPLIT_MIN, bornerSplit, ecrireSplit, lireSplit } from '../src/main/split';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -530,5 +531,95 @@ test.describe('séparateur Plan / Résultat : position bornée et mémorisée', 
     expect(vu).toEqual([['streamlight.split', '0.45'], ['streamlight.split', '0.7']]);
     expect(() => ecrireSplit(null, 0.4)).not.toThrow();
     expect(() => ecrireSplit({ setItem: () => { throw new Error('quota'); } }, 0.4)).not.toThrow();
+  });
+});
+
+test.describe('état du flux : hors antenne, stable, pertes, débit nul', () => {
+  const m = (t: number, debitKbps: number, perdues = 0): Mesure => ({ t: t * 1000, debitKbps, perdues });
+  const serie = (n: number, debit: number, perdues = 0): Mesure[] => Array.from({ length: n }, (_, i) => m(i, debit, perdues));
+
+  test('hors direct : toujours « hors-antenne », quelles que soient les mesures', () => {
+    expect(etatFlux(false, [])).toBe('hors-antenne');
+    expect(etatFlux(false, serie(10, 0))).toBe('hors-antenne');
+    expect(etatFlux(false, serie(10, 6000, 4))).toBe('hors-antenne');
+  });
+  test('en direct sans mesure, ou avec une seule : stable (rien ne permet de conclure)', () => {
+    expect(etatFlux(true, [])).toBe('stable');
+    expect(etatFlux(true, [m(0, 0)])).toBe('stable');
+    expect(etatFlux(true, [m(0, 6000)])).toBe('stable');
+  });
+  test('débit à 0 sur toutes les mesures des 5 dernières secondes : débit nul', () => {
+    expect(etatFlux(true, serie(6, 0))).toBe('debit-nul');
+    expect(etatFlux(true, [...serie(10, 6000), ...Array.from({ length: 6 }, (_, i) => m(10 + i, 0))])).toBe('debit-nul');
+  });
+  test('un seul débit non nul dans les 5 dernières secondes suffit à ne pas annoncer un débit nul', () => {
+    expect(etatFlux(true, [...serie(5, 0), m(5, 120)])).toBe('stable');
+    expect(etatFlux(true, [m(0, 0), m(1, 0), m(2, 0), m(3, 0), m(4, 800), m(5, 0)])).toBe('stable');
+  });
+  test('au démarrage, deux mesures à 0 en moins de 4 secondes ne déclenchent pas le débit nul', () => {
+    expect(etatFlux(true, [m(0, 0), m(1, 0)])).toBe('stable');
+    expect(etatFlux(true, [m(0, 0), m(1, 0), m(2, 0), m(3, 0)])).toBe('stable');
+    expect(etatFlux(true, [m(0, 0), m(1, 0), m(2, 0), m(3, 0), m(4, 0)])).toBe('debit-nul');
+  });
+  test('images perdues en hausse sur les 10 dernières secondes : pertes', () => {
+    const base = Array.from({ length: 12 }, (_, i) => m(i, 6000, i < 6 ? 3 : 5));
+    expect(etatFlux(true, base)).toBe('pertes');
+    expect(etatFlux(true, serie(12, 6000, 3))).toBe('stable');
+  });
+  test('une hausse plus ancienne que 10 secondes n\'est plus signalée', () => {
+    const l = [m(0, 6000, 0), m(1, 6000, 9), ...Array.from({ length: 14 }, (_, i) => m(2 + i, 6000, 9))];
+    expect(etatFlux(true, l)).toBe('stable');
+  });
+  test('un compteur qui repart de zéro (redémarrage du moteur) n\'est pas une perte', () => {
+    expect(etatFlux(true, [m(0, 6000, 50), m(1, 6000, 0), m(2, 6000, 0)])).toBe('stable');
+  });
+  test('le débit nul l\'emporte sur les pertes', () => {
+    const l = Array.from({ length: 8 }, (_, i) => m(i, 0, i));
+    expect(etatFlux(true, l)).toBe('debit-nul');
+  });
+  test('valeurs non finies : jamais d\'exception, état défini', () => {
+    const l: Mesure[] = [m(0, NaN, NaN), m(1, Infinity, -1), m(2, 6000, 0)];
+    expect(['stable', 'pertes', 'debit-nul']).toContain(etatFlux(true, l));
+    expect(() => etatFlux(true, [{ t: NaN, debitKbps: NaN, perdues: NaN }, { t: NaN, debitKbps: 0, perdues: 0 }])).not.toThrow();
+  });
+});
+
+test.describe('courbe du débit : points d\'une polyligne SVG', () => {
+  const m = (t: number, debitKbps: number): Mesure => ({ t, debitKbps, perdues: 0 });
+  const pts = (c: string) => c.split(' ').map((p) => p.split(',').map(Number) as [number, number]);
+
+  test('moins de deux mesures : chaîne vide', () => {
+    expect(courbe([], 120, 28)).toBe('');
+    expect(courbe([m(0, 6000)], 120, 28)).toBe('');
+  });
+  test('deux mesures : deux points, de 0 à la largeur', () => {
+    const p = pts(courbe([m(0, 1000), m(1, 5000)], 120, 28));
+    expect(p).toHaveLength(2);
+    expect(p[0]![0]).toBe(0);
+    expect(p[1]![0]).toBe(120);
+    expect(p[1]![1]).toBeLessThan(p[0]![1]);
+  });
+  test('débit constant : ligne horizontale à mi-hauteur', () => {
+    const p = pts(courbe(Array.from({ length: 10 }, (_, i) => m(i, 6000)), 120, 28));
+    expect(p).toHaveLength(10);
+    for (const [, y] of p) expect(y).toBe(14);
+  });
+  test('80 mesures : seules les 60 dernières sont tracées', () => {
+    const l = Array.from({ length: 80 }, (_, i) => m(i, i < 20 ? 1 : 1000 + i));
+    const p = pts(courbe(l, 118, 28));
+    expect(p).toHaveLength(60);
+    expect(p[0]![0]).toBe(0);
+    expect(p[59]![0]).toBe(118);
+  });
+  test('tous les points restent dans le cadre, valeurs non finies ramenées à 0', () => {
+    const p = pts(courbe([m(0, NaN), m(1, 4000), m(2, -50), m(3, Infinity), m(4, 2000)], 120, 28));
+    expect(p).toHaveLength(5);
+    for (const [x, y] of p) {
+      expect(Number.isFinite(x) && Number.isFinite(y)).toBe(true);
+      expect(x).toBeGreaterThanOrEqual(0);
+      expect(x).toBeLessThanOrEqual(120);
+      expect(y).toBeGreaterThanOrEqual(0);
+      expect(y).toBeLessThanOrEqual(28);
+    }
   });
 });

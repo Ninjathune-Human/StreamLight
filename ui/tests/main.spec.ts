@@ -288,7 +288,7 @@ test('les boutons de scène gardent exactement leur place au repos, en édition 
 
   // Ouvrir les menus ne déplace rien non plus.
   await page.getByRole('button', { name: 'Ajouter' }).click();
-  await page.getByRole('button', { name: 'Statistiques' }).click();
+  await page.getByRole('button', { name: 'Paramètres' }).click();
   expect(await sceneBoxes(page)).toEqual(idle);
   expect(await docBox(direct(page))).toEqual(startBox);
 });
@@ -741,43 +741,93 @@ test('une erreur du backend est annoncée sans bloquer l\'interface', async ({ p
 });
 
 // ---------------------------------------------------------------------------
-// Statistiques
+// Durée et état du flux (visibles sans clic)
 
-test('le panneau de statistiques s\'ouvre avec une encoche et affiche les mesures', async ({ page }) => {
+const fluxStat = (page: Page, k: string) => page.locator(`#flux [data-stat="${k}"]`);
+
+test('ON AIR, durée et état du flux : durée du direct dans la barre du haut et état du flux sous la vidéo, sans aucun clic', async ({ page }) => {
   await open(page);
+  // Hors antenne : durée à zéro, état « Hors antenne », mesures sans faux zéro.
+  await expect(page.locator('#duree')).toHaveAttribute('role', 'timer');
+  await expect(page.locator('#duree-valeur')).toHaveText('00:00:00');
+  await expect(page.locator('#flux-etat')).toHaveText('Hors antenne');
+  await expect(page.locator('#flux')).toBeVisible();
+  await expect(fluxStat(page, 'bitrate')).toHaveText('-');
+  await expect(page.getByRole('button', { name: 'Statistiques' })).toHaveCount(0);
+  await expect(page.locator('#stats-panneau')).toHaveCount(0);
+  const hors = (await calls(page, 'get_stats')).length;
+  await page.waitForTimeout(1600);
+  expect((await calls(page, 'get_stats')).length).toBe(hors);
+  // En direct : mesures, durée qui avance.
   await direct(page).click();
   await expect(direct(page)).toHaveText('Arrêter le direct');
-  const bouton = page.getByRole('button', { name: 'Statistiques' });
-  const notch = bouton.locator('.encoche');
-  await expect(bouton).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.locator('#stats-panneau')).toBeHidden();
-  expect(await notch.evaluate((e) => getComputedStyle(e).rotate)).toMatch(/^(none|0deg)$/);
-  await bouton.click();
-  await expect(bouton).toHaveAttribute('aria-expanded', 'true');
-  await settled(bouton);
-  expect(await notch.evaluate((e) => getComputedStyle(e).rotate)).toBe('180deg');
-  const stat = (k: string) => page.locator(`#stats-panneau [data-stat="${k}"]`);
-  await expect(stat('viewers')).toHaveText('42');
-  await expect(stat('uptime')).toHaveText(/^00:00:0\d$/);
-  await expect(stat('bitrate')).toHaveText(/^6\s?000 kb\/s$/);
-  await expect(stat('fps')).toHaveText('60');
-  await expect(stat('dropped')).toHaveText('3');
-  await expect(stat('cpu')).toHaveText('18 %');
-  await expect(stat('gpu')).toHaveText('32 %');
-  // La durée avance (sondage une fois par seconde tant que le panneau est ouvert).
-  await expect(stat('uptime')).toHaveText(/^00:00:0[1-9]$/, { timeout: 5000 });
-  await bouton.click();
-  await expect(bouton).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#flux-etat')).toHaveText('Flux stable');
+  await expect(fluxStat(page, 'bitrate')).toHaveText(/^6\s?000$/);
+  await expect(fluxStat(page, 'dropped')).toHaveText('3');
+  await expect(fluxStat(page, 'viewers')).toHaveText('42');
+  await expect(fluxStat(page, 'fps')).toHaveText('60');
+  await expect(fluxStat(page, 'cpu')).toHaveText('18 %');
+  await expect(fluxStat(page, 'gpu')).toHaveText('32 %');
+  await expect(page.locator('#duree-valeur')).toHaveText(/^00:00:0\d$/);
+  await expect(page.locator('#duree-valeur')).toHaveText(/^00:00:0[1-9]$/, { timeout: 5000 });
+  await expect(page.locator('#flux-courbe polyline')).toHaveAttribute('points', /\d,\d/, { timeout: 5000 });
+  // Arrêt : retour à l'état de repos, plus de sondage.
+  await direct(page).click();
+  await expect(direct(page)).toHaveText("Confirmer l'arrêt");
+  await expect(direct(page)).not.toHaveAttribute('aria-disabled', 'true', { timeout: 3000 });
+  await direct(page).click();
+  await expect(page.locator('#flux-etat')).toHaveText('Hors antenne', { timeout: 5000 });
+  await expect(page.locator('#duree-valeur')).toHaveText('00:00:00');
+  await expect(fluxStat(page, 'bitrate')).toHaveText('-');
+  await page.waitForTimeout(400);
   const n = (await calls(page, 'get_stats')).length;
   await page.waitForTimeout(1600);
   expect((await calls(page, 'get_stats')).length).toBe(n);
 });
 
-test('spectateurs inconnus : « inconnu »', async ({ page }) => {
+for (const [w, h] of [[390, 844], [820, 1180], [1000, 700], [1440, 900], [2560, 1080]] as const) {
+  test(`ON AIR, durée et état du flux : à ${w} px, tout le contenu tient dans sa boîte, en direct comme au repos`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h });
+    await open(page);
+    const tient = () => page.locator('#flux').evaluate((e) => ({ h: e.scrollHeight <= e.clientHeight + 0.5, w: e.scrollWidth <= e.clientWidth + 0.5 }));
+    expect(await tient()).toEqual({ h: true, w: true });
+    const repos = await docBox(page.locator('#flux'));
+    await direct(page).click();
+    await expect(page.locator('#flux-etat')).toHaveText('Flux stable');
+    for (const k of ['fps', 'cpu', 'gpu']) await expect(page.locator(`#flux [data-opt="${k}"]`)).toBeVisible();
+    expect(await tient()).toEqual({ h: true, w: true });
+    // Aucun décalage de mise en page entre le repos et le direct.
+    expect(await docBox(page.locator('#flux'))).toEqual(repos);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  });
+}
+
+test('ON AIR, durée et état du flux : spectateurs inconnus : « inconnu », jamais un faux 0', async ({ page }) => {
   await open(page, '?viewers=null');
-  await page.getByRole('button', { name: 'Statistiques' }).click();
-  await expect(page.locator('#stats-panneau [data-stat="viewers"]')).toHaveText('inconnu');
-  await expect(page.locator('#stats-panneau [data-stat="uptime"]')).toHaveText('00:00:00');
+  await direct(page).click();
+  await expect(fluxStat(page, 'viewers')).toHaveText('inconnu');
+  await expect(fluxStat(page, 'bitrate')).toHaveText(/^6\s?000$/);
+});
+
+test('ON AIR, durée et état du flux : images perdues en ambre, puis débit nul en rouge, chacun avec son libellé', async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => {
+    const m = (window as unknown as MockHandle).__mock;
+    const base = m.getStats as () => Promise<{ viewers: number | null; uptimeSecs: number; engine: Record<string, number | null> }>;
+    let n = 0;
+    m.getStats = async () => {
+      const s = await base.call(m);
+      n += 1;
+      return { ...s, engine: { ...s.engine, bitrateKbps: n < 4 ? 6000 : 0, droppedFrames: n < 4 ? n : 4 } };
+    };
+  });
+  await direct(page).click();
+  await expect(page.locator('#flux-etat')).toHaveText('Images perdues', { timeout: 6000 });
+  await expect(page.locator('#flux-etat-zone')).toHaveAttribute('data-etat', 'pertes');
+  expect(await page.locator('#flux-etat-zone .flux-pastille').evaluate((e) => getComputedStyle(e).backgroundColor)).toBe('rgb(255, 194, 71)');
+  await expect(page.locator('#flux-etat')).toHaveText('Débit nul', { timeout: 14000 });
+  await expect(page.locator('#flux-etat-zone')).toHaveAttribute('data-etat', 'debit-nul');
+  expect(await page.locator('#flux-etat-zone .flux-pastille').evaluate((e) => getComputedStyle(e).backgroundColor)).toBe('rgb(255, 68, 51)');
 });
 
 // ---------------------------------------------------------------------------
@@ -876,8 +926,8 @@ test('chaque cible interactive fait au moins 44 px dans tous les états @paysage
   await page.getByRole('button', { name: 'Ajouter' }).click();
   await audit44(page, 'menu ajouter');
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Statistiques' }).click();
-  await audit44(page, 'statistiques');
+  await page.getByRole('button', { name: 'Paramètres' }).click();
+  await audit44(page, 'paramètres');
   await page.getByRole('button', { name: 'Se connecter à Twitch' }).click();
   await audit44(page, 'connexion');
   await direct(page).click();
@@ -965,12 +1015,13 @@ test('captures pour le critique de design @paysage', async ({ page }, info) => {
   await settled(page.getByRole('button', { name: 'Ajouter' }));
   await snap('menu-ajouter');
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Statistiques' }).click();
   await direct(page).click();
   await expect(direct(page)).toHaveText('Arrêter le direct');
-  await expect(page.locator('#stats-panneau [data-stat="uptime"]')).toHaveText(/^00:00:\d\d$/);
-  await settled(page.getByRole('button', { name: 'Statistiques' }));
-  await snap('direct-stats');
+  await expect(page.locator('#duree-valeur')).toHaveText(/^00:00:\d\d$/);
+  await expect(page.locator('#flux-etat')).toHaveText('Flux stable');
+  await settled(page.locator('#on-air'));
+  await expect(page.locator('#flux-courbe polyline')).toHaveAttribute('points', /\d,\d/, { timeout: 5000 });
+  await snap('direct-flux');
   await direct(page).click();
   await snap('direct-arret-arme');
   await page.reload();
@@ -1272,10 +1323,10 @@ test('le bouton iPad garde sa place au repos, en édition et en direct', async (
   await direct(page).click();
   await expect(direct(page)).toHaveText('Arrêter le direct');
   expect(await docBox(ipadButton(page))).toEqual(rest);
-  // Sous les statistiques, dans la colonne latérale.
-  const stats = await docBox(page.getByRole('button', { name: 'Statistiques' }));
-  expect(rest.y).toBeGreaterThan(stats.y);
-  expect(rest.x).toBeCloseTo(stats.x, 0);
+  // Sous Paramètres, dans la colonne latérale.
+  const reglages = await docBox(page.getByRole('button', { name: 'Paramètres' }));
+  expect(rest.y).toBeGreaterThan(reglages.y);
+  expect(rest.x).toBeCloseTo(reglages.x, 0);
 });
 
 test('la section iPad sans connexion Twitch annonce l\'erreur du backend en français, sans adresse ni code QR', async ({ page }) => {
@@ -1896,16 +1947,13 @@ test('menu Ajouter sur iPhone : dans la fenêtre, sous le bouton, sans déborder
   await page.screenshot({ path: `${shots}/iphone-menu-ajouter.png` });
 });
 
-test('mesures du moteur indisponibles : « indisponible », jamais un faux 0', async ({ page }) => {
+test('ON AIR, durée et état du flux : mesures du moteur indisponibles : images par seconde, processeur et carte graphique absents, jamais un faux 0', async ({ page }) => {
   await open(page, '?mesures=nd');
   await direct(page).click();
-  await page.getByRole('button', { name: 'Statistiques' }).click();
-  const stat = (k: string) => page.locator(`#stats-panneau [data-stat="${k}"]`);
-  await expect(stat('bitrate')).toHaveText(/^6\s?000 kb\/s$/);
-  await expect(stat('fps')).toHaveText('indisponible');
-  await expect(stat('cpu')).toHaveText('indisponible');
-  await expect(stat('gpu')).toHaveText('indisponible');
-  await expect(page.locator('#stats-panneau')).not.toContainText('0 %');
+  await expect(fluxStat(page, 'bitrate')).toHaveText(/^6\s?000$/);
+  for (const k of ['fps', 'cpu', 'gpu']) await expect(page.locator(`#flux [data-opt="${k}"]`)).toBeHidden();
+  await expect(page.locator('#flux')).not.toContainText('indisponible');
+  await expect(page.locator('#flux')).not.toContainText('0 %');
 });
 
 test('le backend sans scène courante : cliquer la scène affichée l\'applique au moteur', async ({ page }) => {
@@ -2041,8 +2089,8 @@ test('Paramètres : un seul menu regroupe caméra et micro, au même endroit', a
     await expect(panneau.locator(`#${id}`)).toBeVisible();
     expect((await hit(panneau.locator(`#${id}`))).height).toBeGreaterThanOrEqual(43.9);
   }
-  // Plus rien de ces réglages dans Statistiques, ni sous le mixeur.
-  await expect(page.locator('#stats-panneau #micro-bouton, #stats-panneau #camera-bouton')).toHaveCount(0);
+  // Plus de bouton Statistiques : l'état du flux est affiché sous la vidéo.
+  await expect(page.locator('#stats-panneau')).toHaveCount(0);
   // L'aperçu image est supprimé : plus de bascule « Aperçu » ni de bouton « Ouvrir ».
   await expect(page.locator('#apercu-bascule, #apercu-fenetre, #apercu-etat')).toHaveCount(0);
   await expect(page.locator('img.apercu')).toHaveCount(0);
@@ -2054,6 +2102,8 @@ test('Paramètres : un seul menu regroupe caméra et micro, au même endroit', a
   await bouton.click();
   await expect(panneau).toBeHidden();
 });
+
+const onAir = (page: Page) => docBox(page.locator('#on-air'));
 
 test('ON AIR : grisé au repos, rouge et lumineux en direct, de retour au gris à l\'arrêt', async ({ page }) => {
   await open(page);
@@ -2084,20 +2134,51 @@ test('ON AIR : grisé au repos, rouge et lumineux en direct, de retour au gris �
   await expect(onAir).toHaveAttribute('aria-label', 'Hors antenne');
 });
 
-test('ON AIR : deux fois plus gros, et plus aucun badge « En direct » sur l\'aperçu', async ({ page }) => {
+test('ON AIR : bandeau plat collé au-dessus de la vidéo Résultat, de sa largeur, 34 px, plus aucun badge « En direct » sur le Plan', async ({ page }) => {
   await open(page);
   const onAir = page.locator('#on-air');
-  const taille = await onAir.evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
-  expect(taille).toBeGreaterThanOrEqual(24);
+  const geo = async () => {
+    const b = await docBox(onAir);
+    const c = await docBox(page.locator('#resultat-cadre'));
+    return { b, c };
+  };
+  const { b, c } = await geo();
+  expect(Math.abs(b.width - c.width)).toBeLessThanOrEqual(1);
+  expect(Math.abs(b.x - c.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(b.y + b.height - c.y)).toBeLessThanOrEqual(1);
+  expect(b.height).toBe(34);
+  const style = await onAir.evaluate((e) => { const s = getComputedStyle(e); return { taille: parseFloat(s.fontSize), graisse: s.fontWeight, etirement: s.fontStretch, fond: s.backgroundColor }; });
+  expect(style.taille).toBe(16);
+  expect(style.graisse).toBe('800');
+  expect(style.etirement).toBe('125%');
+  expect(style.fond).toBe('rgb(46, 49, 54)');
   await expect(page.locator('#badge-direct')).toHaveCount(0);
   await expect(page.locator('#scene-zone')).not.toContainText('En direct');
   await direct(page).click();
   await expect(onAir).toHaveAttribute('data-actif', 'true', { timeout: 5000 });
+  await expect(onAir).toHaveAttribute('aria-label', 'En direct');
+  await expect(onAir).toHaveCSS('background-color', 'rgb(255, 68, 51)');
   await expect(page.locator('#scene-zone')).not.toContainText('En direct');
+  // Même place dans les deux états.
+  const live = await geo();
+  expect(live.b).toEqual(b);
+  expect(live.c).toEqual(c);
   // Dans la fenêtre, jamais de débordement horizontal.
-  const b = await box(onAir);
-  expect(b.x).toBeGreaterThanOrEqual(0);
-  expect(b.x + b.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  expect(live.b.x).toBeGreaterThanOrEqual(0);
+  expect(live.b.x + live.b.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+});
+
+test('ON AIR : aucun recouvrement avec le rectangle de la vidéo envoyé au moteur', async ({ page }) => {
+  await open(page);
+  await expect.poll(async () => (await frameCalls(page)).at(-1)?.visible).toBe(true);
+  const dpr = await page.evaluate(() => window.devicePixelRatio);
+  const f = (await frameCalls(page)).at(-1)!;
+  const b = await onAir(page);
+  const frameTop = f.y / dpr;
+  expect(b.y + b.height).toBeLessThanOrEqual(frameTop + 1.01);
+  // Le bandeau est entièrement hors du rectangle de la vidéo native.
+  const dedans = b.x < (f.x + f.width) / dpr && b.x + b.width > f.x / dpr && b.y < (f.y + f.height) / dpr - 1 && b.y + b.height > frameTop + 1;
+  expect(dedans).toBe(false);
 });
 
 test('miroir de la webcam : bascule du panneau de l\'élément, désactivée par défaut, enregistrée', async ({ page }) => {

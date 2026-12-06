@@ -26,7 +26,7 @@ h1, h2, p, dl, dd { margin: 0; }
 #app { min-block-size: 100dvh; display: flex; flex-direction: column; padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
 @media (min-width: 960px) { #app { block-size: 100dvh; overflow: hidden; } }
 .entete {
-  display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 8px 20px; flex: none; min-block-size: 60px;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 8px 20px; flex: none; min-block-size: 60px;
   padding: calc(8px + env(safe-area-inset-top)) var(--gouttiere) 8px;
 }
 .titre { font: 700 1.125rem/1.1 var(--sans); font-stretch: 114%; }
@@ -36,7 +36,7 @@ h1, h2, p, dl, dd { margin: 0; }
 /* Large : atelier à gauche, console à droite. Étroit : une colonne, dans l'ordre Résultat, Scènes, Mixeur, Plan. */
 .regie { flex: 1; min-block-size: 0; display: grid; grid-template-columns: minmax(0, 1fr); padding-block-end: env(safe-area-inset-bottom); }
 .atelier { min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column; }
-.vues { flex: 1; min-block-size: 0; display: grid; grid-template-columns: minmax(0, 1fr); padding-inline: 8px; --bandeau-h: 40px; --plan: .36fr; --resultat: .64fr; }
+.vues { flex: 1; min-block-size: 0; display: grid; grid-template-columns: minmax(0, 1fr); padding-inline: 8px; --bandeau-h: 34px; --plan: .36fr; --resultat: .64fr; }
 .vue { min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column; padding: 0 12px 16px; }
 .separateur { display: none; }
 .lateral { min-inline-size: 0; display: grid; align-content: start; gap: 28px; padding: 16px 20px 20px; }
@@ -152,9 +152,10 @@ h1, h2, p, dl, dd { margin: 0; }
 }
 @media (min-width: 960px) {
   /* Les cadres se dimensionnent par la place disponible, en largeur comme en hauteur. */
-  .scene-zone, .moniteur-zone { flex: 1; min-block-size: 0; container-type: size; display: grid; justify-content: center; align-content: start; }
+  .scene-zone { flex: 1; min-block-size: 0; container-type: size; display: grid; justify-content: center; align-content: start; }
+  .moniteur-zone { flex: 1; min-block-size: 0; container-type: size; }
   #cadre { inline-size: min(100cqw, calc(100cqh * 16 / 9)); }
-  .moniteur { inline-size: min(100cqw, calc((100cqh - var(--bandeau-h)) * 16 / 9)); }
+  .moniteur { inline-size: min(100cqw, calc((100cqh - var(--bandeau-h) - var(--flux-h)) * 16 / 9)); }
 }
 .item {
   position: absolute; touch-action: none; cursor: grab; outline: 0;
@@ -234,7 +235,7 @@ input[type="range"]::-webkit-slider-thumb {
 input[type="range"]::-moz-range-thumb { inline-size: 44px; block-size: 44px; border: 0; border-radius: 50%; background: radial-gradient(circle, var(--accent) 0 9px, transparent 10px); }
 input[type="range"]:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; border-radius: 22px; }
 
-/* Statistiques */
+/* Section repliable de la console (Paramètres) */
 .stats { display: grid; gap: 12px; justify-items: start; }
 .stats-liste { inline-size: 100%; display: grid; margin: 0; border-block-start: 1px solid var(--line); }
 .stats-liste > div { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; border-block-end: 1px solid var(--line); font-size: .9375rem; }
@@ -335,7 +336,8 @@ input[type="range"]:focus-visible { outline: 2px solid var(--focus); outline-off
 /* iPhone : l'en-tête garde les trois éléments du PC, dans le même ordre et à la même place */
 @media (max-width: 640px) {
   /* En-tête : mêmes trois éléments, dans le même ordre et à la même place que sur PC et iPad. */
-  .entete { grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; }
+  .entete { grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px 12px; }
+  .duree { grid-column: 1 / -1; grid-row: 2; justify-self: end; font-size: 1.25rem; }
   .titre { font-size: 1.375rem; white-space: nowrap; }
   .btn-direct { inline-size: 11rem; }
   /* État Twitch : une pastille à la place du texte (le texte reste lu par les lecteurs d'écran). */
@@ -381,10 +383,41 @@ input[type="range"]:focus-visible { outline: 2px solid var(--focus); outline-off
 .vu-etat { position: absolute; inset-inline-start: 0; inset-block-start: 0; block-size: 14px; display: flex; align-items: center; padding-inline-start: 8px; font-size: .6875rem; color: var(--text-2); visibility: hidden; }
 .vu[data-absent="true"] .vu-etat { visibility: visible; }
 
-/* ON AIR : bandeau collé au-dessus de la vidéo Résultat, même largeur ; mêmes dimensions dans les deux états, seules les couleurs changent */
-.moniteur { display: grid; grid-template-columns: minmax(0, 1fr); margin-inline: auto; min-inline-size: 0; }
-.on-air { display: flex; align-items: center; justify-content: center; block-size: var(--bandeau-h); border-radius: 0; box-shadow: inset 0 0 0 2px var(--line); color: var(--text-2); font: 500 1.5rem/1 var(--sans); letter-spacing: .24em; text-transform: uppercase; }
-.on-air[data-actif="true"] { color: var(--danger); box-shadow: inset 0 0 0 2px var(--danger), 0 0 24px rgba(226, 60, 50, .45); text-shadow: 0 0 16px rgba(226, 60, 50, .7); }
+/* ON AIR : bandeau plat collé au-dessus de la vidéo Résultat, même largeur et même hauteur dans les deux états ; seules les couleurs changent.
+   Le halo ne part que vers le haut : rien ne se dessine sur le rectangle de la vidéo native. */
+.moniteur-zone { container-type: inline-size; display: flex; flex-direction: column; align-items: flex-start; gap: 0; }
+.moniteur { display: grid; grid-template-columns: minmax(0, 1fr); inline-size: 100%; min-inline-size: 0; }
+.on-air {
+  display: flex; align-items: center; justify-content: center; block-size: var(--bandeau-h); border-radius: 0;
+  background: var(--surface); color: var(--text-2); font: 800 1rem/1 var(--sans); font-stretch: 125%; letter-spacing: .34em; text-indent: .34em; text-transform: uppercase;
+  transition: background-color .25s, color .25s;
+}
+.on-air[data-actif="true"] { background: var(--danger); color: var(--on-danger); box-shadow: 0 -6px 18px -6px rgba(255, 68, 51, .6); }
+
+/* Durée du direct, dans la barre du haut */
+.duree { display: flex; align-items: center; gap: 10px; font: 500 1.625rem/1 var(--sans); font-stretch: 116%; color: var(--text-2); }
+.duree[data-actif="true"] { color: var(--text); }
+.duree-point { inline-size: 9px; block-size: 9px; border-radius: 50%; background: var(--line); flex: none; }
+.duree[data-actif="true"] .duree-point { background: var(--danger); animation: pouls 1.6s ease-in-out infinite; }
+@keyframes pouls { 50% { opacity: .25; } }
+
+/* État du flux : toujours visible sous la vidéo */
+.moniteur, .flux { --flux-h: 64px; }
+@container (max-width: 1059.98px) { .moniteur, .flux { --flux-h: 112px; } }
+@container (max-width: 599.98px) { .moniteur, .flux { --flux-h: 160px; } }
+@container (max-width: 399.98px) { .moniteur, .flux { --flux-h: 208px; } }
+.flux { block-size: var(--flux-h); overflow: hidden; align-self: stretch; display: flex; flex-wrap: wrap; align-content: flex-start; align-items: flex-end; gap: 8px 22px; padding-block-start: 14px; min-inline-size: 0; }
+.flux-etat { display: flex; align-items: center; gap: 8px; block-size: 30px; padding: 0 14px 0 12px; border-radius: 15px; background: var(--surface); font-size: .8125rem; font-weight: 600; white-space: nowrap; }
+.flux-pastille { inline-size: 8px; block-size: 8px; border-radius: 50%; background: var(--text-2); flex: none; }
+.flux-etat[data-etat="stable"] .flux-pastille { background: var(--ok); }
+.flux-etat[data-etat="pertes"] .flux-pastille { background: var(--warn); }
+.flux-etat[data-etat="debit-nul"] .flux-pastille { background: var(--danger); }
+.flux-mesure { display: grid; gap: 1px; }
+.flux-label { font-size: .75rem; color: var(--text-2); white-space: nowrap; }
+.flux-valeur { font: 550 1.375rem/1.15 var(--sans); font-stretch: 112%; font-variant-numeric: tabular-nums; }
+.flux-debit { display: flex; align-items: flex-end; gap: 10px; }
+.flux-courbe { inline-size: 120px; block-size: 28px; fill: none; stroke: var(--ok); stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+@media (prefers-reduced-motion: reduce) { .duree[data-actif="true"] .duree-point { animation: none; } }
 
 /* Plan et Résultat */
 .vue-entete { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-block-size: 48px; flex: none; }

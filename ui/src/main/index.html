@@ -30,6 +30,7 @@
         <button id="modifier-id-connexion" class="btn" data-variant="secondaire" type="button"><span>Modifier l'identifiant</span></button>
       </section>
     </div>
+    <div id="duree" class="duree" role="timer" aria-label="Durée du direct" data-actif="false"><span class="duree-point" aria-hidden="true"></span><span id="duree-valeur">00:00:00</span></div>
     <button id="direct" class="btn btn-direct" type="button"><span id="direct-texte">Démarrer le direct</span></button>
   </header>
   <div id="avis" class="avis" role="status" hidden>
@@ -102,6 +103,18 @@
                 <p id="resultat-etat" class="resultat-etat" role="status"></p>
               </div>
             </div>
+            <div id="flux" class="flux" role="group" aria-label="État du flux">
+              <div id="flux-etat-zone" class="flux-etat" role="status" data-etat="hors-antenne"><span class="flux-pastille" aria-hidden="true"></span><span id="flux-etat">Hors antenne</span></div>
+              <div class="flux-debit">
+                <div class="flux-mesure"><span class="flux-label">Débit, kb/s</span><span class="flux-valeur" data-stat="bitrate">-</span></div>
+                <svg id="flux-courbe" class="flux-courbe" viewBox="0 0 120 28" role="img" aria-label="Débit des dernières secondes"><polyline points=""/></svg>
+              </div>
+              <div class="flux-mesure"><span class="flux-label">Images perdues</span><span class="flux-valeur" data-stat="dropped">-</span></div>
+              <div class="flux-mesure"><span class="flux-label">Spectateurs</span><span class="flux-valeur" data-stat="viewers">-</span></div>
+              <div class="flux-mesure" data-opt="fps" hidden><span class="flux-label">Images par seconde</span><span class="flux-valeur" data-stat="fps">-</span></div>
+              <div class="flux-mesure" data-opt="cpu" hidden><span class="flux-label">Processeur</span><span class="flux-valeur" data-stat="cpu">-</span></div>
+              <div class="flux-mesure" data-opt="gpu" hidden><span class="flux-label">Carte graphique</span><span class="flux-valeur" data-stat="gpu">-</span></div>
+            </div>
           </div>
         </section>
       </div>
@@ -137,18 +150,6 @@
             <div id="micro-menu" class="popover" role="listbox" aria-label="Choix du micro" hidden></div>
           </div></dd></div>
           <div><dt>Pause</dt><dd><button id="pause-muet" class="btn" data-variant="discret" type="button" aria-pressed="false"><span>Couper le micro en Pause</span></button></dd></div>
-        </dl>
-      </section>
-      <section class="stats">
-        <button id="stats-bouton" class="btn" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="stats-panneau"><span>Statistiques</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
-        <dl id="stats-panneau" class="stats-liste" hidden>
-          <div><dt>Spectateurs</dt><dd data-stat="viewers"></dd></div>
-          <div><dt>Durée</dt><dd data-stat="uptime"></dd></div>
-          <div><dt>Débit</dt><dd data-stat="bitrate"></dd></div>
-          <div><dt>Images par seconde</dt><dd data-stat="fps"></dd></div>
-          <div><dt>Images perdues</dt><dd data-stat="dropped"></dd></div>
-          <div><dt>Processeur</dt><dd data-stat="cpu"></dd></div>
-          <div><dt>Carte graphique</dt><dd data-stat="gpu"></dd></div>
         </dl>
       </section>
       <section class="ipad">

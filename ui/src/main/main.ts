@@ -2,6 +2,7 @@ import { errorCode, errorMessage, selectApi, toError, type Api, type Channel, ty
 import { formatCountdown, formatDuration, minutesFromSeconds, parseMinutes, secondsFromMinutes, DEFAULT_MINUTES } from './clock';
 import { ArmedConfirm } from './confirm';
 import { HANDLES, SNAP_PX, moveRect, resizeRect, snapMove, snapResize, type Handle, type Rect } from './geometry';
+import { courbe, etatFlux, type EtatFlux, type Mesure } from './flux';
 import { safeSvgDataUrl } from './qr';
 import { bornerSplit, ecrireSplit, lireSplit } from './split';
 import { currentScene, initialState, reduce, MAX_TEXT, type Action, type State } from './scenes';
@@ -127,6 +128,7 @@ function main(): void {
     // « ON AIR » suit l'état réel du direct (status.streaming), jamais le clic sur le bouton.
     onAir.dataset.actif = String(status.streaming);
     onAir.setAttribute('aria-label', status.streaming ? 'En direct' : 'Hors antenne');
+    syncFlux();
   }
 
   // ---------------------------------------------------------------- barre de scènes
@@ -780,56 +782,101 @@ function main(): void {
     afterAdd();
   });
 
-  // Statistiques
-
-  const statsMenu: Menu = {
-    button: $('stats-bouton'),
-    panel: $('stats-panneau'),
-    onOpen: () => {
-      void refreshStats();
-      statsTimer = window.setInterval(() => void refreshStats(), STATS_POLL_MS);
-    },
-    onClose: () => window.clearInterval(statsTimer),
-  };
-  let statsTimer: number | undefined;
-  menus.push(statsMenu);
-  statsMenu.button.addEventListener('click', () => toggle(statsMenu));
-
   // Paramètres : caméra et micro dans un seul menu déployable, à côté des statistiques.
   const reglagesMenu: Menu = { button: $('reglages-bouton'), panel: $('reglages-panneau') };
   menus.push(reglagesMenu);
   reglagesMenu.button.addEventListener('click', () => toggle(reglagesMenu));
 
+  // ---------------------------------------------------------------- durée et état du flux
+
+  // Visibles sans clic : la durée dans la barre du haut, l'état du flux sous la vidéo. Le moteur n'est sondé
+  // (une fois par seconde) que pendant le direct ; hors direct, tout revient au repos.
   const fmt = new Intl.NumberFormat('fr-FR');
-  function paintStats(s: StatsSnapshot): void {
-    const set = (k: string, v: string) => {
-      const d = statsMenu.panel.querySelector<HTMLElement>(`[data-stat="${k}"]`);
-      if (d) d.textContent = v;
-    };
-    set('viewers', s.viewers === null ? 'inconnu' : fmt.format(s.viewers));
-    set('uptime', formatDuration(s.uptimeSecs));
-    set('bitrate', `${fmt.format(Math.round(s.engine.bitrateKbps))} kb/s`);
-    // Une mesure absente n'est jamais affichée comme 0.
-    set('fps', s.engine.fps === null ? 'indisponible' : fmt.format(Math.round(s.engine.fps)));
-    set('dropped', fmt.format(s.engine.droppedFrames));
-    set('cpu', s.engine.cpuPct === null ? 'indisponible' : `${Math.round(s.engine.cpuPct)} %`);
-    set('gpu', s.engine.gpuPct === null ? 'indisponible' : `${Math.round(s.engine.gpuPct)} %`);
-  }
+  const dureeBloc = $('duree');
+  const dureeValeur = $('duree-valeur');
+  const fluxEtatZone = $('flux-etat-zone');
+  const fluxEtat = $('flux-etat');
+  const fluxPoints = document.querySelector<SVGPolylineElement>('#flux-courbe polyline')!;
+  const fluxStat = (k: string): HTMLElement => document.querySelector<HTMLElement>(`#flux [data-stat="${k}"]`)!;
+  const fluxOpt = (k: string): HTMLElement => document.querySelector<HTMLElement>(`#flux [data-opt="${k}"]`)!;
+  const LIBELLES_FLUX: Record<EtatFlux, string> = { 'hors-antenne': 'Hors antenne', stable: 'Flux stable', pertes: 'Images perdues', 'debit-nul': 'Débit nul' };
+  const COURBE = { largeur: 120, hauteur: 28 };
+  let mesures: Mesure[] = [];
+  let statsTimer: number | undefined;
   let statsBusy = false;
   let statsFailing = false;
+  let statsGen = 0;
+
+  function paintFlux(s: StatsSnapshot | null): void {
+    const live = status.streaming;
+    dureeBloc.dataset.actif = String(live);
+    dureeValeur.textContent = formatDuration(live && s !== null ? s.uptimeSecs : 0);
+    // Tant que le moteur n'a rien mesuré, l'état n'est pas affirmé.
+    const attente = live && mesures.length === 0;
+    const etat = etatFlux(live, mesures);
+    fluxEtatZone.dataset.etat = attente ? 'attente' : etat;
+    fluxEtat.textContent = attente ? 'Mesure en cours' : LIBELLES_FLUX[etat];
+    const set = (k: string, v: string): void => {
+      fluxStat(k).textContent = v;
+    };
+    if (!live || s === null) {
+      for (const k of ['bitrate', 'dropped', 'viewers']) set(k, '-');
+      for (const k of ['fps', 'cpu', 'gpu']) fluxOpt(k).hidden = true;
+      fluxPoints.setAttribute('points', '');
+      return;
+    }
+    set('viewers', s.viewers === null ? 'inconnu' : fmt.format(s.viewers));
+    set('bitrate', fmt.format(Math.round(s.engine.bitrateKbps)));
+    set('dropped', fmt.format(s.engine.droppedFrames));
+    // Une mesure absente n'est jamais affichée comme 0 : son groupe disparaît.
+    const optionnelles: [string, number | null, (v: number) => string][] = [
+      ['fps', s.engine.fps, (v) => fmt.format(Math.round(v))],
+      ['cpu', s.engine.cpuPct, (v) => `${Math.round(v)} %`],
+      ['gpu', s.engine.gpuPct, (v) => `${Math.round(v)} %`],
+    ];
+    for (const [k, v, f] of optionnelles) {
+      fluxOpt(k).hidden = v === null;
+      if (v !== null) set(k, f(v));
+    }
+    fluxPoints.setAttribute('points', courbe(mesures, COURBE.largeur, COURBE.hauteur));
+  }
+
   async function refreshStats(): Promise<void> {
     if (statsBusy) return;
     statsBusy = true;
+    const gen = statsGen;
     try {
       const s = await api.getStats();
       statsFailing = false;
-      if (isOpen(statsMenu)) paintStats(s);
+      // Une réponse arrivée après l'arrêt du direct est périmée.
+      if (gen !== statsGen || !status.streaming) return;
+      mesures.push({ t: Date.now(), debitKbps: s.engine.bitrateKbps, perdues: s.engine.droppedFrames });
+      if (mesures.length > 120) mesures = mesures.slice(-120);
+      paintFlux(s);
     } catch (e) {
       if (!statsFailing) showError(e);
       statsFailing = true;
     } finally {
       statsBusy = false;
     }
+  }
+
+  /** Démarre ou arrête le sondage selon l'état réel du direct. */
+  function syncFlux(): void {
+    if (status.streaming) {
+      if (statsTimer !== undefined) return;
+      statsTimer = window.setInterval(() => void refreshStats(), STATS_POLL_MS);
+      void refreshStats();
+      paintFlux(null);
+      return;
+    }
+    if (statsTimer !== undefined) {
+      window.clearInterval(statsTimer);
+      statsTimer = undefined;
+    }
+    statsGen += 1;
+    mesures = [];
+    paintFlux(null);
   }
 
   // ---------------------------------------------------------------- iPad (jumelage du tchat)
