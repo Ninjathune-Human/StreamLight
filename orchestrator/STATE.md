@@ -1,10 +1,10 @@
 # État
 
-Généré par orchestrator/run-checks.sh le 2026-12-06T16:42:45Z.
+Généré par orchestrator/run-checks.sh le 2026-12-06T17:16:14Z.
 
 ## Critères
 
-Résultat : 34 réussis sur 34.
+Résultat : 35 réussis sur 35.
 
 | Id | Description | État |
 |---|---|---|
@@ -33,15 +33,16 @@ Résultat : 34 réussis sur 34.
 | C23 | Connexion Twitch : un identifiant client refusé (HTTP 400 ou 401) est distingué d'une erreur serveur et du réseau, sans secret dans le message | réussi |
 | C24 | Modification de l'identifiant et de la chaîne depuis le menu Twitch (jeton effacé si l'identifiant change, refus pendant un direct, entrée du menu, annulation) | réussi |
 | C25 | Diagnostic du moteur : choix de la webcam physique et du moniteur principal, journal tournant sans secret, sources muettes signalées dans l'état (la partie libobs ne se vérifie que sous Windows) | réussi |
-| C26 | Aperçu réel de l'écran et de la webcam : budget de coût, encodage JPEG, commande get_preview de bout en bout, bascule dans le menu Statistiques, coupure par le backend et fenêtre masquée (la lecture de l'image par libobs ne se vérifie que sous Windows ; unsafe isolé dans un seul module, vérifié par C21) | réussi |
-| C27 | Choix de la caméra (liste vue par libobs, choix global enregistré à côté des scènes, panneau de l'élément Webcam avec encoche), aperçu de la webcam impossible signalé dans l'interface, cadence de l'aperçu hors direct et en direct | réussi |
-| C28 | Fenêtre d'aperçu native : entrée dans le menu Statistiques, attache, redimensionnement et retrait de l'affichage, géométrie mémorisée, retrait avant destruction de la fenêtre (le rendu GPU et la fenêtre Tauri ne se vérifient que sous Windows) | réussi |
+| C26 | Aperçu image supprimé : plus de commande get_preview, de rendu JPEG, de bascule Aperçu ni de dépendance jpeg-encoder (l'affichage natif libobs le remplace, voir C35) ; unsafe isolé dans un seul module, vérifié par C21 | réussi |
+| C27 | Choix de la caméra (liste vue par libobs, choix global enregistré à côté des scènes, menu Paramètres avec encoche) | réussi |
+| C28 | Aperçu natif détachable : attache, déplacement, masquage et retrait de l'affichage, géométrie mémorisée de la fenêtre détachée, retrait avant destruction de la fenêtre, bouton Détacher et Rattacher au même endroit (le rendu GPU et la fenêtre Tauri ne se vérifient que sous Windows) | réussi |
 | C29 | Webcam partagée : une seule source webcam pour toutes les scènes, la caméra n'est ouverte qu'une fois (modèle d'une caméra DirectShow exclusive, moteur factice qui refuse une seconde ouverture ; la réouverture réelle ne se vérifie que sous Windows) | réussi |
 | C30 | Choix du micro et mixeur visible : choix explicite (Broadcast et périphériques virtuels choisissables, repli sur le défaut si absent), enregistrement dans audio.json, muet, niveaux en direct, menu avec encoche, curseurs (la mesure réelle par libobs et le changement de périphérique à chaud ne se vérifient que sous Windows) | réussi |
-| C31 | Aperçu de la webcam : un aperçu impossible passager (caméra en cours d'ouverture) est réessayé au plus toutes les 3 s et se rétablit, et le journal des redimensionnements de la fenêtre native est limité (une ligne par 500 ms au plus, dernière taille conservée) | réussi |
-| C32 | Vumètres du micro et du jeu (24 segments de -60 à 0 dB, repère de crête, témoin d'écrêtage, graduation, « pas de signal » quand le moteur ne renvoie rien) et menu Paramètres qui regroupe aperçu, caméra et micro, avec diagnostic des niveaux (la mesure réelle par libobs et son unité ne se vérifient que sous Windows) | réussi |
+| C31 | Le journal des redimensionnements de la fenêtre native est limité (une ligne par 500 ms au plus, dernière taille conservée) | réussi |
+| C32 | Vumètres du micro et du jeu (24 segments de -60 à 0 dB, repère de crête, témoin d'écrêtage, graduation, « pas de signal » quand le moteur ne renvoie rien) et menu Paramètres qui regroupe caméra et micro, avec diagnostic des niveaux (la mesure réelle par libobs et son unité ne se vérifient que sous Windows) | réussi |
 | C33 | ON AIR en haut du Stream : grisé hors direct, rouge lumineux en direct d'après l'état réel, role status avec libellé En direct ou Hors antenne, sans décalage de mise en page | réussi |
-| C34 | Miroir de la webcam : option par élément Webcam (désactivée par défaut, enregistrée dans scenes.json, anciens fichiers lisibles, ignorée hors webcam), échelle horizontale négative dans la scène et image d'aperçu retournée ; ON AIR agrandi et badge En direct supprimé (le rendu réel du miroir sous Windows ne se vérifie pas ici) | réussi |
+| C34 | Miroir de la webcam : option par élément Webcam (désactivée par défaut, enregistrée dans scenes.json, anciens fichiers lisibles, ignorée hors webcam), échelle horizontale négative dans la scène (flux Twitch, fenêtre native et cadre Résultat suivent) ; ON AIR agrandi et badge En direct supprimé (le rendu réel du miroir sous Windows ne se vérifie pas ici) | réussi |
+| C35 | Aperçu natif intégré : cadre Résultat dans la fenêtre principale (rectangle signalé en pixels physiques, suivi du redimensionnement et du défilement, masqué sous un menu ou une boîte de dialogue), affichage libobs enfant de la fenêtre principale, Détacher et Rattacher, plan et résultat côte à côte en large et empilés en étroit en 16:9 (le rendu, l'échelle d'écran, le second écran et l'ordre des fenêtres ne se vérifient que sous Windows) | réussi |
 
 ## Tâches
 

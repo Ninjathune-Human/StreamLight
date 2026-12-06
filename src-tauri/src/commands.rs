@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use studio_app::{
-    AppHost, ChannelDto, ChatPairingDto, CommandError, ConfigDto, DeviceCodeDto, LevelsDto, LoginPollDto, MicrophonesDto, PreviewDto,
+    AppHost, ChannelDto, ChatPairingDto, CommandError, ConfigDto, DeviceCodeDto, LevelsDto, LoginPollDto, MicrophonesDto,
     PreviewWindowDto, SceneDto, StatsDto, StatusDto, WebcamsDto,
 };
 use tauri::{Manager, State};
@@ -61,6 +61,8 @@ async fn quit_after_stop<R: tauri::Runtime>(
 ) -> Result<(), CommandError> {
     if let Ok(core) = host.core() {
         core.stop_stream();
+        // L'affichage libobs enfant disparaît avant la fenêtre qui le porte.
+        core.native_preview_detach();
     }
     app.exit(0);
     Ok(())
@@ -114,9 +116,47 @@ async fn update_config(
     host.inner().update_config(client_id, channel_login).await
 }
 
+/// Rectangle du cadre « Résultat » tel que la page le mesure : pixels physiques, relatifs à la zone
+/// cliente de la fenêtre principale (origine de la page web). `visible` faux : masquer l'affichage
+/// (boîte de dialogue ou menu par-dessus le cadre, cadre hors écran). Sans effet quand l'aperçu est
+/// détaché dans sa propre fenêtre. Le premier appel visible crée l'affichage libobs, enfant de la
+/// fenêtre principale ; les suivants le déplacent.
 #[tauri::command]
-async fn get_preview(host: State<'_, Arc<AppHost>>, item: usize, reset: bool) -> Result<PreviewDto, CommandError> {
-    host.inner().get_preview(item, reset)
+async fn set_result_frame<R: tauri::Runtime>(
+    host: State<'_, Arc<AppHost>>,
+    app: tauri::AppHandle<R>,
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    visible: bool,
+) -> Result<(), CommandError> {
+    let core = host.core()?;
+    if core.preview_detached() {
+        return Ok(());
+    }
+    if core.native_preview_active() {
+        core.native_preview_place(x, y, width, height, visible);
+        return Ok(());
+    }
+    if !visible || width == 0 || height == 0 {
+        return Ok(());
+    }
+    #[cfg(windows)]
+    {
+        use studio_engine::diag;
+        let main = app
+            .get_webview_window("main")
+            .ok_or_else(|| CommandError::new("apercu_natif", "La fenêtre principale est introuvable."))?;
+        let hwnd = main.hwnd().map_err(|e| CommandError::new("apercu_natif", format!("Fenêtre principale sans poignée : {e}")))?;
+        diag::info(&format!("cadre Résultat : poignée principale {:#x}, {width}x{height} px en ({x}, {y})", hwnd.0 as isize));
+        core.native_preview_attach(hwnd.0 as isize, x, y, width, height)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = &app;
+        Err(CommandError::new("apercu_natif", "L'aperçu natif n'existe que sous Windows."))
+    }
 }
 
 #[tauri::command]
@@ -211,7 +251,7 @@ async fn open_preview_window<R: tauri::Runtime>(
             let hwnd = w.hwnd().map_err(|e| CommandError::new("apercu_natif", format!("Fenêtre d'aperçu sans poignée : {e}")))?;
             let size = w.inner_size().map_err(|e| CommandError::new("apercu_natif", format!("Taille de la fenêtre d'aperçu illisible : {e}")))?;
             diag::info(&format!("fenêtre d'aperçu : poignée {:#x}, {}x{} px", hwnd.0 as isize, size.width, size.height));
-            core.native_preview_attach(hwnd.0 as isize, size.width, size.height)
+            core.native_preview_attach(hwnd.0 as isize, 0, 0, size.width, size.height)
         }
         #[cfg(not(windows))]
         {
@@ -223,12 +263,13 @@ async fn open_preview_window<R: tauri::Runtime>(
         let _ = w.destroy();
         return Err(e);
     }
+    core.set_preview_detached(true);
     let _ = w.show();
-    diag::info("fenêtre d'aperçu : affichée");
+    diag::info("fenêtre d'aperçu : affichée (aperçu détaché du cadre Résultat)");
     Ok(())
 }
 
-/// Referme la fenêtre d'aperçu (sans effet si elle est fermée).
+/// Referme la fenêtre d'aperçu, ce qui rattache l'aperçu au cadre « Résultat » (sans effet si elle est fermée).
 #[tauri::command]
 async fn close_preview_window<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> Result<(), CommandError> {
     if let Some(w) = app.get_webview_window(PREVIEW_LABEL) {
@@ -245,10 +286,27 @@ pub fn preview_window_event<R: tauri::Runtime>(window: &tauri::Window<R>, event:
     use studio_engine::diag;
     use tauri::WindowEvent;
     if window.label() == "main" {
-        if let WindowEvent::Destroyed = event {
-            if let Some(w) = window.app_handle().get_webview_window(PREVIEW_LABEL) {
-                let _ = w.close();
+        match event {
+            // Fermeture acceptée (pas de direct) : l'affichage enfant est retiré AVANT la destruction de la fenêtre.
+            // Pendant un direct la fermeture est refusée (confirmation d'abord) : l'affichage reste alors en place.
+            WindowEvent::CloseRequested { .. } => {
+                if !host.is_streaming() {
+                    if let Ok(core) = host.core() {
+                        if !core.preview_detached() {
+                            core.native_preview_detach();
+                        }
+                    }
+                }
             }
+            WindowEvent::Destroyed => {
+                if let Ok(core) = host.core() {
+                    core.native_preview_detach();
+                }
+                if let Some(w) = window.app_handle().get_webview_window(PREVIEW_LABEL) {
+                    let _ = w.close();
+                }
+            }
+            _ => {}
         }
         return;
     }
@@ -263,22 +321,25 @@ pub fn preview_window_event<R: tauri::Runtime>(window: &tauri::Window<R>, event:
     };
     match event {
         WindowEvent::Resized(size) => {
-            core.native_preview_resize(size.width, size.height);
+            core.native_preview_place(0, 0, size.width, size.height, true);
             remember(false);
         }
         WindowEvent::ScaleFactorChanged { new_inner_size, .. } => {
             diag::info(&format!("fenêtre d'aperçu : changement d'échelle, {}x{} px", new_inner_size.width, new_inner_size.height));
-            core.native_preview_resize(new_inner_size.width, new_inner_size.height);
+            core.native_preview_place(0, 0, new_inner_size.width, new_inner_size.height, true);
         }
         WindowEvent::Moved(_) => remember(false),
         WindowEvent::CloseRequested { .. } => {
             diag::info("fenêtre d'aperçu : fermeture demandée");
             remember(true);
             core.native_preview_detach();
+            // Rattaché : la page redonne le rectangle du cadre au sondage suivant (elle lit `previewDetached`).
+            core.set_preview_detached(false);
         }
         WindowEvent::Destroyed => {
             // Filet de sécurité : sans effet si l'affichage est déjà retiré.
             core.native_preview_detach();
+            core.set_preview_detached(false);
             diag::info("fenêtre d'aperçu : détruite");
         }
         _ => {}
@@ -305,7 +366,7 @@ pub fn install<R: tauri::Runtime>(builder: tauri::Builder<R>, host: Arc<AppHost>
         get_config,
         set_config,
         update_config,
-        get_preview,
+        set_result_frame,
         list_webcams,
         set_webcam,
         open_preview_window,

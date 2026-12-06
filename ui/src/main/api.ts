@@ -103,6 +103,8 @@ export interface Status {
   loggedIn: boolean;
   /** Scène actuellement à l'antenne, `null` si aucune : l'interface l'affiche au démarrage sans appeler apply_scene. */
   currentScene: string | null;
+  /** Aperçu natif sorti dans sa propre fenêtre (faux : il est dans le cadre « Résultat »). */
+  previewDetached: boolean;
   /** Avertissement français à montrer (fichier de scènes rétabli, moteur simulé) ; absent s'il n'y en a pas. */
   warning?: string;
 }
@@ -121,13 +123,14 @@ export interface Config {
   warning?: string;
 }
 
-/** Réponse de `get_preview` : une image JPEG en base64 pour l'élément `item`, ou rien pour l'instant, ou la raison de la coupure (`off`). */
-export interface Preview {
-  item?: number;
-  jpeg?: string;
-  off?: string;
-  /** Cet élément ne peut pas être prévisualisé (raison en français) ; le flux Twitch n'est pas concerné. */
-  unavailable?: string;
+/** Rectangle du cadre « Résultat » en pixels physiques, relatif à la zone cliente de la fenêtre principale. */
+export interface ResultFrame {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** Faux : masquer l'affichage natif (menu ou boîte de dialogue par-dessus le cadre). */
+  visible: boolean;
 }
 
 /** Réponse de `list_microphones` : micros vus par libobs et micro choisi (`null` : défaut de Windows). */
@@ -193,8 +196,8 @@ export interface Api {
   setConfig(clientId: string, channelLogin: string): Promise<void>;
   /** Commande `update_config { clientId, channelLogin }` : modifie la configuration enregistrée (refusée pendant un direct). Vrai si la connexion Twitch a été coupée (identifiant changé). */
   updateConfig(clientId: string, channelLogin: string): Promise<boolean>;
-  /** Commande `get_preview { item, reset }` : image réduite d'un écran ou d'une webcam de la scène à l'antenne (`reset` rallume un aperçu coupé). */
-  getPreview(item: number, reset: boolean): Promise<Preview>;
+  /** Commande `set_result_frame { x, y, width, height, visible }` : place l'affichage natif dans le cadre « Résultat » (sans effet s'il est détaché). */
+  setResultFrame(frame: ResultFrame): Promise<void>;
   /** Commande `list_webcams` -> Webcams */
   listWebcams(): Promise<Webcams>;
   /** Commande `set_webcam { name }` : choisit la caméra pour toutes les scènes (`null` : automatique, caméra physique d'abord). */
@@ -255,7 +258,7 @@ export function tauriApi(tauri: TauriGlobal): Api {
     getConfig: () => call('get_config'),
     setConfig: (clientId, channelLogin) => call('set_config', { clientId, channelLogin }),
     updateConfig: (clientId, channelLogin) => call('update_config', { clientId, channelLogin }),
-    getPreview: (item, reset) => call('get_preview', { item, reset }),
+    setResultFrame: (f) => call('set_result_frame', { x: f.x, y: f.y, width: f.width, height: f.height, visible: f.visible }),
     listWebcams: () => call('list_webcams'),
     setWebcam: (name) => call('set_webcam', { name }),
     listMicrophones: () => call('list_microphones'),
@@ -310,10 +313,8 @@ export interface MockApi extends Api {
   calls: MockCall[];
   /** Pour les tests : change l'état simulé du matériel. */
   setWebcamPresent(v: boolean): void;
-  /** Pour les tests : le backend coupe l'aperçu avec cette raison (`null` : il fonctionne). */
-  setPreviewOff(reason: string | null): void;
-  /** Pour les tests : l'aperçu de la webcam est impossible avec cette raison (`null` : possible). */
-  setPreviewUnavailable(reason: string | null): void;
+  /** Pour les tests : la fenêtre détachée est fermée par l'utilisateur (l'aperçu revient dans le cadre). */
+  closeDetachedByUser(): void;
   /** Pour les tests : l'ouverture de la fenêtre d'aperçu échoue avec ce message (`null` : elle réussit). */
   setPreviewWindowError(message: string | null): void;
   /** Pour les tests : le moteur mesure (ou non) les niveaux ; `mic` et `desktop` valent 0 à 1. */
@@ -366,9 +367,8 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   let polls = 0;
   let loggedIn = o.loggedIn;
   let webcam = o.webcamPresent;
-  let previewOff: string | null = null;
-  let previewUnavailable: string | null = null;
   let previewWindowError: string | null = null;
+  let previewDetached = false;
   let micChoice: string | null = null;
   const muted: Record<Channel, boolean> = { Mic: false, Desktop: false };
   let mockLevels = { available: true, mic: 0.5, desktop: 0.25 };
@@ -379,12 +379,6 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
 
   return {
     calls,
-    setPreviewOff: (reason) => {
-      previewOff = reason;
-    },
-    setPreviewUnavailable: (reason) => {
-      previewUnavailable = reason;
-    },
     setPreviewWindowError: (message) => {
       previewWindowError = message;
     },
@@ -409,9 +403,11 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     async openPreviewWindow() {
       log('open_preview_window');
       if (previewWindowError) throw new ApiError(previewWindowError, 'apercu_natif');
+      previewDetached = true;
     },
     async closePreviewWindow() {
       log('close_preview_window');
+      previewDetached = false;
     },
     async listWebcams() {
       log('list_webcams');
@@ -421,15 +417,14 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       log('set_webcam', { name });
       webcamChoice = name;
     },
-    async getPreview(item, reset) {
-      log('get_preview', { item, reset });
-      if (previewOff) return { off: previewOff };
-      if (previewUnavailable && scenes.find((s) => s.name === current)?.items[item]?.kind.type === 'Webcam') return { item, unavailable: previewUnavailable };
-      // Plus petit JPEG valide (1 pixel) : suffit à montrer le chemin complet côté interface.
-      return { item, jpeg: '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=' };
+    async setResultFrame(frame) {
+      log('set_result_frame', frame);
     },
     setWebcamPresent: (v) => {
       webcam = v;
+    },
+    closeDetachedByUser: () => {
+      previewDetached = false;
     },
     requestClose: () => closeHandler?.(),
     onCloseRequested(handler) {
@@ -488,7 +483,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
         statusFailures -= 1;
         throw new Error('État indisponible');
       }
-      return { streaming, webcamPresent: webcam, loggedIn, currentScene: current, ...(o.warning ? { warning: o.warning } : {}) };
+      return { streaming, webcamPresent: webcam, loggedIn, currentScene: current, previewDetached, ...(o.warning ? { warning: o.warning } : {}) };
     },
     async loginStart() {
       log('login_start');

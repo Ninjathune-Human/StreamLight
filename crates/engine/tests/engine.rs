@@ -286,3 +286,21 @@ fn le_moteur_factice_peut_etre_confie_a_un_autre_fil() {
     });
     assert_eq!(h.join().unwrap(), 0.5);
 }
+
+#[test]
+fn l_affichage_natif_suit_le_rectangle_demande_et_peut_etre_masque() {
+    let mut e = FakeEngine::new();
+    assert_eq!(e.native_placement(), None);
+    e.native_preview_attach(0x10, 40, 120, 960, 540).unwrap();
+    assert_eq!(e.native_placement(), Some((40, 120, 960, 540, true)));
+    e.native_preview_place(50, 130, 1280, 720, true).unwrap();
+    assert_eq!(e.native_placement(), Some((50, 130, 1280, 720, true)));
+    e.native_preview_place(50, 130, 1280, 720, false).unwrap();
+    assert_eq!(e.native_placement(), Some((50, 130, 1280, 720, false)));
+    assert!(e.native_preview_active());
+    e.native_preview_detach();
+    assert_eq!(e.native_placement(), None);
+    // Sans affichage, déplacer est sans effet.
+    e.native_preview_place(1, 1, 2, 2, true).unwrap();
+    assert_eq!(e.native_placement(), None);
+}

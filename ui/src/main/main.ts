@@ -1,4 +1,4 @@
-import { errorCode, errorMessage, selectApi, toError, type Api, type Channel, type Config, type Scene, type SceneItem, type StatsSnapshot, type Status } from './api';
+import { errorCode, errorMessage, selectApi, toError, type Api, type Channel, type Config, type ResultFrame, type Scene, type SceneItem, type StatsSnapshot, type Status } from './api';
 import { formatCountdown, formatDuration, minutesFromTarget, parseMinutes, targetFromMinutes, DEFAULT_MINUTES } from './clock';
 import { ArmedConfirm } from './confirm';
 import { HANDLES, SNAP_PX, moveRect, resizeRect, snapMove, snapResize, type Handle, type Rect } from './geometry';
@@ -62,7 +62,7 @@ function main(): void {
   }
   const api: Api = found;
   let state: State = initialState();
-  let status: Status = { streaming: false, webcamPresent: true, loggedIn: true, currentScene: null };
+  let status: Status = { streaming: false, webcamPresent: true, loggedIn: true, currentScene: null, previewDetached: false };
   let statusKnown = false;
 
   const app = $('app');
@@ -251,20 +251,13 @@ function main(): void {
     e.setAttribute('aria-label', itemLabel(it));
     switch (it.kind.type) {
       case 'Screen': {
-        const img = inner.querySelector('img.apercu');
         inner.replaceChildren(el('span', 'etiquette', 'Écran'));
-        if (img) inner.prepend(img);
         break;
       }
       case 'Webcam': {
         const absent = statusKnown && !status.webcamPresent;
         e.dataset.absente = String(absent);
-        const img = inner.querySelector('img.apercu');
-        const note = e.dataset.apercuNote;
-        inner.replaceChildren(el('span', 'etiquette', absent ? 'Webcam absente' : note ? 'Webcam : aperçu impossible' : 'Webcam'));
-        if (note && !absent) (inner as HTMLElement).title = note;
-        else inner.removeAttribute('title');
-        if (img && !absent) inner.prepend(img);
+        inner.replaceChildren(el('span', 'etiquette', absent ? 'Webcam absente' : 'Webcam'));
         break;
       }
       case 'Text': {
@@ -571,7 +564,6 @@ function main(): void {
           api.setWebcam(value).then(() => {
             cameraEtat.selected = value;
             cameraNom.textContent = value ?? 'automatique';
-            apercuReset = true;
             return refreshStatus();
           }).catch((e: unknown) => showError(e));
         });
@@ -735,7 +727,7 @@ function main(): void {
   menus.push(statsMenu);
   statsMenu.button.addEventListener('click', () => toggle(statsMenu));
 
-  // Paramètres : aperçu, caméra et micro dans un seul menu déployable, à côté des statistiques.
+  // Paramètres : caméra et micro dans un seul menu déployable, à côté des statistiques.
   const reglagesMenu: Menu = { button: $('reglages-bouton'), panel: $('reglages-panneau') };
   menus.push(reglagesMenu);
   reglagesMenu.button.addEventListener('click', () => toggle(reglagesMenu));
@@ -996,6 +988,7 @@ function main(): void {
       }
       if (!status.streaming) armedStop.disarm();
       renderStatus();
+      syncDetache(true);
     } catch (e) {
       // L'erreur n'est annoncée qu'au passage en panne, pas à chaque sondage.
       if (!statusFailing) showError(e);
@@ -1396,135 +1389,127 @@ function main(): void {
     ).finally(() => configValider.removeAttribute('aria-busy'));
   });
 
-  // ---------------------------------------------------------------- aperçu réel (écran et webcam)
+  // ---------------------------------------------------------------- cadre « Résultat » (affichage libobs natif)
 
-  // Une image à la fois (écran puis webcam en alternance). Hors direct : une image toutes les 100 ms au plus
-  // (environ 10 par seconde au total) ; en direct : toutes les 250 ms (environ 4 par seconde), le direct
-  // passant avant tout. Coupé par la bascule, quand la fenêtre est masquée ou quand le backend le coupe (coût mesuré trop élevé).
-  const apercuBascule = $('apercu-bascule');
-  const apercuEtat = $('apercu-etat');
-  let apercuOn = ((): boolean => {
-    try {
-      return localStorage.getItem('apercu') !== '0';
-    } catch {
-      return true;
+  // L'image réelle du programme est dessinée par libobs dans une fenêtre enfant de la fenêtre principale :
+  // la page ne fait que réserver la place et signaler le rectangle du cadre (pixels physiques, relatifs à la
+  // page), à chaque changement de taille, de défilement, d'échelle ou de visibilité. Rien de la page ne peut
+  // se dessiner par-dessus une fenêtre native : si un menu ou une boîte de dialogue recouvre le cadre,
+  // l'affichage est masqué le temps qu'il reste ouvert.
+  const resultatCadre = $('resultat-cadre');
+  const resultatEtat = $('resultat-etat');
+  const resultatBouton = $('resultat-detacher');
+  let detache = false;
+  let resultatErreur: string | null = null;
+  let frameKey = '';
+  let frameBusy = false;
+  let frameRetryAt = 0;
+  // Juste après un clic sur Détacher ou Rattacher, l'état du backend (qui suit la fermeture de la fenêtre
+  // avec un léger retard) est ignoré, pour que le bouton ne clignote pas.
+  let detacheGelJusqua = 0;
+
+  function paintResultat(): void {
+    (resultatBouton.querySelector('span') as HTMLElement).textContent = detache ? 'Rattacher' : 'Détacher';
+    resultatBouton.setAttribute('aria-label', detache ? 'Rattacher le résultat à la fenêtre' : 'Détacher le résultat dans une fenêtre séparée');
+    resultatCadre.dataset.detache = String(detache);
+    resultatEtat.textContent = resultatErreur ?? (detache ? 'Le résultat est affiché dans la fenêtre détachée.' : '');
+  }
+
+  function syncDetache(fromBackend: boolean): void {
+    if (fromBackend && Date.now() < detacheGelJusqua) return;
+    if (fromBackend && status.previewDetached !== detache) {
+      detache = status.previewDetached;
+      // Rattaché : l'affichage doit être recréé dans le cadre au prochain envoi.
+      frameKey = '';
+      resultatErreur = null;
     }
-  })();
-  let apercuReset = false;
-  let apercuNext = 0;
-  let apercuScene: string | null = null;
-  // Un « aperçu impossible » n'est pas définitif (la caméra met un moment à s'ouvrir) : l'élément est
-  // réessayé après ce délai, sans jamais boucler.
-  const APERCU_RETRY_MS = 3000;
-  const apercuImpossibles = new Map<number, number>();
-  function clearImpossibles(): void {
-    apercuImpossibles.clear();
-    const items = currentScene(state)?.items ?? [];
-    itemEls().forEach((e, i) => {
-      if (e.dataset.apercuNote === undefined) return;
-      delete e.dataset.apercuNote;
-      const it = items[i];
-      if (it) paintContent(e, it);
+    paintResultat();
+  }
+
+  const OVERLAYS = '.popover:not([hidden]), [role="dialog"]:not([hidden]), [role="alertdialog"]:not([hidden]), dialog[open], #alerte:not([hidden])';
+  function overlayCovers(r: DOMRect): boolean {
+    return [...document.querySelectorAll<HTMLElement>(OVERLAYS)].some((e) => {
+      const b = e.getBoundingClientRect();
+      return b.width > 0 && b.height > 0 && b.left < r.right && b.right > r.left && b.top < r.bottom && b.bottom > r.top;
     });
   }
-  function paintApercuBascule(): void {
-    apercuBascule.setAttribute('aria-pressed', String(apercuOn));
-    (apercuBascule.querySelector('span') as HTMLElement).textContent = apercuOn ? 'Activé' : 'Désactivé';
-    if (!apercuOn) for (const img of cadre.querySelectorAll('img.apercu')) img.remove();
-  }
-  apercuBascule.addEventListener('click', () => {
-    apercuOn = !apercuOn;
-    apercuReset = apercuOn;
-    clearImpossibles();
-    apercuEtat.textContent = '';
-    try {
-      localStorage.setItem('apercu', apercuOn ? '1' : '0');
-    } catch {
-      // Stockage indisponible : le choix vaut pour cette session.
-    }
-    paintApercuBascule();
-  });
-  paintApercuBascule();
 
-  // Fenêtre d'aperçu native : image du programme dessinée par le GPU, à placer sur un second écran.
-  const apercuFenetre = $('apercu-fenetre');
-  apercuFenetre.addEventListener('click', () => {
-    apercuEtat.textContent = '';
-    api.openPreviewWindow().catch((e: unknown) => {
-      apercuEtat.textContent = errorMessage(e);
-    });
-  });
-
-  function previewSources(): number[] {
-    const out: number[] = [];
-    (currentScene(state)?.items ?? []).forEach((it, i) => {
-      if (it.kind.type === 'Screen' || (it.kind.type === 'Webcam' && !(statusKnown && !status.webcamPresent))) out.push(i);
-    });
-    return out;
-  }
-
-  async function previewTick(): Promise<number> {
-    const sceneName = currentScene(state)?.name ?? null;
-    if (sceneName !== apercuScene || apercuReset) {
-      apercuScene = sceneName;
-      clearImpossibles();
-    }
-    const delay = status.streaming ? 250 : 100;
-    const nowMs = Date.now();
-    const sources = previewSources().filter((i) => (apercuImpossibles.get(i) ?? 0) <= nowMs);
-    if (!apercuOn || document.visibilityState === 'hidden' || !statusKnown || sources.length === 0) return 500;
-    const item = sources[apercuNext++ % sources.length]!;
-    const reset = apercuReset;
-    apercuReset = false;
-    try {
-      const p = await api.getPreview(item, reset);
-      if (p.off) {
-        apercuOn = false;
-        apercuEtat.textContent = p.off;
-        paintApercuBascule();
-      } else if (p.unavailable !== undefined && p.item !== undefined) {
-        apercuImpossibles.set(p.item, Date.now() + APERCU_RETRY_MS);
-        apercuEtat.textContent = p.unavailable;
-        const target = itemEls()[p.item];
-        const it = currentScene(state)?.items[p.item];
-        if (target && it) {
-          target.dataset.apercuNote = p.unavailable;
-          paintContent(target, it);
-        }
-      } else if (p.jpeg !== undefined && p.item !== undefined && apercuOn) {
-        const target = itemEls()[p.item];
-        const kind = currentScene(state)?.items[p.item]?.kind.type;
-        if (target && (kind === 'Screen' || kind === 'Webcam')) {
-          // Une image arrive : la note « impossible » éventuelle est effacée et l'élément repeint.
-          apercuImpossibles.delete(p.item);
-          if (target.dataset.apercuNote !== undefined) {
-            delete target.dataset.apercuNote;
-            const it = currentScene(state)?.items[p.item];
-            if (it) paintContent(target, it);
-            if (!apercuImpossibles.size) apercuEtat.textContent = '';
-          }
-          const inner = target.querySelector('.item-contenu')!;
-          let img = inner.querySelector<HTMLImageElement>('img.apercu');
-          if (!img) {
-            img = document.createElement('img');
-            img.className = 'apercu';
-            img.alt = '';
-            img.draggable = false;
-            inner.prepend(img);
-          }
-          img.src = `data:image/jpeg;base64,${p.jpeg}`;
-        }
-      }
-    } catch {
-      // Un échec isolé n'a aucune importance : l'aperçu n'est qu'un confort.
-    }
-    return delay;
-  }
-  function startPreview(): void {
-    const loop = (): void => {
-      void previewTick().then((delay) => window.setTimeout(loop, delay), () => window.setTimeout(loop, 1000));
+  function currentFrame(): ResultFrame {
+    const r = resultatCadre.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    const x = Math.round(r.left * dpr);
+    const y = Math.round(r.top * dpr);
+    const inView = r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth;
+    return {
+      x,
+      y,
+      width: Math.max(0, Math.round(r.right * dpr) - x),
+      height: Math.max(0, Math.round(r.bottom * dpr) - y),
+      visible: !detache && document.visibilityState !== 'hidden' && inView && !overlayCovers(r),
     };
-    window.setTimeout(loop, 500);
+  }
+
+  async function sendFrame(): Promise<void> {
+    if (detache || frameBusy) return;
+    const f = currentFrame();
+    const key = `${f.x},${f.y},${f.width},${f.height},${f.visible}`;
+    if (key === frameKey || (resultatErreur !== null && Date.now() < frameRetryAt)) return;
+    frameBusy = true;
+    try {
+      await api.setResultFrame(f);
+      frameKey = key;
+      if (resultatErreur !== null) {
+        resultatErreur = null;
+        paintResultat();
+      }
+    } catch (e) {
+      // Hors de l'application Windows (navigateur, iPad) ou affichage refusé : message calme, nouvel essai plus tard.
+      resultatErreur = errorMessage(e);
+      frameRetryAt = Date.now() + 3000;
+      paintResultat();
+    } finally {
+      frameBusy = false;
+    }
+  }
+
+  resultatBouton.addEventListener('click', () => {
+    resultatErreur = null;
+    const wasDetached = detache;
+    detacheGelJusqua = Date.now() + 1500;
+    (wasDetached ? api.closePreviewWindow() : api.openPreviewWindow()).then(
+      () => {
+        detache = !wasDetached;
+        frameKey = '';
+        paintResultat();
+        if (!detache) void sendFrame();
+      },
+      (e: unknown) => {
+        resultatErreur = errorMessage(e);
+        paintResultat();
+      },
+    );
+  });
+
+  function startResultFrame(): void {
+    let scheduled = false;
+    const schedule = (): void => {
+      if (scheduled) return;
+      scheduled = true;
+      requestAnimationFrame(() => {
+        scheduled = false;
+        void sendFrame();
+      });
+    };
+    new ResizeObserver(schedule).observe(resultatCadre);
+    new ResizeObserver(schedule).observe(document.body);
+    window.addEventListener('resize', schedule);
+    window.addEventListener('scroll', schedule, true);
+    document.addEventListener('visibilitychange', schedule);
+    new MutationObserver(schedule).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['hidden', 'open', 'style', 'class'] });
+    // Filet : un changement d'échelle d'écran ou un menu ouvert sans événement reste rattrapé.
+    window.setInterval(schedule, 250);
+    paintResultat();
+    schedule();
   }
 
   // ---------------------------------------------------------------- démarrage
@@ -1559,7 +1544,7 @@ function main(): void {
     }
     await refreshStatus();
     window.setInterval(() => void refreshStatus(), STATUS_POLL_MS);
-    startPreview();
+    startResultFrame();
     startLevels();
     api.listWebcams().then((w) => {
       cameraNom.textContent = w.selected ?? 'automatique';

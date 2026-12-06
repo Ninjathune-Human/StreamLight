@@ -20,7 +20,6 @@ use std::fmt;
 use studio_core::scene::{Scene, Transform};
 
 pub use fake::FakeEngine;
-pub use preview::PreviewOutcome;
 #[cfg(windows)]
 pub use obs::ObsEngine;
 pub use stats::{snapshot, StatsSnapshot};
@@ -142,18 +141,15 @@ pub trait StreamEngine {
     fn set_webcam_device(&mut self, _name: Option<String>) -> Result<(), EngineError> {
         Ok(())
     }
-    /// Image d'aperçu de l'élément `item` (écran ou webcam) de la scène à l'antenne. `reset` rallume
-    /// un aperçu coupé par son budget de coût. Ne doit jamais gêner le direct. Coupé par défaut.
-    fn preview(&mut self, _item: usize, _reset: bool) -> PreviewOutcome {
-        PreviewOutcome::Off("L'aperçu n'est pas disponible avec ce moteur.".to_string())
-    }
-    /// Affiche la sortie du programme directement depuis le GPU dans la fenêtre `hwnd` (taille en
-    /// pixels physiques). Une seconde demande remplace la première. Aucun effet sur le direct.
-    fn native_preview_attach(&mut self, _hwnd: isize, _width: u32, _height: u32) -> Result<(), EngineError> {
+    /// Affiche la sortie du programme directement depuis le GPU dans une fenêtre enfant de `hwnd`,
+    /// au rectangle (x, y, largeur, hauteur) en pixels physiques, relatif à la zone cliente de `hwnd`.
+    /// Une seconde demande remplace la première. Aucun effet sur le direct.
+    fn native_preview_attach(&mut self, _hwnd: isize, _x: i32, _y: i32, _width: u32, _height: u32) -> Result<(), EngineError> {
         Err(EngineError::Backend("l'aperçu natif n'est pas disponible avec ce moteur".to_string()))
     }
-    /// Nouvelle taille de l'affichage natif, en pixels physiques.
-    fn native_preview_resize(&mut self, _width: u32, _height: u32) -> Result<(), EngineError> {
+    /// Place l'affichage natif : rectangle en pixels physiques (zone cliente du parent) ; `visible`
+    /// faux le masque (boîte de dialogue ouverte, cadre hors écran) sans le détruire.
+    fn native_preview_place(&mut self, _x: i32, _y: i32, _width: u32, _height: u32, _visible: bool) -> Result<(), EngineError> {
         Ok(())
     }
     /// Retire l'affichage natif ; à appeler AVANT la destruction de la fenêtre. Sans effet s'il n'y en a pas.

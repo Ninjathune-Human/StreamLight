@@ -207,8 +207,6 @@ input[type="range"]:focus-visible { outline: 2px solid var(--focus); outline-off
 .stats-liste { inline-size: 100%; display: grid; margin: 0; border-block-start: 1px solid var(--line); }
 .stats-liste > div { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; border-block-end: 1px solid var(--line); font-size: .9375rem; }
 .stats-liste dt { color: var(--text-2); }
-.stats-apercu-etat:has(#apercu-etat:empty) { display: none; }
-.apercu { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: cover; pointer-events: none; -webkit-user-drag: none; }
 .stats-liste dd { font-variant-numeric: tabular-nums; font-weight: 500; text-align: end; }
 
 /* iPad : jumelage du tchat (même schéma que les statistiques) */
@@ -344,3 +342,14 @@ input[type="range"]:focus-visible { outline: 2px solid var(--focus); outline-off
 .on-air { justify-self: start; display: inline-flex; align-items: center; margin-block: -6px; padding: 6px 24px; border-radius: 99px; box-shadow: inset 0 0 0 2px var(--line); color: var(--text-2); font: 500 1.5rem/1.2 var(--sans); letter-spacing: .24em; text-transform: uppercase; }
 .on-air[data-actif="true"] { color: var(--danger); box-shadow: inset 0 0 0 2px var(--danger), 0 0 24px rgba(226, 60, 50, .45); text-shadow: 0 0 16px rgba(226, 60, 50, .7); }
 @media (prefers-color-scheme: dark) { .on-air[data-actif="true"] { box-shadow: inset 0 0 0 2px var(--danger), 0 0 26px rgba(226, 118, 107, .5); text-shadow: 0 0 16px rgba(226, 118, 107, .75); } }
+
+/* Plan et Résultat : côte à côte en large, empilés en étroit ; le rapport 16:9 de chaque cadre est conservé */
+.vues { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-inline-size: 0; }
+@media (min-width: 1100px) { .vues { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.vue { display: grid; align-content: start; gap: 8px; min-inline-size: 0; }
+.vue-entete { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-block-size: 44px; }
+.vue-entete .rubrique { margin: 0; }
+#resultat-detacher { min-inline-size: 8.5rem; }
+.resultat-cadre { display: grid; place-items: center; text-align: center; }
+.resultat-etat { margin: 0; padding: 12px 16px; color: var(--toile-texte); font-size: .875rem; line-height: 1.4; max-inline-size: 36ch; }
+.resultat-etat:empty { display: none; }

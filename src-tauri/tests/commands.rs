@@ -161,12 +161,13 @@ fn update_config_modifie_la_configuration_en_camel_case_et_dit_si_la_connexion_e
 }
 
 #[test]
-fn get_preview_prend_item_et_reset_en_camel_case() {
+fn set_result_frame_prend_le_rectangle_en_camel_case_et_get_preview_n_existe_plus() {
     let (_app, w) = window(true);
-    assert!(invoke(&w, "get_preview", json!({ "item": 0 })).is_err(), "reset est obligatoire");
-    let p = invoke(&w, "get_preview", json!({ "item": 0, "reset": false })).unwrap();
-    // Le moteur factice rend une image ; le vrai moteur rend rien ou une raison de coupure.
-    assert!(p.get("jpeg").is_some() || p.get("off").is_some() || p.as_object().is_some_and(|o| o.is_empty()), "{p}");
+    assert!(invoke(&w, "set_result_frame", json!({ "x": 10, "y": 20, "width": 640 })).is_err(), "tous les champs sont obligatoires");
+    // Masqué ou de taille nulle : accepté sans rien créer, sur toute plateforme.
+    invoke(&w, "set_result_frame", json!({ "x": 10, "y": 20, "width": 640, "height": 360, "visible": false })).unwrap();
+    invoke(&w, "set_result_frame", json!({ "x": 0, "y": 0, "width": 0, "height": 0, "visible": true })).unwrap();
+    assert!(invoke(&w, "get_preview", json!({ "item": 0, "reset": false })).is_err(), "l'aperçu JPEG est supprimé");
 }
 
 #[test]

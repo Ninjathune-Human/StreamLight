@@ -18,7 +18,7 @@ use studio_twitch::HttpTwitch;
 
 use crate::chat::HttpChatBackend;
 use crate::core::{AppCore, AppDeps};
-use crate::dto::{ChatPairingDto, LoginPollDto, LevelsDto, LoginState, MicrophonesDto, PreviewDto, StatusDto, WebcamsDto};
+use crate::dto::{ChatPairingDto, LoginPollDto, LevelsDto, LoginState, MicrophonesDto, StatusDto, WebcamsDto};
 use crate::error::CommandError;
 use crate::persist::default_scenes_path;
 
@@ -294,11 +294,6 @@ impl AppHost {
     /// Commande `get_levels`.
     pub fn get_levels(&self) -> Result<LevelsDto, CommandError> {
         Ok(self.core()?.get_levels())
-    }
-
-    /// Commande `get_preview`.
-    pub fn get_preview(&self, item: usize, reset: bool) -> Result<PreviewDto, CommandError> {
-        Ok(self.core()?.get_preview(item, reset))
     }
 
     /// Commande `get_status`. Le coeur parle des fichiers (`warning`) ; la version de développement

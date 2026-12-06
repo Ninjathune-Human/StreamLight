@@ -15,6 +15,7 @@ pub struct FakeEngine {
     issues: Vec<String>,
     webcam_choice: Option<String>,
     native: Option<(isize, u32, u32)>,
+    native_rect: Option<(i32, i32, u32, u32, bool)>,
     mic_choice: Option<String>,
     muted: [bool; 2],
     camera: crate::camera::CameraDevice,
@@ -33,7 +34,7 @@ const FAKE_STATS: EngineStats = EngineStats {
 impl FakeEngine {
     /// Moteur avec webcam disponible.
     pub fn new() -> Self {
-        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, mic_choice: None, muted: [false; 2], camera: Default::default(), shared: Default::default() }
+        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, native_rect: None, mic_choice: None, muted: [false; 2], camera: Default::default(), shared: Default::default() }
     }
 
     /// Moteur dont la scène à l'antenne signale ces problèmes de sources.
@@ -68,6 +69,11 @@ impl FakeEngine {
     /// Affichage natif simulé : (fenêtre, largeur, hauteur).
     pub fn native_preview(&self) -> Option<(isize, u32, u32)> {
         self.native
+    }
+
+    /// Dernier rectangle de l'affichage natif : (x, y, largeur, hauteur, visible).
+    pub fn native_placement(&self) -> Option<(i32, i32, u32, u32, bool)> {
+        self.native_rect
     }
 
     /// Dernière caméra choisie par nom.
@@ -143,21 +149,24 @@ impl StreamEngine for FakeEngine {
         self.webcam_present
     }
 
-    fn native_preview_attach(&mut self, hwnd: isize, width: u32, height: u32) -> Result<(), EngineError> {
+    fn native_preview_attach(&mut self, hwnd: isize, x: i32, y: i32, width: u32, height: u32) -> Result<(), EngineError> {
         self.native = Some((hwnd, width, height));
+        self.native_rect = Some((x, y, width, height, true));
         Ok(())
     }
 
-    fn native_preview_resize(&mut self, width: u32, height: u32) -> Result<(), EngineError> {
+    fn native_preview_place(&mut self, x: i32, y: i32, width: u32, height: u32, visible: bool) -> Result<(), EngineError> {
         if let Some(n) = &mut self.native {
             n.1 = width;
             n.2 = height;
+            self.native_rect = Some((x, y, width, height, visible));
         }
         Ok(())
     }
 
     fn native_preview_detach(&mut self) {
         self.native = None;
+        self.native_rect = None;
     }
 
     fn native_preview_active(&self) -> bool {
@@ -193,15 +202,6 @@ impl StreamEngine for FakeEngine {
     fn set_webcam_device(&mut self, name: Option<String>) -> Result<(), EngineError> {
         self.webcam_choice = name;
         Ok(())
-    }
-
-    fn preview(&mut self, item: usize, _reset: bool) -> crate::PreviewOutcome {
-        // Image factice : un petit aplat bleu, pour les tests de la chaîne complète.
-        let px: Vec<u8> = (0..16 * 9).flat_map(|_| [200u8, 120, 40, 255]).collect();
-        match crate::preview::encode_bgra_jpeg(&px, 16, 9, crate::preview::PREVIEW_JPEG_QUALITY) {
-            Some(jpeg) => crate::PreviewOutcome::Frame { item, jpeg },
-            None => crate::PreviewOutcome::Waiting,
-        }
     }
 
     fn source_issues(&self) -> Vec<String> {

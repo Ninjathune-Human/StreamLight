@@ -162,10 +162,10 @@ fn les_formes_de_sortie_ont_les_noms_du_contrat() {
         serde_json::to_value(&stats).unwrap(),
         json!({"viewers": null, "uptimeSecs": 5, "engine": {"bitrateKbps":1,"droppedFrames":2,"fps":3.0,"cpuPct":4.0,"gpuPct":null}})
     );
-    let status = StatusDto { streaming: false, webcam_present: true, logged_in: false, current_scene: None, warning: None };
+    let status = StatusDto { streaming: false, webcam_present: true, logged_in: false, current_scene: None, preview_detached: false, warning: None };
     assert_eq!(
         serde_json::to_value(&status).unwrap(),
-        json!({"streaming": false, "webcamPresent": true, "loggedIn": false, "currentScene": null})
+        json!({"streaming": false, "webcamPresent": true, "loggedIn": false, "currentScene": null, "previewDetached": false})
     );
     assert_eq!(serde_json::to_value(LoginPollDto { state: LoginState::Pending }).unwrap(), json!({"state":"pending"}));
     assert_eq!(serde_json::to_value(LoginPollDto { state: LoginState::Denied }).unwrap(), json!({"state":"denied"}));
@@ -220,9 +220,6 @@ impl StreamEngine for RecEngine {
     fn source_issues(&self) -> Vec<String> {
         self.inner.source_issues()
     }
-    fn preview(&mut self, item: usize, reset: bool) -> studio_engine::PreviewOutcome {
-        self.inner.preview(item, reset)
-    }
     fn webcam_devices(&self) -> Vec<String> {
         self.inner.webcam_devices()
     }
@@ -241,11 +238,11 @@ impl StreamEngine for RecEngine {
     fn levels(&mut self) -> Option<(f32, f32)> {
         self.inner.levels()
     }
-    fn native_preview_attach(&mut self, hwnd: isize, width: u32, height: u32) -> Result<(), EngineError> {
-        self.inner.native_preview_attach(hwnd, width, height)
+    fn native_preview_attach(&mut self, hwnd: isize, x: i32, y: i32, width: u32, height: u32) -> Result<(), EngineError> {
+        self.inner.native_preview_attach(hwnd, x, y, width, height)
     }
-    fn native_preview_resize(&mut self, width: u32, height: u32) -> Result<(), EngineError> {
-        self.inner.native_preview_resize(width, height)
+    fn native_preview_place(&mut self, x: i32, y: i32, width: u32, height: u32, visible: bool) -> Result<(), EngineError> {
+        self.inner.native_preview_place(x, y, width, height, visible)
     }
     fn native_preview_detach(&mut self) {
         self.inner.native_preview_detach()
@@ -1476,22 +1473,6 @@ async fn les_sources_qui_ne_produisent_rien_sont_signalees_dans_l_etat() {
 }
 
 #[tokio::test]
-async fn l_apercu_rend_une_image_jpeg_en_base64_sans_toucher_au_direct() {
-    let e = env(Opts::default());
-    e.app.start_stream().await.unwrap();
-    let p = e.app.get_preview(0, false);
-    assert_eq!(p.item, Some(0));
-    assert!(p.off.is_none());
-    let b64 = p.jpeg.expect("image");
-    use base64::Engine as _;
-    let bytes = base64::engine::general_purpose::STANDARD.decode(b64).unwrap();
-    assert_eq!(&bytes[..2], &[0xFF, 0xD8]);
-    assert!(e.app.get_status().await.streaming, "le direct continue");
-    let json = serde_json::to_string(&e.app.get_preview(3, true)).unwrap();
-    assert!(json.contains("\"item\":3"), "{json}");
-}
-
-#[tokio::test]
 async fn le_choix_de_camera_est_valide_enregistre_et_retire() {
     let e = env(Opts::default());
     let w = e.app.list_webcams();
@@ -1521,10 +1502,11 @@ async fn la_fenetre_d_apercu_natif_s_attache_se_redimensionne_et_se_retire_sans_
     let e = env(Opts::default());
     e.app.start_stream().await.unwrap();
     assert!(!e.app.native_preview_active());
-    e.app.native_preview_attach(0x1234, 1920, 1080).unwrap();
+    e.app.native_preview_attach(0x1234, 40, 120, 1920, 1080).unwrap();
     assert!(e.app.native_preview_active());
-    e.app.native_preview_resize(1280, 720);
-    assert!(e.app.native_preview_active());
+    e.app.native_preview_place(60, 130, 1280, 720, true);
+    e.app.native_preview_place(60, 130, 1280, 720, false);
+    assert!(e.app.native_preview_active(), "masqué, l'affichage existe encore");
     e.app.native_preview_detach();
     assert!(!e.app.native_preview_active());
     // Un second retrait est sans effet ; le direct n'a jamais été touché.
@@ -1595,4 +1577,15 @@ fn miroir_de_la_webcam_se_conserve_et_les_anciens_fichiers_restent_lisibles() {
     let back = serde_json::to_string(&SceneDto::from(&scene)).unwrap();
     assert_eq!(back.matches("\"mirror\":true").count(), 1);
     assert_eq!(back.matches("mirror").count(), 1, "omis tant qu'il est désactivé");
+}
+
+#[tokio::test]
+async fn l_etat_detache_de_l_apercu_est_lu_dans_get_status() {
+    let e = env(Opts::default());
+    assert!(!e.app.get_status().await.preview_detached, "par défaut : dans le cadre Résultat");
+    e.app.set_preview_detached(true);
+    let json = serde_json::to_value(e.app.get_status().await).unwrap();
+    assert_eq!(json["previewDetached"], serde_json::json!(true), "{json}");
+    e.app.set_preview_detached(false);
+    assert!(!e.app.get_status().await.preview_detached);
 }

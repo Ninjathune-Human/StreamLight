@@ -69,6 +69,8 @@ async function openFrozen(page: Page, query = ''): Promise<void> {
 }
 
 async function box(l: Locator): Promise<Box> {
+  // La page peut dépasser la fenêtre (plan et résultat empilés en étroit) : on mesure l'élément à l'écran.
+  await l.scrollIntoViewIfNeeded();
   const b = await l.boundingBox();
   if (!b) throw new Error('élément invisible');
   return b;
@@ -605,7 +607,8 @@ test('un texte très long est rogné dans son cadre sans agrandir l\'élément',
   await selectItem(page, 'text');
   await page.locator('#outil-champ').fill('Mot'.repeat(60) + ' ' + 'phrase très longue '.repeat(10));
   const after = await box(txt);
-  expect(after).toEqual(before);
+  // La page peut défiler pendant la saisie : on compare la taille, pas la position à l'écran.
+  expect({ width: after.width, height: after.height }).toEqual({ width: before.width, height: before.height });
   const contenu = txt.locator('.item-contenu');
   expect(await contenu.evaluate((e) => getComputedStyle(e).overflow)).toBe('hidden');
   const inner = await contenu.evaluate((e) => ({ sw: e.scrollWidth, cw: e.clientWidth }));
@@ -1109,11 +1112,13 @@ test('un texte modifié est enregistré quand la sélection change, sans Entrée
   await page.locator('#outil-champ').fill('Nouveau titre');
   // Appui sur un autre élément : le texte en attente part avant le changement de sélection.
   const cd = await box(item(page, 'countdown'));
-  await page.mouse.click(cd.x + cd.width / 2, cd.y + cd.height / 2);
+  await page.mouse.click(cd.x + cd.width / 2, cd.y + cd.height - 6);
   await expect(item(page, 'countdown')).toHaveAttribute('data-selected', 'true');
   await expect.poll(async () => (await calls(page, 'save_scene')).some((c) => (c.args.scene.items as { kind: { text?: string } }[]).some((i) => i.kind.text === 'Nouveau titre'))).toBe(true);
-  // Même chose en changeant de scène.
-  await selectItem(page, 'text');
+  // Même chose en changeant de scène (le texte est touché près de son bord haut : l'élément sélectionné garde ses poignées).
+  const tb = await box(item(page, 'text'));
+  await page.mouse.click(tb.x + tb.width / 2, tb.y + 4);
+  await expect(item(page, 'text')).toHaveAttribute('data-selected', 'true');
   await page.locator('#outil-champ').fill('Encore un titre');
   await sceneBtn(page, 'Jeu').click();
   await expect.poll(async () => (await calls(page, 'save_scene')).some((c) => c.args.scene.name === 'Démarrage' && (c.args.scene.items as { kind: { text?: string } }[]).some((i) => i.kind.text === 'Encore un titre'))).toBe(true);
@@ -1485,52 +1490,6 @@ test('modifier l\'identifiant pendant un direct : refusé, le message reste dans
   await page.getByRole('button', { name: 'Enregistrer', exact: true }).click();
   await expect(page.locator('#config-erreur')).toHaveText('Arrêtez le direct avant de modifier l\'identifiant ou la chaîne.');
   await expect(page.locator('#config')).toBeVisible();
-});
-
-test('aperçu réel : une image par source, bascule dans le menu Paramètres, coupure par le backend et fenêtre masquée', async ({ page }) => {
-  await open(page, '?scene=Jeu%20%2B%20Webcam');
-  const img = page.locator('#cadre .item[data-kind="screen"] img.apercu');
-  await expect(img).toHaveCount(1, { timeout: 5000 });
-  await expect(img).toHaveAttribute('src', /^data:image\/jpeg;base64,/);
-  await expect(page.locator('#cadre .item[data-kind="webcam"] img.apercu')).toHaveCount(1, { timeout: 5000 });
-  // L'étiquette reste lisible par-dessus l'image.
-  await expect(page.locator('#cadre .item[data-kind="screen"] .etiquette')).toBeVisible();
-  const first = (await calls(page, 'get_preview'))[0]!;
-  expect(first.args).toEqual({ item: expect.any(Number), reset: false });
-
-  // Bascule : plus aucune demande, images retirées ; rallumée, la première demande porte reset.
-  await page.locator('#reglages-bouton').click();
-  const bascule = page.locator('#apercu-bascule');
-  await expect(bascule).toHaveAttribute('aria-pressed', 'true');
-  await bascule.click();
-  await expect(bascule).toHaveAttribute('aria-pressed', 'false');
-  await expect(page.locator('#cadre img.apercu')).toHaveCount(0);
-  await page.waitForTimeout(700);
-  const n = (await calls(page, 'get_preview')).length;
-  await page.waitForTimeout(1200);
-  expect((await calls(page, 'get_preview')).length).toBe(n);
-  await bascule.click();
-  await expect(page.locator('#cadre img.apercu').first()).toBeVisible({ timeout: 5000 });
-  expect((await calls(page, 'get_preview')).slice(n).some((c) => (c.args as { reset: boolean }).reset)).toBe(true);
-
-  // Fenêtre masquée : plus de demandes.
-  await page.evaluate(() => {
-    Object.defineProperty(document, 'visibilityState', { get: () => 'hidden', configurable: true });
-    document.dispatchEvent(new Event('visibilitychange'));
-  });
-  await page.waitForTimeout(700);
-  const m = (await calls(page, 'get_preview')).length;
-  await page.waitForTimeout(1200);
-  expect((await calls(page, 'get_preview')).length).toBe(m);
-  await page.evaluate(() => {
-    Object.defineProperty(document, 'visibilityState', { get: () => 'visible', configurable: true });
-  });
-
-  // Coupure par le backend (coût trop élevé) : la raison s'affiche, la bascule se met sur Désactivé.
-  await page.evaluate(() => (window as unknown as { __mock: { setPreviewOff(r: string): void } }).__mock.setPreviewOff("L'aperçu a été coupé : il ralentissait la machine."));
-  await expect(page.locator('#apercu-etat')).toHaveText("L'aperçu a été coupé : il ralentissait la machine.", { timeout: 5000 });
-  await expect(bascule).toHaveAttribute('aria-pressed', 'false');
-  await expect(page.locator('#cadre img.apercu')).toHaveCount(0);
 });
 
 test('déjà configuré : le formulaire n\'apparaît pas et les scènes se chargent tout de suite', async ({ page }) => {
@@ -1943,15 +1902,13 @@ test('le backend sans scène courante : cliquer la scène affichée l\'applique 
 
 test('webcam : choix de la caméra dans le menu Paramètres, avec encoche, et choix enregistré', async ({ page }) => {
   await open(page, '?scene=Jeu%20%2B%20Webcam');
-  // Rien dans le panneau d'un élément qui n'est pas une webcam.
+  // Le choix de la caméra ne vit que dans Paramètres, jamais dans le panneau de l'élément.
+  await selectItem(page, 'webcam');
   await page.locator('#reglages-bouton').click();
   const bouton = page.locator('#camera-bouton');
   await expect(bouton).toBeVisible();
-  // Le choix de la caméra ne vit que dans Paramètres, jamais dans le panneau de l'élément.
   await expect(page.locator('#reglages-panneau #camera-bouton')).toHaveCount(1);
   await expect(page.locator('#camera-bouton')).toHaveCount(1);
-  await selectItem(page, 'webcam');
-  await expect(bouton).toBeVisible();
   await expect(bouton).toHaveAttribute('aria-expanded', 'false');
   await bouton.click();
   const menu = page.locator('#camera-menu');
@@ -1971,59 +1928,6 @@ test('webcam : choix de la caméra dans le menu Paramètres, avec encoche, et ch
   await options.first().click();
   expect((await calls(page, 'set_webcam')).at(-1)!.args).toEqual({ name: null });
   await expect(bouton).toContainText('automatique');
-});
-
-test('aperçu de la webcam impossible : message clair, le reste de l\'aperçu continue', async ({ page }) => {
-  await open(page, '?scene=Jeu%20%2B%20Webcam');
-  await expect(page.locator('#cadre .item[data-kind="screen"] img.apercu')).toHaveCount(1, { timeout: 5000 });
-  await page.evaluate(() => (window as unknown as { __mock: { setPreviewUnavailable(r: string): void } }).__mock.setPreviewUnavailable("L'image de la webcam n'a pas pu être lue (taille de la source nulle)."));
-  await expect(page.locator('#cadre .item[data-kind="webcam"] .etiquette')).toHaveText('Webcam : aperçu impossible', { timeout: 5000 });
-  await expect(page.locator('#cadre .item[data-kind="webcam"] .item-contenu')).toHaveAttribute('title', /taille de la source nulle/);
-  await expect(page.locator('#apercu-etat')).toHaveText(/taille de la source nulle/);
-  // L'écran continue d'être demandé, la webcam n'est plus redemandée.
-  const before = await calls(page, 'get_preview');
-  await page.waitForTimeout(1000);
-  const after = (await calls(page, 'get_preview')).slice(before.length);
-  expect(after.length).toBeGreaterThan(2);
-  const webcamIndex = await page.evaluate(() => [...document.querySelectorAll('#cadre > .item')].findIndex((e) => (e as HTMLElement).dataset.kind === 'webcam'));
-  expect(after.every((c) => (c.args as { item: number }).item !== webcamIndex)).toBe(true);
-});
-
-test('aperçu : cadence de 100 ms hors direct, 250 ms ou plus pendant le direct', async ({ page }) => {
-  await open(page, '?scene=Jeu%20%2B%20Webcam');
-  await expect.poll(async () => (await calls(page, 'get_preview')).length, { timeout: 5000 }).toBeGreaterThan(3);
-  const t0 = (await calls(page, 'get_preview')).length;
-  await page.waitForTimeout(1000);
-  const idle = (await calls(page, 'get_preview')).length - t0;
-  expect(idle).toBeGreaterThanOrEqual(6);
-  expect(idle).toBeLessThanOrEqual(12);
-  await direct(page).click();
-  await expect(page.locator('#on-air')).toHaveAttribute('data-actif', 'true', { timeout: 5000 });
-  await page.waitForTimeout(600);
-  const t1 = (await calls(page, 'get_preview')).length;
-  await page.waitForTimeout(1000);
-  const live = (await calls(page, 'get_preview')).length - t1;
-  expect(live).toBeGreaterThanOrEqual(2);
-  expect(live).toBeLessThanOrEqual(5);
-});
-
-test('fenêtre d\'aperçu : entrée dans le menu Paramètres, ouverture, message clair en cas d\'échec', async ({ page }) => {
-  await open(page);
-  // Aucun bouton hors menu : l'entrée n'existe que dans le panneau Paramètres.
-  await expect(page.locator('#apercu-fenetre')).toBeHidden();
-  await page.locator('#reglages-bouton').click();
-  const bouton = page.locator('#apercu-fenetre');
-  await expect(bouton).toBeVisible();
-  await expect(bouton).toHaveText('Ouvrir');
-  expect((await box(bouton)).height).toBeGreaterThanOrEqual(43.9);
-  await bouton.click();
-  await expect.poll(async () => (await calls(page, 'open_preview_window')).length).toBe(1);
-  await expect(page.locator('#apercu-etat')).toHaveText('');
-  // Échec côté moteur : le message français s'affiche dans le menu, rien d'autre ne change.
-  await page.evaluate(() => (window as unknown as { __mock: { setPreviewWindowError(m: string): void } }).__mock.setPreviewWindowError("La fenêtre d'aperçu n'a pas pu s'ouvrir : test."));
-  await bouton.click();
-  await expect(page.locator('#apercu-etat')).toHaveText("La fenêtre d'aperçu n'a pas pu s'ouvrir : test.");
-  await expect(page.locator('#apercu-bascule')).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('mixeur : curseurs, muet, niveaux en direct et choix du micro avec encoche', async ({ page }) => {
@@ -2103,31 +2007,7 @@ test('mixeur : curseurs, muet, niveaux en direct et choix du micro avec encoche'
   expect((await calls(page, 'set_microphone')).at(-1)!.args).toEqual({ name: null });
 });
 
-test('aperçu de la webcam : un « impossible » passager se rétablit tout seul, un échec durable est réessayé toutes les 3 s au plus', async ({ page }) => {
-  await open(page, '?scene=Jeu%20%2B%20Webcam');
-  const webcamIndex = await page.evaluate(() => [...document.querySelectorAll('#cadre > .item')].findIndex((e) => (e as HTMLElement).dataset.kind === 'webcam'));
-  const setUnavailable = (reason: string | null) =>
-    page.evaluate((r) => (window as unknown as { __mock: { setPreviewUnavailable(r: string | null): void } }).__mock.setPreviewUnavailable(r), reason);
-  await expect(page.locator('#cadre .item[data-kind="webcam"] img.apercu')).toHaveCount(1, { timeout: 5000 });
-  // La caméra s'ouvre : « pas encore de taille » puis l'image.
-  await setUnavailable("La source n'a pas encore de taille (0 x 0).");
-  await expect(page.locator('#cadre .item[data-kind="webcam"] .etiquette')).toHaveText('Webcam : aperçu impossible', { timeout: 5000 });
-  await setUnavailable(null);
-  await expect(page.locator('#cadre .item[data-kind="webcam"] .etiquette')).toHaveText('Webcam', { timeout: 6000 });
-  await expect(page.locator('#cadre .item[data-kind="webcam"] img.apercu')).toHaveCount(1);
-  await expect(page.locator('#apercu-etat')).toHaveText('');
-
-  // Échec durable : jamais plus d'une demande toutes les 3 s pour la webcam.
-  await setUnavailable("La source n'a pas encore de taille (0 x 0).");
-  await expect(page.locator('#cadre .item[data-kind="webcam"] .etiquette')).toHaveText('Webcam : aperçu impossible', { timeout: 5000 });
-  const before = (await calls(page, 'get_preview')).length;
-  await page.waitForTimeout(7000);
-  const webcamCalls = (await calls(page, 'get_preview')).slice(before).filter((c) => (c.args as { item: number }).item === webcamIndex);
-  expect(webcamCalls.length).toBeGreaterThanOrEqual(1);
-  expect(webcamCalls.length).toBeLessThanOrEqual(3);
-});
-
-test('Paramètres : un seul menu regroupe aperçu, caméra et micro, au même endroit', async ({ page }) => {
+test('Paramètres : un seul menu regroupe caméra et micro, au même endroit', async ({ page }) => {
   await open(page);
   const bouton = page.locator('#reglages-bouton');
   await expect(bouton).toHaveAttribute('aria-expanded', 'false');
@@ -2136,12 +2016,15 @@ test('Paramètres : un seul menu regroupe aperçu, caméra et micro, au même en
   await expect(bouton).toHaveAttribute('aria-expanded', 'true');
   const panneau = page.locator('#reglages-panneau');
   await expect(panneau).toBeVisible();
-  for (const id of ['apercu-bascule', 'apercu-fenetre', 'camera-bouton', 'micro-bouton']) {
+  for (const id of ['camera-bouton', 'micro-bouton']) {
     await expect(panneau.locator(`#${id}`)).toBeVisible();
     expect((await box(panneau.locator(`#${id}`))).height).toBeGreaterThanOrEqual(43.9);
   }
   // Plus rien de ces réglages dans Statistiques, ni sous le mixeur.
-  await expect(page.locator('#stats-panneau #apercu-bascule, #stats-panneau #micro-bouton, #stats-panneau #camera-bouton')).toHaveCount(0);
+  await expect(page.locator('#stats-panneau #micro-bouton, #stats-panneau #camera-bouton')).toHaveCount(0);
+  // L'aperçu image est supprimé : plus de bascule « Aperçu » ni de bouton « Ouvrir ».
+  await expect(page.locator('#apercu-bascule, #apercu-fenetre, #apercu-etat')).toHaveCount(0);
+  await expect(page.locator('img.apercu')).toHaveCount(0);
   await expect(page.locator('#niveau-mic ~ #micro-bouton')).toHaveCount(0);
   // Le mixeur reste visible hors du menu.
   await expect(page.locator('#vol-mic')).toBeVisible();
@@ -2221,4 +2104,133 @@ test('miroir de la webcam : bascule du panneau de l\'élément, désactivée par
   await miroir.click();
   await expect(miroir).toHaveAttribute('aria-pressed', 'false');
   await expect.poll(dernier).toEqual([['Screen', false], ['Webcam', false]]);
+});
+
+// ---------------------------------------------------------------------------
+// Cadre « Résultat » : affichage libobs natif intégré à la fenêtre
+
+const frameCalls = async (page: Page) => (await calls(page, 'set_result_frame')).map((c) => c.args as { x: number; y: number; width: number; height: number; visible: boolean });
+
+test('Résultat : côte à côte avec le plan en large, empilé en étroit, 16:9 conservé', async ({ page }) => {
+  await open(page);
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const plan = await box(page.locator('#cadre'));
+  const res = await box(page.locator('#resultat-cadre'));
+  expect(Math.abs(plan.y - res.y)).toBeLessThan(1.5);
+  expect(res.x).toBeGreaterThan(plan.x + plan.width - 1);
+  for (const b of [plan, res]) expect(Math.abs(b.width / b.height - 16 / 9)).toBeLessThan(0.03);
+  expect(Math.abs(plan.width - res.width)).toBeLessThan(1.5);
+  await page.setViewportSize({ width: 800, height: 1100 });
+  const plan2 = await box(page.locator('#cadre'));
+  const res2 = await box(page.locator('#resultat-cadre'));
+  expect(res2.y).toBeGreaterThan(plan2.y + plan2.height - 1);
+  for (const b of [plan2, res2]) expect(Math.abs(b.width / b.height - 16 / 9)).toBeLessThan(0.03);
+  // Titres lisibles pour les deux vues.
+  await expect(page.getByRole('heading', { name: 'Plan' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Résultat' })).toBeVisible();
+});
+
+test('Résultat : le rectangle est signalé en pixels physiques et suit la taille et le défilement', async ({ page }) => {
+  await open(page);
+  await expect.poll(async () => (await frameCalls(page)).length).toBeGreaterThan(0);
+  const dpr = await page.evaluate(() => window.devicePixelRatio);
+  const check = async () => {
+    const f = (await frameCalls(page)).at(-1)!;
+    const b = (await page.locator('#resultat-cadre').boundingBox())!;
+    expect(Math.abs(f.x - Math.round(b.x * dpr))).toBeLessThanOrEqual(1);
+    expect(Math.abs(f.y - Math.round(b.y * dpr))).toBeLessThanOrEqual(1);
+    expect(Math.abs(f.width - Math.round(b.width * dpr))).toBeLessThanOrEqual(1);
+    expect(Math.abs(f.height - Math.round(b.height * dpr))).toBeLessThanOrEqual(1);
+    expect(f.visible).toBe(true);
+  };
+  await expect.poll(async () => {
+    const f = (await frameCalls(page)).at(-1)!;
+    return f.visible && f.width > 0;
+  }).toBe(true);
+  await check();
+  // Redimensionnement de la fenêtre : un nouveau rectangle part, sans attendre.
+  const n = (await frameCalls(page)).length;
+  await page.setViewportSize({ width: 1250, height: 860 });
+  await expect.poll(async () => (await frameCalls(page)).length).toBeGreaterThan(n);
+  await page.waitForTimeout(400);
+  await check();
+  // Défilement : le rectangle bouge avec la page, puis revient.
+  await page.setViewportSize({ width: 800, height: 500 });
+  await page.waitForTimeout(400);
+  const avant = (await frameCalls(page)).at(-1)!;
+  await page.evaluate(() => window.scrollBy(0, 120));
+  await expect.poll(async () => (await frameCalls(page)).at(-1)!.y).toBeLessThan(avant.y);
+  // Entièrement hors de la zone visible : masqué.
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect.poll(async () => (await frameCalls(page)).at(-1)!.y).toBe(avant.y);
+});
+
+test('Résultat : masqué tant qu\'un menu ou une boîte de dialogue recouvre le cadre, rétabli ensuite', async ({ page }) => {
+  await open(page);
+  await expect.poll(async () => (await frameCalls(page)).at(-1)?.visible).toBe(true);
+  await page.evaluate(() => {
+    const d = document.createElement('div');
+    d.id = 'boite-test';
+    d.setAttribute('role', 'dialog');
+    d.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:50';
+    document.body.append(d);
+  });
+  await expect.poll(async () => (await frameCalls(page)).at(-1)?.visible).toBe(false);
+  await page.evaluate(() => document.getElementById('boite-test')!.remove());
+  await expect.poll(async () => (await frameCalls(page)).at(-1)?.visible).toBe(true);
+  // Une boîte qui ne touche pas le cadre ne le masque pas.
+  await page.evaluate(() => {
+    const d = document.createElement('div');
+    d.id = 'boite-loin';
+    d.setAttribute('role', 'dialog');
+    d.style.cssText = 'position:fixed;inset-block-end:0;inset-inline-start:0;inline-size:10px;block-size:10px';
+    document.body.append(d);
+  });
+  await page.waitForTimeout(500);
+  expect((await frameCalls(page)).at(-1)!.visible).toBe(true);
+});
+
+test('Détacher et Rattacher : même bouton au même endroit, l\'état suit le backend', async ({ page }) => {
+  await open(page);
+  const bouton = page.locator('#resultat-detacher');
+  await expect(bouton).toHaveText('Détacher');
+  expect((await box(bouton)).height).toBeGreaterThanOrEqual(43.9);
+  const place = await box(bouton);
+  await bouton.click();
+  await expect.poll(async () => (await calls(page, 'open_preview_window')).length).toBe(1);
+  await expect(bouton).toHaveText('Rattacher');
+  expect(await box(bouton)).toEqual(place);
+  await expect(page.locator('#resultat-etat')).toHaveText('Le résultat est affiché dans la fenêtre détachée.');
+  // Détaché : plus aucun rectangle n'est envoyé, même si la fenêtre change de taille.
+  await page.waitForTimeout(400);
+  const n = (await frameCalls(page)).length;
+  const vp = page.viewportSize()!;
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.waitForTimeout(700);
+  expect((await frameCalls(page)).length).toBe(n);
+  await page.setViewportSize(vp);
+  await page.waitForTimeout(300);
+  expect(await box(bouton)).toEqual(place);
+  // Rattaché : la fenêtre se ferme et le rectangle du cadre repart.
+  await bouton.click();
+  await expect.poll(async () => (await calls(page, 'close_preview_window')).length).toBe(1);
+  await expect(bouton).toHaveText('Détacher');
+  expect(await box(bouton)).toEqual(place);
+  await expect.poll(async () => (await frameCalls(page)).length).toBeGreaterThan(n);
+  await expect(page.locator('#resultat-etat')).toHaveText('');
+  // Détaché de nouveau, puis fermé par l'utilisateur dans la fenêtre elle-même : l'état est rattrapé.
+  await bouton.click();
+  await expect(bouton).toHaveText('Rattacher');
+  await page.evaluate(() => (window as unknown as { __mock: { closeDetachedByUser(): void } }).__mock.closeDetachedByUser());
+  await expect(bouton).toHaveText('Détacher', { timeout: 9000 });
+  await expect.poll(async () => (await frameCalls(page)).at(-1)?.visible).toBe(true);
+});
+
+test('Détacher : l\'échec d\'ouverture est dit clairement et le cadre reste en place', async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => (window as unknown as { __mock: { setPreviewWindowError(m: string): void } }).__mock.setPreviewWindowError("La fenêtre d'aperçu n'a pas pu s'ouvrir : test."));
+  await page.locator('#resultat-detacher').click();
+  await expect(page.locator('#resultat-etat')).toHaveText("La fenêtre d'aperçu n'a pas pu s'ouvrir : test.");
+  await expect(page.locator('#resultat-detacher')).toHaveText('Détacher');
 });

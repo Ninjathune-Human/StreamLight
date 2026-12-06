@@ -24,7 +24,7 @@ use tokio::task::JoinHandle;
 use crate::chat::{ChatBackend, ChatRuntime};
 use crate::dto::{
     validate_scene_list, ChannelDto, ChatPairingDto, DeviceCodeDto, LoginPollDto, LoginState,
-    LevelsDto, MicrophonesDto, PreviewDto, PreviewWindowDto, SceneDto, StatsDto, StatusDto, WebcamsDto, MAX_SCENES,
+    LevelsDto, MicrophonesDto, PreviewWindowDto, SceneDto, StatsDto, StatusDto, WebcamsDto, MAX_SCENES,
 };
 use crate::error::CommandError;
 use crate::net::lan_address;
@@ -168,6 +168,8 @@ pub struct AppCore {
     /// Fichier et dernière géométrie connue de la fenêtre d'aperçu natif.
     window_path: PathBuf,
     window_geometry: Mutex<Option<PreviewWindowDto>>,
+    /// Aperçu natif sorti dans sa propre fenêtre (état lu par l'interface dans `get_status`).
+    preview_detached: std::sync::atomic::AtomicBool,
     webcam_pref: Mutex<Option<String>>,
     twitch: Arc<dyn TwitchApi>,
     chat_backend: Arc<dyn ChatBackend>,
@@ -336,6 +338,7 @@ impl AppCore {
             mic_pref: Mutex::new(mic_pref),
             window_path,
             window_geometry: Mutex::new(window_geometry),
+            preview_detached: std::sync::atomic::AtomicBool::new(false),
             webcam_pref: Mutex::new(webcam_pref),
             twitch: deps.twitch,
             chat_backend: deps.chat,
@@ -732,17 +735,28 @@ impl AppCore {
         self.twitch.set_session("", "");
     }
 
-    /// Affiche le programme dans la fenêtre d'aperçu natif `hwnd` (pixels physiques). Journalisé.
-    pub fn native_preview_attach(&self, hwnd: isize, width: u32, height: u32) -> Result<(), CommandError> {
-        studio_engine::diag::info(&format!("aperçu natif : demande d'attache, {width}x{height} px"));
-        lock(&self.engine).native_preview_attach(hwnd, width, height).map_err(|e| {
+    /// Affiche le programme dans une fenêtre enfant de `hwnd`, au rectangle donné (pixels physiques,
+    /// zone cliente de `hwnd`) : cadre « Résultat » de la fenêtre principale ou fenêtre détachée. Journalisé.
+    pub fn native_preview_attach(&self, hwnd: isize, x: i32, y: i32, width: u32, height: u32) -> Result<(), CommandError> {
+        studio_engine::diag::info(&format!("aperçu natif : demande d'attache, {width}x{height} px en ({x}, {y})"));
+        lock(&self.engine).native_preview_attach(hwnd, x, y, width, height).map_err(|e| {
             studio_engine::diag::error(&format!("aperçu natif : attache refusée : {e}"));
             engine_error(&e, None)
         })
     }
 
-    pub fn native_preview_resize(&self, width: u32, height: u32) {
-        let _ = lock(&self.engine).native_preview_resize(width, height);
+    /// Déplace, redimensionne ou masque l'affichage natif (rectangle en pixels physiques).
+    pub fn native_preview_place(&self, x: i32, y: i32, width: u32, height: u32, visible: bool) {
+        let _ = lock(&self.engine).native_preview_place(x, y, width, height, visible);
+    }
+
+    /// Vrai quand l'aperçu natif est dans sa fenêtre détachée (et non dans le cadre « Résultat »).
+    pub fn preview_detached(&self) -> bool {
+        self.preview_detached.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub fn set_preview_detached(&self, detached: bool) {
+        self.preview_detached.store(detached, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Retire l'affichage natif ; à appeler avant la destruction de la fenêtre.
@@ -795,28 +809,6 @@ impl AppCore {
         };
         *lock(&self.webcam_pref) = name;
         saved.map_err(|_| CommandError::new("enregistrement", "Le choix de la caméra n'a pas pu être enregistré sur le disque."))
-    }
-
-    /// Commande `get_preview { item, reset }` : image réduite de l'écran ou de la webcam de la scène à
-    /// l'antenne. Ne touche jamais au direct : le moteur protège et coupe l'aperçu lui-même.
-    pub fn get_preview(&self, item: usize, reset: bool) -> PreviewDto {
-        use base64::Engine as _;
-        let outcome = lock(&self.engine).preview(item, reset);
-        match outcome {
-            studio_engine::PreviewOutcome::Frame { item, jpeg } => PreviewDto {
-                item: Some(item),
-                jpeg: Some(base64::engine::general_purpose::STANDARD.encode(jpeg)),
-                off: None,
-                unavailable: None,
-            },
-            studio_engine::PreviewOutcome::Waiting => PreviewDto { item: None, jpeg: None, off: None, unavailable: None },
-            studio_engine::PreviewOutcome::Unavailable { item, reason } => {
-                PreviewDto { item: Some(item), jpeg: None, off: None, unavailable: Some(reason) }
-            }
-            studio_engine::PreviewOutcome::Off(reason) => {
-                PreviewDto { item: None, jpeg: None, off: Some(reason), unavailable: None }
-            }
-        }
     }
 
     /// Commande `get_stats` : lit le cache des spectateurs, sans aucun appel réseau.
@@ -879,6 +871,7 @@ impl AppCore {
             webcam_present,
             logged_in,
             current_scene: book.current.clone(),
+            preview_detached: self.preview_detached(),
             warning: {
                 // Fichiers de scènes, puis sources qui ne produiront rien (caméra, micro, écran).
                 let parts: Vec<String> = book.warning.iter().cloned().chain(issues).collect();

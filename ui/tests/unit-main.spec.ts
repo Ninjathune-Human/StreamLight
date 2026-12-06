@@ -351,7 +351,7 @@ async function callEverything(api: ReturnType<typeof tauriApi>): Promise<void> {
   await api.getConfig();
   await api.setConfig('abc', 'canal');
   await api.updateConfig('abc', 'canal');
-  await api.getPreview(0, false);
+  await api.setResultFrame({ x: 10, y: 20, width: 640, height: 360, visible: true });
   await api.listWebcams();
   await api.setWebcam('Elgato Facecam');
   await api.listMicrophones();

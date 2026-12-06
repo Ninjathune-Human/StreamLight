@@ -20,7 +20,7 @@ use libobs_wrapper::data::output::{
     ObsOutputRef, ObsOutputStatisticsExt, ObsOutputTrait, OutputBitrateSampler,
 };
 use libobs_wrapper::data::video::ObsVideoInfoBuilder;
-use libobs_wrapper::display::{ObsDisplayCreationData, ObsDisplayRef, WindowPositionTrait};
+use libobs_wrapper::display::{MiscDisplayTrait, ObsDisplayCreationData, ObsDisplayRef, ShowHideTrait, WindowPositionTrait};
 use libobs_wrapper::enums::{ObsAlignment, ObsBoundsType, ObsLogLevel};
 use libobs_wrapper::logger::ObsLogger;
 use libobs_wrapper::graphics::Vec2;
@@ -34,8 +34,7 @@ use studio_core::scene::{ItemKind, Scene, SceneItem};
 use crate::audio::{level_from_db, pick_audio_device, selectable_names, MeterDiag, MeterEvent};
 use crate::camera::{CameraStep, SharedCamera};
 use crate::diag;
-use crate::preview::{encode_bgra_jpeg, item_scale, mirror_bgra_horizontal, quality_for, PreviewBudget, PreviewOutcome, SizeLog};
-use crate::preview_gpu::PreviewGpu;
+use crate::preview::{item_scale, SizeLog};
 use crate::select::{pick_monitor, pick_webcam_preferred, Device};
 use crate::{clamp_volume, to_canvas_rect, AudioChannel, EngineError, EngineStats, StreamConfig, StreamEngine};
 
@@ -109,8 +108,6 @@ struct Slot {
     countdowns: Vec<(Countdown, SourceItem)>,
     /// Sources qui ne produiront rien (périphérique absent), en français, pour l'interface.
     issues: Vec<String>,
-    /// Écrans et webcams de la scène (indice de l'élément, source) pour l'aperçu.
-    previews: Vec<(usize, SourceItem)>,
 }
 
 pub struct ObsEngine {
@@ -126,19 +123,14 @@ pub struct ObsEngine {
     last_error: Option<String>,
     /// Faux quand la dernière scène à webcam n'a trouvé aucune caméra.
     webcam_found: Cell<bool>,
-    preview_gpu: PreviewGpu,
-    preview_budget: PreviewBudget,
-    /// Raison de la coupure de l'aperçu (budget dépassé, erreur) ; `None` tant qu'il est actif.
-    preview_off: Option<String>,
-    /// Dernière taille de source et dernière raison d'absence d'image, par élément (pour le journal).
-    preview_sizes: HashMap<usize, (u32, u32)>,
-    preview_notes: HashMap<usize, String>,
-    preview_misses: HashMap<usize, u32>,
     /// Caméra choisie par l'utilisateur (nom) et dernière liste vue.
     webcam_pref: Option<String>,
     webcam_names: RefCell<Vec<String>>,
     /// Affichage natif du programme (fenêtre d'aperçu), s'il y en a un.
     native_display: Option<ObsDisplayRef>,
+    /// Dernier rectangle placé (x, y, largeur, hauteur) et visibilité de l'affichage natif.
+    native_rect: Option<(i32, i32, u32, u32)>,
+    native_visible: bool,
     /// Journal des redimensionnements de la fenêtre native, limité (une ligne par 500 ms au plus).
     native_size_log: SizeLog,
     /// UNE source webcam pour toutes les scènes (une caméra DirectShow ne s'ouvre qu'une fois) : chaque
@@ -219,15 +211,11 @@ impl ObsEngine {
             desktop: 1.0,
             last_error: None,
             webcam_found: Cell::new(true),
-            preview_gpu: PreviewGpu::new(),
-            preview_budget: PreviewBudget::new(),
-            preview_off: None,
-            preview_sizes: HashMap::new(),
-            preview_notes: HashMap::new(),
-            preview_misses: HashMap::new(),
             webcam_pref: None,
             webcam_names: RefCell::new(Vec::new()),
             native_display: None,
+            native_rect: None,
+            native_visible: false,
             native_size_log: SizeLog::default(),
             webcam_src: RefCell::new(None),
             camera: RefCell::new(SharedCamera::default()),
@@ -321,7 +309,6 @@ impl ObsEngine {
         slot.desktop = None;
         slot.countdowns.clear();
         slot.issues.clear();
-        slot.previews.clear();
         diag::info(&format!("scène « {} » : construction ({} éléments)", s.name, s.items.len()));
         for (i, it) in s.items.iter().enumerate() {
             self.add_item(slot, key, i, it)?;
@@ -451,7 +438,6 @@ impl ObsEngine {
                     .map_err(|e| self.failed("capture d'écran", e))?;
                 self.configure_screen(&item, &mut slot.issues)?;
                 self.place(&item, &it.transform, false)?;
-                slot.previews.push((index, item));
                 Ok(())
             }
             ItemKind::Webcam => {
@@ -490,7 +476,6 @@ impl ObsEngine {
                     }
                 };
                 self.place(&item, &it.transform, it.mirror)?;
-                slot.previews.push((index, item));
                 Ok(())
             }
             ItemKind::Text(text) => {
@@ -572,55 +557,6 @@ impl ObsEngine {
         Ok(())
     }
 
-    /// Une demande d'aperçu : lit l'image, encode en JPEG, journalise taille et échecs.
-    fn preview_step(&mut self, item: usize, live: bool) -> Result<PreviewOutcome, String> {
-        let Some(slot) = self.current.as_ref().and_then(|k| self.slots.get(k)) else {
-            return Ok(PreviewOutcome::Waiting);
-        };
-        let Some((_, source_item)) = slot.previews.iter().find(|(i, _)| *i == item) else {
-            return Ok(PreviewOutcome::Waiting);
-        };
-        let source = source_item.inner_source();
-        let handle = source.__native_handle();
-        let runtime = source.runtime().clone();
-        let (max_width, quality) = quality_for(live);
-        let result = self.preview_gpu.capture(&runtime, &handle, item, max_width, !live)?;
-        if self.preview_sizes.insert(item, result.source_size) != Some(result.source_size) {
-            diag::info(&format!(
-                "aperçu : élément {item}, source de {} x {} pixels ({})",
-                result.source_size.0,
-                result.source_size.1,
-                if live { "direct : 2 temps" } else { "hors direct : 1 temps" }
-            ));
-        }
-        if let Some(note) = &result.note {
-            if self.preview_notes.get(&item) != Some(note) {
-                diag::warn(&format!("aperçu : élément {item} : {note}"));
-                self.preview_notes.insert(item, note.clone());
-            }
-            let misses = self.preview_misses.entry(item).or_insert(0);
-            *misses += 1;
-            if *misses >= 6 {
-                return Ok(PreviewOutcome::Unavailable { item, reason: note.clone() });
-            }
-        }
-        let Some(frame) = result.frame else { return Ok(PreviewOutcome::Waiting) };
-        if self.preview_misses.remove(&item).is_some() || self.preview_notes.remove(&item).is_some() {
-            diag::info(&format!("aperçu : élément {item} : image reçue"));
-        }
-        // L'image de la source n'est pas celle de la scène : en miroir, on la retourne ici pour que
-        // l'aperçu intégré montre la même chose que le flux et la fenêtre native.
-        let mut frame = frame;
-        let mirrored = self.current.as_ref().and_then(|k| self.slots.get(k)).and_then(|sl| sl.def.as_ref()).and_then(|d| d.items.get(item)).is_some_and(|it| it.mirror && it.kind == ItemKind::Webcam);
-        if mirrored {
-            mirror_bgra_horizontal(&mut frame.bgra, frame.width, frame.height);
-        }
-        match encode_bgra_jpeg(&frame.bgra, frame.width, frame.height, quality) {
-            Some(jpeg) => Ok(PreviewOutcome::Frame { item: frame.item, jpeg }),
-            None => Err("encodage JPEG impossible".to_string()),
-        }
-    }
-
     fn apply_volume_to(&mut self, key: &str) {
         let Some(slot) = self.slots.get(key) else { return };
         let mut errors = Vec::new();
@@ -644,76 +580,81 @@ impl StreamEngine for ObsEngine {
         self.webcam_found.get()
     }
 
-    fn preview(&mut self, item: usize, reset: bool) -> PreviewOutcome {
-        if reset {
-            self.preview_budget.reset();
-            self.preview_off = None;
-            self.preview_misses.clear();
-        }
-        if let Some(reason) = &self.preview_off {
-            return PreviewOutcome::Off(reason.clone());
-        }
-        // Un panic ne doit jamais atteindre le direct : toute l'opération est protégée.
-        let started = std::time::Instant::now();
-        let live = self.output.is_some();
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.preview_step(item, live)));
-        let outcome = match result {
-            Ok(Ok(o)) => o,
-            Ok(Err(reason)) => {
-                diag::error(&format!("aperçu coupé : {reason}"));
-                self.preview_off = Some("L'aperçu a rencontré une erreur et a été coupé : le direct n'est pas touché.".to_string());
-                return PreviewOutcome::Off(self.preview_off.clone().unwrap_or_default());
-            }
-            Err(_) => {
-                diag::error("aperçu coupé : panique");
-                self.preview_off = Some("L'aperçu a rencontré une erreur et a été coupé : le direct n'est pas touché.".to_string());
-                return PreviewOutcome::Off(self.preview_off.clone().unwrap_or_default());
-            }
-        };
-        let ms = started.elapsed().as_secs_f64() * 1000.0;
-        // Hors direct, le seuil de coût est doublé : rien d'autre ne tourne à protéger.
-        if self.preview_budget.record(if live { ms } else { ms * 0.5 }) {
-            diag::warn(&format!("aperçu coupé : coût trop élevé (dernier appel {ms:.0} ms)"));
-            self.preview_off = Some("L'aperçu a été coupé : il ralentissait la machine.".to_string());
-            return PreviewOutcome::Off(self.preview_off.clone().unwrap_or_default());
-        }
-        outcome
-    }
-
-    fn native_preview_attach(&mut self, hwnd: isize, width: u32, height: u32) -> Result<(), EngineError> {
+    fn native_preview_attach(&mut self, hwnd: isize, x: i32, y: i32, width: u32, height: u32) -> Result<(), EngineError> {
         self.native_preview_detach();
-        diag::info(&format!("aperçu natif : création de l'affichage dans la fenêtre {hwnd:#x}, {width}x{height} px"));
+        diag::info(&format!("aperçu natif : création de l'affichage dans la fenêtre {hwnd:#x}, {width}x{height} px en ({x}, {y})"));
         if hwnd == 0 || width == 0 || height == 0 {
             diag::warn("aperçu natif : fenêtre ou taille invalide, rien créé");
             return Err(EngineError::Backend("fenêtre d'aperçu invalide".to_string()));
         }
-        let data = ObsDisplayCreationData::new(crate::preview_gpu::window_handle(hwnd), 0, 0, width, height);
+        // Par défaut le wrapper crée une fenêtre enfant de `hwnd` : le rectangle est donc relatif à la zone cliente.
+        let data = ObsDisplayCreationData::new(crate::preview_gpu::window_handle(hwnd), x, y, width, height);
         let display = self.context.display(data).map_err(|e| {
             diag::error(&format!("aperçu natif : affichage refusé : {e}"));
             EngineError::Backend(format!("affichage natif refusé : {e}"))
         })?;
         diag::info("aperçu natif : affichage créé, cible : programme (rendu GPU direct)");
         self.native_display = Some(display);
+        self.native_rect = Some((x, y, width, height));
+        self.native_visible = true;
+        // La position est refixée : le placement par `set_pos` met aussi la fenêtre au sommet des sœurs
+        // (au-dessus de la page web), ce que la création seule ne garantit pas.
+        if let Some(d) = &self.native_display {
+            if let Err(e) = d.set_pos(x, y) {
+                diag::warn(&format!("aperçu natif : position initiale refusée : {e}"));
+            }
+        }
         Ok(())
     }
 
-    fn native_preview_resize(&mut self, width: u32, height: u32) -> Result<(), EngineError> {
-        let Some(display) = &self.native_display else { return Ok(()) };
-        if width == 0 || height == 0 {
-            // Fenêtre réduite : rien à redimensionner, la taille nulle est refusée par libobs.
+    fn native_preview_place(&mut self, x: i32, y: i32, width: u32, height: u32, visible: bool) -> Result<(), EngineError> {
+        let Some(display) = &mut self.native_display else { return Ok(()) };
+        // Taille nulle (fenêtre réduite, cadre replié) : on masque, libobs refuse une taille nulle.
+        let visible = visible && width > 0 && height > 0;
+        if !visible {
+            if self.native_visible {
+                let _ = display.set_enabled(false);
+                if let Err(e) = display.hide() {
+                    diag::warn(&format!("aperçu natif : masquage refusé : {e}"));
+                }
+                self.native_visible = false;
+                diag::info("aperçu natif : masqué");
+            }
+            return Ok(());
+        }
+        let rect = (x, y, width, height);
+        if self.native_visible && self.native_rect == Some(rect) {
             return Ok(());
         }
         if let Some((w, h)) = self.native_size_log.note(std::time::Instant::now(), width, height) {
             diag::info(&format!("aperçu natif : taille {w}x{h} px"));
         }
+        if self.native_rect.map(|r| (r.0, r.1)) != Some((x, y)) || !self.native_visible {
+            display.set_pos(x, y).map_err(|e| {
+                diag::warn(&format!("aperçu natif : déplacement refusé : {e}"));
+                EngineError::Backend(format!("déplacement refusé : {e}"))
+            })?;
+        }
         display.set_size(width, height).map_err(|e| {
             diag::warn(&format!("aperçu natif : redimensionnement refusé : {e}"));
             EngineError::Backend(format!("redimensionnement refusé : {e}"))
-        })
+        })?;
+        if !self.native_visible {
+            let _ = display.set_enabled(true);
+            if let Err(e) = display.show() {
+                diag::warn(&format!("aperçu natif : affichage refusé : {e}"));
+            }
+            self.native_visible = true;
+            diag::info("aperçu natif : de nouveau visible");
+        }
+        self.native_rect = Some(rect);
+        Ok(())
     }
 
     fn native_preview_detach(&mut self) {
         let Some(display) = self.native_display.take() else { return };
+        self.native_rect = None;
+        self.native_visible = false;
         if let Some((w, h)) = self.native_size_log.flush() {
             diag::info(&format!("aperçu natif : taille finale {w}x{h} px"));
         }
@@ -851,7 +792,6 @@ impl StreamEngine for ObsEngine {
                     desktop: None,
                     countdowns: Vec::new(),
                     issues: Vec::new(),
-                    previews: Vec::new(),
                 },
             };
             slot.def = None;
@@ -865,8 +805,6 @@ impl StreamEngine for ObsEngine {
         let slot = self.slots.get(&key).ok_or_else(|| EngineError::Backend("scène introuvable".into()))?;
         slot.scene.set_to_channel(SCENE_CHANNEL).map_err(backend)?;
         self.current = Some(key.clone());
-        self.preview_gpu.forget_staged();
-        self.preview_misses.clear();
         self.apply_volume_to(&key);
         Ok(())
     }
