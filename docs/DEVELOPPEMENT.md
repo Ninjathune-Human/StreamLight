@@ -6,20 +6,21 @@ Page de présentation : publiée par GitHub Pages à partir de `index.html` (voi
 
 ## État du projet
 
-Ce qui est écrit et testé ici, sur Linux :
+Vérifié sur un PC Windows réel (installateur construit par la chaîne d'intégration, binaires d'OBS inclus) :
 
-- le coeur de l'application, la connexion Twitch, la clé de diffusion, le serveur de la page de tchat et l'hôte de configuration (`cargo test --workspace`) ;
-- la fenêtre principale web (`cd ui && npx playwright test`), avec une API simulée.
+- le lancement, la connexion Twitch par code d'appareil, le tchat sur l'iPad ;
+- un direct Twitch avec encodage NVENC, vidéo, son et webcam ;
+- l'aperçu dans l'application, pour l'écran et pour la webcam.
 
-Ce qui n'a jamais été compilé ni lancé, faute de Windows et de Tauri dans l'environnement de développement :
+Écrit et testé sur Linux, mais pas encore essayé sous Windows (portes humaines 12 à 15 dans `orchestrator/human-gates.md`) :
 
-- l'enveloppe Tauri (`src-tauri/`) ;
-- le moteur OBS réel (`crates/engine`, libobs) ;
-- le workflow `.github/workflows/build.yml`.
+- la scène « Webcam » en plein écran et la source webcam partagée entre les scènes ;
+- la fenêtre d'aperçu native, rendue directement par libobs ;
+- le choix de la caméra et du micro, le mixeur (muet, niveaux).
 
-La première exécution de la chaîne d'intégration et un test réel sous Windows sont donc les vraies preuves. La liste précise est dans `orchestrator/DECISIONS.md` (lignes du 2026-12-05) et `orchestrator/human-gates.md`.
+Tests automatiques : `cargo test --workspace` pour le coeur, et `cd ui && npx playwright test` pour la fenêtre principale avec une API simulée. Le moteur libobs et l'enveloppe Tauri sont compilés et testés sous Windows par le workflow `.github/workflows/build.yml`. Le détail des décisions est dans `orchestrator/DECISIONS.md`.
 
-Limite connue : l'installateur ne contient pas encore les binaires d'OBS (`obs.dll` et ses modules). Sans eux, l'application installée ne démarre pas.
+Limites connues : le flux mort n'est pas détecté (l'interface reste « en direct »), et une capture qui reste noire sans erreur n'est signalée que dans le journal.
 
 ## Organisation
 
@@ -82,7 +83,7 @@ Réglage à faire une fois dans le dépôt : Settings, Pages, source « GitHub A
 
 ## Test humain (porte 3 et 4)
 
-Après installation sur le PC (et copie des binaires OBS, voir plus haut), avec l'iPad sur le même réseau :
+Après installation sur le PC, avec l'iPad sur le même réseau :
 
 1. Direct de 5 minutes : connexion Twitch par le code affiché, changement de scène, démarrer puis arrêter le direct (confirmation en deux temps), lecture des statistiques (durée, spectateurs, mesures du moteur).
 2. Fermer la fenêtre pendant le direct : la confirmation apparaît, « Rester » ne coupe rien.
