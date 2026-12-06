@@ -1392,17 +1392,17 @@ const PAIRING_URL = 'http://192.168.1.20:7878/?t=0123456789abcdef0123456789abcde
 
 type MockHandle = { __mock: Record<string, (...a: unknown[]) => unknown> };
 
-const ipadButton = (page: Page) => page.getByRole('button', { name: 'iPad', exact: true });
+const reglagesBouton = (page: Page) => page.getByRole('button', { name: 'Paramètres', exact: true });
 
-test('la section iPad s\'ouvre comme les statistiques : encoche, un seul bouton, adresse sélectionnable, code QR', async ({ page, context }) => {
+test('Paramètres : le panneau porte le jumelage iPad : encoche, adresse sélectionnable, code QR, un seul bouton de copie', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await open(page);
-  const bouton = ipadButton(page);
+  const bouton = reglagesBouton(page);
   const notch = bouton.locator('.encoche');
   await expect(bouton).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.locator('#ipad-panneau')).toBeHidden();
+  await expect(page.locator('#reglages-panneau')).toBeHidden();
   expect(await notch.evaluate((e) => getComputedStyle(e).rotate)).toMatch(/^(none|0deg)$/);
-  // Chargé à la demande : rien n'est demandé tant que la section est fermée.
+  // Chargé à la demande : rien n'est demandé tant que le panneau est fermé.
   expect(await calls(page, 'chat_pairing')).toHaveLength(0);
   await bouton.click();
   await expect(bouton).toHaveAttribute('aria-expanded', 'true');
@@ -1418,9 +1418,9 @@ test('la section iPad s\'ouvre comme les statistiques : encoche, un seul bouton,
   await expect(qr).toHaveAttribute('alt', /Code QR/);
   expect(await qr.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0)).toBe(true);
   expect((await qr.getAttribute('src'))!.startsWith('data:image/svg+xml')).toBe(true);
-  // Un seul bouton dans la section : copier l'adresse.
+  // Dans le bloc iPad : un seul bouton, copier l'adresse.
   await expect(page.locator('#ipad-panneau button')).toHaveCount(1);
-  await audit44(page, 'section iPad ouverte');
+  await audit44(page, 'panneau Paramètres ouvert');
 
   await page.getByRole('button', { name: 'Copier l\'adresse' }).click();
   await expect(page.locator('#ipad-etat')).toHaveText('Adresse copiée.');
@@ -1428,30 +1428,119 @@ test('la section iPad s\'ouvre comme les statistiques : encoche, un seul bouton,
 
   await bouton.click();
   await expect(bouton).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.locator('#ipad-panneau')).toBeHidden();
+  await expect(page.locator('#reglages-panneau')).toBeHidden();
   await bouton.click();
   expect(await calls(page, 'chat_pairing')).toHaveLength(2);
 });
 
-test('le bouton iPad garde sa place au repos, en édition et en direct', async ({ page }) => {
+test('Paramètres : un seul bouton, dans la barre du haut à gauche de Direct, plus de bouton iPad ni Statistiques', async ({ page }) => {
   await open(page);
-  const rest = await docBox(ipadButton(page));
+  await expect(reglagesBouton(page)).toHaveCount(1);
+  await expect(page.locator('#ipad-bouton')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'iPad', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Statistiques/ })).toHaveCount(0);
+  await expect(page.locator('.entete #reglages-bouton')).toHaveCount(1);
+  await expect(page.locator('#reglages-bouton .encoche')).toHaveCount(1);
+  const place = async () => {
+    const b = await docBox(reglagesBouton(page));
+    const d = await docBox(direct(page));
+    const h = await docBox(page.locator('.entete'));
+    return { b, d, h };
+  };
+  // Même place, en haut à gauche de Direct, au repos, en édition et en direct, tant que la barre tient sur une ligne.
+  for (const largeur of [1440, 1024]) {
+    await page.setViewportSize({ width: largeur, height: 900 });
+    const rest = await place();
+    expect(rest.b.x + rest.b.width, `${largeur} : à gauche de Direct`).toBeLessThanOrEqual(rest.d.x + 1);
+    expect(Math.abs(rest.b.y + rest.b.height / 2 - (rest.d.y + rest.d.height / 2)), `${largeur} : même ligne`).toBeLessThanOrEqual(2);
+    expect(rest.b.y + rest.b.height).toBeLessThanOrEqual(rest.h.y + rest.h.height + 1);
+    const durees = await docBox(page.locator('#duree'));
+    expect(durees.x + durees.width, `${largeur} : après la durée`).toBeLessThanOrEqual(rest.b.x + 1);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const rest = await docBox(reglagesBouton(page));
   await sceneBtn(page, 'Jeu + Webcam').click();
   await selectItem(page, 'webcam');
-  expect(await docBox(ipadButton(page))).toEqual(rest);
+  expect(await docBox(reglagesBouton(page))).toEqual(rest);
   await page.keyboard.press('Escape');
   await direct(page).click();
   await expect(direct(page)).toHaveText('Arrêter le direct');
-  expect(await docBox(ipadButton(page))).toEqual(rest);
-  // Sous Paramètres, dans la colonne latérale.
-  const reglages = await docBox(page.getByRole('button', { name: 'Paramètres' }));
-  expect(rest.y).toBeGreaterThan(reglages.y);
-  expect(rest.x).toBeCloseTo(reglages.x, 0);
+  expect(await docBox(reglagesBouton(page))).toEqual(rest);
+  // Fenêtre étroite (iPad portrait, iPhone) : toujours dans la barre du haut, sur sa seconde ligne, à gauche de la durée.
+  for (const largeur of [820, 390]) {
+    await page.setViewportSize({ width: largeur, height: 900 });
+    const etroit = await place();
+    const durees = await docBox(page.locator('#duree'));
+    expect(etroit.b.y, `${largeur} : sous Direct`).toBeGreaterThanOrEqual(etroit.d.y + etroit.d.height - 1);
+    expect(etroit.b.y + etroit.b.height, `${largeur} : dans la barre`).toBeLessThanOrEqual(etroit.h.y + etroit.h.height + 1);
+    expect(etroit.b.x).toBeGreaterThanOrEqual(0);
+    expect(etroit.b.x + etroit.b.width).toBeLessThanOrEqual(largeur);
+    expect(etroit.b.x + etroit.b.width, `${largeur} : à gauche de la durée`).toBeLessThanOrEqual(durees.x + 1);
+  }
+});
+
+test('Paramètres : le panneau regroupe Caméra, Micro, Couper le micro en Pause et iPad ; Échap le ferme et rend le focus au bouton', async ({ page }) => {
+  await open(page);
+  const bouton = reglagesBouton(page);
+  await bouton.click();
+  const panneau = page.locator('#reglages-panneau');
+  await expect(panneau).toBeVisible();
+  await expect(panneau).toHaveClass(/popover/);
+  expect(await panneau.evaluate((e) => getComputedStyle(e, '::before').clipPath)).toContain('polygon');
+  for (const sel of ['#camera-bouton', '#micro-bouton', '#pause-muet', '#ipad-qr', '#ipad-url', '#ipad-copier']) {
+    await expect(panneau.locator(sel), sel).toBeVisible();
+  }
+  await expect(panneau.getByText('Caméra', { exact: true })).toBeVisible();
+  await expect(panneau.getByText('Micro', { exact: true })).toBeVisible();
+  await expect(panneau.getByText('Couper le micro en Pause')).toBeVisible();
+  await expect(panneau.getByText('iPad', { exact: true })).toBeVisible();
+  // Le panneau tient dans la fenêtre.
+  const b = await box(panneau);
+  const vp = page.viewportSize()!;
+  expect(b.x).toBeGreaterThanOrEqual(0);
+  expect(b.x + b.width).toBeLessThanOrEqual(vp.width + 1);
+  expect(b.y + b.height).toBeLessThanOrEqual(vp.height + 1);
+  // Ouvrir le choix de la caméra ne ferme pas le panneau ; Échap ferme d'abord le choix, puis le panneau.
+  await settled(bouton);
+  mkdirSync(shots, { recursive: true });
+  await page.screenshot({ path: `${shots}/${test.info().project.name}-parametres.png` });
+  await page.locator('#camera-bouton').click();
+  await expect(page.locator('#camera-menu')).toBeVisible();
+  await expect(page.locator('#camera-menu')).toContainText('Automatique');
+  const cm = await box(page.locator('#camera-menu'));
+  expect(cm.y).toBeGreaterThanOrEqual(0);
+  expect(cm.x).toBeGreaterThanOrEqual(0);
+  expect(cm.x + cm.width).toBeLessThanOrEqual(vp.width + 1);
+  await expect(panneau).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#camera-menu')).toBeHidden();
+  await expect(panneau).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(panneau).toBeHidden();
+  await expect(bouton).toHaveAttribute('aria-expanded', 'false');
+  await expect(bouton).toBeFocused();
+  // Un clic en dehors le ferme aussi.
+  await bouton.click();
+  await expect(panneau).toBeVisible();
+  await page.locator('.titre').click();
+  await expect(panneau).toBeHidden();
+});
+
+test('Paramètres : le panneau ouvert masque la vidéo native qu\'il recouvre, puis la rétablit', async ({ page }) => {
+  await open(page);
+  await expect.poll(async () => (await frameCalls(page)).at(-1)?.visible).toBe(true);
+  await reglagesBouton(page).click();
+  const p = await box(page.locator('#reglages-panneau'));
+  const v = await box(page.locator('#resultat-cadre'));
+  const recouvre = p.x < v.x + v.width && p.x + p.width > v.x && p.y < v.y + v.height && p.y + p.height > v.y;
+  if (recouvre) await expect.poll(async () => (await frameCalls(page)).at(-1)?.visible).toBe(false);
+  await page.keyboard.press('Escape');
+  await expect.poll(async () => (await frameCalls(page)).at(-1)?.visible).toBe(true);
 });
 
 test('la section iPad sans connexion Twitch annonce l\'erreur du backend en français, sans adresse ni code QR', async ({ page }) => {
   await open(page, '?ipad=erreur');
-  await ipadButton(page).click();
+  await reglagesBouton(page).click();
   await expect(page.locator('#ipad-etat')).toContainText('Connexion à Twitch nécessaire');
   await expect(page.locator('#ipad-etat')).toContainText('Fermez puis rouvrez ce panneau pour réessayer.');
   await expect(page.locator('#ipad-detail')).toBeHidden();
@@ -1479,7 +1568,7 @@ test('le code QR hostile n\'exécute rien : ni script, ni attribut on*, ni resso
         '</svg>',
     });
   });
-  await ipadButton(page).click();
+  await reglagesBouton(page).click();
   const qr = page.locator('#ipad-qr');
   await expect(qr).toBeVisible();
   expect(await qr.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0)).toBe(true);
@@ -1518,11 +1607,11 @@ test('un code QR qui n\'est pas un SVG, ou trop gros, est écarté : l\'adresse 
     await page.evaluate((svg) => {
       (window as unknown as MockHandle).__mock.chatPairing = async () => ({ url: 'http://192.168.1.20:7878/?t=abc', qrSvg: svg });
     }, qrSvg);
-    await ipadButton(page).click();
+    await reglagesBouton(page).click();
     await expect(page.locator('#ipad-url')).toHaveText('http://192.168.1.20:7878/?t=abc');
     await expect(page.locator('#ipad-qr')).toBeHidden();
     await expect(page.locator('#ipad-etat')).toContainText('code QR');
-    await ipadButton(page).click();
+    await reglagesBouton(page).click();
   }
   expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined();
 });
@@ -1532,7 +1621,7 @@ test('une adresse de jumelage qui n\'est pas http est refusée', async ({ page }
   await page.evaluate(() => {
     (window as unknown as MockHandle).__mock.chatPairing = async () => ({ url: 'javascript:alert(1)', qrSvg: '' });
   });
-  await ipadButton(page).click();
+  await reglagesBouton(page).click();
   await expect(page.locator('#ipad-etat')).toHaveText('Le tchat a renvoyé une adresse inattendue.');
   await expect(page.locator('#ipad-detail')).toBeHidden();
 });
@@ -1544,7 +1633,7 @@ test('un texte du backend contenant du HTML reste du texte (adresse, avertisseme
     m.chatPairing = async () => ({ url: 'http://192.168.1.20:7878/?t=<img src=x onerror=window.__pwned=1>', qrSvg: '' });
     m.getStatus = async () => ({ streaming: false, webcamPresent: true, loggedIn: true, currentScene: 'Démarrage', warning: '<img src=x onerror=window.__pwned=2>' });
   });
-  await ipadButton(page).click();
+  await reglagesBouton(page).click();
   await expect(page.locator('#ipad-url')).toContainText('<img src=x');
   await expect(page.locator('#avis-texte')).toContainText('<img src=x', { timeout: 5000 });
   expect(await page.locator('#ipad-panneau img[src="x"], #avis img').count()).toBe(0);
@@ -1723,9 +1812,9 @@ test('captures de l\'assemblage @paysage', async ({ page }, info) => {
   const tag = info.project.name;
   await open(page, '?avertissement=1');
   await expect(page.locator('#avis')).toBeVisible();
-  await ipadButton(page).click();
+  await reglagesBouton(page).click();
   await expect(page.locator('#ipad-qr')).toBeVisible();
-  await settled(ipadButton(page));
+  await settled(reglagesBouton(page));
   await page.screenshot({ path: `${shots}/${tag}-ipad-avertissement.png` });
 });
 

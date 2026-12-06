@@ -805,10 +805,13 @@ function main(): void {
     m.button.setAttribute('aria-expanded', 'false');
     m.panel.hidden = true;
     m.onClose?.();
+    // Un menu rangé dans ce panneau se ferme avec lui.
+    for (const o of menus) if (o !== m && m.panel.contains(o.button)) closeMenu(o);
     if (refocus) m.button.focus();
   }
   function openMenu(m: Menu): void {
-    for (const o of menus) if (o !== m && o.panel.classList.contains('popover')) closeMenu(o);
+    // Les menus qui contiennent le bouton de celui-ci (panneau Paramètres) restent ouverts.
+    for (const o of menus) if (o !== m && o.panel.classList.contains('popover') && !o.panel.contains(m.button)) closeMenu(o);
     m.button.setAttribute('aria-expanded', 'true');
     m.panel.hidden = false;
     m.onOpen?.();
@@ -819,7 +822,9 @@ function main(): void {
   }
   document.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Escape') return;
-    const open = menus.find((m) => m.panel.classList.contains('popover') && isOpen(m));
+    // Le menu le plus intérieur se ferme en premier (le choix de la caméra avant le panneau Paramètres).
+    const ouverts = menus.filter((m) => m.panel.classList.contains('popover') && isOpen(m));
+    const open = ouverts.find((m) => !ouverts.some((o) => o !== m && m.panel.contains(o.button)));
     if (open) {
       ev.preventDefault();
       closeMenu(open, true);
@@ -905,10 +910,6 @@ function main(): void {
     afterAdd();
   });
 
-  // Paramètres : caméra et micro dans un seul menu déployable, à côté des statistiques.
-  const reglagesMenu: Menu = { button: $('reglages-bouton'), panel: $('reglages-panneau') };
-  menus.push(reglagesMenu);
-  reglagesMenu.button.addEventListener('click', () => toggle(reglagesMenu));
 
   // ---------------------------------------------------------------- durée et état du flux
 
@@ -1052,16 +1053,18 @@ function main(): void {
     }
   }
 
-  const ipadMenu: Menu = {
-    button: $('ipad-bouton'),
-    panel: $('ipad-panneau'),
+  // Menu Paramètres, unique : caméra, micro, micro coupé en Pause et jumelage de l'iPad, dans la barre du haut.
+  // Le jumelage n'est demandé qu'à l'ouverture.
+  const reglagesMenu: Menu = {
+    button: $('reglages-bouton'),
+    panel: $('reglages-panneau'),
     onOpen: () => void loadPairing(),
     onClose: () => {
       ipadGen += 1;
     },
   };
-  menus.push(ipadMenu);
-  ipadMenu.button.addEventListener('click', () => toggle(ipadMenu));
+  menus.push(reglagesMenu);
+  reglagesMenu.button.addEventListener('click', () => toggle(reglagesMenu));
 
   ipadCopier.addEventListener('click', () => {
     if (!pairingUrl) return;

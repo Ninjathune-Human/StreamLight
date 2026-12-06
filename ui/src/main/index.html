@@ -31,6 +31,32 @@
       </section>
     </div>
     <div id="duree" class="duree" role="timer" aria-label="Durée du direct" data-actif="false"><span class="duree-point" aria-hidden="true"></span><span id="duree-valeur">00:00:00</span></div>
+    <div class="ancre ancre-reglages">
+      <button id="reglages-bouton" class="btn" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="reglages-panneau"><span>Paramètres</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+      <section id="reglages-panneau" class="popover popover-droite" hidden aria-label="Paramètres">
+        <dl class="stats-liste reglages-liste">
+          <div><dt>Caméra</dt><dd><div class="ancre ancre-reglage">
+            <button id="camera-bouton" class="btn" data-variant="discret" type="button" aria-expanded="false" aria-controls="camera-menu"><span id="camera-nom">automatique</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+            <div id="camera-menu" class="popover" role="listbox" aria-label="Choix de la caméra" hidden></div>
+          </div></dd></div>
+          <div><dt>Micro</dt><dd><div class="ancre ancre-reglage">
+            <button id="micro-bouton" class="btn" data-variant="discret" type="button" aria-expanded="false" aria-controls="micro-menu"><span id="micro-nom">automatique</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+            <div id="micro-menu" class="popover" role="listbox" aria-label="Choix du micro" hidden></div>
+          </div></dd></div>
+          <div><dt>Pause</dt><dd><button id="pause-muet" class="btn" data-variant="discret" type="button" aria-pressed="false"><span>Couper le micro en Pause</span></button></dd></div>
+        </dl>
+        <p class="rubrique rubrique-ipad">iPad</p>
+        <div id="ipad-panneau" class="ipad-panneau">
+          <p id="ipad-etat" class="legende" role="status"></p>
+          <div id="ipad-detail" class="ipad-detail" hidden>
+            <img id="ipad-qr" class="ipad-qr" alt="Code QR du tchat : scannez-le avec l'appareil photo de l'iPad" width="224" height="224" hidden>
+            <p class="legende">Ou saisissez cette adresse dans Safari sur l'iPad</p>
+            <p id="ipad-url" class="adresse"></p>
+            <button id="ipad-copier" class="btn" data-variant="secondaire" type="button"><span>Copier l'adresse</span></button>
+          </div>
+        </div>
+      </section>
+    </div>
     <button id="direct" class="btn btn-direct" type="button"><span id="direct-texte">Démarrer le direct</span></button>
   </header>
   <div id="avis" class="avis" role="status" hidden>
@@ -160,32 +186,6 @@
             <button id="muet-bureau" class="btn btn-muet" data-variant="secondaire" type="button" aria-pressed="false" aria-label="Couper le son du jeu"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 8v4h3l4 3.5v-11L7 8H4z"/><path d="M14 7a4.5 4.5 0 0 1 0 6"/></svg><span>Actif</span></button>
           </div>
         </div>
-        </div>
-      </section>
-      <section class="stats reglages">
-        <button id="reglages-bouton" class="btn" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="reglages-panneau"><span>Paramètres</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
-        <dl id="reglages-panneau" class="stats-liste reglages-liste" hidden>
-          <div><dt>Caméra</dt><dd><div class="ancre ancre-reglage">
-            <button id="camera-bouton" class="btn" data-variant="discret" type="button" aria-expanded="false" aria-controls="camera-menu"><span id="camera-nom">automatique</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
-            <div id="camera-menu" class="popover" role="listbox" aria-label="Choix de la caméra" hidden></div>
-          </div></dd></div>
-          <div><dt>Micro</dt><dd><div class="ancre ancre-reglage">
-            <button id="micro-bouton" class="btn" data-variant="discret" type="button" aria-expanded="false" aria-controls="micro-menu"><span id="micro-nom">automatique</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
-            <div id="micro-menu" class="popover" role="listbox" aria-label="Choix du micro" hidden></div>
-          </div></dd></div>
-          <div><dt>Pause</dt><dd><button id="pause-muet" class="btn" data-variant="discret" type="button" aria-pressed="false"><span>Couper le micro en Pause</span></button></dd></div>
-        </dl>
-      </section>
-      <section class="ipad">
-        <button id="ipad-bouton" class="btn" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="ipad-panneau"><span>iPad</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
-        <div id="ipad-panneau" class="ipad-panneau" hidden>
-          <p id="ipad-etat" class="legende" role="status"></p>
-          <div id="ipad-detail" class="ipad-detail" hidden>
-            <img id="ipad-qr" class="ipad-qr" alt="Code QR du tchat : scannez-le avec l'appareil photo de l'iPad" width="224" height="224" hidden>
-            <p class="legende">Ou saisissez cette adresse dans Safari sur l'iPad</p>
-            <p id="ipad-url" class="adresse"></p>
-            <button id="ipad-copier" class="btn" data-variant="secondaire" type="button"><span>Copier l'adresse</span></button>
-          </div>
         </div>
       </section>
     </aside>
