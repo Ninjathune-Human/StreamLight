@@ -8,7 +8,7 @@ const dossier = process.argv[2];
 if (!dossier) { console.error('Usage : node tools/themes/verifier.mjs <dossier du thème>'); process.exit(2); }
 
 const MAX_FICHIER = 8 * 1024 * 1024;
-const MAX_RACCORD = 1.5;      // l'écart dernière image / première image ne doit pas dépasser 1,5 fois l'écart moyen entre deux images voisines
+const MARGE_RACCORD = 1.1;    // l'écart dernière image / première image ne doit pas dépasser de plus de 10 % le plus fort écart entre deux images voisines de la boucle
 const defauts = [];
 const note = (ok, msg) => { console.log(`${ok ? 'ok   ' : 'ECHEC'} ${msg}`); if (!ok) defauts.push(msg); };
 
@@ -35,15 +35,20 @@ for (const [ecran, f] of Object.entries(m.scenes ?? {})) {
   note(n / d === m.fps, `${ecran} : ${n / d} images par seconde`);
   note(Number(sonde.nb_read_frames) === m.fps * m.duration_s, `${ecran} : ${sonde.nb_read_frames} images (attendu ${m.fps * m.duration_s})`);
 
-  // Raccord de boucle : toutes les images en gris 480 x 270, écart moyen absolu entre images voisines et entre la dernière et la première.
+  // Raccord de boucle : toutes les images en gris 480 x 270. Le codec fait varier l'écart d'une image à l'autre (images d'ancrage, images B) :
+  // le raccord dernière image / première image doit rester dans l'étendue des écarts de la boucle elle-même, en moyenne et en part de pixels changés.
   const L = 480, Ha = 270, taillePlan = L * Ha;
   const brut = spawnSync('ffmpeg', ['-v', 'error', '-i', video, '-vf', `scale=${L}:${Ha},format=gray`, '-f', 'rawvideo', '-'],
     { maxBuffer: 1 << 30 }).stdout;
   const nb = Math.floor(brut.length / taillePlan);
-  const ecart = (a, b) => { let s = 0; const oa = a * taillePlan, ob = b * taillePlan; for (let i = 0; i < taillePlan; i++) s += Math.abs(brut[oa + i] - brut[ob + i]); return s / taillePlan; };
-  let somme = 0; for (let i = 1; i < nb; i++) somme += ecart(i - 1, i);
-  const moyen = somme / (nb - 1), raccord = ecart(nb - 1, 0);
-  note(raccord <= MAX_RACCORD * moyen, `${ecran} : raccord ${raccord.toFixed(3)} pour un écart moyen de ${moyen.toFixed(3)}`);
+  const ecart = (a, b) => { let s = 0, c = 0; const oa = a * taillePlan, ob = b * taillePlan;
+    for (let i = 0; i < taillePlan; i++) { const d = Math.abs(brut[oa + i] - brut[ob + i]); s += d; if (d > 6) c++; }
+    return { moyen: s / taillePlan, part: c / taillePlan * 100 }; };
+  let maxMoyen = 0, maxPart = 0;
+  for (let i = 1; i < nb; i++) { const e = ecart(i - 1, i); maxMoyen = Math.max(maxMoyen, e.moyen); maxPart = Math.max(maxPart, e.part); }
+  const r = ecart(nb - 1, 0);
+  note(r.moyen <= MARGE_RACCORD * maxMoyen && r.part <= MARGE_RACCORD * maxPart + 0.05,
+    `${ecran} : raccord ${r.moyen.toFixed(3)} (${r.part.toFixed(2)} % de pixels changés), plus fort écart interne ${maxMoyen.toFixed(3)} (${maxPart.toFixed(2)} %)`);
 }
 note(total <= 45 * 1048576, `ensemble : ${(total / 1048576).toFixed(2)} Mo (max 45)`);
 

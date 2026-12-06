@@ -10,7 +10,7 @@
   "text_color": "#efeee9",
   "accent": "#9b6bff",
   "scenes": {
-    "starting": { "video": "starting.mp4", "poster": "starting.jpg" },
+    "starting": { "video": "starting.mp4", "poster": "starting.jpg", "crf": 22 },
     "pause": { "video": "pause.mp4", "poster": "pause.jpg" },
     "ending": { "video": "ending.mp4", "poster": "ending.jpg" }
   }

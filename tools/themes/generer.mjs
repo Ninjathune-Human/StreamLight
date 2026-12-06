@@ -3,6 +3,7 @@
 //   node tools/themes/generer.mjs nocturne                 écrit themes/nocturne/ (fonds, affiches, theme.json)
 //   node tools/themes/generer.mjs nocturne --apercu        écrit aussi des aperçus avec textes dans /tmp/<theme>-apercu/
 //   node tools/themes/generer.mjs nocturne --images 60     n'encode que 60 images par écran (essai rapide)
+//   node tools/themes/generer.mjs nocturne --ecran starting  ne refait que cet écran
 // Prérequis : cd ui && npm ci && npx playwright install chromium ; ffmpeg dans le PATH.
 import { createRequire } from 'node:module';
 import { readFileSync, writeFileSync, mkdirSync, copyFileSync, existsSync } from 'node:fs';
@@ -15,11 +16,13 @@ const require = createRequire(join(racine, 'ui', 'package.json'));
 const { chromium } = require('@playwright/test');
 
 const args = process.argv.slice(2);
-const theme = args.find((a) => !a.startsWith('--'));
+const theme = args[0];
 if (!theme) { console.error('Usage : node tools/themes/generer.mjs <theme> [--apercu] [--images N]'); process.exit(2); }
 const apercu = args.includes('--apercu');
 const iImages = args.indexOf('--images');
 const limite = iImages >= 0 ? Number(args[iImages + 1]) : null;
+const iEcran = args.indexOf('--ecran');
+const seul = iEcran >= 0 ? args[iEcran + 1] : null;
 
 const source = join(racine, 'tools', 'themes', theme);
 const manifeste = JSON.parse(readFileSync(join(source, 'theme.json'), 'utf8'));
@@ -42,10 +45,10 @@ const html = readFileSync(join(source, 'page.html'), 'utf8').replace('/*POLICES*
 const { fps, duration_s: duree } = manifeste;
 const total = limite ?? fps * duree;
 
-function encoder(fichier) {
+function encoder(fichier, crf) {
   const ff = spawn('ffmpeg', [
     '-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'mjpeg', '-i', '-',
-    '-c:v', 'libx264', '-preset', 'slow', '-crf', String(manifeste.crf ?? 18), '-pix_fmt', 'yuv420p', '-profile:v', 'high',
+    '-c:v', 'libx264', '-preset', 'slow', '-crf', String(crf), '-pix_fmt', 'yuv420p', '-profile:v', 'high',
     '-g', String(fps * 2), '-bf', '2', '-movflags', '+faststart', '-an', fichier,
   ], { stdio: ['pipe', 'inherit', 'inherit'] });
   const fini = new Promise((ok, ko) => ff.on('close', (c) => (c === 0 ? ok() : ko(new Error('ffmpeg ' + c)))));
@@ -60,8 +63,8 @@ const page = await nav.newPage({ viewport: { width: 1920, height: 1080 } });
 await page.setContent(html);
 await page.evaluate(() => window.pret);
 
-async function boucle(ecran, avecTextes, fichier) {
-  const { ff, fini } = encoder(fichier);
+async function boucle(ecran, avecTextes, fichier, crf) {
+  const { ff, fini } = encoder(fichier, crf);
   const debut = Date.now();
   for (let i = 0; i < total; i++) {
     const url = await page.evaluate(([t, e, x]) => { window.rendu(t, e, x); return window.image('image/jpeg', 0.97); }, [i / fps, ecran, avecTextes]);
@@ -74,14 +77,16 @@ async function boucle(ecran, avecTextes, fichier) {
 }
 
 for (const [ecran, f] of Object.entries(manifeste.scenes)) {
-  await boucle(ecran, false, join(sortie, f.video));
+  if (seul && seul !== ecran) continue;
+  const crf = f.crf ?? manifeste.crf ?? 18;
+  await boucle(ecran, false, join(sortie, f.video), crf);
   // Affiche : une image fixe de la boucle, à 3 s, réduite pour le sélecteur.
   await page.evaluate(([e]) => window.rendu(3, e, false), [ecran]);
   const jpg = Buffer.from((await page.evaluate(() => window.image('image/jpeg', 0.9))).split(',')[1], 'base64');
   const brut = join('/tmp', `${theme}-${ecran}-affiche.jpg`);
   writeFileSync(brut, jpg);
   spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', brut, '-vf', 'scale=960:540:flags=lanczos', '-q:v', '3', join(sortie, f.poster)], { stdio: 'inherit' });
-  if (apercu) await boucle(ecran, true, join(sortieApercu, `apercu-${f.video}`));
+  if (apercu) await boucle(ecran, true, join(sortieApercu, `apercu-${f.video}`), crf);
 }
 copyFileSync(join(source, 'theme.json'), join(sortie, 'theme.json'));
 await nav.close();
