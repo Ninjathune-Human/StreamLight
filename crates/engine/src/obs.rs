@@ -107,7 +107,8 @@ struct Slot {
     mic: Option<SourceItem>,
     desktop: Option<SourceItem>,
     /// Textes de compte à rebours, mis à jour par `update_countdowns`.
-    countdowns: Vec<(Countdown, SourceItem)>,
+    /// Chaque compte à rebours garde la taille de police calculée pour sa boîte : la mise à jour du texte ne la change pas.
+    countdowns: Vec<(Countdown, SourceItem, u32)>,
     /// Sources qui ne produiront rien (périphérique absent), en français, pour l'interface.
     issues: Vec<String>,
 }
@@ -250,17 +251,18 @@ impl ObsEngine {
     pub fn update_countdowns(&mut self, now: SystemTime) -> Result<(), EngineError> {
         let Some(key) = self.current.clone() else { return Ok(()) };
         let Some(slot) = self.slots.get(&key) else { return Ok(()) };
-        for (countdown, item) in &slot.countdowns {
-            let settings = self.text_settings(&countdown.display(self.countdown_start, now))?;
+        for (countdown, item, size) in &slot.countdowns {
+            let settings = Self::text_settings(slot.scene.runtime(), &countdown.display(self.countdown_start, now), *size)?;
             item.inner_source().update_settings(settings).map_err(backend)?;
         }
         Ok(())
     }
 
-    fn text_settings(&self, text: &str) -> Result<libobs_wrapper::data::ObsData, EngineError> {
-        let mut data = self.context.data().map_err(backend)?;
-        data.bulk_update().set_string("text", text).apply().map_err(backend)?;
-        Ok(data)
+    /// Réglages d'un texte : texte, police Segoe UI Semibold à la taille de sa boîte (`text::font_size_for_transform`),
+    /// anticrénelage. Construits depuis du JSON : libobs-wrapper n'a pas de setter d'objet imbriqué (`font`).
+    /// La police et la taille sont toujours réécrites avec le texte, jamais seulement le texte.
+    fn text_settings(runtime: &libobs_wrapper::runtime::ObsRuntime, text: &str, size: u32) -> Result<libobs_wrapper::data::ObsData, EngineError> {
+        libobs_wrapper::data::ObsData::from_json(&crate::text::text_settings_json(text, size), runtime.clone()).map_err(backend)
     }
 
     fn device_settings(&self) -> Result<libobs_wrapper::data::ObsData, EngineError> {
@@ -487,7 +489,8 @@ impl ObsEngine {
                 Ok(())
             }
             ItemKind::Text(text) => {
-                let settings = self.text_settings(text)?;
+                let size = crate::text::font_size_for_transform(it.transform, CANVAS_H);
+                let settings = Self::text_settings(slot.scene.runtime(), text, size)?;
                 let item = self
                     .add_source(&mut slot.scene, SRC_TEXT, name, Some(settings))
                     .map_err(backend)?;
@@ -495,12 +498,13 @@ impl ObsEngine {
             }
             ItemKind::Background { theme, clip } => self.add_background(slot, key, name, it, theme, clip),
             ItemKind::Countdown(c) => {
-                let settings = self.text_settings(&c.display(self.countdown_start, SystemTime::now()))?;
+                let size = crate::text::font_size_for_transform(it.transform, CANVAS_H);
+                let settings = Self::text_settings(slot.scene.runtime(), &c.display(self.countdown_start, SystemTime::now()), size)?;
                 let item = self
                     .add_source(&mut slot.scene, SRC_TEXT, name, Some(settings))
                     .map_err(backend)?;
                 self.place(&item, &it.transform, false)?;
-                slot.countdowns.push((c.clone(), item));
+                slot.countdowns.push((c.clone(), item, size));
                 Ok(())
             }
         }

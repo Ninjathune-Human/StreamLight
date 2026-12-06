@@ -414,6 +414,7 @@ struct Env {
     starts: Arc<AtomicUsize>,
     ticks: Arc<AtomicUsize>,
     texts: Arc<Mutex<Vec<String>>>,
+    fonts: Arc<Mutex<Vec<studio_engine::AppliedText>>>,
     dir: PathBuf,
 }
 
@@ -464,6 +465,7 @@ fn env(o: Opts) -> Env {
         FakeEngine::without_webcam()
     };
     let texts = inner.countdown_texts_handle();
+    let fonts = inner.text_fonts_handle();
     let engine = RecEngine { inner, started: started.clone(), starts: starts.clone(), ticks: ticks.clone(), fail_start: o.fail_start };
     let chat = Arc::new(FakeChat { catalog: Mutex::new(Ok(HashMap::new())) });
     let mut deps = AppDeps::new(
@@ -479,7 +481,7 @@ fn env(o: Opts) -> Env {
     deps.settings.chat_host = Some(IpAddr::V4(Ipv4Addr::LOCALHOST));
     deps.settings.chat_port = 0;
     deps.settings.builtin_theme_dirs = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../themes")];
-    Env { app: Arc::new(AppCore::new(deps)), twitch, store, clock, started, starts, ticks, texts, dir }
+    Env { app: Arc::new(AppCore::new(deps)), twitch, store, clock, started, starts, ticks, texts, fonts, dir }
 }
 
 fn scene_dto(name: &str) -> SceneDto {
@@ -522,6 +524,31 @@ async fn le_compte_a_rebours_par_defaut_dure_cinq_minutes() {
 
 fn texts(e: &Env) -> Vec<String> {
     e.texts.lock().unwrap().clone()
+}
+
+#[tokio::test]
+async fn la_police_du_texte_suit_la_boite_et_ne_change_pas_a_chaque_seconde() {
+    let e = env(Opts::default());
+    e.app.apply_initial_scene();
+    let fonts = |e: &Env| e.fonts.lock().unwrap().clone();
+    let avant = fonts(&e);
+    let compte = avant.iter().find(|t| t.countdown).expect("compte à rebours");
+    let sous_titre = avant.iter().find(|t| t.text == "Bienvenue").expect("sous-titre");
+    let titre = avant.iter().find(|t| t.text == "Le direct commence bientôt").expect("titre");
+    assert_eq!(compte.face, studio_engine::text::TEXT_FACE);
+    assert_eq!(sous_titre.face, studio_engine::text::TEXT_FACE);
+    assert!(compte.size > sous_titre.size, "{} contre {}", compte.size, sous_titre.size);
+    assert!(compte.size >= titre.size);
+    assert!(sous_titre.size >= studio_engine::text::MIN_FONT_PX);
+    // Les secondes passent : le texte change, jamais la police ni la taille.
+    e.app.start_stream().await.unwrap();
+    e.clock.advance(Duration::from_secs(10));
+    e.app.tick_countdowns();
+    let apres = fonts(&e);
+    let compte2 = apres.iter().find(|t| t.countdown).unwrap();
+    assert_eq!(compte2.text, "04:50");
+    assert_eq!((compte2.face.as_str(), compte2.size), (compte.face.as_str(), compte.size));
+    assert_eq!(apres.len(), avant.len());
 }
 
 #[tokio::test]

@@ -14,6 +14,7 @@ mod obs;
 mod preview_gpu;
 pub mod select;
 mod stats;
+pub mod text;
 
 use std::fmt;
 
@@ -28,6 +29,15 @@ pub use stats::{snapshot, StatsSnapshot};
 pub const MIN_BITRATE_KBPS: u32 = 500;
 /// Débit vidéo maximal accepté, en kbit/s.
 pub const MAX_BITRATE_KBPS: u32 = 20_000;
+
+/// Texte d'une scène tel qu'appliqué à la vidéo : police et taille en pixels du canevas.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppliedText {
+    pub text: String,
+    pub face: String,
+    pub size: u32,
+    pub countdown: bool,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AudioChannel {

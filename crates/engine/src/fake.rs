@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex};
 use studio_core::countdown::Countdown;
 use studio_core::scene::{ItemKind, Scene};
 
+use crate::text::{font_size_for_transform, TEXT_FACE};
 use crate::{clamp_volume, AudioChannel, EngineError, EngineStats, StreamConfig, StreamEngine};
 
 /// Moteur factice pour les tests : aucun flux réel, état simplement enregistré.
@@ -27,6 +28,8 @@ pub struct FakeEngine {
     countdowns: Vec<Countdown>,
     countdown_start: Option<std::time::SystemTime>,
     texts: Arc<Mutex<Vec<String>>>,
+    /// Texte, police et taille de chaque texte de la scène à l'antenne, comme appliqués par le vrai moteur.
+    fonts: Arc<Mutex<Vec<crate::AppliedText>>>,
 }
 
 /// Valeurs factices renvoyées pendant une diffusion simulée (aucune mesure réelle).
@@ -41,7 +44,7 @@ const FAKE_STATS: EngineStats = EngineStats {
 impl FakeEngine {
     /// Moteur avec webcam disponible.
     pub fn new() -> Self {
-        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, native_rect: None, mic_choice: None, muted: [false; 2], camera: Default::default(), shared: Default::default(), countdowns: Vec::new(), countdown_start: None, texts: Arc::default() }
+        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, native_rect: None, mic_choice: None, muted: [false; 2], camera: Default::default(), shared: Default::default(), countdowns: Vec::new(), countdown_start: None, texts: Arc::default(), fonts: Arc::default() }
     }
 
     /// Moteur dont la scène à l'antenne signale ces problèmes de sources.
@@ -94,6 +97,11 @@ impl FakeEngine {
         self.texts.clone()
     }
 
+    /// Polices et tailles appliquées aux textes de la scène à l'antenne (tests).
+    pub fn text_fonts_handle(&self) -> Arc<Mutex<Vec<crate::AppliedText>>> {
+        self.fonts.clone()
+    }
+
     /// Nombre d'appels à `tick_countdowns`.
     pub fn countdown_ticks(&self) -> u32 {
         self.ticks
@@ -131,6 +139,20 @@ impl StreamEngine for FakeEngine {
             .items
             .iter()
             .filter_map(|i| if let ItemKind::Countdown(c) = &i.kind { Some(c.clone()) } else { None })
+            .collect();
+        let start = self.countdown_start;
+        let now = std::time::SystemTime::now();
+        *self.fonts.lock().unwrap() = s
+            .items
+            .iter()
+            .filter_map(|i| {
+                let size = font_size_for_transform(i.transform, 1080);
+                match &i.kind {
+                    ItemKind::Text(t) => Some(crate::AppliedText { text: t.clone(), face: TEXT_FACE.to_string(), size, countdown: false }),
+                    ItemKind::Countdown(c) => Some(crate::AppliedText { text: c.display(start, now), face: TEXT_FACE.to_string(), size, countdown: true }),
+                    _ => None,
+                }
+            })
             .collect();
         Ok(())
     }
@@ -231,6 +253,13 @@ impl StreamEngine for FakeEngine {
         self.last_tick = Some(now);
         let start = self.countdown_start;
         *self.texts.lock().unwrap() = self.countdowns.iter().map(|c| c.display(start, now)).collect();
+        // Comme le vrai moteur : seul le texte est mis à jour, la police et la taille restent.
+        let mut shown = self.countdowns.iter().map(|c| c.display(start, now));
+        for t in self.fonts.lock().unwrap().iter_mut().filter(|t| t.countdown) {
+            if let Some(text) = shown.next() {
+                t.text = text;
+            }
+        }
     }
 
     fn set_countdown_start(&mut self, start: Option<std::time::SystemTime>) {
