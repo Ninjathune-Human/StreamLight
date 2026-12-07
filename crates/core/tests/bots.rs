@@ -3,6 +3,7 @@ use studio_core::chat::ChatMessage;
 
 fn msg(login: &str) -> ChatMessage {
     ChatMessage {
+        color: None,
         id: "1".into(),
         user_id: "42".into(),
         login: login.into(),

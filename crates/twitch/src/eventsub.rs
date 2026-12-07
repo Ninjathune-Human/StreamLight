@@ -125,7 +125,9 @@ fn chat_from_value(payload: &Value) -> Result<ChatMessage, ParseError> {
         }
     }
 
-    Ok(ChatMessage { id, user_id, login, display_name, text, badges, fragments })
+    let color = ev.get("color").and_then(Value::as_str).and_then(studio_core::chat::normalize_color);
+
+    Ok(ChatMessage { id, user_id, login, display_name, text, badges, fragments, color })
 }
 
 /// Message de l'enveloppe WebSocket EventSub.

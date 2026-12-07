@@ -66,6 +66,7 @@ fn le_payload_de_la_documentation_donne_le_bon_message() {
     assert_eq!(
         msg,
         ChatMessage {
+            color: Some("#00FF7F".into()),
             id: "cc106a89-1814-919d-454c-f4f2f970aae7".into(),
             user_id: "4145994".into(),
             login: "viewer32".into(),
@@ -79,6 +80,26 @@ fn le_payload_de_la_documentation_donne_le_bon_message() {
             fragments: vec![Fragment::Text("Hi chat".into())],
         }
     );
+    // La couleur du pseudo vient de l'événement (`color`).
+    assert_eq!(msg.color.as_deref(), Some("#00FF7F"));
+}
+
+#[test]
+fn la_couleur_absente_vide_ou_illisible_donne_none_et_les_valides_sont_normalisees() {
+    let avec = |color: Value| {
+        let mut v: Value = serde_json::from_str(DOC_PAYLOAD).unwrap();
+        v["event"]["color"] = color;
+        parse_chat_event(&v.to_string()).unwrap().color
+    };
+    assert_eq!(avec(json!("")), None);
+    assert_eq!(avec(json!(null)), None);
+    assert_eq!(avec(json!("rouge")), None);
+    assert_eq!(avec(json!("#12345")), None);
+    assert_eq!(avec(json!("#GG0000")), None);
+    assert_eq!(avec(json!("#ff00aa")), Some("#FF00AA".to_string()));
+    let mut v: Value = serde_json::from_str(DOC_PAYLOAD).unwrap();
+    v["event"].as_object_mut().unwrap().remove("color");
+    assert_eq!(parse_chat_event(&v.to_string()).unwrap().color, None);
 }
 
 fn payload_with_fragments(fragments: Value) -> String {

@@ -23,4 +23,18 @@ pub struct ChatMessage {
     pub text: String,
     pub badges: Vec<Badge>,
     pub fragments: Vec<Fragment>,
+    /// Couleur du pseudo choisie sur Twitch, `#RRGGBB` ; `None` si absente ou illisible (jamais écrite dans le JSON alors).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+}
+
+/// Normalise la couleur d'un événement Twitch : `#RRGGBB` (hexadécimal, 7 caractères) en majuscules, sinon `None`.
+pub fn normalize_color(raw: &str) -> Option<String> {
+    let t = raw.trim();
+    let hex = t.strip_prefix('#')?;
+    if hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        Some(format!("#{}", hex.to_ascii_uppercase()))
+    } else {
+        None
+    }
 }

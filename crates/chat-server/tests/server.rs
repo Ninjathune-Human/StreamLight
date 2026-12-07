@@ -69,6 +69,7 @@ fn filter() -> Arc<Mutex<BotFilter>> {
 
 fn msg(login: &str, text: &str) -> ChatMessage {
     ChatMessage {
+        color: None,
         id: format!("id-{login}-{text}"),
         user_id: "1".into(),
         login: login.into(),
