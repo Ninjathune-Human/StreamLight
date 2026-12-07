@@ -7,230 +7,255 @@ canvas { display: block; }
 </style>
 <canvas id="c" width="1920" height="1080"></canvas>
 <script>
-// Thème Arcade : motion design en aplats sur le jeu vidéo rétro. rendu(t) dessine l'image à l'instant t (secondes).
-// Boucle sans raccord : à t = 0 et t = 10 le fond est entièrement couvert par un volet de couleur,
-// et le monde du bas, dessiné par-dessus, est périodique (1 s, 2 s, 2,5 s ou 10 s).
-// Rythme : 120 battements par minute (un battement toutes les 0,5 s).
-const W = 1920, H = 1080, DUREE = 10, BAT = 0.5;
+// Thème Arcade : pixel art en aplats et transitions de motion design, sur le jeu vidéo rétro.
+// Tout est dessiné sur une grille de 320 x 180 « gros pixels » (1 pour 6), puis agrandi sans lissage.
+// Personnages, objets et décors sont originaux : cinq tableaux évoquent des GENRES (donjon, aventure,
+// manoir hanté, tir spatial, combat), aucun jeu ni personnage existant.
+// rendu(t) dessine l'image à l'instant t (secondes). Boucle sans raccord : à t = 0 et t = 10 un volet couvre l'écran.
+// Rythme : 120 battements par minute (0,5 s).
+const W = 1920, H = 1080, VW = 320, VH = 180, DUREE = 10, BAT = 0.5;
 const cv = document.getElementById('c'), ctx = cv.getContext('2d');
-const C = { nuit: '#17132e', prune: '#2a2356', ombreNuit: '#211b45', ombrePrune: '#352c69',
-  corail: '#ff5a4f', soleil: '#ffc83d', menthe: '#2fd6b0', ciel: '#5b7cff', creme: '#f6efe0' };
+const petit = document.createElement('canvas'); petit.width = VW; petit.height = VH;
+const g = petit.getContext('2d');
+const PAL = { n: '#17132e', p: '#2a2356', o: '#352c69', v: '#4a3f8f', c: '#ff5a4f', r: '#b8323a', s: '#ffc83d', a: '#e08a1e',
+  m: '#2fd6b0', t: '#1b8f86', b: '#5b7cff', d: '#3346b8', w: '#f6efe0', g: '#b9b2c9', k: '#6b648a', x: '#0e0b1e', e: '#8a5a3c', f: '#5e3b28' };
 
 const cl = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 const pr = (t, debut, duree) => cl((t - debut) / duree);
 const frac = (v) => v - Math.floor(v);
 const outCubic = (p) => 1 - Math.pow(1 - p, 3);
 const outBack = (p) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(p - 1, 3) + c1 * Math.pow(p - 1, 2); };
-const inOut = (p) => (p < .5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2);
-const pas = (v, s) => Math.round(v / s) * s;
-const coup = (t) => 1 - outCubic(frac(t / BAT));          // 1 sur le battement, retombe aussitôt
+const coup = (t) => 1 - outCubic(frac(t / BAT));
+const bat = (t) => Math.floor(t / BAT);
+const hasard = (i) => frac(Math.sin(i * 127.1 + 311.7) * 43758.5453);
 
-function R(x, y, w, h, c) { ctx.fillStyle = c; ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); }
-function carre(cx, cy, s, c) { if (s > 0) R(cx - s / 2, cy - s / 2, s, s, c); }
-function disque(cx, cy, r, c) { if (r <= 0) return; ctx.fillStyle = c; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill(); }
-function points(cx, cy, cell, lignes, c, k = 1) {
-  const n = lignes[0].length, m = lignes.length, s = cell * k;
-  for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) if (lignes[j][i] === '1') R(cx + (i - n / 2) * s, cy + (j - m / 2) * s, s + .5, s + .5, c);
+function P(x, y, w, h, c) { g.fillStyle = PAL[c] || c; g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); }
+function rond(cx, cy, r, c) { for (let dy = -r; dy <= r; dy++) { const l = Math.floor(Math.sqrt(r * r - dy * dy + r * .8)); P(Math.round(cx) - l, Math.round(cy) + dy, 2 * l + 1, 1, c); } }
+function S(lignes, x, y, miroir, table) {
+  x = Math.round(x); y = Math.round(y); const n = lignes[0].length;
+  for (let j = 0; j < lignes.length; j++) for (let i = 0; i < n; i++) {
+    let ch = lignes[j][miroir ? n - 1 - i : i]; if (ch === '.') continue;
+    if (table && table[ch]) ch = table[ch];
+    g.fillStyle = PAL[ch]; g.fillRect(x + i, y + j, 1, 1);
+  }
 }
-const COEUR = ['0110110', '1111111', '1111111', '0111110', '0011100', '0001000'];
-const ETOILE = ['0001000', '0011100', '1111111', '0111110', '0111110', '1100011'];
+const glisse = (lt, retard = 0) => 1 - outBack(pr(lt, .15 + retard, .35));     // 1 : hors champ, 0 : en place
+
+// ---- Lutins (originaux) --------------------------------------------------------------------------------------------
+const CORPS = ['..xxxxxxxxxx..', '.xwwwwwwwwwwx.', 'xwwwwwwwwwwwwx', 'xwwwwwwwwwwwwx', 'xwwwwwwwwwwwwx', 'xwwwwwwwwwwwwx',
+  'xwwwwwwwwwwwwx', 'xwwwwwwwwwwwwx', 'xwwwwwwwwwwwwx', '.xwwwwwwwwwwx.', '..xxxxxxxxxx..'];
+const PIEDS = [['..xwx....xwx..', '..xxx....xxx..'], ['...xwx..xwx...', '...xxx..xxx...']];
+// Le héros : une petite créature ronde. yeux : 'o' ouverts, 'f' fermés, 'c' colère. regard : -1 gauche, 1 droite.
+function heros(x, y, o = {}) {
+  x = Math.round(x); y = Math.round(y);
+  const table = o.couleur ? { w: o.couleur } : null, r = o.regard ?? 1;
+  S(CORPS, x, y, false, table); S(PIEDS[o.pas ? 1 : 0], x, y + 11, false, table);
+  const ex = x + 4 + (r > 0 ? 1 : 0);
+  if (o.yeux === 'f') { P(ex - 1, y + 5, 3, 1, 'x'); P(ex + 4, y + 5, 3, 1, 'x'); }
+  else { P(ex, y + 3, 1, 3, 'x'); P(ex + 5, y + 3, 1, 3, 'x'); if (o.yeux === 'c') { P(ex - 1, y + 2, 2, 1, 'x'); P(ex + 5, y + 2, 2, 1, 'x'); } }
+  P(x + 2, y + 7, 2, 1, o.joue || 'c'); P(x + 10, y + 7, 2, 1, o.joue || 'c');
+}
+const TORCHE = [['..s..', '.sas.', '.sas.', 'saaas', '.aca.', '..e..', '.kek.', '..e..', '..e..', '..e..'],
+  ['.s...', '.ss..', '.sas.', 'saaas', '.aca.', '..e..', '.kek.', '..e..', '..e..', '..e..']];
+const CLE = ['.sss......', 's...ssssss', 's...s..s.s', '.sss......'];
+const COFFRE = ['.ffffffffffff.', 'feeeeeeeeeeeef', 'feeeeeeeeeeeef', 'fssssssssssssf', 'feeeeessseeeef', 'feeeeesaseeeef', 'feeeeessseeeef', 'feeeeeeeeeeeef', 'ffffffffffffff'];
+const PAPILLON = [['cc.cc', 'ccxcc', '.cxc.'], ['.c.c.', '.cxc.', '..x..']];
+const SOURIS = [['v.........v', 'vv..v.v..vv', 'vvvvvvvvvvv', '.vvvcvcvvv.', '...vv.vv...'], ['....v.v....', '..vvvvvvv..', 'vvvvcvcvvvv', 'vv.vvvvv.vv', 'v...v.v...v']];
+const FOLLET = [['...m...', '..mm...', '.mmmm..', '.mwwmm.', 'mwwwwwm', 'mwxwxwm', 'mwwwwwm', '.mwwwm.', '..mmm..'],
+  ['...m...', '...mm..', '..mmmm.', '.mmwwm.', 'mwwwwwm', 'mwxwxwm', 'mwwwwwm', '.mwwwm.', '..mmm..']];
+const VAISSEAU = ['....cc..........', '....ccc.........', '..kkggggggk.....', '.kgggggbbbbgk...', 'kggggggbwwbggggk', '.kgggggbbbbgk...', '..kkggggggk.....', '....ccc.........', '....cc..........'];
+const TROPHEE = ['..ssssssss..', 'sssswsssssss', 's.sswsssss.s', 's.sswsssss.s', '.ssssssssss.', '...ssssss...', '....ssss....', '.....aa.....', '.....aa.....', '...aaaaaa...', '..eeeeeeee..', '..eeeeeeee..'];
+const COEUR = ['.cc.cc.', 'ccccccc', 'ccccccc', '.ccccc.', '..ccc..', '...c...'];
+const ETOILE = ['...s...', '..sss..', 'sssssss', '.sssss.', '.ss.ss.', 'ss...ss'];
 const CHIFFRES = ['111101101101111', '010110010010111', '111001111100111', '111001111001111', '101101111001001',
   '111100111001111', '111100111101111', '111001001001001', '111101111101111', '111101111001111'];
-function chiffre(x, y, cell, n, c) { const b = CHIFFRES[n]; for (let j = 0; j < 5; j++) for (let i = 0; i < 3; i++) if (b[j * 3 + i] === '1') R(x + i * cell, y + j * cell, cell, cell, c); }
+function chiffre(x, y, n, c) { const b = CHIFFRES[n]; for (let j = 0; j < 5; j++) for (let i = 0; i < 3; i++) if (b[j * 3 + i] === '1') P(x + i * 2, y + j * 2, 2, 2, c); }
+function piece(x, y, t) { const l = [4, 3, 1, 3][Math.floor(t / (BAT / 4)) % 4]; P(x - l, y - 4, 2 * l, 8, 's'); if (l > 2) P(x - 1, y - 2, 2, 4, 'a'); }
+function eclat(x, y, p, c) { if (p <= 0 || p >= 1) return; const d = 3 + p * 8, z = p < .6 ? 2 : 1; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [.7, .7], [-.7, .7], [.7, -.7], [-.7, -.7]]) P(x + dx * d, y + dy * d, z, z, c); }
 
-// Volets : p de 0 (rien) à 1 (écran couvert), par paliers pour le côté rétro.
+// ---- Éléments communs ----------------------------------------------------------------------------------------------
+function coeurs(lt, t) { for (let i = 0; i < 3; i++) { const haut = bat(t) % 3 === i ? Math.round(2 * coup(t)) : 0; S(COEUR, 8 + i * 10, 8 - haut - glisse(lt, i * .05) * 20); } }
+function score(lt, valeur) { const s = String(valeur).padStart(6, '0'), y = 8 - glisse(lt) * 20; for (let i = 0; i < 6; i++) chiffre(264 + i * 8, y, Number(s[i]), i >= 3 && valeur > 0 ? 's' : 'w'); }
+function grandeForme(type, lt, t, fond) {
+  const c = fond === 'n' ? '#211b45' : PAL.o, e = outBack(pr(lt, .15, .5)), k = e * (1 + .03 * coup(t)), cx = 160, cy = 82;
+  if (type === 'croix') { P(cx - 62 * k, cy - 20 * k, 124 * k, 40 * k, c); P(cx - 20 * k, cy - 62 * k, 40 * k, 124 * k, c); }
+  else if (type === 'disque') rond(cx, cy, Math.round(56 * k), c);
+  else if (type === 'losange') { const r = Math.round(64 * k); for (let dy = -r; dy <= r; dy++) P(cx - (r - Math.abs(dy)), cy + dy, 2 * (r - Math.abs(dy)) + 1, 1, c); }
+  else if (type === 'croissant') { rond(cx, cy, Math.round(56 * k), c); rond(cx + 22 * k, cy - 14 * k, Math.round(46 * k), fond); }
+  else if (type === 'etoile') { const z = Math.round(15 * k); for (let j = 0; j < 6; j++) for (let i = 0; i < 7; i++) if (ETOILE[j][i] === 's') P(cx + (i - 3.5) * z, cy + (j - 3) * z, z, z, c); }
+  else if (type === 'pause') { P(cx - 32 * k, cy - 40 * k, 22 * k, 80 * k, c); P(cx + 10 * k, cy - 40 * k, 22 * k, 80 * k, c); }
+}
+
+// ---- Tableau 1 : le donjon ----------------------------------------------------------------------------------------
+function donjon(lt, t) {
+  grandeForme('losange', lt, t, 'n'); coeurs(lt, t); score(lt, 100);
+  P(0, 142, VW, 38, 'o'); for (let x = 0; x < VW; x += 16) P(x, 150, 1, 30, 'p'); P(0, 164, VW, 1, 'p');
+  P(0, 142, VW, 8, 'k'); for (let x = 0; x < VW; x += 12) P(x, 142, 1, 8, 'v'); P(0, 146, VW, 1, 'v');
+  const flamme = Math.floor(t / (BAT / 2)) % 2;
+  for (const x of [70, 150, 230]) S(TORCHE[flamme], x, 133);
+  const ouvert = outCubic(pr(lt, 1.15, .3));                                   // la herse monte quand la clé est prise
+  P(276, 146, 22, 30, 'x'); for (let i = 0; i < 4; i++) P(279 + i * 5, 146, 2, 30 * (1 - ouvert), 'g'); P(274, 144, 26, 3, 'g'); P(274, 146, 2, 30, 'g'); P(298, 146, 2, 30, 'g');
+  const hx = 60 + Math.min(lt, 1.9) * 78, pris = lt >= 1.0;
+  if (!pris) S(CLE, 140, 158 + Math.round(Math.sin(t * 8))); else eclat(145, 160, pr(lt, 1.0, .3), 's');
+  heros(hx, 156 - glisse(lt) * 0 + (lt < .15 ? 40 : 0), { pas: Math.floor(lt * 8) % 2 });
+  if (pris) S(CLE, hx + 3, 150 - Math.round(3 * coup(t)));
+  // Colonne gauche : une arche et ses torches. Colonne droite : le coffre qui s'ouvre.
+  const gx = -60 * glisse(lt), dx = 60 * glisse(lt, .1);
+  P(12 + gx, 60, 32, 60, 'k'); P(16 + gx, 66, 24, 54, 'x'); P(10 + gx, 56, 36, 5, 'g'); P(18 + gx, 62, 20, 4, 'k');
+  S(TORCHE[flamme], 4 + gx, 78); S(TORCHE[1 - flamme], 47 + gx, 78);
+  const leve = outBack(pr(lt, .6, .3));
+  P(276 + dx, 112, 32, 6, 'k'); P(280 + dx, 118, 24, 12, 'v');
+  S(COFFRE, 285 + dx, 103);
+  if (leve > 0) { P(285 + dx, 103 - 5 * leve, 14, 3, 'e'); P(286 + dx, 100 - 5 * leve, 12, 3, 'f'); P(286 + dx, 103, 12, 3, 's'); }
+  for (let i = 0; i < 3; i++) { const p = pr(lt, .65 + i * .12, .7); if (p > 0 && p < 1) piece(292 + dx + (i - 1) * 14 * p, 100 - 40 * p * (1 - p) * 4 * .5 - 18 * p, t); }
+}
+
+// ---- Tableau 2 : l'aventure ---------------------------------------------------------------------------------------
+function aventure(lt, t) {
+  grandeForme('disque', lt, t, 'p'); coeurs(lt, t); score(lt, 200);
+  const def = t * 46;
+  P(0, 142, VW, 38, 't'); P(0, 156, VW, 12, 'm');
+  for (let i = 0; i < 28; i++) { const x = ((i * 23 + 7 - def) % 340 + 340) % 340 - 10; P(x, 142 + (i % 2), 2, 2, 'm'); if (i % 4 === 0) { P(x + 6, 172, 1, 3, 'm'); P(x + 5, 171, 3, 1, i % 8 ? 's' : 'c'); } }
+  for (let i = 0; i < 4; i++) { const x = ((i * 92 + 40 - def) % 368 + 368) % 368 - 24; rond(x, 146, 8, 'm'); rond(x + 9, 148, 6, 'm'); P(x - 8, 150, 26, 2, 't'); P(x - 3, 143, 2, 2, 'c'); P(x + 8, 146, 2, 2, 'c'); }
+  const hy = 155 + (lt < .15 ? 40 : 0) - (Math.floor(lt * 8) % 2);
+  heros(120, hy, { pas: Math.floor(lt * 8) % 2 });
+  for (let i = 0; i < 3; i++) S(PAPILLON[Math.floor(t * 10 + i) % 2], 150 + i * 34 + Math.sin(t * 3 + i * 2) * 10, 128 + Math.cos(t * 4 + i) * 6 - glisse(lt, .1 * i) * 30, false, i === 1 ? { c: 's' } : i === 2 ? { c: 'b' } : null);
+  const gx = -60 * glisse(lt), dx = 60 * glisse(lt, .1), vent = bat(t) % 2;
+  P(24 + gx, 96, 7, 28, 'e'); P(26 + gx, 96, 2, 28, 'f');
+  rond(27 + gx + vent, 78, 15, 't'); rond(17 + gx + vent, 88, 10, 't'); rond(39 + gx + vent, 88, 10, 't'); rond(25 + gx + vent, 74, 10, 'm'); rond(36 + gx + vent, 84, 6, 'm');
+  P(6 + gx, 124, 44, 3, 't');
+  P(290 + dx, 92, 4, 32, 'e'); P(278 + dx, 94, 28, 10, 'w'); P(278 + dx, 94, 28, 1, 'g'); P(306 + dx, 96, 3, 6, 'w'); P(309 + dx, 98, 2, 2, 'w'); P(283 + dx, 98, 16, 2, 'k');
+  P(278 + dx, 124, 30, 3, 't');
+  S(COEUR, 289 + dx, 70 + Math.round(Math.sin(t * 6) * 2)); eclat(292 + dx, 73, frac(t / 1) * 1.2, 'w');
+}
+
+// ---- Tableau 3 : le manoir hanté ----------------------------------------------------------------------------------
+function manoir(lt, t) {
+  grandeForme('croissant', lt, t, 'n'); coeurs(lt, t); score(lt, 300);
+  for (let x = 2; x < VW; x += 9) { P(x, 132 + (x % 3), 3, 12, 'o'); P(x + 1, 130 + (x % 3), 1, 2, 'o'); } P(0, 137, VW, 2, 'o');
+  P(0, 142, VW, 38, 'p'); for (let i = 0; i < 26; i++) P(i * 13 + 4, 142, 2, 1 + (i % 3), 'o');
+  const hx = 70 + Math.min(lt, 1.9) * 46;
+  rond(hx + 16, 162, 15, 'o'); rond(hx + 16, 162, 9, 'v');
+  heros(hx, 156 + (lt < .15 ? 40 : 0), { pas: Math.floor(lt * 6) % 2 });
+  P(hx + 15, 158, 1, 3, 'k'); P(hx + 13, 161, 5, 6, 's'); P(hx + 14, 162, 3, 4, 'w'); P(hx + 13, 160, 5, 1, 'k'); P(hx + 13, 167, 5, 1, 'k');
+  for (let i = 0; i < 3; i++) S(FOLLET[Math.floor(t * 6 + i) % 2], 190 + i * 36 + Math.sin(t * 2.5 + i * 2.1) * 12, 152 + Math.cos(t * 3 + i) * 5 + glisse(lt, .15 * i) * 40, i === 1, i === 2 ? { m: 'b' } : null);
+  for (let i = 0; i < 2; i++) S(SOURIS[Math.floor(t * 9 + i) % 2], 300 - ((lt * 90 + i * 150) % 380), 26 + i * 6 + Math.round(Math.sin(t * 7 + i) * 2));
+  const gx = -60 * glisse(lt), dx = 60 * glisse(lt, .1);
+  rond(28 + gx, 78, 18, 'w'); rond(21 + gx, 72, 4, 'g'); rond(34 + gx, 86, 3, 'g'); P(30 + gx, 68, 3, 2, 'g');
+  S(SOURIS[Math.floor(t * 9) % 2], 12 + gx + Math.sin(t * 2) * 6, 74, false, { v: 'n', c: 'n' });
+  P(276 + dx, 60, 32, 62, 'k'); P(280 + dx, 64, 24, 50, 'x'); P(291 + dx, 64, 2, 50, 'k'); P(280 + dx, 86, 24, 2, 'k'); P(274 + dx, 120, 36, 4, 'g');
+  if (frac(t / 1.0) < .82 && lt > .5) { P(283 + dx, 74, 2, 2, 's'); P(287 + dx, 74, 2, 2, 's'); }
+  if (frac(t / 1.0 + .5) < .8 && lt > .9) { P(296 + dx, 96, 2, 2, 'c'); P(300 + dx, 96, 2, 2, 'c'); }
+}
+
+// ---- Tableau 4 : le tir spatial -----------------------------------------------------------------------------------
+function espace(lt, t) {
+  grandeForme('etoile', lt, t, 'p'); coeurs(lt, t); score(lt, 400 + Math.floor(lt / .4) * 50);
+  P(0, 142, VW, 38, 'x');
+  for (let i = 0; i < 44; i++) { const v = 40 + (i % 3) * 70, x = ((hasard(i) * 330 - t * v) % 330 + 330) % 330 - 5; P(x, 143 + Math.floor(hasard(i + 50) * 36), 1 + (i % 3), 1, i % 3 === 2 ? 'w' : i % 3 ? 'g' : 'k'); }
+  const vy = 156 + Math.round(Math.sin(t * 5) * 3) + (lt < .15 ? 40 : 0), vx = 44;
+  P(vx - 3 - (Math.floor(t * 20) % 2) * 2, vy + 3, 4, 3, 's'); P(vx - 1, vy + 4, 3, 1, 'w');
+  S(VAISSEAU, vx, vy);
+  for (let i = 0; i < 8; i++) { const age = lt - i * .25 - .2; if (age > 0 && age < .55) P(vx + 17 + age * 300, 160, 4, 1, 'w'); }
+  for (let i = 0; i < 4; i++) {
+    const age = lt - .25 - i * .4, x = 330 - age * 150, y = 152 + (i % 2) * 14 + Math.round(Math.sin(t * 6 + i) * 2), fin = .9;
+    if (age <= 0) continue;
+    if (age < fin) { for (let d = 0; d <= 4; d++) P(x - d, y - 4 + d, 2 * d + 1, 1, 'c'), P(x - d, y + 4 - d, 2 * d + 1, 1, 'c'); P(x - 1, y - 1, 3, 3, 'w'); P(x, y, 1, 1, 'x'); }
+    else { eclat(330 - fin * 150, y, (age - fin) / .3, 's'); eclat(330 - fin * 150, y, (age - fin) / .22, 'w'); }
+  }
+  const gx = -60 * glisse(lt), dx = 60 * glisse(lt, .1), n = bat(t) % 4;
+  P(4 + gx, 81, 48, 2, 'a'); rond(28 + gx, 80, 15, 'c'); P(15 + gx, 74, 26, 3, 'r'); P(17 + gx, 86, 22, 2, 'r'); P(4 + gx, 83, 48, 2, 's'); P(18 + gx, 81, 20, 2, 'c');
+  rond(28 + gx + [22, 0, -22, 0][n], 80 + [0, 22, 0, -22][n], 3, 'w');
+  for (let i = 0; i < 3; i++) { const x = 292 + dx + (i - 1) * 12, y = 70 + i * 18 + Math.round(Math.sin(t * 4 + i * 2) * 3); rond(x, y, 6 - i, 'k'); P(x - 2, y - 2, 2, 2, 'g'); P(x + 1, y + 1, 2, 1, 'v'); }
+}
+
+// ---- Tableau 5 : le combat ----------------------------------------------------------------------------------------
+function combat(lt, t) {
+  grandeForme('croix', lt, t, 'n');
+  P(0, 142, VW, 10, 'f'); for (let i = 0; i < 20; i++) rond(8 + i * 16, 151 - ((i + bat(t)) % 2), 5, i % 3 ? 'o' : 'v');
+  P(0, 152, VW, 28, 'e'); for (let y = 158; y < 180; y += 7) P(0, y, VW, 1, 'f'); for (let i = 0; i < 12; i++) P(i * 28 + (i % 2) * 9, 152, 1, 28, 'f');
+  const b = lt / BAT, f = frac(b), n = Math.floor(b);
+  const frappe1 = (n === 1 || n === 3) ? 1 - pr(f, 0, .4) : 0, frappe2 = n === 2 ? 1 - pr(f, 0, .4) : 0;
+  const saute = n === 2 ? Math.sin(Math.PI * pr(f, 0, .8)) * 18 : 0;
+  const vole = n === 3 ? Math.sin(Math.PI * pr(f, 0, .95)) * 22 : 0, recul = n === 1 ? frappe1 * 6 : n === 3 ? pr(f, 0, .5) * 14 : 0;
+  const x1 = 124 + frappe1 * 8, y1 = 156 - saute + (lt < .15 ? 40 : 0) - (bat(t * 2) % 2), x2 = 178 + recul - frappe2 * 8, y2 = 156 - vole + (lt < .15 ? 40 : 0) - ((bat(t * 2) + 1) % 2);
+  heros(x1, y1, { pas: n % 2 }); P(x1 + 13 + frappe1 * 8, y1 + 6, 5, 5, 'c'); P(x1 + 14 + frappe1 * 8, y1 + 7, 2, 2, 'r'); P(x1 - 3, y1 + 7, 4, 4, 'c');
+  heros(x2, y2, { couleur: 'b', regard: -1, yeux: 'c', joue: 'd', pas: (n + 1) % 2 }); P(x2 - 5 - frappe2 * 8, y2 + 6, 5, 5, 's'); P(x2 - 4 - frappe2 * 8, y2 + 7, 2, 2, 'a'); P(x2 + 13, y2 + 7, 4, 4, 's');
+  if (n === 1 || n === 3) { eclat(162, 160 - vole * .5, pr(f, 0, .5), 's'); eclat(162, 160 - vole * .5, pr(f, 0, .35), 'w'); }
+  const vie = n < 1 ? 1 : n < 3 ? .68 : .32, y = 8 - glisse(lt) * 20;
+  P(18, y, 124, 8, 'w'); P(20, y + 2, 120, 4, 'm'); P(178, y, 124, 8, 'w'); P(180, y + 2, 120, 4, 'r'); P(180, y + 2, 120 * vie, 4, 's');
+  P(146, y - 2, 28, 14, 'w'); P(148, y, 24, 10, 'n'); const chrono = 99 - Math.floor(lt * 2); chiffre(151, y, Math.floor(chrono / 10), 's'); chiffre(162, y, chrono % 10, 's');
+  const gx = -60 * glisse(lt), dx = 60 * glisse(lt, .1), penche = bat(t) % 2;
+  for (const [x, c, c2] of [[14 + gx, 'c', 'r'], [282 + dx, 'b', 'd']]) {
+    P(x, 54, 26, 3, 'g'); P(x + 3 + penche, 57, 20, 56, c); P(x + 3 + penche, 57, 3, 56, c2);
+    for (let i = 0; i < 5; i++) P(x + 3 + penche + i * 4, 113, 2, 3 + (i % 2) * 2, c);
+    S(ETOILE, x + 10 + penche, 76, false, { s: 'w' });
+  }
+}
+
+// ---- Pause : le feu de camp ---------------------------------------------------------------------------------------
+function camp(lt, t, fond) {
+  grandeForme('pause', lt, t / 4, fond);
+  for (let i = 0; i < 3; i++) S(COEUR, 8 + i * 10, 8 - (Math.floor(t / 1) % 3 === i ? 1 : 0) - glisse(lt, i * .05) * 20);
+  P(0, 142, VW, 38, 'o'); for (let i = 0; i < 26; i++) P(i * 13 + 4, 142, 2, 1 + (i % 3), 'v'); P(0, 160, VW, 1, 'p');
+  const feu = Math.floor(t * 8) % 3;
+  rond(176, 170, 22, 'p'); rond(176, 170, 13, 'v');
+  P(168, 172, 16, 3, 'f'); P(170, 170, 12, 3, 'e'); P(166, 173, 3, 2, 'e'); P(183, 173, 3, 2, 'e');
+  P(172, 164 - feu, 8, 6 + feu, 'c'); P(173, 161 - feu, 5, 5, 'a'); P(175, 158 - feu * 2, 3, 5 + feu, 's'); P(174, 166, 4, 4, 's'); P(175, 167, 2, 2, 'w');
+  for (let i = 0; i < 3; i++) { const p = frac(t / 1.6 + i / 3); P(176 + Math.sin(p * 9 + i) * 5, 156 - p * 26, 1, 1, i % 2 ? 's' : 'a'); }
+  const souffle = Math.floor(t / 1.25) % 2;
+  heros(140, 158 + souffle, { yeux: 'f' });
+  for (let i = 0; i < 3; i++) { const p = frac(t / 2.5 + i / 3), x = Math.round(156 + p * 14), y = Math.round(150 - p * 24); if (p > .85) continue; P(x, y, 4, 1, 'w'); P(x + 2, y + 1, 1, 1, 'w'); P(x + 1, y + 2, 1, 1, 'w'); P(x, y + 3, 4, 1, 'w'); }
+  for (let i = 0; i < 10; i++) if (frac(t / 2.5 + hasard(i)) < .5) P(20 + hasard(i + 9) * 280, 144 + hasard(i + 3) * 30, 1, 1, 's');
+  const gx = -60 * glisse(lt), dx = 60 * glisse(lt, .1);
+  rond(28 + gx, 70, 16, 'w'); rond(36 + gx, 64, 14, fond);
+  for (let i = 0; i < 7; i++) { const x = 276 + dx + hasard(i) * 34, y = 40 + hasard(i + 20) * 80, on = frac(t / 2.5 + hasard(i + 40)) < .6; P(x, y, 1, 1, 'w'); if (on) { P(x - 1, y, 3, 1, 'w'); P(x, y - 1, 1, 3, 'w'); } }
+  for (let i = 0; i < 5; i++) { const x = 8 + gx + hasard(i + 60) * 40, y = 96 + hasard(i + 70) * 30; P(x, y, 1, 1, frac(t / 2.5 + hasard(i + 80)) < .5 ? 'w' : 'k'); }
+}
+
+// ---- Fin : l'arrivée ----------------------------------------------------------------------------------------------
+function arrivee(lt, t, fond, fete) {
+  grandeForme(fete ? 'etoile' : 'disque', lt, t / 4, fond);
+  for (let i = 0; i < 5; i++) { const p = frac(t / 2.5 + i * .2), e = p < .2 ? p / .2 : 1 - pr(p, .6, .4); if (e > .5) S(ETOILE, 86 + i * 36, 6 + (i % 2) * 3, false, i % 2 ? { s: 'w' } : null); else if (e > .15) P(89 + i * 36, 9 + (i % 2) * 3, 1, 1, 'w'); }
+  P(0, 142, VW, 38, 't'); P(0, 156, VW, 12, 'm'); for (let i = 0; i < 28; i++) P(((i * 23 + 7 - (fete ? 0 : t * 30)) % 340 + 340) % 340 - 10, 142 + (i % 2), 2, 2, 'm');
+  const fx = fete ? 190 : 190 + (5 - lt) * 30, agite = Math.floor(t / (BAT / 2)) % 2;
+  P(fx, 118, 2, 40, 'w'); P(fx + 2, 118, 16, 4, 'c'); P(fx + 2 + agite, 122, 14, 4, 'c'); P(fx + 2, 126, 10 + agite * 2, 3, 'c'); P(fx - 2, 158, 6, 2, 'g');
+  if (fete) { const s = Math.abs(Math.sin(t / BAT * Math.PI)) * 12; heros(160, 155 - s, { pas: bat(t) % 2 }); for (let i = 0; i < 12; i++) { const p = frac(t / 1.25 + hasard(i)); P(140 + hasard(i + 5) * 70, 110 + p * 44, 2, 1, ['c', 's', 'm', 'b'][i % 4]); } }
+  else heros(120, 155 - (Math.floor(lt * 6) % 2), { pas: Math.floor(lt * 6) % 2 });
+  const gx = -60 * glisse(lt), dx = 60 * glisse(lt, .1), LARG = [28, 16, 22, 0, 28, 20, 12, 24, 0, 18];
+  if (!fete) for (const [cx, dec] of [[14 + gx, 0], [278 + dx, 3]]) for (let k = -1; k < 24; k++) { const i = (((k + dec) % 10) + 10) % 10, y = k * 8 - frac(t / DUREE) * 80 + 4; if (LARG[i] && y > 28 && y < 134) P(cx, y, LARG[i], 3, i % 5 === 0 ? 'w' : i % 3 === 0 ? 'b' : 'v'); }
+  else {
+    S(TROPHEE, 22 + gx, 82 - Math.round(2 * coup(t))); P(16 + gx, 96, 24, 4, 'k'); P(20 + gx, 100, 16, 22, 'v'); eclat(28 + gx, 84, frac(t / 1), 'w');
+    for (let i = 0; i < 3; i++) { const p = frac(t / 1.25 + i * .37), x = 284 + dx + i * 10, y = 60 + i * 22; if (p < .25) P(x, y + 40 * (1 - p / .25), 1, 3, 'w'); else { eclat(x, y, (p - .25) / .6, ['c', 's', 'm'][i]); eclat(x, y, (p - .25) / .45, 'w'); } }
+  }
+}
+
+// ---- Volets (sur la grille de gros pixels) ------------------------------------------------------------------------
 function volet(type, p, c) {
   if (p <= 0) return;
-  ctx.fillStyle = c;
-  if (p >= 1) { ctx.fillRect(0, 0, W, H); return; }
-  if (type === 'escalier') {
-    const n = 16, w = W / n;
-    for (let k = 0; k < n; k++) { const h = pas(H * outCubic(cl(p * 1.5 - k * .5 / n)), 60); ctx.fillRect(k * w, H - h, w + 1, h); }
-  } else if (type === 'stores') {
-    const n = 9, hh = H / n;
-    for (let k = 0; k < n; k++) { const w = pas(W * outCubic(cl(p * 1.4 - k * .4 / n)), 96); ctx.fillRect(k % 2 ? W - w : 0, k * hh, w, hh + 1); }
-  } else if (type === 'damier') {
-    const s = 120;
-    for (let j = 0; j < 9; j++) for (let i = 0; i < 16; i++) {
-      const e = outCubic(cl(p * 1.8 - (i + j) * .8 / 24)), z = e >= 1 ? s + 1 : pas(s * e, 12);
-      ctx.fillRect(i * s + (s - z) / 2, j * s + (s - z) / 2, z, z);
-    }
-  } else {
-    const s = 60, rayon = p * 1.06 * Math.hypot(W, H) / 2;
-    for (let j = 0; j < 18; j++) for (let i = 0; i < 32; i++) if (Math.hypot(i * s + s / 2 - W / 2, j * s + s / 2 - H / 2) < rayon) ctx.fillRect(i * s, j * s, s + 1, s + 1);
-  }
-}
-
-// Entrée d'un élément : grossit avec dépassement à partir de 0,15 s dans la scène.
-const entree = (lt, retard = 0) => outBack(pr(lt, .15 + retard, .35));
-
-// ---- Éléments ----------------------------------------------------------------------------------------------------
-function grandeForme(type, lt, t, fond) {
-  const c = fond === C.nuit ? C.ombreNuit : C.ombrePrune, e = outBack(pr(lt, .15, .5)) * (1 + .025 * coup(t));
-  const cx = W / 2, cy = 500;
-  if (type === 'croix') { R(cx - 380 * e, cy - 125 * e, 760 * e, 250 * e, c); R(cx - 125 * e, cy - 380 * e, 250 * e, 760 * e, c); }
-  else if (type === 'disque') disque(cx, cy, 350 * e, c);
-  else if (type === 'losange') { ctx.save(); ctx.translate(cx, cy); ctx.rotate(Math.PI / 4); carre(0, 0, 520 * e, c); ctx.restore(); }
-  else if (type === 'pause') { R(cx - 190 * e, cy - 230 * e, 130 * e, 460 * e, c); R(cx + 60 * e, cy - 230 * e, 130 * e, 460 * e, c); }
-  else if (type === 'etoile') points(cx, cy, 96, ETOILE, c, e);
-}
-
-function croixDirection(cx, cy, lt, t) {
-  const e = entree(lt), n = Math.floor(t / BAT), a = (n + outBack(pr(frac(t / BAT), 0, .5))) * Math.PI / 2;
-  ctx.save(); ctx.translate(cx, cy); ctx.rotate(a); ctx.scale(e, e);
-  R(-96, -32, 192, 64, C.menthe); R(-32, -96, 64, 192, C.menthe); R(40, -16, 32, 32, C.nuit);
-  ctx.restore();
-}
-function boutons(cx, cy, lt, t) {
-  const n = Math.floor(t / BAT) % 2, k = coup(t);
-  const a = entree(lt, .05) * (1 - (n === 0 ? .16 * k : 0)), b = entree(lt, .15) * (1 - (n === 1 ? .16 * k : 0));
-  disque(cx + 44, cy - 64, 62 * a, C.corail); disque(cx - 44, cy + 64, 62 * b, C.soleil);
-}
-function jauge(cx, cy, lt, t) {
-  const plein = Math.floor(frac(t / 2.5) * 6);
-  for (let i = 0; i < 5; i++) {
-    const e = entree(lt, i * .05), on = i < plein, c = on ? [C.menthe, C.menthe, C.soleil, C.soleil, C.corail][i] : C.ombrePrune;
-    const w = 168 * e * (on && i === plein - 1 ? 1 + .12 * coup(t) : 1);
-    R(cx - w / 2, cy + 150 - i * 76 - 28 * e, w, 56 * e, c);
-  }
-}
-function etoileTournante(cx, cy, lt, t) {
-  const e = entree(lt, .1), n = Math.floor(t / BAT);
-  ctx.save(); ctx.translate(cx, cy); ctx.rotate((n + outBack(pr(frac(t / BAT), 0, .45))) * Math.PI / 4);
-  points(0, 0, 24, ETOILE, C.soleil, e); ctx.restore();
-  for (let i = 0; i < 4; i++) { const a = (n + i * 2) * Math.PI / 4 + inOut(pr(frac(t / BAT), 0, .5)) * Math.PI / 4; carre(cx + Math.cos(a) * 150, cy + Math.sin(a) * 150, 24 * e, i % 2 ? C.corail : C.creme); }
-}
-function cartouche(cx, cy, lt, t) {
-  const chute = outBack(pr(lt, .15, .45)), y = cy - 600 * (1 - chute) + 10 * coup(t);
-  R(cx - 84, y - 120, 168, 240, C.ciel); R(cx - 84, y + 96, 36, 24, C.nuit); R(cx + 48, y + 96, 36, 24, C.nuit);
-  R(cx - 60, y - 96, 120, 108, C.creme); R(cx - 36, y - 72, 72, 16, C.corail); R(cx - 36, y - 40, 48, 16, C.nuit);
-}
-function pieces(cx, cy, lt, t) {
-  for (let i = 0; i < 3; i++) {
-    const e = entree(lt, i * .08), larg = Math.abs(Math.cos((t / BAT + i * .33) * Math.PI)), y = cy - 150 + i * 150;
-    R(cx - 48 * e * larg, y - 48 * e, 96 * e * larg, 96 * e, C.soleil); R(cx - 14 * e * larg, y - 24 * e, 28 * e * larg, 48 * e, C.nuit);
-  }
-}
-function chevrons(cx, cy, lt, t) {
-  const actif = Math.floor(t / (BAT / 2)) % 4;
-  for (let i = 0; i < 4; i++) {
-    const e = entree(lt, i * .05), y = cy + 170 - i * 110, on = i === actif, s = on ? 1.15 : 1;
-    ctx.fillStyle = on ? C.corail : C.ombrePrune; ctx.beginPath();
-    ctx.moveTo(cx, y - 44 * e * s); ctx.lineTo(cx + 90 * e * s, y + 20 * e * s); ctx.lineTo(cx + 90 * e * s, y + 52 * e * s);
-    ctx.lineTo(cx, y - 12 * e * s); ctx.lineTo(cx - 90 * e * s, y + 52 * e * s); ctx.lineTo(cx - 90 * e * s, y + 20 * e * s); ctx.fill();
-  }
-}
-function matrice(cx, cy, lt, t) {
-  const n = Math.floor(t / (BAT / 2));
-  for (let j = 0; j < 4; j++) for (let i = 0; i < 3; i++) {
-    const k = j * 3 + i, e = entree(lt, k * .02), allume = (k * 7 + n * 5) % 12 < 4;
-    carre(cx + (i - 1) * 68, cy + (j - 1.5) * 68, 52 * e, allume ? [C.menthe, C.soleil, C.corail][(k + n) % 3] : C.ombrePrune);
-  }
-}
-function attente(cx, cy, lt, t, c) {
-  const n = Math.floor(t / BAT) % 5;
-  for (let i = 0; i < 5; i++) carre(cx, cy + (i - 2) * 84, (i === n ? 60 + 12 * coup(t) : 44) * entree(lt, i * .05), i === n ? c : C.ombrePrune);
-}
-function generique(cx, t, fond) {
-  const LARG = [168, 96, 132, 0, 168, 120, 72, 144, 0, 108], sombre = fond === C.nuit ? C.ombrePrune : '#453b84';
-  for (let k = -1; k < 24; k++) {
-    const i = ((k % 10) + 10) % 10, y = k * 48 - frac(t / DUREE) * 480 + 24;
-    if (LARG[i] && y > 150 && y < 830) R(cx - 84, y, LARG[i], 20, i % 5 === 0 ? C.creme : (i % 3 === 0 ? C.ciel : sombre));
-  }
-}
-
-function coeurs(lt, t, lent) {
-  for (let i = 0; i < 3; i++) {
-    const bat = lent ? (Math.floor(t / (BAT * 2)) % 3 === i ? coup(t / 2) : 0) : (Math.floor(t / BAT) % 3 === i ? coup(t) : 0);
-    points(120 + i * 96, 96, 10, COEUR, C.corail, entree(lt, i * .06) * (1 + .22 * bat));
-  }
-}
-function score(lt, t, valeur) {
-  const s = String(valeur).padStart(6, '0'), e = pr(lt, .15, .2);
-  if (e <= 0) return;
-  for (let i = 0; i < 6; i++) chiffre(1560 + i * 48, 66, 12, Number(s[i]), i >= 3 && valeur > 0 ? C.soleil : C.creme);
-}
-
-// Le monde du bas : un sol qui défile et un héros carré. En course : des trous, des sauts, des pièces. En marche : sol plein.
-const HERO = 72, HX = 480, SOL = 984;
-function heros(x, bas, lw, lh, cligne) {
-  R(x - lw / 2, bas - lh, lw, lh, C.creme);
-  if (cligne) R(x + 4, bas - lh + lh * .38, 30, 6, C.nuit);
-  else { R(x + 4, bas - lh + lh * .26, 12, 15, C.nuit); R(x + 22, bas - lh + lh * .26, 12, 15, C.nuit); }
-}
-function monde(t, vitesse, sol, course) {
-  const periode = 384, saut = periode / vitesse, decal = (t * vitesse) % periode;
-  for (let x = -periode; x < W + periode; x += 48) {
-    const dansPeriode = (((x + decal - HX) % periode) + periode) % periode;   // 0 : la tuile est sous le héros au sommet du saut
-    if (course && (dansPeriode < 48 || dansPeriode >= periode - 48)) continue;  // le trou
-    R(x, SOL, 49, 96, sol);
-  }
-  if (!course) { const pasY = Math.floor(t / (BAT / 2)) % 2 ? 6 : 0; heros(HX, SOL - pasY, HERO, HERO, false); return; }
-  const ph = frac(t / saut + .5);                    // 0,5 : sommet du saut, au-dessus du trou
-  const enVol = ph > .2 && ph < .8, v = enVol ? (ph - .2) / .6 : 0, haut = enVol ? 4 * v * (1 - v) * 170 : 0;
-  const ecrase = !enVol && ph >= .8 ? 1 - pr(ph, .8, .12) : 0, etire = enVol ? Math.abs(.5 - v) * .5 : 0;
-  const lw = HERO * (1 + .3 * ecrase - etire * .4), lh = HERO * (1 - .3 * ecrase + etire * .6);
-  for (let k = 0; k < 6; k++) {                      // une pièce au-dessus de chaque trou, prise au sommet du saut
-    const x = HX + k * periode - decal, pris = k === 0 ? pr(decal, 0, 80) : 0;
-    if (pris >= 1) continue;
-    const e = 1 + pris * .9, larg = k === 0 && pris > 0 ? 1 : Math.abs(Math.cos(t / BAT * Math.PI));
-    R((k === 0 ? HX : x) - 28 * e * larg, SOL - 190 - 28 * e - pris * 40, 56 * e * larg, 56 * e, pris > 0 ? C.creme : C.soleil);
-  }
-  if (ecrase > 0) { carre(HX - 60 - 36 * (1 - ecrase), SOL - 10, 18 * ecrase, C.creme); carre(HX + 60 + 36 * (1 - ecrase), SOL - 10, 18 * ecrase, C.creme); }
-  heros(HX, SOL - haut, lw, lh, false);
-}
-function mondeArret(t) {
-  const souffle = 1 + .03 * Math.sin(t / 2.5 * Math.PI * 2), cligne = frac(t / 2.5) > .94;
-  R(0, SOL, W, 96, C.ciel);
-  heros(HX, SOL, HERO / souffle, HERO * souffle, cligne);
-  for (let i = 0; i < 3; i++) { const p = frac(t / 2.5 + i / 3); carre(HX + 56 + p * 70, SOL - 100 - p * 130, 24 * (1 - p), C.creme); }
-}
-function drapeau(t, vitesse) {
-  const x = W + 200 - ((t * vitesse + 900) % (W + 400)), agite = Math.floor(t / (BAT / 2)) % 2;
-  R(x, SOL - 240, 10, 240, C.creme);
-  R(x + 10, SOL - 240, 96, 28, C.corail); R(x + 10 + (agite ? 12 : 0), SOL - 212, 84, 28, C.corail); R(x + 10, SOL - 184, 60 + (agite ? 12 : 0), 20, C.corail);
-}
-function etoilesHaut(lt, t) {
-  for (let i = 0; i < 5; i++) {
-    const p = frac(t / 2.5 + i * .2), e = p < .25 ? outBack(p / .25) : 1 - pr(p, .6, .4);
-    points(520 + i * 220, 96 + (i % 2) * 20, 8, ETOILE, i % 2 ? C.creme : C.soleil, cl(e, 0, 1.3) * pr(lt, .15, .2));
-  }
+  if (p >= 1) { P(0, 0, VW, VH, c); return; }
+  if (type === 'escalier') { for (let k = 0; k < 16; k++) { const h = Math.round(VH * outCubic(cl(p * 1.5 - k * .5 / 16)) / 10) * 10; P(k * 20, VH - h, 20, h, c); } }
+  else if (type === 'stores') { for (let k = 0; k < 9; k++) { const w = Math.round(VW * outCubic(cl(p * 1.4 - k * .4 / 9)) / 16) * 16; P(k % 2 ? VW - w : 0, k * 20, w, 20, c); } }
+  else if (type === 'damier') { for (let j = 0; j < 9; j++) for (let i = 0; i < 16; i++) { const z = Math.round(20 * outCubic(cl(p * 1.8 - (i + j) * .8 / 24)) / 2) * 2; P(i * 20 + (20 - z) / 2, j * 20 + (20 - z) / 2, z, z, c); } }
+  else if (type === 'rideau') { for (let k = 0; k < 16; k++) { const h = Math.round(VH * outCubic(cl(p * 1.5 - ((k * 7) % 16) * .5 / 16)) / 10) * 10; P(k * 20, 0, 20, h, c); } }
+  else { const rayon = p * 1.06 * Math.hypot(VW, VH) / 2; for (let j = 0; j < 18; j++) for (let i = 0; i < 32; i++) if (Math.hypot(i * 10 + 5 - VW / 2, j * 10 + 5 - VH / 2) < rayon) P(i * 10, j * 10, 10, 10, c); }
 }
 
 // ---- Montage -----------------------------------------------------------------------------------------------------
-const G = 168, D = W - 168, MI = 500;
-function cote(cx, dessin) { ctx.save(); ctx.translate(cx, MI); ctx.scale(1.25, 1.25); ctx.translate(-cx, -MI); dessin(); ctx.restore(); }
 const ECRANS = {
   starting: {
-    scenes: [
-      { d: 2.5, fond: C.nuit, f: (lt, t) => { grandeForme('croix', lt, t, C.nuit); cote(G, () => croixDirection(G, MI, lt, t)); cote(D, () => boutons(D, MI, lt, t)); } },
-      { d: 2.5, fond: C.prune, f: (lt, t) => { grandeForme('disque', lt, t, C.prune); cote(G, () => jauge(G, MI, lt, t)); cote(D, () => etoileTournante(D, MI, lt, t)); } },
-      { d: 2.5, fond: C.nuit, f: (lt, t) => { grandeForme('losange', lt, t, C.nuit); cote(G, () => cartouche(G, MI, lt, t)); cote(D, () => pieces(D, MI, lt, t)); } },
-      { d: 2.5, fond: C.prune, f: (lt, t) => { grandeForme('etoile', lt, t, C.prune); cote(G, () => chevrons(G, MI, lt, t)); cote(D, () => matrice(D, MI, lt, t)); } },
-    ],
-    volets: [['escalier', C.corail], ['stores', C.soleil], ['damier', C.menthe], ['iris', C.corail]],
-    commun: (lt, t) => { coeurs(lt, t, false); score(lt, t, Math.floor(t + .5) * 100); },
-    devant: (t) => monde(t, 384, C.ciel, true),
+    scenes: [{ d: 2, fond: 'n', f: donjon }, { d: 2, fond: 'p', f: aventure }, { d: 2, fond: 'n', f: manoir }, { d: 2, fond: 'p', f: espace }, { d: 2, fond: 'n', f: combat }],
+    volets: [['escalier', 'c'], ['stores', 's'], ['damier', 'm'], ['iris', 'b'], ['rideau', 'c']],
     textes: { titre: 'Le direct commence bientôt', compte: '05:00', sous: 'Bienvenue' },
   },
   pause: {
-    scenes: [
-      { d: 5, fond: C.nuit, f: (lt, t) => { grandeForme('pause', lt, t / 4, C.nuit); attente(G, MI, lt, t, C.menthe); attente(D, MI, lt, t + 1.25, C.menthe); } },
-      { d: 5, fond: C.prune, f: (lt, t) => { grandeForme('pause', lt, t / 4, C.prune); attente(G, MI, lt, t, C.soleil); attente(D, MI, lt, t + 1.25, C.soleil); } },
-    ],
-    volets: [['stores', C.menthe], ['iris', C.soleil]],
-    commun: (lt, t) => { coeurs(lt, t, true); },
-    devant: (t) => mondeArret(t),
+    scenes: [{ d: 5, fond: 'n', f: (lt, t) => camp(lt, t, 'n') }, { d: 5, fond: 'p', f: (lt, t) => camp(lt, t, 'p') }],
+    volets: [['stores', 'm'], ['iris', 's']],
     textes: { titre: 'Pause', compte: '05:00', sous: 'Je reviens dans quelques minutes' },
   },
   ending: {
-    scenes: [
-      { d: 5, fond: C.prune, f: (lt, t) => { grandeForme('etoile', lt, t / 4, C.prune); generique(G, t, C.prune); generique(D, t + 3, C.prune); } },
-      { d: 5, fond: C.nuit, f: (lt, t) => { grandeForme('disque', lt, t / 4, C.nuit); generique(G, t, C.nuit); generique(D, t + 3, C.nuit); } },
-    ],
-    volets: [['damier', C.corail], ['escalier', C.soleil]],
-    commun: (lt, t) => { etoilesHaut(lt, t); },
-    devant: (t) => { drapeau(t, 232); monde(t, 192, C.ciel, false); },
+    scenes: [{ d: 5, fond: 'p', f: (lt, t) => arrivee(lt, t, 'p', false) }, { d: 5, fond: 'n', f: (lt, t) => arrivee(lt, t, 'n', true) }],
+    volets: [['damier', 'c'], ['escalier', 's']],
     textes: { titre: 'Merci d’avoir regardé', compte: '', sous: 'À très bientôt' },
   },
 };
@@ -240,14 +265,13 @@ function rendu(t, nom, avecTextes) {
   t = ((t % DUREE) + DUREE) % DUREE;
   let i = 0, debut = 0;
   while (i < n - 1 && t >= debut + E.scenes[i].d) { debut += E.scenes[i].d; i++; }
-  const sc = E.scenes[i], lt = t - debut, suivante = E.scenes[(i + 1) % n], prec = (i + n - 1) % n;
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  R(0, 0, W, H, sc.fond);
-  sc.f(lt, t); E.commun(lt, t);
-  const fin = lt - sc.d;                              // négatif : temps avant la fin de la scène
+  const sc = E.scenes[i], lt = t - debut, suivante = E.scenes[(i + 1) % n], prec = (i + n - 1) % n, fin = lt - sc.d;
+  P(0, 0, VW, VH, sc.fond);
+  sc.f(lt, t);
   if (fin > -.42) { volet(E.volets[i][0], pr(fin, -.42, .37), E.volets[i][1]); volet(E.volets[i][0], pr(fin, -.24, .37), suivante.fond); }
-  if (lt < .13) { R(0, 0, W, H, E.volets[prec][1]); volet(E.volets[prec][0], pr(lt, -.24, .37), sc.fond); }
-  E.devant(t);                                        // le monde du bas passe devant les volets : il ne s'interrompt jamais
+  if (lt < .13) { P(0, 0, VW, VH, E.volets[prec][1]); volet(E.volets[prec][0], pr(lt, -.24, .37), sc.fond); }
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(petit, 0, 0, VW, VH, 0, 0, W, H);
   if (avecTextes) textes(E.textes);
 }
 
