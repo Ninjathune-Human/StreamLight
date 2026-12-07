@@ -94,3 +94,11 @@ fn le_theme_livre_nocturne_du_depot_est_valide() {
     assert_eq!(t.id, "nocturne");
     assert_eq!(t.clips.len(), 3);
 }
+
+#[test]
+fn le_theme_livre_arcade_du_depot_est_valide() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes/arcade");
+    let t = load_theme(&dir).expect("thème arcade");
+    assert_eq!(t.id, "arcade");
+    assert_eq!(t.clips.len(), 3);
+}

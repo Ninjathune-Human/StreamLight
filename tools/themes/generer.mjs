@@ -43,11 +43,13 @@ const polices = [
 const html = readFileSync(join(source, 'page.html'), 'utf8').replace('/*POLICES*/', polices);
 
 const { fps, duration_s: duree } = manifeste;
+// Aplats : images intermédiaires sans perte (clé "intermediaire": "png" du manifeste), sinon JPEG.
+const sansPerte = manifeste.intermediaire === 'png';
 const total = limite ?? fps * duree;
 
 function encoder(fichier, crf) {
   const ff = spawn('ffmpeg', [
-    '-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'mjpeg', '-i', '-',
+    '-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(fps), '-c:v', sansPerte ? 'png' : 'mjpeg', '-i', '-',
     '-c:v', 'libx264', '-preset', 'slow', '-crf', String(crf), '-pix_fmt', 'yuv420p', '-profile:v', 'high',
     '-g', String(fps * 2), '-bf', '2', '-movflags', '+faststart', '-an', fichier,
   ], { stdio: ['pipe', 'inherit', 'inherit'] });
@@ -67,7 +69,7 @@ async function boucle(ecran, avecTextes, fichier, crf) {
   const { ff, fini } = encoder(fichier, crf);
   const debut = Date.now();
   for (let i = 0; i < total; i++) {
-    const url = await page.evaluate(([t, e, x]) => { window.rendu(t, e, x); return window.image('image/jpeg', 0.97); }, [i / fps, ecran, avecTextes]);
+    const url = await page.evaluate(([t, e, x, f]) => { window.rendu(t, e, x); return window.image(f, 0.97); }, [i / fps, ecran, avecTextes, sansPerte ? 'image/png' : 'image/jpeg']);
     const tampon = Buffer.from(url.slice(url.indexOf(',') + 1), 'base64');
     if (!ff.stdin.write(tampon)) await new Promise((r) => ff.stdin.once('drain', r));
     if (i % 100 === 99) console.log(`${ecran}${avecTextes ? ' (aperçu)' : ''} : ${i + 1}/${total} images, ${Math.round((Date.now() - debut) / 1000)} s`);

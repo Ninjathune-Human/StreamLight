@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "id": "arcade",
+  "name": { "fr": "Arcade", "en": "Arcade" },
+  "author": "Claude (Anthropic), pour StreamLight",
+  "licence": "GPL-3.0-only",
+  "fps": 60,
+  "duration_s": 10,
+  "crf": 16,
+  "intermediaire": "png",
+  "text_color": "#ffffff",
+  "accent": "#ff5a4f",
+  "scenes": {
+    "starting": { "video": "starting.mp4", "poster": "starting.jpg" },
+    "pause": { "video": "pause.mp4", "poster": "pause.jpg" },
+    "ending": { "video": "ending.mp4", "poster": "ending.jpg" }
+  }
+}
