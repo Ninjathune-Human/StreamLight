@@ -218,6 +218,9 @@ impl StreamEngine for RecEngine {
     fn set_chat_layer(&mut self, shown: bool, rect: Transform) {
         self.inner.set_chat_layer(shown, rect)
     }
+    fn output_frames(&self) -> Option<(u64, u64)> {
+        self.inner.output_frames()
+    }
     fn tick_chat(&mut self, now: std::time::Instant) -> bool {
         self.inner.tick_chat(now)
     }
@@ -428,6 +431,7 @@ struct Env {
     texts: Arc<Mutex<Vec<String>>>,
     fonts: Arc<Mutex<Vec<studio_engine::AppliedText>>>,
     chat: Arc<Mutex<studio_engine::ChatRecord>>,
+    output: Arc<Mutex<Option<(u64, u64)>>>,
     dir: PathBuf,
 }
 
@@ -484,6 +488,7 @@ fn env_in(dir: PathBuf, o: Opts) -> Env {
     let texts = inner.countdown_texts_handle();
     let fonts = inner.text_fonts_handle();
     let chat_rec = inner.chat_handle();
+    let output = inner.output_frames_handle();
     let engine = RecEngine { inner, started: started.clone(), starts: starts.clone(), ticks: ticks.clone(), fail_start: o.fail_start };
     let chat = Arc::new(FakeChat { catalog: Mutex::new(Ok(HashMap::new())) });
     let mut deps = AppDeps::new(
@@ -499,7 +504,7 @@ fn env_in(dir: PathBuf, o: Opts) -> Env {
     deps.settings.chat_host = Some(IpAddr::V4(Ipv4Addr::LOCALHOST));
     deps.settings.chat_port = 0;
     deps.settings.builtin_theme_dirs = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../themes")];
-    Env { app: Arc::new(AppCore::new(deps)), twitch, store, clock, started, starts, ticks, texts, fonts, chat: chat_rec, dir }
+    Env { app: Arc::new(AppCore::new(deps)), twitch, store, clock, started, starts, ticks, texts, fonts, chat: chat_rec, output, dir }
 }
 
 fn scene_dto(name: &str) -> SceneDto {
@@ -1962,4 +1967,34 @@ async fn un_fichier_tchat_illisible_vaut_masque_et_boite_par_defaut() {
     let l = e.app.get_chat_layer();
     assert!(!l.shown);
     assert_eq!((l.x, l.w), (0.02, 0.26));
+}
+
+#[tokio::test]
+async fn la_charge_du_direct_fait_passer_le_tchat_en_econome_puis_le_ramene_apres_dix_secondes() {
+    use studio_app::chat_overlay::ChatMode;
+    let e = env(Opts::default());
+    let t0 = std::time::Instant::now();
+    assert_eq!(e.app.chat_mode(), ChatMode::Animated);
+    // Hors direct : rien ne change.
+    e.app.poll_chat_load(t0);
+    assert_eq!(e.app.chat_mode(), ChatMode::Animated);
+    // Direct fluide : 120 images en 2 s.
+    *e.output.lock().unwrap() = Some((1000, 0));
+    e.app.poll_chat_load(t0 + Duration::from_secs(2));
+    *e.output.lock().unwrap() = Some((1120, 0));
+    e.app.poll_chat_load(t0 + Duration::from_secs(4));
+    assert_eq!(e.app.chat_mode(), ChatMode::Animated);
+    // Un jeu démarre : 80 images en 2 s, soit 40 par seconde.
+    *e.output.lock().unwrap() = Some((1200, 0));
+    e.app.poll_chat_load(t0 + Duration::from_secs(6));
+    assert_eq!(e.app.chat_mode(), ChatMode::Economy);
+    // Retour au calme : 10 s sans retard avant de revenir.
+    for (i, s) in [8u64, 10, 12, 14, 16].into_iter().enumerate() {
+        *e.output.lock().unwrap() = Some((1200 + 120 * (i as u64 + 1), 0));
+        e.app.poll_chat_load(t0 + Duration::from_secs(s));
+        assert_eq!(e.app.chat_mode(), ChatMode::Economy, "à {s} s");
+    }
+    *e.output.lock().unwrap() = Some((1200 + 120 * 6, 0));
+    e.app.poll_chat_load(t0 + Duration::from_secs(18));
+    assert_eq!(e.app.chat_mode(), ChatMode::Animated);
 }

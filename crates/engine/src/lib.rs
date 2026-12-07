@@ -204,6 +204,11 @@ pub trait StreamEngine {
     /// Pointe la source image du tchat sur ce fichier PNG, qui fait exactement `width` x `height` pixels du canevas
     /// (jamais mis à l'échelle). Le moteur en garde l'image précédente tant que la nouvelle n'est pas chargée.
     fn set_chat_image(&mut self, _path: std::path::PathBuf, _width: u32, _height: u32) {}
+    /// Compteurs de sortie du direct : (images de sortie encodées, images réseau perdues) depuis son début ; `None`
+    /// hors direct ou si le moteur ne les mesure pas. Sert à repérer qu'un jeu fait prendre du retard au direct.
+    fn output_frames(&self) -> Option<(u64, u64)> {
+        None
+    }
     /// Emotes animées à poser par-dessus le panneau (rectangles en pixels du panneau, GIF sur disque), au plus 16 ;
     /// liste vide : aucune. Elles suivent le panneau, glissement compris. À appeler avant `set_chat_image` quand de
     /// nouvelles emotes apparaissent et après quand elles disparaissent (jamais d'emote manquante entre deux).

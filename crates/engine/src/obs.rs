@@ -1120,6 +1120,12 @@ impl StreamEngine for ObsEngine {
         }
     }
 
+    fn output_frames(&self) -> Option<(u64, u64)> {
+        let snap = self.output.as_ref()?.status_snapshot().ok()?;
+        let dropped = snap.dropped_network_frames.value().copied().unwrap_or(0);
+        Some((snap.total_output_frames, dropped))
+    }
+
     fn set_chat_emotes(&mut self, emotes: Vec<crate::chat_layer::ChatEmoteSlot>) {
         let emotes: Vec<_> = emotes.into_iter().take(crate::chat_layer::MAX_EMOTE_SLOTS).collect();
         // Un fichier n'est rechargé que s'il change sur l'élément de la piscine.

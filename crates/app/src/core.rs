@@ -242,6 +242,8 @@ pub struct AppCore {
     chat_layer_path: PathBuf,
     overlay: Arc<crate::chat_overlay::ChatOverlay>,
     overlay_wake: Arc<tokio::sync::Notify>,
+    /// Détection du jeu par la charge du direct (voir `chat_load`).
+    load: Mutex<(crate::chat_load::LoadSampler, crate::chat_load::GameDetector)>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -526,6 +528,7 @@ impl AppCore {
             chat_layer_path,
             overlay,
             overlay_wake: Arc::new(tokio::sync::Notify::new()),
+            load: Mutex::new((crate::chat_load::LoadSampler::new(), crate::chat_load::GameDetector::new())),
         }
     }
 
@@ -666,6 +669,32 @@ impl AppCore {
     pub fn set_chat_mode(&self, mode: crate::chat_overlay::ChatMode) {
         self.overlay.set_mode(mode);
         self.overlay_wake.notify_one();
+    }
+
+    /// Une mesure de la charge du direct : met le tchat en mode économe dès que le direct prend du retard, et le
+    /// remet en mode animé après 10 s de calme.
+    pub fn poll_chat_load(&self, now: std::time::Instant) {
+        let reading = lock(&self.engine).output_frames();
+        let mode = {
+            let mut load = lock(&self.load);
+            let signals = load.0.sample(now, reading);
+            load.1.update(&signals, now)
+        };
+        if mode != self.overlay.mode() {
+            self.set_chat_mode(mode);
+        }
+    }
+
+    /// Minuterie de la mesure de charge (production : toutes les 2 s). S'arrête quand le coeur est abandonné.
+    pub fn spawn_chat_load_poll(self: &Arc<Self>, every: Duration) -> JoinHandle<()> {
+        let weak: Weak<AppCore> = Arc::downgrade(self);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(every).await;
+                let Some(app) = weak.upgrade() else { break };
+                app.poll_chat_load(std::time::Instant::now());
+            }
+        })
     }
 
     /// Mode courant du tchat.

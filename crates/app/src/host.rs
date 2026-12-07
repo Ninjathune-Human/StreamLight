@@ -258,6 +258,7 @@ impl AppHost {
         core.apply_initial_scene();
         drop(core.spawn_countdown_tick(Duration::from_secs(1)));
         drop(core.spawn_chat_overlay());
+        drop(core.spawn_chat_load_poll(crate::chat_load::POLL_EVERY));
         // La tâche de relevé vit autant que le processus.
         drop(core.spawn_viewer_poll(core.settings().viewer_poll_interval));
         if core.get_status().await.logged_in {

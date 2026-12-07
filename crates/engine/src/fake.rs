@@ -39,6 +39,7 @@ pub struct FakeEngine {
     chat_layer: ChatLayer,
     chat: Arc<Mutex<ChatRecord>>,
     chat_emotes: Vec<crate::chat_layer::ChatEmoteSlot>,
+    output_frames: Arc<Mutex<Option<(u64, u64)>>>,
 }
 
 /// Ce que le moteur factice a appliqué pour le tchat à l'antenne (tests).
@@ -70,7 +71,7 @@ const FAKE_STATS: EngineStats = EngineStats {
 impl FakeEngine {
     /// Moteur avec webcam disponible.
     pub fn new() -> Self {
-        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, native_rect: None, mic_choice: None, muted: [false; 3], music_volume: 1.0, music_on_air: false, music_dir: None, camera: Default::default(), shared: Default::default(), countdowns: Vec::new(), countdown_start: None, texts: Arc::default(), fonts: Arc::default(), chat_layer: ChatLayer::new(), chat: Arc::default(), chat_emotes: Vec::new() }
+        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, native_rect: None, mic_choice: None, muted: [false; 3], music_volume: 1.0, music_on_air: false, music_dir: None, camera: Default::default(), shared: Default::default(), countdowns: Vec::new(), countdown_start: None, texts: Arc::default(), fonts: Arc::default(), chat_layer: ChatLayer::new(), chat: Arc::default(), chat_emotes: Vec::new(), output_frames: Arc::default() }
     }
 
     /// Moteur dont la scène à l'antenne signale ces problèmes de sources.
@@ -128,6 +129,11 @@ impl FakeEngine {
         self.fonts.clone()
     }
 
+    /// Compteurs de sortie simulés (tests) : `Some((images, perdues))` pendant un direct simulé.
+    pub fn output_frames_handle(&self) -> Arc<Mutex<Option<(u64, u64)>>> {
+        self.output_frames.clone()
+    }
+
     /// Journal du tchat à l'antenne : images d'animation, images PNG, réglages du calque (tests).
     pub fn chat_handle(&self) -> Arc<Mutex<ChatRecord>> {
         self.chat.clone()
@@ -168,6 +174,10 @@ impl StreamEngine for FakeEngine {
         let mut rec = self.chat.lock().unwrap_or_else(|e| e.into_inner());
         rec.images.push((path, width, height));
         rec.order.push("image");
+    }
+
+    fn output_frames(&self) -> Option<(u64, u64)> {
+        *self.output_frames.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn set_chat_emotes(&mut self, emotes: Vec<crate::chat_layer::ChatEmoteSlot>) {
