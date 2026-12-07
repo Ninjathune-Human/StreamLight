@@ -397,12 +397,15 @@ async function callEverything(api: ReturnType<typeof tauriApi>): Promise<void> {
   await api.closePreviewWindow();
   await api.quitAfterStop();
   await api.importBackground('C:\\Fonds\\arcade.zip');
+  await api.getUpdate();
+  await api.checkUpdate();
+  await api.installUpdate();
 }
 
 test.describe('tauriApi : noms de commandes et clés d\'arguments', () => {
   test('chaque commande appelée existe dans commands.rs, avec exactement les clés camelCase de ses paramètres', async () => {
     const contract = rustContract();
-    expect(contract.size).toBe(33);
+    expect(contract.size).toBe(36);
     const { tauri, log } = fakeTauri();
     await callEverything(tauriApi(tauri));
     expect(log.map((l) => l.cmd).sort()).toEqual([...contract.keys()].sort());

@@ -49,6 +49,9 @@ pub fn run() {
             // Spectateurs et tchat de l'iPad : démarrés en arrière-plan, la fenêtre ne les attend pas.
             let host = startup.clone();
             tauri::async_runtime::spawn(async move { host.activate().await });
+            // Recherche de mise à jour : une minute après le démarrage, puis toutes les 24 h (silence sans réseau).
+            let updater = startup.updater();
+            tauri::async_runtime::spawn(updater.run_schedule(std::time::Duration::from_secs(60), std::time::Duration::from_secs(24 * 3600)));
             Ok(())
         })
         .run(tauri::generate_context!())

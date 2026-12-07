@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use studio_app::{
     AppHost, ChannelDto, ChatPairingDto, CommandError, ConfigDto, DeviceCodeDto, LevelsDto, LoginPollDto, MicrophonesDto,
-    ChatLayerDto, PauseMuteDto, PreviewWindowDto, SceneDto, StatsDto, StatusDto, ThemeDto, WebcamsDto,
+    ChatLayerDto, PauseMuteDto, PreviewWindowDto, SceneDto, StatsDto, StatusDto, ThemeDto, UpdateDto, WebcamsDto,
 };
 use tauri::{Manager, State};
 
@@ -192,6 +192,23 @@ async fn list_themes(host: State<'_, Arc<AppHost>>) -> Result<Vec<ThemeDto>, Com
 #[tauri::command]
 async fn import_background(host: State<'_, Arc<AppHost>>, path: String) -> Result<ThemeDto, CommandError> {
     host.inner().import_background(path).await
+}
+
+#[tauri::command]
+async fn get_update(host: State<'_, Arc<AppHost>>) -> Result<UpdateDto, CommandError> {
+    Ok(host.inner().get_update())
+}
+
+#[tauri::command]
+async fn check_update(host: State<'_, Arc<AppHost>>) -> Result<UpdateDto, CommandError> {
+    Ok(host.inner().check_update().await)
+}
+
+/// Télécharge et lance l'installateur ; l'application quitte une fois l'installateur lancé (il relance la nouvelle version).
+/// Générique sur le moteur d'exécution, comme `quit_after_stop`.
+#[tauri::command]
+async fn install_update<R: tauri::Runtime>(host: State<'_, Arc<AppHost>>, app: tauri::AppHandle<R>) -> Result<(), CommandError> {
+    host.inner().install_update(Arc::new(move || app.exit(0)))
 }
 
 #[tauri::command]
@@ -434,6 +451,9 @@ pub fn install<R: tauri::Runtime>(builder: tauri::Builder<R>, host: Arc<AppHost>
         get_levels,
         list_themes,
         import_background,
+        get_update,
+        check_update,
+        install_update,
         list_music,
         open_music_folder,
         get_chat_layer,

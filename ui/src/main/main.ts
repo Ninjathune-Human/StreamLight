@@ -1,4 +1,4 @@
-import { DEFAULT_CHAT_LAYER, errorCode, errorMessage, selectApi, toError, type Api, type Channel, type ChatLayer, type Config, type ResultFrame, type Scene, type SceneItem, type StatsSnapshot, type Status, type ThemeInfo } from './api';
+import { DEFAULT_CHAT_LAYER, errorCode, errorMessage, selectApi, toError, type Api, type Channel, type ChatLayer, type Config, type ResultFrame, type Scene, type SceneItem, type StatsSnapshot, type Status, type ThemeInfo, type UpdateInfo } from './api';
 import { formatCountdown, formatDuration, minutesFromSeconds, parseMinutes, secondsFromMinutes, DEFAULT_MINUTES } from './clock';
 import { ArmedConfirm } from './confirm';
 import { HANDLES, SNAP_PX, moveRect, resizeRect, snapMove, snapResize, type Handle, type Rect } from './geometry';
@@ -1463,6 +1463,96 @@ function main(): void {
   menus.push(reglagesMenu);
   reglagesMenu.button.addEventListener('click', () => toggle(reglagesMenu));
 
+  // Mise à jour : point sur Paramètres, ligne en tête du menu (sa place ne change pas, seul son libellé change),
+  // recherche à la main. Le backend cherche tout seul (1 minute après le démarrage, puis toutes les 24 h).
+  const majLigne = $('maj-ligne');
+  const majLibelle = $('maj-libelle');
+  const majPoint = $('maj-point');
+  const majChercher = $('maj-chercher');
+  const majResultat = $('maj-resultat');
+  let upd: UpdateInfo | null = null;
+  let updError = '';
+  function renderUpdate(): void {
+    const tag = upd?.available ?? null;
+    majPoint.hidden = tag === null;
+    if (tag === null) reglagesMenu.button.removeAttribute('aria-label');
+    else reglagesMenu.button.setAttribute('aria-label', 'Paramètres, mise à jour disponible');
+    majLigne.hidden = tag === null;
+    if (tag === null || !upd) return;
+    let label = `Mettre à jour vers ${tag}`;
+    let inactive = false;
+    if (upd.phase === 'downloading') {
+      label = upd.percent === null ? 'Téléchargement…' : `Téléchargement… ${upd.percent} %`;
+      inactive = true;
+    } else if (upd.phase === 'installing') {
+      label = 'Installation…';
+      inactive = true;
+    } else if (upd.blocked) {
+      label = `Mise à jour vers ${tag} après le direct`;
+      inactive = true;
+    }
+    majLibelle.textContent = label;
+    if (inactive) majLigne.setAttribute('aria-disabled', 'true');
+    else majLigne.removeAttribute('aria-disabled');
+  }
+  function applyUpdate(u: UpdateInfo): void {
+    if (u.installed) {
+      notice = u.installed;
+      renderWarning();
+    }
+    upd = u;
+    if (u.phase === 'failed' && u.error) {
+      if (u.error !== updError) showError(u.error);
+      updError = u.error;
+    } else {
+      updError = '';
+    }
+    renderUpdate();
+  }
+  async function refreshUpdate(): Promise<void> {
+    try {
+      applyUpdate(await api.getUpdate());
+    } catch {
+      // Silence : l'état reviendra au prochain sondage.
+    }
+  }
+  majLigne.addEventListener('click', () => {
+    if (majLigne.getAttribute('aria-disabled') === 'true') return;
+    api.installUpdate().then(() => refreshUpdate()).catch((e: unknown) => {
+      showError(e);
+      void refreshUpdate();
+    });
+  });
+  majChercher.addEventListener('click', () => {
+    if (majChercher.getAttribute('aria-busy') === 'true') return;
+    majChercher.setAttribute('aria-busy', 'true');
+    void (async () => {
+      let text: string;
+      try {
+        const u = await api.checkUpdate();
+        applyUpdate(u);
+        text = u.check === 'available' && u.available ? `Mise à jour disponible : ${u.available}.`
+          : u.check === 'current' ? `StreamLight est à jour (v${u.current}).`
+          : 'Recherche impossible : vérifiez la connexion à Internet.';
+      } catch {
+        text = 'Recherche impossible : vérifiez la connexion à Internet.';
+      } finally {
+        majChercher.removeAttribute('aria-busy');
+      }
+      majResultat.textContent = text;
+      majResultat.hidden = false;
+    })();
+  });
+  let updateTick = 0;
+  function startUpdatePolling(): void {
+    void refreshUpdate();
+    window.setInterval(() => {
+      updateTick += 1;
+      // Une seconde pendant un téléchargement (avancement), cinq secondes sinon.
+      if (upd?.phase === 'downloading' || updateTick % 5 === 0) void refreshUpdate();
+    }, 1000);
+  }
+
   ipadCopier.addEventListener('click', () => {
     if (!pairingUrl) return;
     const url = pairingUrl;
@@ -1573,14 +1663,22 @@ function main(): void {
   const avis = $('avis');
   const avisTexte = $('avis-texte');
   let dismissedWarning = '';
+  // Information ponctuelle (mise à jour installée) : passe avant l'avertissement, disparaît à la fermeture.
+  let notice = '';
   function renderWarning(): void {
+    if (notice !== '') {
+      avis.hidden = false;
+      avisTexte.textContent = notice;
+      return;
+    }
     const w = status.warning ?? '';
     const show = statusKnown && w !== '' && w !== dismissedWarning;
     avis.hidden = !show;
     if (show) avisTexte.textContent = w;
   }
   $('avis-fermer').addEventListener('click', () => {
-    dismissedWarning = status.warning ?? '';
+    if (notice !== '') notice = '';
+    else dismissedWarning = status.warning ?? '';
     renderWarning();
   });
 
@@ -2266,6 +2364,7 @@ function main(): void {
     }
     await refreshStatus();
     window.setInterval(() => void refreshStatus(), STATUS_POLL_MS);
+    startUpdatePolling();
     startSeparateur();
     startResultFrame();
     startLevels();

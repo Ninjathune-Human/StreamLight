@@ -226,3 +226,18 @@ fn musique_list_music_open_music_folder_et_canal_music_ont_les_bonnes_formes() {
         assert_eq!(opened.unwrap_err()["code"], json!("dossier_musiques"));
     }
 }
+
+#[test]
+fn mise_a_jour_get_update_a_les_bonnes_cles_et_installer_sans_version_connue_est_refuse() {
+    let (_app, w) = window(true);
+    let u = invoke(&w, "get_update", json!({})).unwrap();
+    for k in ["current", "available", "phase", "percent", "blocked", "error", "installed", "check"] {
+        assert!(u.get(k).is_some(), "{k} absent de {u}");
+    }
+    assert_eq!(u["phase"], json!("idle"));
+    assert_eq!(u["available"], Value::Null);
+    assert_eq!(u["blocked"], json!(false));
+    // Aucune recherche n'a eu lieu : il n'y a rien à installer, et rien n'est lancé.
+    let e = invoke(&w, "install_update", json!({})).unwrap_err();
+    assert_eq!(e["code"], json!("mise_a_jour"), "{e}");
+}

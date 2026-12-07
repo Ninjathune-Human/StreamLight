@@ -5,7 +5,11 @@
 # - `windows` : première vraie compilation de libobs (ObsEngine) et de l'enveloppe Tauri. Les binaires de test
 #   dépendent de obs.dll (liaison statique à l'import) : on les compile toujours, on tente de les lancer sans
 #   bloquer la construction.
-# - `bundle` : installateur NSIS, à la demande seulement (workflow_dispatch).
+# - `decide` : « publier ou non » (script testable tools/release/decider.sh) : sur la branche par défaut, une version
+#   `v0.1.N` est publiée si l'appli a changé depuis le commit de la dernière version publiée (pas depuis la poussée
+#   précédente : la file d'attente du workflow peut sauter des poussées).
+# - `bundle` : installateur NSIS, à la demande (workflow_dispatch) ou quand `decide` dit de publier.
+# - `publier` : version GitHub avec l'installateur (nom stable), seulement après réussite de `linux`, `windows` et `bundle`.
 # - `site`, `deploy`, `tag` : page de présentation sur GitHub Pages, puis déplacement du tag `deploye`
 #   sur le commit publié, uniquement après un déploiement réussi sur la branche par défaut.
 # Aucun secret n'est nécessaire pour construire.
@@ -37,6 +41,45 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  decide:
+    name: Publier ou non
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      publish: ${{ steps.decision.outputs.publish }}
+      version: ${{ steps.decision.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Décision
+        id: decision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SUR_BRANCHE_PAR_DEFAUT: ${{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+        run: |
+          set -u
+          version="0.1.${{ github.run_number }}"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          publish=non
+          if [ "$SUR_BRANCHE_PAR_DEFAUT" = "true" ]; then
+            # Commit de la dernière version publiée : celui de son étiquette.
+            tag=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name 2>/dev/null || true)
+            base=""
+            if [ -n "$tag" ]; then base=$(git rev-parse -q --verify "refs/tags/$tag^{commit}" || true); fi
+            if [ -z "$base" ]; then
+              echo "Aucune version publiée (ou son étiquette est introuvable) : on publie."
+              publish=oui
+            else
+              echo "Dernière version : $tag ($base)"
+              git diff --name-only "$base" "$GITHUB_SHA" | tee /dev/stderr | bash tools/release/decider.sh > decision.txt
+              publish=$(cat decision.txt)
+            fi
+          fi
+          echo "Publication : $publish (version $version)"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+
   linux:
     name: Interface, tests Rust et Playwright (Linux)
     runs-on: ubuntu-latest
@@ -69,6 +112,8 @@ jobs:
         working-directory: ui
       - name: Fichiers de l'orchestrateur
         run: bash orchestrator/check-orchestrator.sh
+      - name: Décision de publication (cas de test)
+        run: bash tools/release/tester.sh
       # Contrôle du thème livré (codec, taille, images par seconde, raccord de boucle) : ffprobe et ffmpeg sont requis.
       - name: Thèmes livrés (vidéos 1080p60, boucles sans raccord)
         run: |
@@ -121,8 +166,8 @@ jobs:
 
   bundle:
     name: Installateur Windows (NSIS)
-    if: github.event_name == 'workflow_dispatch' && inputs.bundle
-    needs: [linux, windows]
+    if: (github.event_name == 'workflow_dispatch' && inputs.bundle) || needs.decide.outputs.publish == 'oui'
+    needs: [linux, windows, decide]
     runs-on: windows-latest
     timeout-minutes: 120
     steps:
@@ -157,12 +202,30 @@ jobs:
           if (-not (Test-Path src-tauri/obs-runtime/obs-plugins)) { Write-Error "dossier obs-plugins absent"; exit 1 }
           if (-not (Test-Path src-tauri/obs-runtime/data)) { Write-Error "dossier data absent"; exit 1 }
       # Lancée depuis src-tauri : beforeBuildCommand (tauri.conf.json) construit l'interface dans ui/.
+      # Le numéro 0.1.N est inscrit dans l'appli (variable STREAMLIGHT_VERSION lue à la compilation par studio-app) et
+      # dans l'installateur (`version` du --config). Une construction locale porte 0.0.0.
       - name: Construction de l'installateur
         shell: pwsh
+        env:
+          STREAMLIGHT_VERSION: ${{ needs.decide.outputs.version }}
         run: |
-          Set-Content -Path obs-resources.conf.json -Value '{ "bundle": { "resources": { "obs-runtime": "", "../themes/nocturne": "themes/nocturne", "../themes/arcade": "themes/arcade" } } }'
+          Set-Content -Path obs-resources.conf.json -Value ('{ "version": "' + $env:STREAMLIGHT_VERSION + '", "bundle": { "resources": { "obs-runtime": "", "../themes/nocturne": "themes/nocturne", "../themes/arcade": "themes/arcade" } } }')
           cargo tauri build --config obs-resources.conf.json
         working-directory: src-tauri
+      # Nom stable de l'installateur dans chaque version : celui que l'appli cherche (StreamLight-Setup.exe).
+      - name: Installateur à nom stable
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe | Select-Object -First 1).FullName
+          New-Item -ItemType Directory -Force publication | Out-Null
+          Copy-Item $setup publication/StreamLight-Setup.exe
+          Get-Item publication/StreamLight-Setup.exe | Select-Object Name, Length
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installateur-publie
+          path: publication/StreamLight-Setup.exe
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@v7
         with:
           name: obs-leger-windows
@@ -172,6 +235,8 @@ jobs:
       # Preuve de l'emplacement : installation silencieuse (NSIS : /S, /D= en dernier) puis obs.dll attendue à côté de l'exécutable.
       - name: Installation silencieuse et vérification de obs.dll
         shell: pwsh
+        env:
+          STREAMLIGHT_VERSION: ${{ needs.decide.outputs.version }}
         run: |
           $setup = (Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe | Select-Object -First 1).FullName
           Start-Process -FilePath $setup -ArgumentList '/S', '/D=C:\obs-installe' -Wait
@@ -179,6 +244,10 @@ jobs:
           $exe = Get-ChildItem C:\obs-installe -Filter *.exe | Where-Object { $_.Name -notlike 'uninstall*' } | Select-Object -First 1
           if (-not $exe) { Write-Error "aucun exécutable installé"; exit 1 }
           if (-not (Test-Path (Join-Path $exe.DirectoryName 'obs.dll'))) { Write-Error "obs.dll n'est pas à côté de $($exe.Name)"; exit 1 }
+          # Le numéro de version doit être inscrit dans l'exécutable installé.
+          $octets = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($exe.FullName))
+          if (-not $octets.Contains($env:STREAMLIGHT_VERSION)) { Write-Error "version $($env:STREAMLIGHT_VERSION) absente de $($exe.Name)"; exit 1 }
+          Write-Host "Version $($env:STREAMLIGHT_VERSION) inscrite dans $($exe.Name)"
           # Les thèmes livrés doivent être installés à côté de l'exécutable (dossier themes\<id> : manifeste, 3 vidéos, 3 affiches).
           foreach ($id in 'nocturne','arcade') {
             $dossier = Join-Path $exe.DirectoryName "themes\$id"
@@ -242,3 +311,36 @@ jobs:
         run: |
           git tag -f deploye "$GITHUB_SHA"
           git push -f origin refs/tags/deploye
+
+  publier:
+    name: Publier la version
+    # Seulement si `decide` l'a demandé, et après réussite des jobs Linux, Windows et de l'installateur.
+    needs: [decide, linux, windows, bundle]
+    if: needs.decide.outputs.publish == 'oui'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: installateur-publie
+          path: publication
+      - name: Créer la version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.decide.outputs.version }}
+        run: |
+          set -eu
+          tag="v$VERSION"
+          ls -l publication
+          # Relance du workflow : la version existe déjà, rien à refaire.
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "La version $tag existe déjà."
+            exit 0
+          fi
+          gh release create "$tag" publication/StreamLight-Setup.exe \
+            --target "$GITHUB_SHA" \
+            --title "StreamLight $tag" \
+            --latest \
+            --notes "Installateur Windows (64 bits), installation pour l'utilisateur courant. StreamLight le télécharge et l'installe tout seul depuis Paramètres, Mettre à jour."

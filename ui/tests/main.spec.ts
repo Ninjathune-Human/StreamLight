@@ -3234,6 +3234,104 @@ test('import de fond annulé : ni message ni changement, le menu reste ouvert', 
   await expect(page.locator('#theme-menu')).toBeVisible();
 });
 
+// ---------------------------------------------------------------------------
+// Mise à jour de l'application
+
+const majLigne = (page: Page) => page.locator('#maj-ligne');
+
+test('mise à jour : rien n\'est proposé quand l\'application est à jour, la recherche à la main dit « à jour »', async ({ page }) => {
+  await open(page, '?maj=jour&latence=300');
+  await expect(page.locator('#maj-point')).toBeHidden();
+  await page.locator('#reglages-bouton').click();
+  await expect(majLigne(page)).toBeHidden();
+  const chercher = page.locator('#maj-chercher');
+  await expect(chercher).toHaveText('Rechercher une mise à jour');
+  expect((await hit(chercher)).height).toBeGreaterThanOrEqual(44);
+  await expect(page.locator('#maj-resultat')).toBeHidden();
+  await chercher.click();
+  await expect(chercher).toHaveAttribute('aria-busy', 'true');
+  await expect(page.locator('#maj-resultat')).toHaveText('StreamLight est à jour (v0.1.21).');
+  await expect(chercher).not.toHaveAttribute('aria-busy', 'true');
+  expect(await calls(page, 'check_update')).toHaveLength(1);
+  await expect(majLigne(page)).toBeHidden();
+});
+
+test('mise à jour : recherche impossible sans réseau, et recherche qui trouve une version', async ({ page }) => {
+  await open(page, '?maj=hors');
+  await page.locator('#reglages-bouton').click();
+  await page.locator('#maj-chercher').click();
+  await expect(page.locator('#maj-resultat')).toHaveText('Recherche impossible : vérifiez la connexion à Internet.');
+  await expect(page.locator('#alerte')).toBeHidden();
+  await expect(page.locator('#maj-point')).toBeHidden();
+});
+
+test('mise à jour : une version trouvée à la main apparaît en tête du menu avec le point', async ({ page }) => {
+  await open(page, '?maj=nouvelle');
+  await page.locator('#reglages-bouton').click();
+  await expect(majLigne(page)).toBeHidden();
+  await page.locator('#maj-chercher').click();
+  await expect(page.locator('#maj-resultat')).toHaveText('Mise à jour disponible : v0.1.22.');
+  await expect(majLigne(page)).toBeVisible();
+  await expect(page.locator('#maj-point')).toBeVisible();
+});
+
+test('mise à jour : point sur Paramètres et ligne en tête du menu, 44 px, un clic lance l\'installation sans changer de place', async ({ page }) => {
+  await open(page, '?maj=disponible');
+  await expect(page.locator('#maj-point')).toBeVisible();
+  await expect(page.locator('#reglages-bouton')).toHaveAccessibleName(/Paramètres.*mise à jour/);
+  await page.locator('#reglages-bouton').click();
+  const ligne = majLigne(page);
+  await expect(ligne).toHaveText('Mettre à jour vers v0.1.22');
+  const premier = await page.locator('#reglages-panneau').evaluate((e) => (e.firstElementChild as HTMLElement).id);
+  expect(premier).toBe('maj-ligne');
+  expect((await hit(ligne)).height).toBeGreaterThanOrEqual(44);
+  await insideViewport(page, page.locator('#reglages-panneau'), 'menu Paramètres');
+  const avant = await box(ligne);
+  await ligne.click();
+  expect(await calls(page, 'install_update')).toHaveLength(1);
+  await expect(ligne).toHaveText(/Téléchargement… 40 %|Installation…/);
+  await expect(ligne).toHaveText('Installation…', { timeout: 5000 });
+  const apres = await box(ligne);
+  expect(Math.abs(apres.y - avant.y)).toBeLessThan(1);
+  expect(Math.abs(apres.x - avant.x)).toBeLessThan(1);
+});
+
+test('mise à jour : pendant un direct la ligne est inactive et le dit', async ({ page }) => {
+  await open(page, '?maj=disponible');
+  await page.locator('#reglages-bouton').click();
+  const avant = await box(majLigne(page));
+  await page.locator('#reglages-bouton').click();
+  await direct(page).click();
+  await expect(page.locator('#on-air')).toHaveAttribute('data-actif', 'true');
+  await page.locator('#reglages-bouton').click();
+  const ligne = majLigne(page);
+  await expect(ligne).toHaveText('Mise à jour vers v0.1.22 après le direct', { timeout: 6000 });
+  await expect(ligne).toHaveAttribute('aria-disabled', 'true');
+  const apres = await box(ligne);
+  expect(Math.abs(apres.y - avant.y)).toBeLessThan(1);
+  await ligne.click({ force: true });
+  expect(await calls(page, 'install_update')).toEqual([]);
+});
+
+test('mise à jour : un échec d\'installation affiche son message et la ligne redevient utilisable', async ({ page }) => {
+  await open(page, '?maj=echec');
+  await page.locator('#reglages-bouton').click();
+  await majLigne(page).click();
+  await expect(page.locator('#alerte')).toContainText('empreinte', { timeout: 6000 });
+  await expect(majLigne(page)).toHaveText('Mettre à jour vers v0.1.22');
+  await expect(majLigne(page)).not.toHaveAttribute('aria-disabled', 'true');
+});
+
+test('mise à jour : au premier démarrage de la nouvelle version, l\'installation est annoncée une seule fois', async ({ page }) => {
+  await open(page, '?maj=installee');
+  await expect(page.locator('#avis-texte')).toHaveText('Mise à jour vers v0.1.22 installée.');
+  await expect(page.locator('#avis')).toBeVisible();
+  await page.locator('#avis-fermer').click();
+  await expect(page.locator('#avis')).toBeHidden();
+  await page.waitForTimeout(1200);
+  await expect(page.locator('#avis')).toBeHidden();
+});
+
 test('Paramètres : « Couper le micro en Pause » est désactivé par défaut, se règle et s\'enregistre', async ({ page }) => {
   await open(page);
   await page.locator('#reglages-bouton').click();

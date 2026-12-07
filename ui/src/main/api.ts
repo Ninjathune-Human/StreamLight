@@ -146,6 +146,25 @@ export interface ThemeInfo {
   posters: Record<string, string>;
 }
 
+/** Réponse de `get_update`, `check_update` : état de la mise à jour de l'application. */
+export interface UpdateInfo {
+  /** Version de cette construction (`0.1.21`). */
+  current: string;
+  /** Étiquette de la version proposée (`v0.1.22`), `null` si l'application est à jour. */
+  available: string | null;
+  phase: 'idle' | 'downloading' | 'installing' | 'failed';
+  /** Avancement du téléchargement, en pour cent. */
+  percent: number | null;
+  /** Vrai pendant un direct : rien ne se télécharge ni ne s'installe. */
+  blocked: boolean;
+  /** Raison du dernier échec (phase `failed`). */
+  error: string | null;
+  /** « Mise à jour vers v0.1.N installée. », donné une seule fois au premier démarrage de la nouvelle version. */
+  installed: string | null;
+  /** Résultat d'une recherche à la main (`check_update`). */
+  check: 'available' | 'current' | 'failed' | null;
+}
+
 /** Réponse de `list_microphones` : micros vus par libobs et micro choisi (`null` : défaut de Windows). */
 export interface Microphones {
   devices: string[];
@@ -230,6 +249,12 @@ export interface Api {
   pickBackgroundFile(): Promise<string | null>;
   /** Commande `import_background { path }` -> ThemeInfo : importe le pack, la vidéo ou l'image et rend le thème obtenu. */
   importBackground(path: string): Promise<ThemeInfo>;
+  /** Commande `get_update` -> UpdateInfo : état connu, sans réseau. */
+  getUpdate(): Promise<UpdateInfo>;
+  /** Commande `check_update` -> UpdateInfo : recherche à la main (le champ `check` donne le résultat). */
+  checkUpdate(): Promise<UpdateInfo>;
+  /** Commande `install_update` : télécharge, contrôle et lance l'installateur ; l'application quitte ensuite (refusée pendant un direct). */
+  installUpdate(): Promise<void>;
   /** Commande `list_music` -> noms de fichiers du dossier des musiques (wav, mp3, ogg, flac, m4a). */
   listMusic(): Promise<string[]>;
   /** Commande `open_music_folder` : ouvre le dossier des musiques dans l'explorateur (créé au besoin). */
@@ -316,6 +341,9 @@ export function tauriApi(tauri: TauriGlobal): Api {
       }
     },
     importBackground: (path) => call('import_background', { path }),
+    getUpdate: () => call('get_update'),
+    checkUpdate: () => call('check_update'),
+    installUpdate: () => call('install_update'),
     listMusic: () => call('list_music'),
     openMusicFolder: () => call('open_music_folder'),
     getChatLayer: async () => normalizeChatLayer(await call<Partial<ChatLayer> | null>('get_chat_layer')),
@@ -398,6 +426,8 @@ export interface MockOptions {
   chatShown?: boolean;
   /** Import de fond simulé : `ok` (défaut), `refus` (message de refus) ou `annule` (dialogue annulé). */
   importMode?: 'ok' | 'refus' | 'annule';
+  /** Mise à jour simulée : `aucune` (défaut, recherche à la main : à jour), `disponible`, `jour` (même chose que `aucune`), `hors` (recherche impossible), `nouvelle` (rien au départ, la recherche à la main en trouve une), `echec` (installation refusée), `installee` (vient d'être installée). */
+  updateMode?: 'aucune' | 'disponible' | 'jour' | 'hors' | 'nouvelle' | 'echec' | 'installee';
 }
 
 export interface MockApi extends Api {
@@ -494,6 +524,17 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   let micChoice: string | null = null;
   let pauseMute = false;
   const mockThemes: ThemeInfo[] = clone(MOCK_THEMES);
+  const mode = o.updateMode ?? 'aucune';
+  let upd: UpdateInfo = {
+    current: mode === 'installee' ? '0.1.22' : '0.1.21',
+    available: mode === 'disponible' || mode === 'echec' ? 'v0.1.22' : null,
+    phase: 'idle',
+    percent: null,
+    blocked: false,
+    error: null,
+    installed: mode === 'installee' ? 'Mise à jour vers v0.1.22 installée.' : null,
+    check: null,
+  };
   let chatLayer: ChatLayer = { ...DEFAULT_CHAT_LAYER, shown: o.chatShown === true };
   const muted: Record<Channel, boolean> = { Mic: false, Desktop: false, Music: false };
   let mockLevels = { available: true, mic: 0.5, desktop: 0.25, music: 0.4 };
@@ -534,6 +575,37 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       const theme: ThemeInfo = { id: 'arcade', name: 'Arcade', posters: { starting: MOCK_POSTER, pause: MOCK_POSTER, ending: MOCK_POSTER } };
       if (!mockThemes.some((t) => t.id === theme.id)) mockThemes.push(theme);
       return clone(theme);
+    },
+    async getUpdate() {
+      log('get_update');
+      const snapshot: UpdateInfo = { ...upd, blocked: streaming };
+      upd.installed = null;
+      return clone(snapshot);
+    },
+    async checkUpdate() {
+      log('check_update');
+      await wait();
+      const check = mode === 'hors' ? 'failed' : mode === 'nouvelle' ? 'available' : upd.available ? 'available' : 'current';
+      if (mode === 'nouvelle') upd.available = 'v0.1.22';
+      return clone({ ...upd, blocked: streaming, installed: null, check } as UpdateInfo);
+    },
+    async installUpdate() {
+      log('install_update');
+      if (streaming) throw new ApiError('Mise à jour impossible pendant un direct : elle sera proposée après.', 'en_direct');
+      upd.phase = 'downloading';
+      upd.percent = 40;
+      upd.error = null;
+      await wait();
+      setTimeout(() => {
+        if (mode === 'echec') {
+          upd.phase = 'failed';
+          upd.percent = null;
+          upd.error = 'Mise à jour refusée : l\'empreinte du fichier téléchargé ne correspond pas à celle publiée. Rien n\'a été installé.';
+        } else {
+          upd.phase = 'installing';
+          upd.percent = null;
+        }
+      }, 400);
     },
     async listMusic() {
       log('list_music');
@@ -733,6 +805,7 @@ export function selectApi(): Api | null {
       sceneCount: q.get('scenes') ? Number(q.get('scenes')) : undefined,
       musicFiles: q.get('musiques') === 'aucune' ? [] : undefined,
       chatShown: q.get('tchat') === '1',
+      updateMode: ((m) => (['aucune', 'disponible', 'jour', 'hors', 'nouvelle', 'echec', 'installee'].includes(m ?? '') ? m : undefined) as MockOptions['updateMode'])(q.get('maj')),
       importMode: q.get('import') === 'refus' ? 'refus' : q.get('import') === 'annule' ? 'annule' : 'ok',
       pairingError: q.get('ipad') === 'erreur' ? 'Connexion à Twitch nécessaire : connectez-vous d\'abord.' : undefined,
       latencyMs: latency ? Number(latency) : 0,

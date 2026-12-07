@@ -441,6 +441,12 @@ h1, h2, p, dl, dd { margin: 0; }
 }
 #camera-menu .btn span, #micro-menu .btn span { overflow-wrap: anywhere; white-space: normal; }
 
+/* Mise à jour : point sur Paramètres, ligne en tête du menu */
+.maj-point { position: absolute; inset-block-start: 4px; inset-inline-end: 4px; inline-size: 10px; block-size: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--surface); pointer-events: none; }
+.maj-ligne { inline-size: 100%; margin-block-end: 8px; }
+.maj-ligne[aria-disabled="true"] { cursor: default; }
+#maj-resultat { margin: 6px 0 0; }
+
 /* Menu Thème : une ligne par thème, avec son affiche */
 #theme-menu { inline-size: max-content; max-inline-size: min(24rem, calc(100vw - 24px)); }
 .theme-ligne, .theme-importer { justify-content: flex-start; gap: 12px; }

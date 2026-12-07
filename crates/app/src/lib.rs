@@ -16,6 +16,7 @@ pub mod host;
 pub mod net;
 pub mod persist;
 pub mod theme_import;
+pub mod update;
 
 pub use crate::core::{
     AppCore, AppDeps, AppSettings, Clock, DEFAULT_BITRATE_KBPS, DEFAULT_CHAT_PORT, DEFAULT_INGEST_URL,
@@ -26,4 +27,5 @@ pub use dto::*;
 pub use error::CommandError;
 pub use host::{production_core, AppHost, ConfigDto, CoreFactory, TWITCH_API_URL};
 pub use net::lan_address;
+pub use update::UpdateDto;
 pub use persist::{default_scenes_path, Loaded, SceneFile};

@@ -83,6 +83,8 @@ pub struct AppHost {
     dev_notice: Option<String>,
     state: Mutex<HostState>,
     activated: AtomicBool,
+    /// Mise à jour de l'application : indépendante de la configuration Twitch.
+    updater: Arc<crate::update::Updater>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -166,13 +168,57 @@ impl AppHost {
                 );
             }
         }
+        let source: Arc<dyn crate::update::UpdateSource> = match crate::update::HttpSource::new() {
+            Ok(s) => Arc::new(s),
+            Err(_) => Arc::new(crate::update::NoSource),
+        };
+        let updater = Arc::new(crate::update::Updater::new(
+            crate::update::CURRENT_VERSION,
+            config_path.with_file_name("update"),
+            source,
+            Arc::new(crate::update::InstallerLauncher),
+        ));
         Self {
             config_path,
             factory,
             dev_notice,
             state: Mutex::new(state),
             activated: AtomicBool::new(false),
+            updater,
         }
+    }
+
+    /// La mise à jour : l'enveloppe lance sa recherche périodique.
+    pub fn updater(&self) -> Arc<crate::update::Updater> {
+        self.updater.clone()
+    }
+
+    /// Commande `get_update`.
+    pub fn get_update(&self) -> crate::update::UpdateDto {
+        self.updater.state(self.is_streaming())
+    }
+
+    /// Commande `check_update` : recherche à la main, avec son résultat.
+    pub async fn check_update(&self) -> crate::update::UpdateDto {
+        let outcome = self.updater.check().await;
+        let mut dto = self.get_update();
+        dto.check = Some(outcome.as_str().to_string());
+        dto
+    }
+
+    /// Commande `install_update` : `on_exit` quitte l'application une fois l'installateur lancé (l'aperçu natif disparaît avant la fenêtre).
+    pub fn install_update(self: &Arc<Self>, on_exit: Arc<dyn Fn() + Send + Sync>) -> Result<(), CommandError> {
+        let probe = self.clone();
+        let quitter = self.clone();
+        self.updater.install(
+            Arc::new(move || probe.is_streaming()),
+            Arc::new(move || {
+                if let Ok(core) = quitter.core() {
+                    core.native_preview_detach();
+                }
+                on_exit();
+            }),
+        )
     }
 
     /// Le coeur, ou l'erreur à montrer (configuration absente, moteur qui n'a pas démarré).

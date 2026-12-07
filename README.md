@@ -20,6 +20,8 @@ Un studio de diffusion Twitch léger pour Windows : choisir une scène, régler 
 
 Moteur de diffusion libobs piloté par un cœur Rust, interface web dans une fenêtre Tauri. Connexion Twitch par code d'appareil, sans mot de passe ni secret. La clé de diffusion n'est jamais affichée ni écrite sur le disque. La page de tchat est servie sur le réseau local et jumelée à l'iPad par code QR.
 
+Mise à jour : chaque changement de l'appli publie une version GitHub ; StreamLight la repère (un point sur Paramètres) et l'installe en un clic, jamais pendant un direct. Contrôle de la taille et de l'empreinte SHA-256 avant lancement.
+
 ### Licences
 
 Projet sous GPL-3.0 (voir `LICENSE`). Polices Inter et Fraunces : SIL OFL 1.1 (voir `THIRD-PARTY-NOTICES.md`).
@@ -43,6 +45,8 @@ A lightweight Twitch streaming studio for Windows: pick a scene, set the sound, 
 ### How it works
 
 libobs streaming engine driven by a Rust core, web interface in a Tauri window. Twitch sign-in by device code, no password or secret. The stream key is never displayed nor written to disk. The chat page is served on the local network and paired with the iPad by QR code.
+
+Updates: each app change publishes a GitHub release; StreamLight spots it (a dot on Settings) and installs it in one click, never during a live. Size and SHA-256 are checked before launch.
 
 ### License
 

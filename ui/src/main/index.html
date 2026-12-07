@@ -32,8 +32,9 @@
     </div>
     <div id="duree" class="duree" role="timer" aria-label="Durée du direct" data-actif="false"><span class="duree-point" aria-hidden="true"></span><span id="duree-valeur">00:00:00</span></div>
     <div class="ancre ancre-reglages">
-      <button id="reglages-bouton" class="btn" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="reglages-panneau"><span>Paramètres</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+      <button id="reglages-bouton" class="btn" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="reglages-panneau"><span>Paramètres</span><span id="maj-point" class="maj-point" aria-hidden="true" hidden></span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
       <section id="reglages-panneau" class="popover popover-droite" hidden aria-label="Paramètres">
+        <button id="maj-ligne" class="btn maj-ligne" type="button" hidden><span id="maj-libelle"></span></button>
         <dl class="stats-liste reglages-liste">
           <div><dt>Caméra</dt><dd><div class="ancre ancre-reglage">
             <button id="camera-bouton" class="btn" data-variant="discret" type="button" aria-expanded="false" aria-controls="camera-menu"><span id="camera-nom">automatique</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
@@ -44,6 +45,7 @@
             <div id="micro-menu" class="popover" role="listbox" aria-label="Choix du micro" hidden></div>
           </div></dd></div>
           <div><dt>Pause</dt><dd><button id="pause-muet" class="btn" data-variant="discret" type="button" aria-pressed="false"><span>Couper le micro en Pause</span></button></dd></div>
+          <div><dt>Mise à jour</dt><dd><button id="maj-chercher" class="btn" data-variant="discret" type="button"><span>Rechercher une mise à jour</span></button><p id="maj-resultat" class="legende" role="status" hidden></p></dd></div>
         </dl>
         <p class="rubrique rubrique-ipad">iPad</p>
         <div id="ipad-panneau" class="ipad-panneau">
