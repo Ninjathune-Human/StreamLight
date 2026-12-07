@@ -24,6 +24,16 @@ pub trait ImageFetcher: Send + Sync {
     async fn fetch(&self, url: &str) -> Option<Vec<u8>>;
 }
 
+/// Téléchargeur qui ne récupère rien (client HTTP indisponible) : le tchat s'affiche sans images.
+pub struct NoFetcher;
+
+#[async_trait]
+impl ImageFetcher for NoFetcher {
+    async fn fetch(&self, _url: &str) -> Option<Vec<u8>> {
+        None
+    }
+}
+
 /// Téléchargement HTTP avec délai maximal et taille bornée.
 pub struct HttpFetcher {
     client: reqwest::Client,

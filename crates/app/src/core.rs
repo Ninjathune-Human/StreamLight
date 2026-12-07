@@ -24,7 +24,7 @@ use tokio::task::JoinHandle;
 use crate::chat::{ChatBackend, ChatRuntime};
 use crate::dto::{
     validate_scene_list, ChannelDto, ChatPairingDto, DeviceCodeDto, LoginPollDto, LoginState,
-    LevelsDto, MicrophonesDto, PauseMuteDto, PreviewWindowDto, SceneDto, StatsDto, StatusDto, ThemeDto, WebcamsDto, MAX_SCENES,
+    ChatLayerDto, LevelsDto, MicrophonesDto, PauseMuteDto, PreviewWindowDto, SceneDto, StatsDto, StatusDto, ThemeDto, WebcamsDto, MAX_SCENES,
 };
 use crate::error::CommandError;
 use crate::net::lan_address;
@@ -237,6 +237,11 @@ pub struct AppCore {
     chat_state: AppState,
     chat_runtime: tokio::sync::Mutex<Option<ChatRuntime>>,
     pairing: Mutex<Option<ChatPairingDto>>,
+    /// Tchat à l'antenne : état enregistré (`tchat.json`), calque d'images et réveil de la minuterie de rendu.
+    chat_layer: Mutex<ChatLayerDto>,
+    chat_layer_path: PathBuf,
+    overlay: Arc<crate::chat_overlay::ChatOverlay>,
+    overlay_wake: Arc<tokio::sync::Notify>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -421,7 +426,28 @@ impl AppCore {
             themes.len(),
             themes.iter().map(|t| t.id.as_str()).collect::<Vec<_>>().join(", ")
         ));
+        let chat_layer_path = deps.scenes_path.with_file_name("tchat.json");
+        let chat_layer = std::fs::read_to_string(&chat_layer_path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<ChatLayerDto>(&t).ok())
+            .and_then(|l| l.sanitized().ok())
+            .unwrap_or(ChatLayerDto::DEFAULT);
+        let overlay_cache: Arc<dyn crate::chat_images::ImageFetcher> = match crate::chat_images::HttpFetcher::new(Duration::from_secs(5)) {
+            Ok(f) => Arc::new(f),
+            Err(_) => Arc::new(crate::chat_images::NoFetcher),
+        };
+        let overlay_cache = Arc::new(crate::chat_images::ImageCache::new(
+            overlay_cache,
+            {
+                let catalog = studio_twitch::ImageCatalog::default();
+                Arc::new(move |id: &str| catalog.emote_url(id))
+            },
+        ));
+        let overlay_dir = deps.scenes_path.with_file_name("cache").join("tchat");
+        let overlay = Arc::new(crate::chat_overlay::ChatOverlay::new(overlay_cache, overlay_dir, (1920, 1080)));
+        overlay.set_layer(chat_layer.shown, chat_layer.rect());
         let mut engine = deps.engine;
+        engine.set_chat_layer(chat_layer.shown, chat_layer.rect());
         engine.set_theme_catalog(themes.clone());
         let music_dir = deps.scenes_path.with_file_name("musiques");
         engine.set_music_dir(music_dir.clone());
@@ -488,6 +514,10 @@ impl AppCore {
             chat_state,
             chat_runtime: tokio::sync::Mutex::new(None),
             pairing: Mutex::new(None),
+            chat_layer: Mutex::new(chat_layer),
+            chat_layer_path,
+            overlay,
+            overlay_wake: Arc::new(tokio::sync::Notify::new()),
         }
     }
 
@@ -604,6 +634,70 @@ impl AppCore {
             }
         };
         saved.map_err(|_| CommandError::new("enregistrement", "Le réglage n'a pas pu être enregistré sur le disque."))
+    }
+
+    /// Commande `get_chat_layer`.
+    pub fn get_chat_layer(&self) -> ChatLayerDto {
+        *lock(&self.chat_layer)
+    }
+
+    /// Commande `set_chat_layer { shown, x, y, w, h }` : borne la boîte, l'enregistre (`tchat.json`) puis la
+    /// transmet au moteur, qui lance le glissement si l'affichage change.
+    pub fn set_chat_layer(&self, layer: ChatLayerDto) -> Result<(), CommandError> {
+        let layer = layer.sanitized().map_err(|e| CommandError::new("tchat_invalide", e.to_string()))?;
+        *lock(&self.chat_layer) = layer;
+        self.overlay.set_layer(layer.shown, layer.rect());
+        lock(&self.engine).set_chat_layer(layer.shown, layer.rect());
+        self.overlay_wake.notify_one();
+        let json = serde_json::to_string(&layer).unwrap_or_default();
+        std::fs::write(&self.chat_layer_path, json)
+            .map_err(|_| CommandError::new("enregistrement", "Le réglage n'a pas pu être enregistré sur le disque."))
+    }
+
+    /// Minuterie du tchat à l'antenne : reçoit les messages et les retraits, redessine le panneau (4 fois par
+    /// seconde au plus) et fait avancer le glissement (toutes les 16 ms tant qu'il dure). Au repos, elle dort
+    /// jusqu'au prochain message ou changement. S'arrête quand le coeur est abandonné.
+    pub fn spawn_chat_overlay(self: &Arc<Self>) -> JoinHandle<()> {
+        use tokio::sync::broadcast::error::RecvError;
+        let weak: Weak<AppCore> = Arc::downgrade(self);
+        let mut messages = self.chat_state.subscribe_messages();
+        let mut removals = self.chat_state.subscribe_removals();
+        let wake = self.overlay_wake.clone();
+        tokio::spawn(async move {
+            let mut moving = false;
+            loop {
+                let Some(app) = weak.upgrade() else { break };
+                let wait = if moving {
+                    Duration::from_millis(16)
+                } else if app.overlay.pending() {
+                    Duration::from_millis(250)
+                } else {
+                    Duration::from_secs(3600)
+                };
+                drop(app);
+                tokio::select! {
+                    m = messages.recv() => match m {
+                        Ok(m) => { if let Some(app) = weak.upgrade() { app.overlay.push(m); } }
+                        Err(RecvError::Lagged(_)) => {}
+                        Err(RecvError::Closed) => break,
+                    },
+                    r = removals.recv() => match r {
+                        Ok(r) => { if let Some(app) = weak.upgrade() { app.overlay.remove(&r); } }
+                        Err(RecvError::Lagged(_)) => {}
+                        Err(RecvError::Closed) => break,
+                    },
+                    () = wake.notified() => {}
+                    () = tokio::time::sleep(wait) => {}
+                }
+                let Some(app) = weak.upgrade() else { break };
+                let now = std::time::Instant::now();
+                let engine = &app.engine;
+                app.overlay
+                    .render_if_due(now, |path, w, h| lock(engine).set_chat_image(path, w, h))
+                    .await;
+                moving = lock(&app.engine).tick_chat(now);
+            }
+        })
     }
 
     /// Met la première scène (Démarrage) à l'antenne si aucune n'y est : sans cela l'interface affiche une
@@ -1317,6 +1411,7 @@ impl AppCore {
         let token = generate_token();
         // Catalogue de badges : un échec laisse un catalogue vide, le tchat marche sans images.
         let catalog = self.chat_backend.badge_catalog().await.unwrap_or_default();
+        self.overlay.set_badge_urls(catalog.clone());
         self.chat_state.set_badge_catalog(catalog);
         let url = pairing_url(&host.to_string(), port, &token);
         let pairing = ChatPairingDto { qr_svg: qr_svg(&url), url };

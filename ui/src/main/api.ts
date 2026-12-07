@@ -230,6 +230,10 @@ export interface Api {
   listMusic(): Promise<string[]>;
   /** Commande `open_music_folder` : ouvre le dossier des musiques dans l'explorateur (créé au besoin). */
   openMusicFolder(): Promise<void>;
+  /** Commande `get_chat_layer` -> ChatLayer : tchat à l'antenne, affiché ou non, et sa boîte commune (masqué par défaut). */
+  getChatLayer(): Promise<ChatLayer>;
+  /** Commande `set_chat_layer { layer }` : enregistre l'état et la boîte (fractions du cadre), commune à toutes les scènes. */
+  setChatLayer(layer: ChatLayer): Promise<void>;
   /** Commande `get_pause_mute` -> { enabled } : « Couper le micro en Pause » (désactivé par défaut). */
   getPauseMute(): Promise<boolean>;
   /** Commande `set_pause_mute { enabled }` */
@@ -294,6 +298,8 @@ export function tauriApi(tauri: TauriGlobal): Api {
     listThemes: () => call('list_themes'),
     listMusic: () => call('list_music'),
     openMusicFolder: () => call('open_music_folder'),
+    getChatLayer: async () => normalizeChatLayer(await call<Partial<ChatLayer> | null>('get_chat_layer')),
+    setChatLayer: (layer) => call('set_chat_layer', { layer }),
     getPauseMute: async () => (await call<{ enabled?: boolean } | null>('get_pause_mute'))?.enabled === true,
     setPauseMute: (enabled) => call('set_pause_mute', { enabled }),
     setMuted: (channel, muted) => call('set_muted', { channel, muted }),
@@ -315,6 +321,30 @@ export function tauriApi(tauri: TauriGlobal): Api {
 export interface MockCall {
   cmd: string;
   args: unknown;
+}
+
+/** Tchat à l'antenne : affiché ou non, boîte commune à toutes les scènes (fractions du cadre). */
+export interface ChatLayer {
+  shown: boolean;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** Boîte par défaut : bas à gauche. */
+export const DEFAULT_CHAT_LAYER: ChatLayer = { shown: false, x: 0.02, y: 0.52, w: 0.26, h: 0.44 };
+
+/** Réponse de `get_chat_layer` : tout champ absent ou invalide retrouve sa valeur par défaut. */
+export function normalizeChatLayer(raw: Partial<ChatLayer> | null | undefined): ChatLayer {
+  const num = (v: unknown, d: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+  return {
+    shown: raw?.shown === true,
+    x: num(raw?.x, DEFAULT_CHAT_LAYER.x),
+    y: num(raw?.y, DEFAULT_CHAT_LAYER.y),
+    w: num(raw?.w, DEFAULT_CHAT_LAYER.w),
+    h: num(raw?.h, DEFAULT_CHAT_LAYER.h),
+  };
 }
 
 export interface MockOptions {
@@ -344,6 +374,8 @@ export interface MockOptions {
   sceneCount?: number;
   /** Fichiers du dossier des musiques (défaut : trois exemples ; liste vide : dossier vide). */
   musicFiles?: string[];
+  /** Tchat à l'antenne déjà affiché au démarrage. */
+  chatShown?: boolean;
 }
 
 export interface MockApi extends Api {
@@ -439,6 +471,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   let previewDetached = false;
   let micChoice: string | null = null;
   let pauseMute = false;
+  let chatLayer: ChatLayer = { ...DEFAULT_CHAT_LAYER, shown: o.chatShown === true };
   const muted: Record<Channel, boolean> = { Mic: false, Desktop: false, Music: false };
   let mockLevels = { available: true, mic: 0.5, desktop: 0.25, music: 0.4 };
   const musicFiles = o.musicFiles ?? ['Attente douce.mp3', 'Ambiance.ogg', 'Générique de fin.wav'];
@@ -473,6 +506,14 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     },
     async openMusicFolder() {
       log('open_music_folder');
+    },
+    async getChatLayer() {
+      log('get_chat_layer');
+      return { ...chatLayer };
+    },
+    async setChatLayer(layer) {
+      log('set_chat_layer', { layer });
+      chatLayer = { ...layer };
     },
     async getPauseMute() {
       log('get_pause_mute');
@@ -656,6 +697,7 @@ export function selectApi(): Api | null {
       mesuresIndisponibles: q.get('mesures') === 'nd',
       sceneCount: q.get('scenes') ? Number(q.get('scenes')) : undefined,
       musicFiles: q.get('musiques') === 'aucune' ? [] : undefined,
+      chatShown: q.get('tchat') === '1',
       pairingError: q.get('ipad') === 'erreur' ? 'Connexion à Twitch nécessaire : connectez-vous d\'abord.' : undefined,
       latencyMs: latency ? Number(latency) : 0,
     });

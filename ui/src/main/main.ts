@@ -1,4 +1,4 @@
-import { errorCode, errorMessage, selectApi, toError, type Api, type Channel, type Config, type ResultFrame, type Scene, type SceneItem, type StatsSnapshot, type Status, type ThemeInfo } from './api';
+import { DEFAULT_CHAT_LAYER, errorCode, errorMessage, selectApi, toError, type Api, type Channel, type ChatLayer, type Config, type ResultFrame, type Scene, type SceneItem, type StatsSnapshot, type Status, type ThemeInfo } from './api';
 import { formatCountdown, formatDuration, minutesFromSeconds, parseMinutes, secondsFromMinutes, DEFAULT_MINUTES } from './clock';
 import { ArmedConfirm } from './confirm';
 import { HANDLES, SNAP_PX, moveRect, resizeRect, snapMove, snapResize, type Handle, type Rect } from './geometry';
@@ -68,6 +68,9 @@ function main(): void {
   let state: State = initialState();
   let status: Status = { streaming: false, webcamPresent: true, loggedIn: true, currentScene: null, previewDetached: false };
   let statusKnown = false;
+  // Tchat à l'antenne : état commun à toutes les scènes (boîte dans le Plan, rang dans les calques).
+  let chat: ChatLayer = { ...DEFAULT_CHAT_LAYER };
+  let chatSelected = false;
 
   const app = $('app');
   const scenesNav = $('scenes');
@@ -126,7 +129,7 @@ function main(): void {
   // ---------------------------------------------------------------- mode
 
   function renderMode(): void {
-    const mode = status.streaming ? 'streaming' : state.selected !== null ? 'editing' : 'idle';
+    const mode = status.streaming ? 'streaming' : state.selected !== null || chatSelected ? 'editing' : 'idle';
     app.dataset.mode = mode;
     // « ON AIR » suit l'état réel du direct (status.streaming), jamais le clic sur le bouton.
     onAir.dataset.actif = String(status.streaming);
@@ -443,6 +446,18 @@ function main(): void {
     const focus = actif instanceof HTMLElement && calquesListe.contains(actif) ? Number(actif.closest<HTMLElement>('li')?.dataset.index ?? -1) : -1;
     const items = currentScene(state)?.items ?? [];
     calquesListe.replaceChildren();
+    if (chat.shown) {
+      // Le tchat est toujours au-dessus, dans toutes les scènes : rang fixe, sans Supprimer.
+      const li = el('li', 'calque calque-tchat');
+      const b = el('button', 'calque-bouton', 'Tchat');
+      b.type = 'button';
+      b.setAttribute('aria-label', 'Tchat : toutes les scènes');
+      b.addEventListener('click', () => {
+        if (!chatSelected) selectChat();
+      });
+      li.append(b, el('span', 'calque-detail', 'toutes les scènes'));
+      calquesListe.append(li);
+    }
     for (let i = items.length - 1; i >= 0; i -= 1) {
       const it = items[i]!;
       const li = el('li', 'calque');
@@ -463,7 +478,7 @@ function main(): void {
   /** Rang sélectionné : suit la sélection du Plan sans recréer la liste (le focus clavier reste en place). */
   function syncCalques(): void {
     for (const li of calquesListe.querySelectorAll<HTMLElement>(':scope > li')) {
-      const sel = Number(li.dataset.index) === state.selected;
+      const sel = li.classList.contains('calque-tchat') ? chatSelected : Number(li.dataset.index) === state.selected;
       if (sel) li.setAttribute('aria-current', 'true');
       else li.removeAttribute('aria-current');
       li.querySelector('.calque-bouton')!.setAttribute('aria-pressed', String(sel));
@@ -486,6 +501,7 @@ function main(): void {
       paintContent(e, it);
       cadre.append(e);
     });
+    renderChatBox();
     renderCalques();
     syncSelection();
     syncMusicTranche();
@@ -514,7 +530,9 @@ function main(): void {
 
   function select(index: number | null): void {
     flushText();
+    chatSelected = false;
     dispatch({ type: 'selectItem', index });
+    syncChatSelection();
     syncSelection();
     renderTools(true);
     renderMode();
@@ -580,9 +598,10 @@ function main(): void {
     if (ev.pointerType === 'mouse' && ev.button !== 0) return;
     if (drag) return;
     const target = ev.target as Element;
+    if (target.closest('.tchat-boite')) return;
     const itemEl = target.closest<HTMLElement>('.item');
     if (!itemEl) {
-      if (state.selected !== null) select(null);
+      if (state.selected !== null || chatSelected) select(null);
       return;
     }
     const index = Number(itemEl.dataset.index);
@@ -605,7 +624,7 @@ function main(): void {
   // Toucher le tapis autour du cadre désélectionne (le cadre peut être entièrement recouvert).
   const sceneZone = $('scene-zone');
   sceneZone.addEventListener('pointerdown', (ev) => {
-    if (ev.target === sceneZone && state.selected !== null) {
+    if (ev.target === sceneZone && (state.selected !== null || chatSelected)) {
       abortDrag();
       select(null);
     }
@@ -685,6 +704,190 @@ function main(): void {
     persist();
   });
 
+  // ---------------------------------------------------------------- tchat à l'antenne
+
+  const tchatBascule = $('tchat-bascule');
+  const chatRect = (): Rect => ({ x: chat.x, y: chat.y, w: chat.w, h: chat.h });
+  const chatEl = (): HTMLElement | null => cadre.querySelector<HTMLElement>(':scope > .tchat-boite');
+
+  function paintChatButton(): void {
+    (tchatBascule.querySelector('span') as HTMLElement).textContent = chat.shown ? 'Masquer le tchat' : 'Afficher le tchat';
+    tchatBascule.setAttribute('aria-pressed', String(chat.shown));
+  }
+
+  /** Boîte schématique du tchat : présente dans le Plan de chaque scène tant que le tchat est affiché, toujours au-dessus. */
+  function renderChatBox(): void {
+    chatEl()?.remove();
+    if (!chat.shown) return;
+    const e = el('div', 'tchat-boite');
+    e.dataset.kind = 'tchat';
+    e.tabIndex = 0;
+    e.setAttribute('role', 'button');
+    e.setAttribute('aria-label', 'Tchat : boîte commune à toutes les scènes');
+    const contenu = el('div', 'item-contenu');
+    contenu.append(el('span', 'etiquette', 'Tchat'));
+    e.append(contenu);
+    setGeometry(e, chatRect());
+    cadre.append(e);
+    syncChatSelection();
+  }
+
+  /** Poignées et état de sélection de la boîte du tchat. */
+  function syncChatSelection(): void {
+    const e = chatEl();
+    if (!e) return;
+    e.dataset.selected = String(chatSelected);
+    e.setAttribute('aria-pressed', String(chatSelected));
+    const has = e.querySelector('.poignee') !== null;
+    if (chatSelected && !has) {
+      for (const h of HANDLES) {
+        const p = el('div', 'poignee');
+        p.dataset.handle = h;
+        e.append(p);
+      }
+    } else if (!chatSelected && has) {
+      for (const p of e.querySelectorAll('.poignee')) p.remove();
+    }
+    syncCalques();
+  }
+
+  function selectChat(): void {
+    select(null);
+    chatSelected = true;
+    syncChatSelection();
+    renderTools(true);
+    renderMode();
+  }
+
+  /** Enregistre l'état commun ; en cas d'échec, l'état précédent est rétabli et l'erreur annoncée. */
+  async function saveChat(next: ChatLayer, previous: ChatLayer): Promise<void> {
+    try {
+      await api.setChatLayer(next);
+    } catch (e) {
+      chat = previous;
+      paintChatButton();
+      renderItems();
+      renderTools(true);
+      renderMode();
+      showError(e);
+    }
+  }
+
+  tchatBascule.addEventListener('click', () => {
+    const previous = chat;
+    chat = { ...chat, shown: !chat.shown };
+    if (!chat.shown) chatSelected = false;
+    paintChatButton();
+    renderChatBox();
+    renderCalques();
+    renderTools(true);
+    renderMode();
+    void saveChat(chat, previous);
+  });
+
+  interface ChatDrag {
+    id: number;
+    target: HTMLElement;
+    op: 'move' | Handle;
+    sx: number;
+    sy: number;
+    start: Rect;
+    fw: number;
+    fh: number;
+    moved: boolean;
+    raw: Rect;
+  }
+  let chatDrag: ChatDrag | null = null;
+
+  function endChatDrag(): void {
+    const d = chatDrag;
+    if (!d) return;
+    chatDrag = null;
+    const e = chatEl();
+    if (e) delete e.dataset.leve;
+    if (d.target.isConnected && d.target.hasPointerCapture(d.id)) d.target.releasePointerCapture(d.id);
+    showGuides([], []);
+  }
+
+  cadre.addEventListener('pointerdown', (ev) => {
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+    const target = ev.target as Element;
+    const e = target.closest<HTMLElement>('.tchat-boite');
+    if (!e || chatDrag || drag) return;
+    const handle = target.closest<HTMLElement>('.poignee')?.dataset.handle as Handle | undefined;
+    if (!chatSelected) selectChat();
+    const f = cadre.getBoundingClientRect();
+    const holder = handle ? (target.closest('.poignee') as HTMLElement) : e;
+    holder.setPointerCapture(ev.pointerId);
+    chatDrag = {
+      id: ev.pointerId, target: holder, op: handle ?? 'move', sx: ev.clientX, sy: ev.clientY,
+      start: chatRect(), fw: f.width, fh: f.height, moved: false, raw: chatRect(),
+    };
+  });
+
+  cadre.addEventListener('pointermove', (ev) => {
+    const d = chatDrag;
+    const e = chatEl();
+    if (!d || !e || ev.pointerId !== d.id) return;
+    const dx = ev.clientX - d.sx;
+    const dy = ev.clientY - d.sy;
+    if (!d.moved && Math.hypot(dx, dy) < DRAG_SLOP_PX) return;
+    d.moved = true;
+    e.dataset.leve = 'true';
+    d.raw = d.op === 'move' ? moveRect(d.start, dx / d.fw, dy / d.fh) : resizeRect(d.start, d.op, dx / d.fw, dy / d.fh);
+    setGeometry(e, d.raw);
+    const tolX = SNAP_PX / d.fw;
+    const tolY = SNAP_PX / d.fh;
+    const snap = d.op === 'move' ? snapMove(d.raw, tolX, tolY) : snapResize(d.raw, d.op, tolX, tolY);
+    showGuides(snap.guidesX, snap.guidesY);
+  });
+
+  cadre.addEventListener('pointerup', (ev) => {
+    const d = chatDrag;
+    const e = chatEl();
+    if (!d || ev.pointerId !== d.id) return;
+    if (e && d.moved) {
+      const tolX = SNAP_PX / d.fw;
+      const tolY = SNAP_PX / d.fh;
+      const snap = d.op === 'move' ? snapMove(d.raw, tolX, tolY) : snapResize(d.raw, d.op, tolX, tolY);
+      const previous = chat;
+      chat = { ...chat, ...snap.rect };
+      setGeometry(e, chatRect());
+      // Une seule écriture, à la fin du geste.
+      void saveChat(chat, previous);
+    }
+    endChatDrag();
+  });
+
+  const abortChat = (ev: PointerEvent): void => {
+    const d = chatDrag;
+    if (!d || ev.pointerId !== d.id) return;
+    const e = chatEl();
+    if (e) setGeometry(e, chatRect());
+    endChatDrag();
+  };
+  cadre.addEventListener('pointercancel', abortChat);
+  cadre.addEventListener('lostpointercapture', abortChat);
+
+  cadre.addEventListener('keydown', (ev) => {
+    const e = (ev.target as Element).closest<HTMLElement>('.tchat-boite');
+    if (!e || ev.target !== e) return;
+    if (ev.key === 'Enter' || ev.key === ' ') {
+      ev.preventDefault();
+      if (!chatSelected) selectChat();
+      return;
+    }
+    const arrows: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    const dir = arrows[ev.key];
+    if (!dir || !chatSelected) return;
+    ev.preventDefault();
+    const step = ev.shiftKey ? NUDGE_LARGE : NUDGE;
+    const previous = chat;
+    chat = { ...chat, ...moveRect(chatRect(), dir[0] * step, dir[1] * step) };
+    setGeometry(e, chatRect());
+    void saveChat(chat, previous);
+  });
+
   // ---------------------------------------------------------------- barre d'outils de l'élément
 
   const outilsAide = $('outils-aide');
@@ -705,8 +908,18 @@ function main(): void {
   /** `refill` : recopie la valeur du champ (changement de sélection) ; sinon on ne touche pas à la saisie en cours. */
   function renderTools(refill: boolean): void {
     const it = selectedItem();
-    outilsAide.hidden = !!it;
-    outilsActif.hidden = !it;
+    outilsAide.hidden = !!it || chatSelected;
+    outilsActif.hidden = !it && !chatSelected;
+    outilSupprimer.hidden = chatSelected;
+    if (chatSelected) {
+      // Le tchat n'a ni texte, ni miroir, ni menu, et ne se supprime pas : seul son nom est rappelé.
+      outilChamp.hidden = true;
+      outilMiroir.hidden = true;
+      themeAncre.hidden = true;
+      musiqueAncre.hidden = true;
+      outilLabel.textContent = 'Tchat';
+      return;
+    }
     if (!it) return;
     const k = it.kind;
     const editable = k.type === 'Text' || k.type === 'Countdown';
@@ -881,7 +1094,7 @@ function main(): void {
     if (open) {
       ev.preventDefault();
       closeMenu(open, true);
-    } else if (state.selected !== null) {
+    } else if (state.selected !== null || chatSelected) {
       // Échap désélectionne partout : utile quand un élément plein cadre recouvre l'aperçu.
       ev.preventDefault();
       abortDrag();
@@ -1989,6 +2202,8 @@ function main(): void {
       // Un état indisponible ne doit jamais empêcher le chargement des scènes : le sondage rattrapera.
       let statusError: unknown = null;
       themes = await api.listThemes().catch(() => []);
+      chat = await api.getChatLayer().catch(() => chat);
+      paintChatButton();
       const [scenes, initial] = await Promise.all([
         api.listScenes(),
         api.getStatus().catch((e: unknown) => {

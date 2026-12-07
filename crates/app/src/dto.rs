@@ -400,6 +400,38 @@ pub struct ThemeDto {
     pub posters: std::collections::BTreeMap<String, String>,
 }
 
+/// Tchat à l'antenne (`get_chat_layer` / `set_chat_layer`) : affiché ou non, et boîte commune à toutes les scènes
+/// (fractions du cadre).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, serde::Deserialize)]
+pub struct ChatLayerDto {
+    pub shown: bool,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+impl ChatLayerDto {
+    /// Masqué, boîte par défaut : x 2 %, y 52 %, largeur 26 %, hauteur 44 %.
+    pub const DEFAULT: ChatLayerDto = ChatLayerDto { shown: false, x: 0.02, y: 0.52, w: 0.26, h: 0.44 };
+    /// Taille minimale d'un côté de la boîte (fraction du cadre).
+    pub const MIN_SIDE: f64 = 0.05;
+
+    /// Valide et borne : une valeur non finie est refusée, la boîte est ramenée dans le cadre.
+    pub fn sanitized(self) -> Result<ChatLayerDto, ValidationError> {
+        if ![self.x, self.y, self.w, self.h].iter().all(|v| v.is_finite()) {
+            return invalid("La boîte du tchat contient une valeur qui n'est pas un nombre valide.".to_string());
+        }
+        let w = self.w.clamp(Self::MIN_SIDE, 1.0);
+        let h = self.h.clamp(Self::MIN_SIDE, 1.0);
+        Ok(ChatLayerDto { shown: self.shown, x: self.x.clamp(0.0, 1.0 - w), y: self.y.clamp(0.0, 1.0 - h), w, h })
+    }
+
+    pub fn rect(&self) -> studio_core::scene::Transform {
+        studio_core::scene::Transform { x: self.x as f32, y: self.y as f32, w: self.w as f32, h: self.h as f32 }
+    }
+}
+
 /// `get_pause_mute` : « Couper le micro en Pause ».
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

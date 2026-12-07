@@ -215,6 +215,12 @@ struct RecEngine {
 }
 
 impl StreamEngine for RecEngine {
+    fn set_chat_layer(&mut self, shown: bool, rect: Transform) {
+        self.inner.set_chat_layer(shown, rect)
+    }
+    fn tick_chat(&mut self, now: std::time::Instant) -> bool {
+        self.inner.tick_chat(now)
+    }
     fn apply_scene(&mut self, s: &Scene) -> Result<(), EngineError> {
         self.inner.apply_scene(s)
     }
@@ -421,6 +427,7 @@ struct Env {
     ticks: Arc<AtomicUsize>,
     texts: Arc<Mutex<Vec<String>>>,
     fonts: Arc<Mutex<Vec<studio_engine::AppliedText>>>,
+    chat: Arc<Mutex<studio_engine::ChatRecord>>,
     dir: PathBuf,
 }
 
@@ -476,6 +483,7 @@ fn env_in(dir: PathBuf, o: Opts) -> Env {
     };
     let texts = inner.countdown_texts_handle();
     let fonts = inner.text_fonts_handle();
+    let chat_rec = inner.chat_handle();
     let engine = RecEngine { inner, started: started.clone(), starts: starts.clone(), ticks: ticks.clone(), fail_start: o.fail_start };
     let chat = Arc::new(FakeChat { catalog: Mutex::new(Ok(HashMap::new())) });
     let mut deps = AppDeps::new(
@@ -491,7 +499,7 @@ fn env_in(dir: PathBuf, o: Opts) -> Env {
     deps.settings.chat_host = Some(IpAddr::V4(Ipv4Addr::LOCALHOST));
     deps.settings.chat_port = 0;
     deps.settings.builtin_theme_dirs = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../themes")];
-    Env { app: Arc::new(AppCore::new(deps)), twitch, store, clock, started, starts, ticks, texts, fonts, dir }
+    Env { app: Arc::new(AppCore::new(deps)), twitch, store, clock, started, starts, ticks, texts, fonts, chat: chat_rec, dir }
 }
 
 fn scene_dto(name: &str) -> SceneDto {
@@ -1905,4 +1913,53 @@ async fn un_audio_json_illisible_ou_hors_bornes_donne_les_valeurs_par_defaut() {
     std::fs::write(dir.join("audio.json"), "pas du json").unwrap();
     let e = env_in(dir, Opts::default());
     assert_eq!(e.app.get_volume(ChannelDto::Music), 1.0);
+}
+
+#[tokio::test]
+async fn le_tchat_a_l_antenne_est_masque_par_defaut_avec_la_boite_commune() {
+    let e = env(Opts::default());
+    let l = e.app.get_chat_layer();
+    assert!(!l.shown);
+    assert_eq!((l.x, l.y, l.w, l.h), (0.02, 0.52, 0.26, 0.44));
+    assert!(!e.dir.join("tchat.json").exists(), "rien d'enregistré tant que rien n'a changé");
+    let rec = e.chat.lock().unwrap();
+    assert_eq!(rec.layer_calls.last().map(|c| c.0), Some(false), "le moteur reçoit l'état initial");
+}
+
+#[tokio::test]
+async fn le_tchat_a_l_antenne_est_enregistre_borne_et_reste_apres_un_redemarrage() {
+    let e = env(Opts::default());
+    let want = ChatLayerDto { shown: true, x: 0.1, y: 0.2, w: 0.3, h: 0.4 };
+    e.app.set_chat_layer(want).unwrap();
+    assert_eq!(e.app.get_chat_layer(), want);
+    {
+        let rec = e.chat.lock().unwrap();
+        let (shown, t) = rec.layer_calls.last().copied().unwrap();
+        assert!(shown);
+        assert_eq!(t, Transform { x: 0.1, y: 0.2, w: 0.3, h: 0.4 });
+    }
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(e.dir.join("tchat.json")).unwrap()).unwrap();
+    assert_eq!(v["shown"], json!(true));
+    // Hors cadre : ramené dans l'image, taille minimale gardée.
+    e.app.set_chat_layer(ChatLayerDto { shown: true, x: 0.9, y: -4.0, w: 0.5, h: 0.0 }).unwrap();
+    let l = e.app.get_chat_layer();
+    assert!(l.x + l.w <= 1.0 + 1e-6 && l.y >= 0.0 && l.h >= 0.05, "{l:?}");
+    // Valeurs absurdes refusées sans rien changer.
+    let before = e.app.get_chat_layer();
+    assert!(e.app.set_chat_layer(ChatLayerDto { shown: true, x: f64::NAN, y: 0.0, w: 0.3, h: 0.3 }).is_err());
+    assert_eq!(e.app.get_chat_layer(), before);
+    // Redémarrage sur les mêmes fichiers.
+    let again = env_in(e.dir.clone(), Opts::default());
+    assert_eq!(again.app.get_chat_layer(), before);
+    assert_eq!(again.chat.lock().unwrap().layer_calls.last().map(|c| c.0), Some(true));
+}
+
+#[tokio::test]
+async fn un_fichier_tchat_illisible_vaut_masque_et_boite_par_defaut() {
+    let dir = temp_dir();
+    std::fs::write(dir.join("tchat.json"), "{pas du json").unwrap();
+    let e = env_in(dir, Opts::default());
+    let l = e.app.get_chat_layer();
+    assert!(!l.shown);
+    assert_eq!((l.x, l.w), (0.02, 0.26));
 }

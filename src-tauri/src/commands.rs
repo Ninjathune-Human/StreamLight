@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use studio_app::{
     AppHost, ChannelDto, ChatPairingDto, CommandError, ConfigDto, DeviceCodeDto, LevelsDto, LoginPollDto, MicrophonesDto,
-    PauseMuteDto, PreviewWindowDto, SceneDto, StatsDto, StatusDto, ThemeDto, WebcamsDto,
+    ChatLayerDto, PauseMuteDto, PreviewWindowDto, SceneDto, StatsDto, StatusDto, ThemeDto, WebcamsDto,
 };
 use tauri::{Manager, State};
 
@@ -217,6 +217,16 @@ fn open_folder(_dir: &std::path::Path) -> Result<(), CommandError> {
 }
 
 #[tauri::command]
+async fn get_chat_layer(host: State<'_, Arc<AppHost>>) -> Result<ChatLayerDto, CommandError> {
+    host.inner().get_chat_layer()
+}
+
+#[tauri::command]
+async fn set_chat_layer(host: State<'_, Arc<AppHost>>, layer: ChatLayerDto) -> Result<(), CommandError> {
+    host.inner().set_chat_layer(layer)
+}
+
+#[tauri::command]
 async fn get_pause_mute(host: State<'_, Arc<AppHost>>) -> Result<PauseMuteDto, CommandError> {
     host.inner().get_pause_mute()
 }
@@ -420,6 +430,8 @@ pub fn install<R: tauri::Runtime>(builder: tauri::Builder<R>, host: Arc<AppHost>
         list_themes,
         list_music,
         open_music_folder,
+        get_chat_layer,
+        set_chat_layer,
         get_pause_mute,
         set_pause_mute,
     ])

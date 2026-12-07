@@ -60,6 +60,11 @@ impl ChatOverlay {
         }
     }
 
+    /// Adresses des badges du catalogue de Twitch (clés `"<set_id>/<id>"`).
+    pub fn set_badge_urls(&self, urls: std::collections::HashMap<String, String>) {
+        self.cache.set_badge_urls(urls);
+    }
+
     /// Nouveau message : il sera dessiné au prochain rendu.
     pub fn push(&self, message: ChatMessage) {
         let mut s = lock(&self.state);
@@ -85,6 +90,12 @@ impl ChatOverlay {
         if s.messages.len() != before {
             s.dirty = true;
         }
+    }
+
+    /// Vrai quand un rendu attend (panneau affiché et contenu changé).
+    pub fn pending(&self) -> bool {
+        let s = lock(&self.state);
+        s.shown && s.dirty
     }
 
     pub fn len(&self) -> usize {

@@ -490,7 +490,27 @@ h1, h2, p, dl, dd { margin: 0; }
 /* Plan et Résultat */
 .vue-entete { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-block-size: 48px; flex: none; }
 .vue-entete .rubrique { margin: 0; }
+.vue-actions { display: flex; align-items: center; gap: 8px; }
 #resultat-detacher { min-inline-size: 8.5rem; }
+/* Largeur fixe : « Afficher le tchat » et « Masquer le tchat » occupent la même place. */
+#tchat-bascule { inline-size: 10.5rem; }
+/* Étroit (iPhone) : les deux boutons de l'en-tête et le titre tiennent sur une ligne. */
+@media (max-width: 480px) {
+  #tchat-bascule { inline-size: 8.75rem; padding-inline: 8px; }
+  #resultat-detacher { min-inline-size: 0; }
+  .vue-actions { gap: 6px; }
+}
+/* Boîte du tchat à l'antenne dans le Plan : schématique, au-dessus de tous les éléments, la même dans chaque scène. */
+.tchat-boite {
+  position: absolute; z-index: 3; touch-action: none; cursor: grab; outline: 0; box-sizing: border-box;
+  background: rgba(18, 19, 21, .74); border: 1px dashed var(--toile-texte); border-radius: 8px;
+  color: var(--toile-texte); -webkit-tap-highlight-color: transparent;
+}
+.tchat-boite:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.tchat-boite[data-selected="true"] { box-shadow: 0 0 0 2px var(--selection); }
+.tchat-boite[data-leve="true"] { cursor: grabbing; box-shadow: 0 0 0 2px var(--selection), 0 18px 40px rgba(0, 0, 0, .55); }
+.tchat-boite::before { content: ""; position: absolute; inset-block: min(0px, calc((100% - 44px) / 2)); inset-inline: min(0px, calc((100% - 44px) / 2)); }
+.tchat-boite .item-contenu { border-radius: inherit; font-size: .875rem; }
 .resultat-cadre { display: grid; place-items: center; text-align: center; }
 .resultat-etat { margin: 0; padding: 12px 16px; color: var(--toile-texte); font-size: .875rem; line-height: 1.4; max-inline-size: 36ch; }
 .resultat-etat:empty { display: none; }

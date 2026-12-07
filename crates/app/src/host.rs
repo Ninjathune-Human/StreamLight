@@ -257,6 +257,7 @@ impl AppHost {
         // Le moteur reçoit la scène que l'interface affiche, et les comptes à rebours se mettent à jour chaque seconde.
         core.apply_initial_scene();
         drop(core.spawn_countdown_tick(Duration::from_secs(1)));
+        drop(core.spawn_chat_overlay());
         // La tâche de relevé vit autant que le processus.
         drop(core.spawn_viewer_poll(core.settings().viewer_poll_interval));
         if core.get_status().await.logged_in {
@@ -309,6 +310,16 @@ impl AppHost {
     /// Commande `open_music_folder` : crée le dossier et renvoie son chemin (l'ouverture est faite par `src-tauri`).
     pub fn open_music_folder(&self) -> Result<std::path::PathBuf, CommandError> {
         self.core()?.open_music_folder()
+    }
+
+    /// Commande `get_chat_layer`.
+    pub fn get_chat_layer(&self) -> Result<crate::dto::ChatLayerDto, CommandError> {
+        Ok(self.core()?.get_chat_layer())
+    }
+
+    /// Commande `set_chat_layer { shown, x, y, w, h }`.
+    pub fn set_chat_layer(&self, layer: crate::dto::ChatLayerDto) -> Result<(), CommandError> {
+        self.core()?.set_chat_layer(layer)
     }
 
     /// Commande `get_pause_mute`.

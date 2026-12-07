@@ -3441,3 +3441,138 @@ test('musique : un scenes.json existant sans musique ne montre aucune tranche ni
   await expect(page.locator('.vignette-musique')).toHaveCount(0);
   await expect(page.locator('#calques .calque-bouton', { hasText: 'Musique' })).toHaveCount(0);
 });
+
+// ---------------------------------------------------------------------------
+// Tchat à l'antenne (bouton, boîte commune dans le Plan, rang dans les calques)
+
+const bascule = (page: Page) => page.locator('#tchat-bascule');
+const boite = (page: Page) => page.locator('#cadre .tchat-boite');
+const rangTchat = (page: Page) => page.locator('#calques > li.calque-tchat');
+const chatCalls = (page: Page) => calls(page, 'set_chat_layer');
+type Layer = { shown: boolean; x: number; y: number; w: number; h: number };
+
+test('tchat : le bouton est à gauche de Détacher, de largeur fixe, et bascule Afficher / Masquer', async ({ page }) => {
+  await open(page);
+  await expect(bascule(page)).toHaveText('Afficher le tchat');
+  await expect(bascule(page)).toHaveAttribute('aria-pressed', 'false');
+  const gauche = await docBox(bascule(page));
+  const detacher = await docBox(page.locator('#resultat-detacher'));
+  expect(gauche.x + gauche.width).toBeLessThanOrEqual(detacher.x);
+  expect(Math.abs(gauche.y - detacher.y)).toBeLessThan(4);
+  const largeurMasque = gauche.width;
+  await bascule(page).click();
+  await expect(bascule(page)).toHaveText('Masquer le tchat');
+  await expect(bascule(page)).toHaveAttribute('aria-pressed', 'true');
+  expect((await docBox(bascule(page))).width).toBe(largeurMasque);
+  expect(((await chatCalls(page)).at(-1)!.args as { layer: Layer }).layer).toMatchObject({ shown: true, x: 0.02, y: 0.52, w: 0.26, h: 0.44 });
+  await bascule(page).click();
+  await expect(bascule(page)).toHaveText('Afficher le tchat');
+  expect(((await chatCalls(page)).at(-1)!.args as { layer: Layer }).layer.shown).toBe(false);
+  expect((await hit(bascule(page))).height).toBeGreaterThanOrEqual(43.9);
+});
+
+test('tchat : masqué, rien dans le Plan ni dans les calques ; affiché, la boîte et le rang « Tchat » apparaissent', async ({ page }) => {
+  await open(page);
+  await expect(boite(page)).toHaveCount(0);
+  await expect(rangTchat(page)).toHaveCount(0);
+  await bascule(page).click();
+  await expect(boite(page)).toBeVisible();
+  const g = await boite(page).evaluate((e) => [e.style.left, e.style.top, e.style.width, e.style.height]);
+  expect(g).toEqual(['2%', '52%', '26%', '44%']);
+  await expect(rangTchat(page)).toHaveCount(1);
+  await expect(page.locator('#calques > li').first()).toHaveClass(/calque-tchat/);
+  await expect(rangTchat(page).locator('.calque-bouton')).toHaveText('Tchat');
+  await expect(rangTchat(page).locator('.calque-detail')).toHaveText('toutes les scènes');
+  // Toujours au-dessus des éléments de la scène.
+  const z = await page.evaluate(() => {
+    const b = document.querySelector('#cadre .tchat-boite') as HTMLElement;
+    const zs = [...document.querySelectorAll<HTMLElement>('#cadre .item')].map((e) => Number(getComputedStyle(e).zIndex) || 0);
+    return [Number(getComputedStyle(b).zIndex) || 0, Math.max(...zs)];
+  });
+  expect(z[0]).toBeGreaterThan(z[1]!);
+  // Pas dans les vignettes.
+  await expect(page.locator('#scenes .tchat-boite, #scenes [data-kind="tchat"]')).toHaveCount(0);
+});
+
+test('tchat : affiché au démarrage quand l\'état enregistré le dit, et même géométrie dans chaque scène', async ({ page }) => {
+  await open(page, '?tchat=1');
+  await expect(bascule(page)).toHaveAttribute('aria-pressed', 'true');
+  await expect(boite(page)).toBeVisible();
+  const avant = await boite(page).evaluate((e) => e.getAttribute('style'));
+  await sceneBtn(page, 'Jeu').click();
+  await expect(boite(page)).toBeVisible();
+  expect(await boite(page).evaluate((e) => e.getAttribute('style'))).toBe(avant);
+  await sceneBtn(page, 'Pause').click();
+  expect(await boite(page).evaluate((e) => e.getAttribute('style'))).toBe(avant);
+  // Les rangs ordinaires restent ceux de la scène, sous « Tchat ».
+  await expect(page.locator('#calques > li:not(.calque-tchat)')).not.toHaveCount(0);
+});
+
+test('tchat : glisser la boîte l\'enregistre une seule fois, à la fin du geste, pour toutes les scènes', async ({ page }) => {
+  await open(page, '?tchat=1');
+  const avant = (await chatCalls(page)).length;
+  const b = await box(boite(page));
+  const cx = b.x + b.width / 2;
+  const cy = b.y + b.height / 2;
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + 40, cy - 30, { steps: 5 });
+  await page.mouse.move(cx + 80, cy - 60, { steps: 5 });
+  expect((await chatCalls(page)).length, 'rien n\'est enregistré pendant le geste').toBe(avant);
+  await page.mouse.up();
+  const apres = await chatCalls(page);
+  expect(apres.length).toBe(avant + 1);
+  const l = (apres.at(-1)!.args as { layer: Layer }).layer;
+  expect(l.shown).toBe(true);
+  expect(l.x).toBeGreaterThan(0.02);
+  expect(l.y).toBeLessThan(0.52);
+  expect(l.w).toBeCloseTo(0.26, 5);
+  // La nouvelle place vaut pour la scène suivante.
+  await sceneBtn(page, 'Jeu').click();
+  const g = await boite(page).evaluate((e) => parseFloat(e.style.left) / 100);
+  expect(g).toBeCloseTo(l.x, 3);
+});
+
+test('tchat : une poignée redimensionne la boîte et la boîte reste dans le cadre', async ({ page }) => {
+  await open(page, '?tchat=1');
+  await boite(page).click();
+  const se = boite(page).locator('.poignee[data-handle="se"]');
+  const p = await box(se);
+  await page.mouse.move(p.x + p.width / 2, p.y + p.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(p.x + 400, p.y + 400, { steps: 6 });
+  await page.mouse.up();
+  const l = ((await chatCalls(page)).at(-1)!.args as { layer: Layer }).layer;
+  expect(l.w).toBeGreaterThan(0.26);
+  expect(l.x + l.w).toBeLessThanOrEqual(1 + 1e-9);
+  expect(l.y + l.h).toBeLessThanOrEqual(1 + 1e-9);
+});
+
+test('tchat : le rang se sélectionne, aucun Supprimer, et Suppr ne retire pas la boîte', async ({ page }) => {
+  await open(page, '?tchat=1');
+  await rangTchat(page).locator('.calque-bouton').click();
+  await expect(rangTchat(page)).toHaveAttribute('aria-current', 'true');
+  await expect(boite(page)).toHaveAttribute('data-selected', 'true');
+  await expect(page.locator('#outil-supprimer')).toBeHidden();
+  await expect(page.locator('#outils-actif')).toBeVisible();
+  await expect(page.locator('#outil-label')).toHaveText('Tchat');
+  const avant = (await calls(page, 'save_scene')).length;
+  await page.keyboard.press('Delete');
+  await expect(boite(page)).toBeVisible();
+  expect((await calls(page, 'save_scene')).length).toBe(avant);
+  // Sélectionner un élément du Plan désélectionne le tchat, et inversement.
+  await selectItem(page, 'text');
+  await expect(boite(page)).toHaveAttribute('data-selected', 'false');
+  await expect(rangTchat(page)).not.toHaveAttribute('aria-current', 'true');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#cadre .item[data-selected="true"]')).toHaveCount(0);
+});
+
+test('tchat : masquer le tchat retire la boîte et le rang, même sélectionnés', async ({ page }) => {
+  await open(page, '?tchat=1');
+  await rangTchat(page).locator('.calque-bouton').click();
+  await bascule(page).click();
+  await expect(boite(page)).toHaveCount(0);
+  await expect(rangTchat(page)).toHaveCount(0);
+  await expect(page.locator('#outil-supprimer')).toBeHidden();
+});
