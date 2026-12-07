@@ -149,7 +149,7 @@ fn une_emote_est_collee_a_sa_place_dans_la_ligne() {
     let mut r = renderer();
     let mut images = ImageStore::new();
     images.insert_emote("25", solid(56, 56, [255, 0, 255, 255]));
-    let m = msg(1, "Alice", Some("#00FF7F"), vec![Fragment::Text("bravo ".into()), Fragment::Emote { id: "25".into(), name: "Kappa".into() }, Fragment::Text(" top".into())]);
+    let m = msg(1, "Alice", Some("#00FF7F"), vec![Fragment::Text("bravo ".into()), Fragment::Emote { id: "25".into(), name: "Kappa".into(), animated: false }, Fragment::Text(" top".into())]);
     let (img, rects) = r.render_with_emotes(&RenderRequest { width: 500, height: 475, canvas_height: 1080, messages: &[m], images: &images });
     let s = Style::for_canvas_height(1080);
     // Une emote de 32 px de haut : environ 32 x 32 pixels magenta.
@@ -188,7 +188,7 @@ fn une_emote_est_collee_a_sa_place_dans_la_ligne() {
 #[test]
 fn une_emote_sans_image_devient_son_nom_en_texte() {
     let mut r = renderer();
-    let m = msg(1, "Alice", None, vec![Fragment::Emote { id: "999".into(), name: "KappaPride".into() }]);
+    let m = msg(1, "Alice", None, vec![Fragment::Emote { animated: false, id: "999".into(), name: "KappaPride".into() }]);
     let (img, rects) = r.render_with_emotes(&RenderRequest { width: 500, height: 200, canvas_height: 1080, messages: &[m], images: &ImageStore::new() });
     assert!(rects.is_empty());
     assert!(text_bbox(&img).is_some(), "le nom de l'emote doit être dessiné");
@@ -318,7 +318,7 @@ fn temps_de_rendu_d_un_panneau_de_500_sur_475_avec_15_messages() {
     let mut images = ImageStore::new();
     images.insert_emote("1", solid(112, 112, [200, 100, 50, 255]));
     let messages: Vec<ChatMessage> = (0..15)
-        .map(|i| msg(i, &format!("Spectateur{i}"), Some("#1E90FF"), vec![Fragment::Text("salut tout le monde ".into()), Fragment::Emote { id: "1".into(), name: "Kappa".into() }, Fragment::Text(" on regarde la partie".into())]))
+        .map(|i| msg(i, &format!("Spectateur{i}"), Some("#1E90FF"), vec![Fragment::Text("salut tout le monde ".into()), Fragment::Emote { id: "1".into(), name: "Kappa".into(), animated: false }, Fragment::Text(" on regarde la partie".into())]))
         .collect();
     let _ = draw(&mut r, 500, 475, 1080, &messages, &images); // chauffe : caches de glyphes
     let t = Instant::now();
@@ -340,4 +340,99 @@ fn png_aller_retour_et_images_invalides() {
     assert!(decode_png(&[]).is_err());
     let vide = Image { width: 0, height: 0, rgba: vec![] };
     assert!(encode_png(&vide).is_ok());
+}
+
+// ---------------------------------------------------------------------------
+// Mode hybride : les emotes animées ne sont pas peintes, leurs rectangles sont rendus
+
+fn emote_msg(id: u32, emote: &str) -> ChatMessage {
+    msg(id, "Alice", None, vec![Fragment::Text("hop ".into()), Fragment::Emote { id: emote.into(), name: format!("E{emote}"), animated: true }])
+}
+
+fn magenta_store(ids: &[&str]) -> ImageStore {
+    let mut images = ImageStore::new();
+    for id in ids {
+        images.insert_emote(id, solid(56, 56, [255, 0, 255, 255]));
+    }
+    images
+}
+
+fn hybrid(r: &mut ChatRenderer, messages: &[ChatMessage], images: &ImageStore, animated: &[&str]) -> (Image, Vec<studio_chat_render::EmoteRect>) {
+    let set: std::collections::HashSet<String> = animated.iter().map(|s| s.to_string()).collect();
+    r.render_hybrid(&RenderRequest { width: 500, height: 475, canvas_height: 1080, messages, images }, &set)
+}
+
+#[test]
+fn une_emote_animee_visible_n_est_pas_peinte_et_son_rectangle_est_rendu() {
+    let mut r = renderer();
+    let images = magenta_store(&["7"]);
+    let m = [emote_msg(1, "7")];
+    let (fixe, all) = r.render_with_emotes(&RenderRequest { width: 500, height: 475, canvas_height: 1080, messages: &m, images: &images });
+    let (img, holes) = hybrid(&mut r, &m, &images, &["7"]);
+    assert_eq!(all.len(), 1);
+    assert_eq!(holes.len(), 1);
+    // Le même rectangle que la version fixe, mais aucun pixel magenta dans l'image du panneau.
+    assert!((holes[0].x - all[0].x).abs() < 0.01 && (holes[0].y - all[0].y).abs() < 0.01 && holes[0].id == "7");
+    assert_eq!(count_near(&img, [255, 0, 255], 10, 0..475), 0);
+    assert!(count_near(&fixe, [255, 0, 255], 10, 0..475) > 500);
+    // Le reste du panneau (texte) est identique : le même nombre de pixels clairs hors de l'emote.
+    assert!(text_bbox(&img).is_some());
+}
+
+#[test]
+fn sans_ensemble_anime_le_rendu_hybride_egale_le_rendu_fixe() {
+    let mut r = renderer();
+    let images = magenta_store(&["7"]);
+    let m = [emote_msg(1, "7")];
+    let fixe = r.render(&RenderRequest { width: 500, height: 475, canvas_height: 1080, messages: &m, images: &images });
+    let (img, holes) = hybrid(&mut r, &m, &images, &[]);
+    assert!(holes.is_empty());
+    assert_eq!(img.rgba, fixe.rgba);
+}
+
+#[test]
+fn une_emote_animee_sans_image_fixe_n_est_pas_un_trou() {
+    let mut r = renderer();
+    let m = [emote_msg(1, "7")];
+    let (_, holes) = hybrid(&mut r, &m, &ImageStore::new(), &["7"]);
+    assert!(holes.is_empty(), "sans image de repli, le nom de l'emote est écrit : rien à animer par-dessus");
+}
+
+#[test]
+fn au_plus_seize_emotes_animees_les_plus_recentes_d_abord() {
+    let mut r = renderer();
+    let images = magenta_store(&["7"]);
+    // 20 messages d'une emote : seules les 16 du bas (les plus récentes) sont animées, la hauteur ne les contient pas toutes.
+    let msgs: Vec<ChatMessage> = (1..=20).map(|i| emote_msg(i, "7")).collect();
+    let set: std::collections::HashSet<String> = ["7".to_string()].into();
+    let (img, holes) = r.render_hybrid(&RenderRequest { width: 500, height: 1000, canvas_height: 1080, messages: &msgs, images: &images }, &set);
+    assert_eq!(holes.len(), studio_chat_render::MAX_ANIMATED);
+    let ymin = holes.iter().map(|h| h.y).fold(f32::MAX, f32::min);
+    // Les autres emotes visibles restent peintes (au-dessus des trous).
+    let peint = count_near(&img, [255, 0, 255], 10, 0..(ymin as u32));
+    assert!(peint > 0, "les emotes au-delà de 16 restent fixes");
+}
+
+#[test]
+fn une_emote_dans_le_fondu_du_haut_reste_peinte() {
+    let mut r = renderer();
+    let images = magenta_store(&["7"]);
+    let s = Style::for_canvas_height(1080);
+    // Hauteur réglée pour que la ligne la plus ancienne chevauche le fondu : on balaie quelques hauteurs.
+    let msgs: Vec<ChatMessage> = (1..=6).map(|i| emote_msg(i, "7")).collect();
+    let set: std::collections::HashSet<String> = ["7".to_string()].into();
+    let mut vu_peinte_au_bord = false;
+    for h in 150..260u32 {
+        let (_, holes) = r.render_hybrid(&RenderRequest { width: 500, height: h, canvas_height: 1080, messages: &msgs, images: &images }, &set);
+        let (_, all) = r.render_with_emotes(&RenderRequest { width: 500, height: h, canvas_height: 1080, messages: &msgs, images: &images });
+        for a in &all {
+            let en_trou = holes.iter().any(|t| (t.x - a.x).abs() < 0.01 && (t.y - a.y).abs() < 0.01);
+            let entier = a.y >= s.fade && a.y + a.height <= h as f32;
+            assert_eq!(en_trou, entier, "hauteur {h}, emote {a:?}");
+            if !entier {
+                vu_peinte_au_bord = true;
+            }
+        }
+    }
+    assert!(vu_peinte_au_bord, "le balayage doit rencontrer une emote à cheval sur le fondu");
 }

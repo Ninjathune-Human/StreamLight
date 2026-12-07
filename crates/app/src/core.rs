@@ -444,7 +444,15 @@ impl AppCore {
             },
         ));
         let overlay_dir = deps.scenes_path.with_file_name("cache").join("tchat");
-        let overlay = Arc::new(crate::chat_overlay::ChatOverlay::new(overlay_cache, overlay_dir, (1920, 1080)));
+        let gif_fetcher: Arc<dyn crate::chat_images::ImageFetcher> = match crate::chat_images::HttpFetcher::new(Duration::from_secs(5)) {
+            Ok(f) => Arc::new(f),
+            Err(_) => Arc::new(crate::chat_images::NoFetcher),
+        };
+        let gifs = {
+            let catalog = studio_twitch::ImageCatalog::default();
+            crate::chat_gifs::GifCache::new(gif_fetcher, Arc::new(move |id: &str| catalog.emote_animated_url(id)), overlay_dir.join("gif"))
+        };
+        let overlay = Arc::new(crate::chat_overlay::ChatOverlay::new(overlay_cache, overlay_dir, (1920, 1080)).with_gifs(Arc::new(gifs)));
         overlay.set_layer(chat_layer.shown, chat_layer.rect());
         let mut engine = deps.engine;
         engine.set_chat_layer(chat_layer.shown, chat_layer.rect());
@@ -654,6 +662,17 @@ impl AppCore {
             .map_err(|_| CommandError::new("enregistrement", "Le réglage n'a pas pu être enregistré sur le disque."))
     }
 
+    /// Mode du tchat : emotes animées (défaut) ou économe (emotes fixes peintes). Le changement relance un rendu.
+    pub fn set_chat_mode(&self, mode: crate::chat_overlay::ChatMode) {
+        self.overlay.set_mode(mode);
+        self.overlay_wake.notify_one();
+    }
+
+    /// Mode courant du tchat.
+    pub fn chat_mode(&self) -> crate::chat_overlay::ChatMode {
+        self.overlay.mode()
+    }
+
     /// Minuterie du tchat à l'antenne : reçoit les messages et les retraits, redessine le panneau (4 fois par
     /// seconde au plus) et fait avancer le glissement (toutes les 16 ms tant qu'il dure). Au repos, elle dort
     /// jusqu'au prochain message ou changement. S'arrête quand le coeur est abandonné.
@@ -693,7 +712,7 @@ impl AppCore {
                 let now = std::time::Instant::now();
                 let engine = &app.engine;
                 app.overlay
-                    .render_if_due(now, |path, w, h| lock(engine).set_chat_image(path, w, h))
+                    .render_if_due(now, |panel| crate::chat_overlay::apply_to_engine(&mut **lock(engine), panel))
                     .await;
                 moving = lock(&app.engine).tick_chat(now);
             }

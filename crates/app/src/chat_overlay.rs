@@ -7,9 +7,12 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use studio_chat_render::{encode_png, ChatRenderer, RenderRequest};
-use studio_core::chat::{ChatMessage, ChatRemoval};
+use studio_core::chat::{ChatMessage, ChatRemoval, Fragment};
 use studio_core::scene::Transform;
+use studio_engine::chat_layer::ChatEmoteSlot;
+use studio_engine::StreamEngine;
 
+use crate::chat_gifs::GifCache;
 use crate::chat_images::ImageCache;
 
 /// Cadence maximale des rendus.
@@ -17,11 +20,42 @@ pub const MAX_RENDERS_PER_SECOND: u32 = 4;
 /// Nombre de messages gardés (le panneau n'en montre que ce qui tient).
 pub const MAX_MESSAGES: usize = 15;
 
+/// Mode du tchat : emotes animées par-dessus le panneau, ou emotes fixes peintes dans le panneau (économe).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatMode {
+    Animated,
+    Economy,
+}
+
+/// Un panneau rendu, prêt pour le moteur : fichier PNG, taille, et emotes animées à poser par-dessus (rectangles
+/// en pixels du panneau).
+#[derive(Debug, Clone)]
+pub struct RenderedPanel {
+    pub path: PathBuf,
+    pub width: u32,
+    pub height: u32,
+    pub emotes: Vec<ChatEmoteSlot>,
+}
+
+/// Donne le panneau au moteur sans jamais laisser une emote manquante : quand des GIF apparaissent, ils sont posés
+/// AVANT le panneau troué (ils recouvrent d'abord les emotes fixes de l'ancienne image) ; quand ils disparaissent,
+/// le panneau qui les peint est posé AVANT leur retrait.
+pub fn apply_to_engine(engine: &mut dyn StreamEngine, panel: RenderedPanel) {
+    if panel.emotes.is_empty() {
+        engine.set_chat_image(panel.path, panel.width, panel.height);
+        engine.set_chat_emotes(Vec::new());
+    } else {
+        engine.set_chat_emotes(panel.emotes);
+        engine.set_chat_image(panel.path, panel.width, panel.height);
+    }
+}
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 struct State {
+    mode: ChatMode,
     messages: VecDeque<ChatMessage>,
     shown: bool,
     rect: Transform,
@@ -35,6 +69,7 @@ struct State {
 
 pub struct ChatOverlay {
     cache: Arc<ImageCache>,
+    gifs: Option<Arc<GifCache>>,
     dir: PathBuf,
     canvas: (u32, u32),
     renderer: Mutex<ChatRenderer>,
@@ -45,10 +80,12 @@ impl ChatOverlay {
     pub fn new(cache: Arc<ImageCache>, dir: PathBuf, canvas: (u32, u32)) -> Self {
         Self {
             cache,
+            gifs: None,
             dir,
             canvas,
             renderer: Mutex::new(ChatRenderer::new()),
             state: Mutex::new(State {
+                mode: ChatMode::Animated,
                 messages: VecDeque::new(),
                 shown: false,
                 rect: default_rect(),
@@ -57,6 +94,25 @@ impl ChatOverlay {
                 last_size: None,
                 next_b: false,
             }),
+        }
+    }
+
+    /// Active les emotes animées : sans cache de GIF, tout reste peint (mode économe de fait).
+    pub fn with_gifs(mut self, gifs: Arc<GifCache>) -> Self {
+        self.gifs = Some(gifs);
+        self
+    }
+
+    pub fn mode(&self) -> ChatMode {
+        lock(&self.state).mode
+    }
+
+    /// Change de mode : un rendu est nécessaire pour peindre ou laisser libres les emotes.
+    pub fn set_mode(&self, mode: ChatMode) {
+        let mut s = lock(&self.state);
+        if s.mode != mode {
+            s.mode = mode;
+            s.dirty = true;
         }
     }
 
@@ -130,8 +186,8 @@ impl ChatOverlay {
 
     /// Redessine le panneau si c'est nécessaire et permis à l'instant `now`, puis appelle `apply(fichier, largeur,
     /// hauteur)`. Les images manquantes sont téléchargées d'abord (échec : repli sans image).
-    pub async fn render_if_due(&self, now: Instant, apply: impl FnOnce(PathBuf, u32, u32)) {
-        let (messages, size, file_b) = {
+    pub async fn render_if_due(&self, now: Instant, apply: impl FnOnce(RenderedPanel)) {
+        let (messages, size, file_b, mode) = {
             let s = lock(&self.state);
             if !s.shown || !s.dirty {
                 return;
@@ -140,19 +196,46 @@ impl ChatOverlay {
             if s.last_render.is_some_and(|t| now.saturating_duration_since(t) < gap) {
                 return;
             }
-            (s.messages.iter().cloned().collect::<Vec<_>>(), Self::pixels(self.canvas, s.rect), s.next_b)
+            (s.messages.iter().cloned().collect::<Vec<_>>(), Self::pixels(self.canvas, s.rect), s.next_b, s.mode)
         };
         let images = self.cache.prepare(&messages).await;
-        let image = {
-            let mut r = lock(&self.renderer);
-            r.render(&RenderRequest {
-                width: size.0,
-                height: size.1,
-                canvas_height: self.canvas.1,
-                messages: &messages,
-                images: &images,
-            })
+        // Mode animé : les GIF des emotes qui en ont un, téléchargés une fois ; sans GIF, l'emote reste peinte.
+        let mut gif_paths = std::collections::HashMap::new();
+        if let (ChatMode::Animated, Some(gifs)) = (mode, &self.gifs) {
+            let mut ids: Vec<String> = Vec::new();
+            for m in messages.iter().rev() {
+                for f in &m.fragments {
+                    if let Fragment::Emote { id, animated: true, .. } = f {
+                        if images.emote(id).is_some() && !ids.contains(id) {
+                            ids.push(id.clone());
+                        }
+                    }
+                }
+            }
+            gif_paths = gifs.prepare(&ids).await;
+        }
+        let allowed: std::collections::HashSet<String> = gif_paths.keys().cloned().collect();
+        let request = RenderRequest {
+            width: size.0,
+            height: size.1,
+            canvas_height: self.canvas.1,
+            messages: &messages,
+            images: &images,
         };
+        let (image, holes) = {
+            let mut r = lock(&self.renderer);
+            if allowed.is_empty() {
+                (r.render(&request), Vec::new())
+            } else {
+                r.render_hybrid(&request, &allowed)
+            }
+        };
+        let emotes: Vec<ChatEmoteSlot> = holes
+            .into_iter()
+            .filter_map(|h| {
+                gif_paths.get(&h.id).map(|path| ChatEmoteSlot { path: path.clone(), x: h.x, y: h.y, width: h.width, height: h.height })
+            })
+            .collect();
         let Ok(bytes) = encode_png(&image) else { return };
         if std::fs::create_dir_all(&self.dir).is_err() {
             return;
@@ -168,7 +251,7 @@ impl ChatOverlay {
             s.last_size = Some(size);
             s.next_b = !file_b;
         }
-        apply(path, size.0, size.1);
+        apply(RenderedPanel { path, width: size.0, height: size.1, emotes });
     }
 }
 

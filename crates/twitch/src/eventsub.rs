@@ -73,7 +73,14 @@ fn fragment_from(f: &Value) -> Result<Fragment, ParseError> {
     match str_at(f, &["type"]).unwrap_or("text") {
         // Emote ou mention sans détail (`null`) : dégradé en texte, le message reste lisible.
         "emote" => Ok(match string_at(f, &["emote", "id"]) {
-            Ok(id) => Fragment::Emote { id, name: text },
+            Ok(id) => {
+                let animated = f
+                    .get("emote")
+                    .and_then(|e| e.get("format"))
+                    .and_then(Value::as_array)
+                    .is_some_and(|a| a.iter().any(|v| v.as_str() == Some("animated")));
+                Fragment::Emote { id, name: text, animated }
+            }
             Err(_) => Fragment::Text(text),
         }),
         "mention" => Ok(match string_at(f, &["mention", "user_login"]) {

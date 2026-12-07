@@ -38,6 +38,7 @@ pub struct FakeEngine {
     fonts: Arc<Mutex<Vec<crate::AppliedText>>>,
     chat_layer: ChatLayer,
     chat: Arc<Mutex<ChatRecord>>,
+    chat_emotes: Vec<crate::chat_layer::ChatEmoteSlot>,
 }
 
 /// Ce que le moteur factice a appliqué pour le tchat à l'antenne (tests).
@@ -49,6 +50,12 @@ pub struct ChatRecord {
     pub images: Vec<(std::path::PathBuf, u32, u32)>,
     /// Chaque appel à `set_chat_layer` : affiché, boîte.
     pub layer_calls: Vec<(bool, Transform)>,
+    /// Ordre des appels `set_chat_image` ("image") et `set_chat_emotes` ("emotes").
+    pub order: Vec<&'static str>,
+    /// Chaque appel à `set_chat_emotes`.
+    pub emote_calls: Vec<Vec<crate::chat_layer::ChatEmoteSlot>>,
+    /// Emotes posées à chaque image d'animation (`tick_chat`), dans le canevas.
+    pub placed: Vec<Vec<crate::chat_layer::PlacedEmote>>,
 }
 
 /// Valeurs factices renvoyées pendant une diffusion simulée (aucune mesure réelle).
@@ -63,7 +70,7 @@ const FAKE_STATS: EngineStats = EngineStats {
 impl FakeEngine {
     /// Moteur avec webcam disponible.
     pub fn new() -> Self {
-        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, native_rect: None, mic_choice: None, muted: [false; 3], music_volume: 1.0, music_on_air: false, music_dir: None, camera: Default::default(), shared: Default::default(), countdowns: Vec::new(), countdown_start: None, texts: Arc::default(), fonts: Arc::default(), chat_layer: ChatLayer::new(), chat: Arc::default() }
+        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, native_rect: None, mic_choice: None, muted: [false; 3], music_volume: 1.0, music_on_air: false, music_dir: None, camera: Default::default(), shared: Default::default(), countdowns: Vec::new(), countdown_start: None, texts: Arc::default(), fonts: Arc::default(), chat_layer: ChatLayer::new(), chat: Arc::default(), chat_emotes: Vec::new() }
     }
 
     /// Moteur dont la scène à l'antenne signale ces problèmes de sources.
@@ -158,12 +165,28 @@ impl StreamEngine for FakeEngine {
     }
 
     fn set_chat_image(&mut self, path: std::path::PathBuf, width: u32, height: u32) {
-        self.chat.lock().unwrap_or_else(|e| e.into_inner()).images.push((path, width, height));
+        let mut rec = self.chat.lock().unwrap_or_else(|e| e.into_inner());
+        rec.images.push((path, width, height));
+        rec.order.push("image");
+    }
+
+    fn set_chat_emotes(&mut self, emotes: Vec<crate::chat_layer::ChatEmoteSlot>) {
+        {
+            let mut rec = self.chat.lock().unwrap_or_else(|e| e.into_inner());
+            rec.emote_calls.push(emotes.clone());
+            rec.order.push("emotes");
+        }
+        self.chat_emotes = emotes;
     }
 
     fn tick_chat(&mut self, now: std::time::Instant) -> bool {
         let frame = self.chat_layer.frame(now);
-        self.chat.lock().unwrap_or_else(|e| e.into_inner()).frames.push(frame);
+        let placed = crate::chat_layer::place_emotes(&frame, &self.chat_emotes, (1920, 1080));
+        {
+            let mut rec = self.chat.lock().unwrap_or_else(|e| e.into_inner());
+            rec.frames.push(frame);
+            rec.placed.push(placed);
+        }
         frame.moving
     }
 

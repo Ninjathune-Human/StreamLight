@@ -119,6 +119,8 @@ struct Slot {
     music: Option<SourceItem>,
     /// Élément du tchat à l'antenne (source image partagée, au-dessus de tout).
     chat: Option<SourceItem>,
+    /// Piscine des emotes animées (GIF) : un élément par source partagée, masqué tant qu'il n'est pas utilisé.
+    chat_emotes: Vec<SourceItem>,
     /// Textes de compte à rebours, mis à jour par `update_countdowns`.
     /// Chaque compte à rebours garde la taille de police calculée pour sa boîte : la mise à jour du texte ne la change pas.
     countdowns: Vec<(Countdown, SourceItem, u32)>,
@@ -175,6 +177,10 @@ pub struct ObsEngine {
     chat_layer: crate::chat_layer::ChatLayer,
     chat_src: RefCell<Option<ObsSourceRef>>,
     chat_file: Option<std::path::PathBuf>,
+    /// Piscine de sources GIF partagées (`MAX_EMOTE_SLOTS`), fichier posé sur chacune, et emotes demandées.
+    chat_emote_srcs: RefCell<Vec<ObsSourceRef>>,
+    chat_emote_files: Vec<Option<std::path::PathBuf>>,
+    chat_emotes: Vec<crate::chat_layer::ChatEmoteSlot>,
     /// Coupure des canaux : micro, bureau, musique.
     muted: [bool; 3],
     /// Volmètres : micro, bureau, et celui de la musique de la scène à l'antenne (recréé à chaque changement de scène).
@@ -262,6 +268,9 @@ impl ObsEngine {
             chat_layer: crate::chat_layer::ChatLayer::new(),
             chat_src: RefCell::new(None),
             chat_file: None,
+            chat_emote_srcs: RefCell::new(Vec::new()),
+            chat_emote_files: vec![None; crate::chat_layer::MAX_EMOTE_SLOTS],
+            chat_emotes: Vec::new(),
             muted: [false; 3],
             meters: RefCell::new([None, None, None]),
             last_levels: [0.0; 3],
@@ -347,6 +356,7 @@ impl ObsEngine {
         slot.desktop = None;
         slot.music = None;
         slot.chat = None;
+        slot.chat_emotes.clear();
         slot.countdowns.clear();
         slot.issues.clear();
         diag::info(&format!("scène « {} » : construction ({} éléments)", s.name, s.items.len()));
@@ -359,7 +369,74 @@ impl ObsEngine {
         if let Err(e) = self.add_chat(slot, key) {
             diag::warn(&format!("scène « {key} » : tchat à l'antenne indisponible : {e}"));
         }
+        // Puis ses emotes animées, au-dessus du panneau : même repli, jamais bloquant.
+        if let Err(e) = self.add_chat_emotes(slot, key) {
+            diag::warn(&format!("scène « {key} » : emotes animées du tchat indisponibles : {e}"));
+        }
         Ok(())
+    }
+
+    /// Piscine d'emotes animées : `MAX_EMOTE_SLOTS` sources image partagées par toutes les scènes (créées par la
+    /// première), chacune ajoutée masquée à la scène, au-dessus du panneau. `image_source` fait avancer les GIF
+    /// lui-même (`image_source_tick`) : aucun redessin de notre côté. Le libobs-wrapper 10.0.2 n'offre pas de scène
+    /// imbriquée sûre : ce sont des éléments frères du panneau, déplacés par le même calcul (`place_emotes`).
+    fn add_chat_emotes(&self, slot: &mut Slot, key: &str) -> Result<(), EngineError> {
+        for i in 0..crate::chat_layer::MAX_EMOTE_SLOTS {
+            let shared = self.chat_emote_srcs.borrow().get(i).cloned();
+            let item = match shared {
+                Some(src) => slot.scene.add(src).map_err(backend)?,
+                None => {
+                    let mut settings = self.context.data().map_err(backend)?;
+                    settings
+                        .bulk_update()
+                        .set_string("file", self.chat_emote_files[i].as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
+                        .set_bool("unload", false)
+                        .set_bool("linear_alpha", false)
+                        .apply()
+                        .map_err(backend)?;
+                    let item = self.add_source(&mut slot.scene, SRC_IMAGE, format!("tchat-emote-{i}"), Some(settings)).map_err(backend)?;
+                    self.chat_emote_srcs.borrow_mut().push(item.inner_source().clone());
+                    if i == 0 {
+                        diag::info(&format!("scène « {key} » : sources des emotes animées créées"));
+                    }
+                    item
+                }
+            };
+            if let Err(e) = item.set_visible(false) {
+                diag::warn(&format!("tchat : emote {i} : masquage impossible : {e}"));
+            }
+            slot.chat_emotes.push(item);
+        }
+        Ok(())
+    }
+
+    /// Pose les emotes animées de la scène donnée d'après les positions calculées (pixels du canevas, mises à
+    /// l'échelle de leur rectangle) ; les éléments en trop sont masqués.
+    fn place_chat_emotes(&self, slot_items: &[SourceItem], placed: &[crate::chat_layer::PlacedEmote]) {
+        for (i, item) in slot_items.iter().enumerate() {
+            match placed.get(i) {
+                Some(p) => {
+                    let info = ObsTransformInfoBuilder::new()
+                        .set_pos(Vec2::new(p.x.round(), p.y.round()))
+                        .set_scale(Vec2::new(1.0, 1.0))
+                        .set_bounds(Vec2::new(p.width, p.height))
+                        .set_bounds_type(ObsBoundsType::ScaleInner)
+                        .set_alignment(ObsAlignment::LEFT | ObsAlignment::TOP)
+                        .build(CANVAS_W, CANVAS_H);
+                    if let Err(e) = item.set_transform_info(&info) {
+                        diag::warn(&format!("tchat : placement de l'emote {i} impossible : {e}"));
+                    }
+                    if let Err(e) = item.set_visible(true) {
+                        diag::warn(&format!("tchat : affichage de l'emote {i} impossible : {e}"));
+                    }
+                }
+                None => {
+                    if let Err(e) = item.set_visible(false) {
+                        diag::warn(&format!("tchat : masquage de l'emote {i} impossible : {e}"));
+                    }
+                }
+            }
+        }
     }
 
     /// Source image du tchat : UNE source pour toutes les scènes (comme la webcam), la même image partout.
@@ -410,8 +487,13 @@ impl ObsEngine {
     /// Applique l'état courant du tchat à la scène à l'antenne.
     fn apply_chat_frame(&mut self, now: Instant) -> bool {
         let frame = self.chat_layer.frame(now);
-        if let Some(item) = self.current.as_ref().and_then(|k| self.slots.get(k)).and_then(|s| s.chat.as_ref()) {
-            self.place_chat(item, &frame);
+        if let Some(slot) = self.current.as_ref().and_then(|k| self.slots.get(k)) {
+            if let Some(item) = slot.chat.as_ref() {
+                self.place_chat(item, &frame);
+            }
+            // Les emotes suivent le panneau du même décalage, glissement compris.
+            let placed = crate::chat_layer::place_emotes(&frame, &self.chat_emotes, (CANVAS_W, CANVAS_H));
+            self.place_chat_emotes(&slot.chat_emotes, &placed);
         }
         frame.moving
     }
@@ -1038,6 +1120,30 @@ impl StreamEngine for ObsEngine {
         }
     }
 
+    fn set_chat_emotes(&mut self, emotes: Vec<crate::chat_layer::ChatEmoteSlot>) {
+        let emotes: Vec<_> = emotes.into_iter().take(crate::chat_layer::MAX_EMOTE_SLOTS).collect();
+        // Un fichier n'est rechargé que s'il change sur l'élément de la piscine.
+        for (i, e) in emotes.iter().enumerate() {
+            if self.chat_emote_files[i].as_ref() == Some(&e.path) {
+                continue;
+            }
+            let src = self.chat_emote_srcs.borrow().get(i).cloned();
+            let Some(src) = src else { continue };
+            match self.context.data() {
+                Ok(mut data) => {
+                    if data.bulk_update().set_string("file", e.path.to_string_lossy().into_owned()).apply().is_ok() && src.update_settings(data).is_ok() {
+                        self.chat_emote_files[i] = Some(e.path.clone());
+                    } else {
+                        diag::warn(&format!("tchat : emote {i} : chargement du GIF impossible ({})", e.path.display()));
+                    }
+                }
+                Err(e) => diag::warn(&format!("tchat : réglages de l'emote {i} indisponibles : {e}")),
+            }
+        }
+        self.chat_emotes = emotes;
+        self.apply_chat_frame(Instant::now());
+    }
+
     fn tick_chat(&mut self, now: std::time::Instant) -> bool {
         self.apply_chat_frame(now)
     }
@@ -1054,6 +1160,7 @@ impl StreamEngine for ObsEngine {
                     desktop: None,
                     music: None,
                     chat: None,
+                    chat_emotes: Vec::new(),
                     countdowns: Vec::new(),
                     issues: Vec::new(),
                 },

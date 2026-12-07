@@ -138,3 +138,14 @@ fn badge_map_donne_la_forme_attendue_par_le_serveur_de_tchat() {
     assert_eq!(m.get("subscriber/12").map(String::as_str), Some("https://cdn/sub12"));
     assert!(ImageCatalog::default().badge_map().is_empty());
 }
+
+#[test]
+fn l_url_animee_suit_le_gabarit_de_twitch_et_refuse_les_identifiants_hostiles() {
+    let c = ImageCatalog::default();
+    assert_eq!(
+        c.emote_animated_url("301").as_deref(),
+        Some("https://static-cdn.jtvnw.net/emoticons/v2/301/animated/dark/2.0")
+    );
+    assert_eq!(c.emote_animated_url("../x"), None);
+    assert_eq!(c.emote_animated_url(""), None);
+}

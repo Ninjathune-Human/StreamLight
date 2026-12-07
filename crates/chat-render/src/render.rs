@@ -12,6 +12,8 @@ const SEMIBOLD_TTF: &[u8] = include_bytes!("../fonts/Archivo-SemiBold.ttf");
 
 /// Longueur maximale d'un message dessiné, en caractères (le maximum de Twitch est 500).
 pub const MAX_MESSAGE_CHARS: usize = 500;
+/// Emotes animées affichées à la fois au plus (les plus récentes) ; les autres restent peintes fixes.
+pub const MAX_ANIMATED: usize = 16;
 /// Hauteur du canevas pour laquelle les valeurs de la conception sont données.
 const REFERENCE_HEIGHT: f32 = 1080.0;
 
@@ -61,6 +63,12 @@ pub struct RenderRequest<'a> {
 enum Part {
     Text { buf: Buffer, color: Color },
     Image { img: Arc<Image>, w: f32, h: f32, emote: Option<String> },
+}
+
+/// Emotes animées du rendu hybride : identifiants permis (`None` : tout est peint) et trous laissés.
+struct Anim<'a> {
+    ids: Option<&'a std::collections::HashSet<String>>,
+    holes: Vec<EmoteRect>,
 }
 
 struct Chunk {
@@ -202,7 +210,7 @@ impl ChatRenderer {
             match f {
                 Fragment::Text(t) => self.words(t, false, text_color, &mut budget, &mut chunks, avail, st),
                 Fragment::Mention { text, .. } => self.words(text, true, text_color, &mut budget, &mut chunks, avail, st),
-                Fragment::Emote { id, name } => {
+                Fragment::Emote { id, name, .. } => {
                     budget = budget.saturating_sub(name.chars().count().max(1));
                     if let Some(img) = images.emote(id) {
                         let (w, part) = Self::image_part(img, st.emote, Some(id.clone()));
@@ -251,6 +259,20 @@ impl ChatRenderer {
         lines
     }
 
+    /// Mode hybride : comme `render`, mais les emotes dont l'identifiant est dans `animated` (leur GIF est prêt) ne
+    /// sont pas peintes quand elles sont entièrement visibles (sous le fondu du haut) et dans la limite de
+    /// `MAX_ANIMATED`, les plus récentes d'abord. Rend l'image et le rectangle de chaque emote laissée libre, dans
+    /// l'ordre de lecture : c'est là que le moteur pose le GIF. Une emote sans image fixe n'est jamais animée (son
+    /// nom est écrit à la place).
+    pub fn render_hybrid(&mut self, req: &RenderRequest<'_>, animated: &std::collections::HashSet<String>) -> (Image, Vec<EmoteRect>) {
+        let mut rects = Vec::new();
+        let mut anim = Anim { ids: Some(animated), holes: Vec::new() };
+        let img = self.render_inner(req, &mut rects, &mut anim);
+        let mut holes = anim.holes;
+        holes.sort_by(|a, b| (a.y, a.x).partial_cmp(&(b.y, b.x)).unwrap_or(std::cmp::Ordering::Equal));
+        (img, holes)
+    }
+
     /// Rend le panneau. Jamais de panique : une boîte vide ou minuscule donne une image vide ou un panneau sans texte.
     pub fn render(&mut self, req: &RenderRequest<'_>) -> Image {
         self.render_with_emotes(req).0
@@ -260,13 +282,13 @@ impl ChatRenderer {
     /// dans l'ordre de lecture.
     pub fn render_with_emotes(&mut self, req: &RenderRequest<'_>) -> (Image, Vec<EmoteRect>) {
         let mut rects = Vec::new();
-        let img = self.render_inner(req, &mut rects);
+        let img = self.render_inner(req, &mut rects, &mut Anim { ids: None, holes: Vec::new() });
         // Ordre de lecture : de haut en bas, puis de gauche à droite.
         rects.sort_by(|a, b| (a.y, a.x).partial_cmp(&(b.y, b.x)).unwrap_or(std::cmp::Ordering::Equal));
         (img, rects)
     }
 
-    fn render_inner(&mut self, req: &RenderRequest<'_>, rects: &mut Vec<EmoteRect>) -> Image {
+    fn render_inner(&mut self, req: &RenderRequest<'_>, rects: &mut Vec<EmoteRect>, anim: &mut Anim<'_>) -> Image {
         let (w, h) = (req.width, req.height);
         let empty = Image { width: w, height: h, rgba: vec![0; (w as usize) * (h as usize) * 4] };
         let (Some(mut panel), Some(mut content)) = (Pixmap::new(w.max(1), h.max(1)), Pixmap::new(w.max(1), h.max(1))) else {
@@ -293,7 +315,7 @@ impl ChatRenderer {
                 for (i, line) in lines.into_iter().enumerate() {
                     let ly = top + i as f32 * st.line;
                     for (x, part) in line.items {
-                        self.draw_part(&mut content, part, st.pad + x, ly, &st, rects);
+                        self.draw_part(&mut content, part, st.pad + x, ly, &st, rects, anim);
                     }
                 }
                 y_bottom = top;
@@ -304,7 +326,8 @@ impl ChatRenderer {
         Image { width: w, height: h, rgba: unpremultiply(panel.data()) }
     }
 
-    fn draw_part(&mut self, content: &mut Pixmap, part: Part, x: f32, line_top: f32, st: &Style, rects: &mut Vec<EmoteRect>) {
+    #[allow(clippy::too_many_arguments)]
+    fn draw_part(&mut self, content: &mut Pixmap, part: Part, x: f32, line_top: f32, st: &Style, rects: &mut Vec<EmoteRect>, anim: &mut Anim<'_>) {
         match part {
             Part::Text { mut buf, color } => {
                 let (ox, oy) = (x.round() as i32, line_top.round() as i32);
@@ -328,6 +351,12 @@ impl ChatRenderer {
                 let top = line_top + (st.line - h) / 2.0;
                 if let Some(id) = emote {
                     let (cw, ch) = (content.width() as f32, content.height() as f32);
+                    // Emote animée entièrement visible, sous le fondu : laissée libre pour le GIF du moteur.
+                    let whole = x >= 0.0 && x + w <= cw && top >= st.fade && top + h <= ch;
+                    if whole && anim.holes.len() < MAX_ANIMATED && anim.ids.is_some_and(|set| set.contains(&id)) {
+                        anim.holes.push(EmoteRect { id, x, y: top, width: w, height: h });
+                        return;
+                    }
                     if x + w > 0.0 && x < cw && top + h > 0.0 && top < ch {
                         rects.push(EmoteRect { id, x, y: top, width: w, height: h });
                     }

@@ -161,3 +161,73 @@ fn le_moteur_factice_enregistre_les_positions_successives_et_les_images() {
     e.set_chat_image("cache/tchat-a.png".into(), 499, 475);
     assert_eq!(record.lock().unwrap().images, vec![(std::path::PathBuf::from("cache/tchat-a.png"), 499, 475)]);
 }
+
+// ---------------------------------------------------------------------------
+// Mode hybride : les emotes animées suivent le panneau
+
+use std::path::PathBuf;
+use studio_engine::chat_layer::{place_emotes, ChatEmoteSlot, MAX_EMOTE_SLOTS};
+use studio_engine::{FakeEngine, StreamEngine};
+
+fn slot(name: &str, x: f32, y: f32) -> ChatEmoteSlot {
+    ChatEmoteSlot { path: PathBuf::from(name), x, y, width: 32.0, height: 32.0 }
+}
+
+#[test]
+fn les_emotes_sont_posees_dans_le_panneau_a_la_place_de_la_boite() {
+    let mut l = ChatLayer::new();
+    let t0 = Instant::now();
+    l.set(true, RECT, t0);
+    let f = l.frame(t0 + Duration::from_millis(SLIDE_MS + 10));
+    let placed = place_emotes(&f, &[slot("a.gif", 10.0, 20.0)], (1920, 1080));
+    assert_eq!(placed.len(), 1);
+    // Boîte à (2 %, 52 %) d'un canevas de 1920 x 1080 : (38.4, 561.6), plus la place de l'emote dans le panneau.
+    assert!((placed[0].x - (0.02 * 1920.0 + 10.0)).abs() < 0.01, "{:?}", placed[0]);
+    assert!((placed[0].y - (0.52 * 1080.0 + 20.0)).abs() < 0.01, "{:?}", placed[0]);
+    assert_eq!((placed[0].width, placed[0].height), (32.0, 32.0));
+}
+
+#[test]
+fn le_glissement_deplace_les_emotes_du_meme_decalage_que_le_panneau() {
+    let mut l = ChatLayer::new();
+    let t0 = Instant::now();
+    l.set(true, RECT, t0);
+    let slots = [slot("a.gif", 10.0, 20.0), slot("b.gif", 100.0, 200.0)];
+    for ms in [0u64, 40, 100, 200, 299, 300, 400] {
+        let f = l.frame(t0 + Duration::from_millis(ms));
+        let placed = place_emotes(&f, &slots, (1920, 1080));
+        for (p, s) in placed.iter().zip(&slots) {
+            assert!((p.x - (f.rect.x * 1920.0 + s.x)).abs() < 0.01, "à {ms} ms : {p:?} contre le panneau {:?}", f.rect);
+            assert!((p.y - (f.rect.y * 1080.0 + s.y)).abs() < 0.01);
+        }
+    }
+}
+
+#[test]
+fn panneau_masque_aucune_emote_n_est_posee_et_la_piscine_est_bornee() {
+    let mut l = ChatLayer::new();
+    let f = l.frame(Instant::now());
+    assert!(!f.visible);
+    assert!(place_emotes(&f, &[slot("a.gif", 1.0, 1.0)], (1920, 1080)).is_empty());
+    let mut shown = ChatLayer::new();
+    let t0 = Instant::now();
+    shown.set(true, RECT, t0);
+    let many: Vec<ChatEmoteSlot> = (0..40).map(|i| slot(&format!("{i}.gif"), 1.0, 1.0)).collect();
+    let f = shown.frame(t0 + Duration::from_secs(1));
+    assert_eq!(place_emotes(&f, &many, (1920, 1080)).len(), MAX_EMOTE_SLOTS);
+    assert_eq!(MAX_EMOTE_SLOTS, 16);
+}
+
+#[test]
+fn le_moteur_factice_garde_les_emotes_recues_et_les_pose_a_chaque_image() {
+    let mut e = FakeEngine::new();
+    let rec = e.chat_handle();
+    e.set_chat_layer(true, RECT);
+    e.set_chat_emotes(vec![slot("a.gif", 10.0, 20.0)]);
+    e.tick_chat(Instant::now() + Duration::from_secs(1));
+    let r = rec.lock().unwrap();
+    assert_eq!(r.emote_calls.len(), 1);
+    assert_eq!(r.placed.len(), 1);
+    assert_eq!(r.placed[0].len(), 1);
+    assert_eq!(r.placed[0][0].path, PathBuf::from("a.gif"));
+}

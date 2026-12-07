@@ -76,6 +76,12 @@ impl ImageCatalog {
             && emote_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
         valid.then(|| format!("{EMOTE_BASE}/{emote_id}/static/dark/2.0"))
     }
+
+    /// URL de la version GIF animée d'une emote (à demander seulement si Twitch dit qu'elle existe) ; mêmes règles
+    /// d'identifiant que `emote_url`.
+    pub fn emote_animated_url(&self, emote_id: &str) -> Option<String> {
+        self.emote_url(emote_id).map(|_| format!("{EMOTE_BASE}/{emote_id}/animated/dark/2.0"))
+    }
 }
 
 impl HttpTwitch {

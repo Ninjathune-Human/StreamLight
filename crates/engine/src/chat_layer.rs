@@ -159,3 +159,41 @@ impl ChatLayer {
         }
     }
 }
+
+/// Au plus ce nombre d'emotes animées à la fois (taille de la piscine d'éléments image du moteur).
+pub const MAX_EMOTE_SLOTS: usize = 16;
+
+/// Une emote animée à poser dans le panneau : fichier GIF et rectangle, en pixels du panneau.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChatEmoteSlot {
+    pub path: std::path::PathBuf,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// Emote animée posée dans le canevas : pixels du canevas.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlacedEmote {
+    pub path: std::path::PathBuf,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// Position des emotes animées pour l'image d'animation `frame` : celle du panneau (boîte animée) plus la place de
+/// chaque emote dans le panneau, donc le glissement déplace panneau et emotes du même décalage. Rien si le panneau
+/// est masqué ; au plus `MAX_EMOTE_SLOTS`.
+pub fn place_emotes(frame: &ChatFrame, slots: &[ChatEmoteSlot], canvas: (u32, u32)) -> Vec<PlacedEmote> {
+    if !frame.visible {
+        return Vec::new();
+    }
+    let (ox, oy) = (frame.rect.x * canvas.0 as f32, frame.rect.y * canvas.1 as f32);
+    slots
+        .iter()
+        .take(MAX_EMOTE_SLOTS)
+        .map(|s| PlacedEmote { path: s.path.clone(), x: ox + s.x, y: oy + s.y, width: s.width, height: s.height })
+        .collect()
+}

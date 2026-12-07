@@ -65,7 +65,7 @@ fn t(s: &str) -> Fragment {
 }
 
 fn emote(id: &str, nom: &str) -> Fragment {
-    Fragment::Emote { id: id.into(), name: nom.into() }
+    Fragment::Emote { id: id.into(), name: nom.into(), animated: false }
 }
 
 fn main() {

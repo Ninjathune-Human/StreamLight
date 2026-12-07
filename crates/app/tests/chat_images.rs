@@ -29,7 +29,7 @@ fn message(frags: Vec<Fragment>, badges: Vec<Badge>) -> ChatMessage {
 }
 
 fn emote(id: &str) -> Fragment {
-    Fragment::Emote { id: id.into(), name: format!("E{id}") }
+    Fragment::Emote { id: id.into(), name: format!("E{id}"), animated: false }
 }
 
 fn cache_for(server: &MockServer) -> ImageCache {

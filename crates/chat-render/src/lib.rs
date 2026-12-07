@@ -14,4 +14,4 @@ mod render;
 
 pub use color::{contrast, luminance, name_color, palette_color, parse_hex, readable, MIN_CONTRAST, PANEL_ALPHA, PANEL_RGB, TEXT_RGB};
 pub use image::{decode_png, encode_png, Image, ImageStore, MAX_IMAGE_SIDE};
-pub use render::{ChatRenderer, EmoteRect, RenderRequest, Style, MAX_MESSAGE_CHARS};
+pub use render::{ChatRenderer, EmoteRect, RenderRequest, Style, MAX_ANIMATED, MAX_MESSAGE_CHARS};

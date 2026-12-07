@@ -10,7 +10,7 @@ fn sample() -> ChatMessage {
         text: "Kappa @bob salut".into(),
         badges: vec![Badge { set_id: "moderator".into(), id: "1".into(), info: "".into() }],
         fragments: vec![
-            Fragment::Emote { id: "25".into(), name: "Kappa".into() },
+            Fragment::Emote { id: "25".into(), name: "Kappa".into(), animated: false },
             Fragment::Mention { login: "bob".into(), text: "@bob".into() },
             Fragment::Text(" salut".into()),
         ],

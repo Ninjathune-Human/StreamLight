@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 
 use studio_app::chat_images::ImageCache;
 use studio_app::chat_images::ImageFetcher;
-use studio_app::chat_overlay::{ChatOverlay, MAX_RENDERS_PER_SECOND};
+use studio_app::chat_gifs::GifCache;
+use studio_app::chat_overlay::{apply_to_engine, ChatMode, ChatOverlay, RenderedPanel, MAX_RENDERS_PER_SECOND};
 use studio_core::chat::{ChatMessage, ChatRemoval, Fragment};
 
 struct NoFetch;
@@ -38,10 +39,14 @@ fn overlay(tag: &str) -> (ChatOverlay, PathBuf) {
     (ChatOverlay::new(cache, dir.clone(), (1920, 1080)), dir)
 }
 
-async fn render(o: &ChatOverlay, now: Instant) -> Option<(PathBuf, u32, u32)> {
+async fn render_full(o: &ChatOverlay, now: Instant) -> Option<RenderedPanel> {
     let mut out = None;
-    o.render_if_due(now, |p, w, h| out = Some((p, w, h))).await;
+    o.render_if_due(now, |p| out = Some(p)).await;
     out
+}
+
+async fn render(o: &ChatOverlay, now: Instant) -> Option<(PathBuf, u32, u32)> {
+    render_full(o, now).await.map(|p| (p.path, p.width, p.height))
 }
 
 #[tokio::test]
@@ -111,4 +116,115 @@ async fn un_changement_de_taille_de_boite_redessine_et_l_affichage_relance_un_re
     // Un simple déplacement (même taille) ne redessine pas.
     o.set_layer(true, studio_core::scene::Transform { x: 0.2, y: 0.2, w: 0.5, h: 0.5 });
     assert!(render(&o, t0 + Duration::from_secs(2)).await.is_none());
+}
+
+// ---------------------------------------------------------------------------
+// Mode hybride
+
+use studio_chat_render::{encode_png, Image};
+
+/// Sert un PNG magenta pour les emotes fixes, un GIF pour les animées, rien d'autre.
+struct MapFetcher;
+#[async_trait::async_trait]
+impl ImageFetcher for MapFetcher {
+    async fn fetch(&self, url: &str) -> Option<Vec<u8>> {
+        if url.contains("/gif/") {
+            let mut v = b"GIF89a".to_vec();
+            v.extend_from_slice(&[1, 0, 1, 0, 0, 0, 0, 0x3B]);
+            Some(v)
+        } else if url.contains("/png/") {
+            let rgba = [255u8, 0, 255, 255].iter().copied().cycle().take(56 * 56 * 4).collect();
+            Some(encode_png(&Image { width: 56, height: 56, rgba }).unwrap())
+        } else {
+            None
+        }
+    }
+}
+
+fn hybrid_overlay(tag: &str, with_gifs: bool) -> (ChatOverlay, PathBuf) {
+    let dir = std::env::temp_dir().join(format!("streamlight-hybride-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let cache = Arc::new(ImageCache::new(Arc::new(MapFetcher), Arc::new(|id: &str| Some(format!("http://x/png/{id}")))));
+    let mut o = ChatOverlay::new(cache, dir.clone(), (1920, 1080));
+    if with_gifs {
+        let gifs = GifCache::new(Arc::new(MapFetcher), Arc::new(|id: &str| Some(format!("http://x/gif/{id}"))), dir.join("gif"));
+        o = o.with_gifs(Arc::new(gifs));
+    }
+    o.set_layer(true, studio_core::scene::Transform { x: 0.02, y: 0.52, w: 0.26, h: 0.44 });
+    (o, dir)
+}
+
+fn emote_message(id: &str, emote: &str, animated: bool) -> ChatMessage {
+    let mut m = msg(id, "a", "hop");
+    m.fragments = vec![Fragment::Text("hop ".into()), Fragment::Emote { id: emote.into(), name: format!("E{emote}"), animated }];
+    m
+}
+
+fn magenta(path: &std::path::Path) -> usize {
+    let img = studio_chat_render::decode_png(&std::fs::read(path).unwrap()).unwrap();
+    img.rgba.chunks_exact(4).filter(|p| p[3] > 200 && p[0] > 240 && p[1] < 15 && p[2] > 240).count()
+}
+
+#[tokio::test]
+async fn en_mode_anime_l_emote_n_est_pas_peinte_et_son_gif_est_rendu_avec_son_rectangle() {
+    let (o, _d) = hybrid_overlay("anime", true);
+    assert_eq!(o.mode(), ChatMode::Animated, "animé par défaut");
+    o.push(emote_message("1", "301", true));
+    let p = render_full(&o, Instant::now()).await.unwrap();
+    assert_eq!(magenta(&p.path), 0, "emote animée : rien de peint dans le panneau");
+    assert_eq!(p.emotes.len(), 1);
+    let e = &p.emotes[0];
+    assert!(e.path.extension().is_some_and(|x| x == "gif") && e.path.exists());
+    assert!(e.x >= 0.0 && e.y >= 0.0 && e.x + e.width <= p.width as f32 && e.y + e.height <= p.height as f32);
+}
+
+#[tokio::test]
+async fn en_mode_econome_tout_est_peint_et_aucun_gif_n_est_demande() {
+    let (o, d) = hybrid_overlay("econome", true);
+    o.set_mode(ChatMode::Economy);
+    o.push(emote_message("1", "301", true));
+    let p = render_full(&o, Instant::now()).await.unwrap();
+    assert!(magenta(&p.path) > 500, "emote peinte en mode économe");
+    assert!(p.emotes.is_empty());
+    assert!(!d.join("gif").exists(), "aucun téléchargement de GIF en mode économe");
+}
+
+#[tokio::test]
+async fn gif_indisponible_ou_emote_fixe_reste_peinte() {
+    let (o, _d) = hybrid_overlay("repli", false);
+    o.push(emote_message("1", "301", true));
+    let p = render_full(&o, Instant::now()).await.unwrap();
+    assert!(magenta(&p.path) > 500, "sans cache de GIF : emote fixe");
+    assert!(p.emotes.is_empty());
+    let (o2, _d2) = hybrid_overlay("fixe", true);
+    o2.push(emote_message("1", "302", false));
+    let p2 = render_full(&o2, Instant::now()).await.unwrap();
+    assert!(magenta(&p2.path) > 500 && p2.emotes.is_empty(), "emote sans version animée : fixe");
+}
+
+#[tokio::test]
+async fn changer_de_mode_relance_un_rendu_et_l_ordre_d_application_ne_laisse_jamais_d_emote_manquante() {
+    use studio_engine::{FakeEngine, StreamEngine};
+    let (o, _d) = hybrid_overlay("bascule", true);
+    o.push(emote_message("1", "301", true));
+    let t0 = Instant::now();
+    let animated = render_full(&o, t0).await.unwrap();
+    assert!(render_full(&o, t0 + Duration::from_secs(2)).await.is_none());
+    o.set_mode(ChatMode::Economy);
+    assert!(o.pending());
+    let economy = render_full(&o, t0 + Duration::from_secs(2)).await.expect("nouveau rendu après la bascule");
+    assert!(economy.emotes.is_empty() && magenta(&economy.path) > 500);
+    assert_ne!(animated.path, economy.path);
+    // Ordre : vers l'animé, les GIF d'abord puis le panneau troué ; vers l'économe, le panneau peint puis les GIF retirés.
+    let mut e = FakeEngine::new();
+    let rec = e.chat_handle();
+    apply_to_engine(&mut e, animated);
+    apply_to_engine(&mut e, economy);
+    {
+        let r = rec.lock().unwrap();
+        assert_eq!(r.order, vec!["emotes", "image", "image", "emotes"]);
+        assert_eq!(r.emote_calls.last().map(Vec::len), Some(0));
+        assert_eq!(r.emote_calls.first().map(Vec::len), Some(1));
+    }
+    let _ = e.tick_chat(Instant::now());
 }

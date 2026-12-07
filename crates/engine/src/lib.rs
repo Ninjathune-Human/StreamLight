@@ -204,6 +204,10 @@ pub trait StreamEngine {
     /// Pointe la source image du tchat sur ce fichier PNG, qui fait exactement `width` x `height` pixels du canevas
     /// (jamais mis à l'échelle). Le moteur en garde l'image précédente tant que la nouvelle n'est pas chargée.
     fn set_chat_image(&mut self, _path: std::path::PathBuf, _width: u32, _height: u32) {}
+    /// Emotes animées à poser par-dessus le panneau (rectangles en pixels du panneau, GIF sur disque), au plus 16 ;
+    /// liste vide : aucune. Elles suivent le panneau, glissement compris. À appeler avant `set_chat_image` quand de
+    /// nouvelles emotes apparaissent et après quand elles disparaissent (jamais d'emote manquante entre deux).
+    fn set_chat_emotes(&mut self, _emotes: Vec<chat_layer::ChatEmoteSlot>) {}
     /// Fait avancer le glissement du tchat à l'instant `now` ; rend vrai tant qu'il continue (rappeler alors dans
     /// les 20 ms environ).
     fn tick_chat(&mut self, _now: std::time::Instant) -> bool {

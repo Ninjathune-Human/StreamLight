@@ -10,7 +10,13 @@ pub struct Badge {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Fragment {
     Text(String),
-    Emote { id: String, name: String },
+    /// `animated` : Twitch propose aussi une version GIF animée de cette emote (champ `format` de l'événement).
+    Emote {
+        id: String,
+        name: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        animated: bool,
+    },
     Mention { login: String, text: String },
 }
 

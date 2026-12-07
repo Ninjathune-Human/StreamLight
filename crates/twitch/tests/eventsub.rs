@@ -132,7 +132,7 @@ fn les_fragments_emote_mention_et_cheermote_sont_convertis() {
         msg.fragments,
         vec![
             Fragment::Text("salut ".into()),
-            Fragment::Emote { id: "25".into(), name: "Kappa".into() },
+            Fragment::Emote { id: "25".into(), name: "Kappa".into(), animated: false },
             Fragment::Text(" ".into()),
             Fragment::Mention { login: "alice".into(), text: "@Alice".into() },
             Fragment::Text("cheer100".into()),
@@ -801,4 +801,25 @@ async fn un_abonnement_aux_suppressions_refuse_ne_coupe_pas_le_tchat() {
     });
     let mut stream = ChatStream::connect_with_config(url, Arc::new(Refuse), fast());
     assert_eq!(next_msg(&mut stream).await.text, "toujours là");
+}
+
+#[test]
+fn le_format_anime_d_une_emote_est_garde_et_son_absence_vaut_fixe() {
+    let frags = json!([
+        {"type": "emote", "text": "Anim", "cheermote": null,
+         "emote": {"id": "301", "emote_set_id": "0", "owner_id": "0", "format": ["static", "animated"]}, "mention": null},
+        {"type": "emote", "text": "Fixe", "cheermote": null,
+         "emote": {"id": "302", "emote_set_id": "0", "owner_id": "0", "format": ["static"]}, "mention": null},
+        {"type": "emote", "text": "Sans", "cheermote": null,
+         "emote": {"id": "303", "emote_set_id": "0", "owner_id": "0"}, "mention": null}
+    ]);
+    let msg = parse_chat_event(&payload_with_fragments(frags)).unwrap();
+    assert_eq!(
+        msg.fragments,
+        vec![
+            Fragment::Emote { id: "301".into(), name: "Anim".into(), animated: true },
+            Fragment::Emote { id: "302".into(), name: "Fixe".into(), animated: false },
+            Fragment::Emote { id: "303".into(), name: "Sans".into(), animated: false },
+        ]
+    );
 }
