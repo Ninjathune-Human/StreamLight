@@ -225,9 +225,7 @@ function main(): void {
         num.setAttribute('aria-hidden', 'true');
         pied.append(num);
       }
-      const point = el('span', 'scene-point');
-      point.setAttribute('aria-hidden', 'true');
-      pied.append(el('span', 'scene-nom', s.name), point);
+      pied.append(el('span', 'scene-nom', s.name));
       b.append(vig, pied);
       b.addEventListener('click', () => chooseScene(s.name));
       b.addEventListener('pointerdown', (ev) => {

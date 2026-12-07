@@ -1889,6 +1889,65 @@ async fn une_musique_absente_au_chargement_donne_un_avertissement_sans_erreur() 
     assert!(third.app.get_status().await.warning.is_none());
 }
 
+/// Retouches de la Régie, diagnostic « musique sur Pause et Fin » : les six scènes livrées reçoivent une musique
+/// (elle s'ajoute à leurs éléments, rien n'est perdu), la scène à l'antenne la fait entendre et mesurer, la Pause
+/// qui coupe le micro ne touche pas à la musique, et l'ajout se refait après un redémarrage.
+#[tokio::test]
+async fn pause_et_fin_acceptent_une_musique_comme_les_autres_scenes_livrees() {
+    let dir = temp_dir();
+    let e = env_in(dir.clone(), Opts::default());
+    e.app.set_pause_mute(true).unwrap();
+    let noms: Vec<String> = e.app.list_scenes().iter().map(|s| s.name.clone()).collect();
+    assert_eq!(noms, ["Démarrage", "Jeu", "Jeu + Webcam", "Webcam", "Pause", "Fin"]);
+    let avant: Vec<usize> = e.app.list_scenes().iter().map(|s| s.items.len()).collect();
+    for nom in &noms {
+        let mut dto = e.app.list_scenes().into_iter().find(|s| &s.name == nom).unwrap();
+        dto.items.push(music_scene(nom, "a.wav").items.remove(0));
+        e.app.save_scene(dto).unwrap_or_else(|err| panic!("{nom} : {err:?}"));
+    }
+    let apres = e.app.list_scenes();
+    for (i, s) in apres.iter().enumerate() {
+        assert_eq!(s.items.len(), avant[i] + 1, "{} garde ses éléments et gagne la musique", s.name);
+        assert_eq!(s.items.iter().filter(|it| matches!(it.kind, ItemKindDto::Music { .. })).count(), 1, "{}", s.name);
+    }
+    // Une seconde musique sur la même scène reste refusée.
+    let mut deux = apres.iter().find(|s| s.name == "Pause").unwrap().clone();
+    deux.items.push(music_scene("Pause", "b.wav").items.remove(0));
+    assert!(e.app.save_scene(deux).is_err());
+    // À l'antenne : chacune des six fait entendre sa musique, mesurée par le volmètre.
+    for nom in &noms {
+        e.app.apply_scene(nom).unwrap();
+        let l = e.app.get_levels();
+        assert!(l.music_available && l.music > 0.0, "{nom} : musique à l'antenne mesurée");
+    }
+    // La Pause coupe le micro, jamais la musique.
+    e.app.apply_scene("Pause").unwrap();
+    let l = e.app.get_levels();
+    assert!(l.mic_muted && !l.music_muted && l.music > 0.0);
+    e.app.apply_scene("Fin").unwrap();
+    assert!(!e.app.get_levels().mic_muted && e.app.get_levels().music > 0.0);
+    // Pendant un direct, Pause puis Fin gardent leur musique.
+    e.app.start_stream().await.unwrap();
+    for nom in ["Pause", "Fin", "Pause"] {
+        e.app.apply_scene(nom).unwrap();
+        assert!(e.app.get_levels().music_available, "{nom} en direct");
+    }
+    e.app.stop_stream();
+    // Retirer la musique de Pause la libère seule ; Fin garde la sienne.
+    let mut pause = e.app.list_scenes().into_iter().find(|s| s.name == "Pause").unwrap();
+    pause.items.retain(|it| !matches!(it.kind, ItemKindDto::Music { .. }));
+    e.app.save_scene(pause).unwrap();
+    e.app.apply_scene("Pause").unwrap();
+    assert!(!e.app.get_levels().music_available);
+    e.app.apply_scene("Fin").unwrap();
+    assert!(e.app.get_levels().music_available);
+    // Redémarrage : les musiques de Pause (retirée) et Fin (gardée) sont relues.
+    let again = env_in(dir, Opts::default());
+    let relues = again.app.list_scenes();
+    let musiques: Vec<&str> = relues.iter().filter(|s| s.items.iter().any(|it| matches!(it.kind, ItemKindDto::Music { .. }))).map(|s| s.name.as_str()).collect();
+    assert_eq!(musiques, ["Démarrage", "Jeu", "Jeu + Webcam", "Webcam", "Fin"]);
+}
+
 #[tokio::test]
 async fn le_canal_musique_a_son_volume_sa_coupure_et_ses_niveaux() {
     let e = env(Opts::default());

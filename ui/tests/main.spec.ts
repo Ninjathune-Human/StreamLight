@@ -2573,28 +2573,93 @@ test('scènes : chaque scène est une vignette 16:9 de 164 px avec son numéro e
   await expect(sceneBtn(page, 'Démarrage').locator('.bloc[data-type="text"]')).toHaveCount(2);
 });
 
-test('scènes : contour blanc hors antenne, rouge avec point rouge en direct, sur la seule scène choisie', async ({ page }) => {
+test('scènes : la scène choisie est en rouge (liseré, numéro), son nom en clair et gras, sans point, et elle seule', async ({ page }) => {
   await open(page);
+  const ROUGE = 'rgb(255, 68, 51)';
   const ring = (nom: string) => sceneBtn(page, nom).locator('.vignette').evaluate((e) => getComputedStyle(e).boxShadow);
-  const point = (nom: string) => sceneBtn(page, nom).locator('.scene-point').evaluate((e) => getComputedStyle(e).visibility);
+  const numero = (nom: string) => sceneBtn(page, nom).locator('.scene-numero').evaluate((e) => getComputedStyle(e).backgroundColor);
+  const texte = (nom: string) => sceneBtn(page, nom).locator('.scene-nom').evaluate((e) => getComputedStyle(e).color);
+  const poids = (nom: string) => sceneBtn(page, nom).locator('.scene-nom').evaluate((e) => Number(getComputedStyle(e).fontWeight));
   await expect(sceneBtn(page, 'Démarrage')).toHaveAttribute('aria-pressed', 'true');
-  await expect(sceneBtn(page, 'Jeu')).toHaveAttribute('aria-pressed', 'false');
-  expect(await ring('Démarrage')).toContain('rgb(236, 238, 240)');
-  expect(await ring('Démarrage')).not.toContain('rgb(255, 68, 51)');
-  expect(await ring('Jeu')).not.toContain('rgb(236, 238, 240)');
-  expect(await point('Démarrage')).toBe('hidden');
+  await expect(page.locator('#scenes .scene-btn[aria-pressed="true"]')).toHaveCount(1);
+  expect(await ring('Démarrage')).toContain(ROUGE);
+  expect(await numero('Démarrage')).toBe(ROUGE);
+  expect(await texte('Démarrage')).toBe('rgb(236, 238, 240)');
+  expect(await poids('Démarrage')).toBeGreaterThan(await poids('Jeu'));
+  for (const autre of ['Jeu', 'Pause']) {
+    expect(await ring(autre)).not.toContain(ROUGE);
+    expect(await numero(autre)).not.toBe(ROUGE);
+    expect(await texte(autre)).not.toBe(ROUGE);
+  }
+  await expect(page.locator('#scenes .scene-point')).toHaveCount(0);
+  // Le rouge suit le choix, au repos comme à l'antenne ; toujours aucun point.
+  await sceneBtn(page, 'Jeu').click();
+  await expect.poll(() => ring('Jeu')).toContain(ROUGE);
+  expect(await numero('Jeu')).toBe(ROUGE);
+  expect(await texte('Jeu')).toBe('rgb(236, 238, 240)');
+  expect(await ring('Démarrage')).not.toContain(ROUGE);
+  expect(await numero('Démarrage')).not.toBe(ROUGE);
   await direct(page).click();
   await expect(page.locator('#on-air')).toHaveAttribute('data-actif', 'true', { timeout: 5000 });
-  await expect.poll(() => ring('Démarrage')).toContain('rgb(255, 68, 51)');
-  expect(await point('Démarrage')).toBe('visible');
-  expect(await point('Jeu')).toBe('hidden');
-  await sceneBtn(page, 'Jeu').click();
-  await expect.poll(() => ring('Jeu')).toContain('rgb(255, 68, 51)');
-  expect(await point('Jeu')).toBe('visible');
-  expect(await ring('Démarrage')).not.toContain('rgb(255, 68, 51)');
-  expect(await point('Démarrage')).toBe('hidden');
+  await expect(sceneBtn(page, 'Jeu')).toHaveAttribute('data-antenne', 'true');
+  expect(await ring('Jeu')).toContain(ROUGE);
+  expect(await texte('Jeu')).toBe('rgb(236, 238, 240)');
+  await expect(page.locator('#scenes .scene-point')).toHaveCount(0);
+  await expect(page.locator('#scenes .scene-btn[aria-pressed="true"]')).toHaveCount(1);
   // Les tuiles ne bougent pas entre le repos et le direct (même place dans tous les modes).
   expect((await docBox(sceneBtn(page, 'Jeu'))).width).toBeCloseTo(164, 0);
+});
+
+test('scènes : le nom de la scène choisie reste lisible sur son fond (contraste 4,5:1 au moins)', async ({ page }) => {
+  await open(page);
+  const rapport = await sceneBtn(page, 'Démarrage').locator('.scene-nom').evaluate((e) => {
+    const lum = (rgb: number[]) => {
+      const [r, g, b] = rgb.map((v) => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const parse = (c: string) => (c.match(/[\d.]+/g) ?? []).map(Number);
+    let fond = [0, 0, 0];
+    for (let n: Element | null = e; n; n = n.parentElement) {
+      const c = parse(getComputedStyle(n).backgroundColor);
+      if (c.length >= 3 && (c[3] ?? 1) > 0.99) { fond = c; break; }
+    }
+    const t = parse(getComputedStyle(e).color);
+    const [hi, lo] = [lum(t), lum(fond)].sort((x, y) => y - x);
+    return { texte: getComputedStyle(e).color, ratio: (hi + 0.05) / (lo + 0.05) };
+  });
+  expect(rapport.ratio, `contraste de ${rapport.texte} (le rouge antenne ferait 4,48:1 sur ce fond : le nom reste en clair)`).toBeGreaterThanOrEqual(4.5);
+});
+
+test('scènes : l\'état violet (focus clavier) suit l\'arrondi de la vignette, sans la déformer ni la déplacer, et ne remplace pas le rouge', async ({ page }) => {
+  await open(page);
+  const vig = (nom: string) => sceneBtn(page, nom).locator('.vignette');
+  const repos = await docBox(vig('Jeu'));
+  const choisie = await docBox(vig('Démarrage'));
+  await page.keyboard.press('Tab');
+  await sceneBtn(page, 'Jeu').focus();
+  await expect(sceneBtn(page, 'Jeu')).toBeFocused();
+  const etat = await vig('Jeu').evaluate((e) => {
+    const c = getComputedStyle(e), v = getComputedStyle(e, '::after'), b = getComputedStyle(e.parentElement!);
+    return { rayon: c.borderTopLeftRadius, rayonVoile: v.borderTopLeftRadius, trait: c.outlineStyle, couleur: c.outlineColor, largeur: c.outlineWidth, boutonTrait: b.outlineStyle, rogne: c.overflow };
+  });
+  expect(etat.trait).toBe('solid');
+  expect(etat.couleur).toBe('rgb(169, 139, 255)');
+  expect(parseFloat(etat.largeur)).toBeGreaterThanOrEqual(2);
+  expect(etat.boutonTrait, 'plus de liseré autour de toute la tuile').toBe('none');
+  expect(etat.rayonVoile).toBe(etat.rayon);
+  expect(etat.rogne).toBe('hidden');
+  expect(parseFloat(etat.rayon)).toBe(8);
+  const focus = await docBox(vig('Jeu'));
+  for (const k of ['x', 'width', 'height'] as const) expect(focus[k], `vignette ${k}`).toBeCloseTo(repos[k], 1);
+  await sceneBtn(page, 'Démarrage').focus();
+  const both = await vig('Démarrage').evaluate((e) => ({ ombre: getComputedStyle(e).boxShadow, trait: getComputedStyle(e).outlineColor, rayon: getComputedStyle(e).borderTopLeftRadius }));
+  expect(both.ombre).toContain('rgb(255, 68, 51)');
+  expect(both.trait).toBe('rgb(169, 139, 255)');
+  expect(both.rayon).toBe('8px');
+  const choisieFocus = await docBox(vig('Démarrage'));
+  for (const k of ['x', 'width', 'height'] as const) expect(choisieFocus[k], `vignette choisie ${k}`).toBeCloseTo(choisie[k], 1);
+  await sceneBtn(page, 'Démarrage').evaluate((e) => (e as HTMLElement).blur());
+  expect(await vig('Démarrage').evaluate((e) => getComputedStyle(e).outlineStyle)).toBe('none');
 });
 
 test('scènes : la touche 2 choisit la deuxième scène hors champ de saisie, rien dans un champ ni avec un modificateur', async ({ page }) => {
@@ -2945,21 +3010,11 @@ test('Plan : avec douze éléments c\'est la liste des calques qui défile, pas 
   expect(calques.y - (zone.y + zone.height)).toBeLessThan(24);
 });
 
-test('mixeur : les icônes des boutons Actif et Coupé sont des tracés au trait, sans remplissage', async ({ page }) => {
+test('mixeur : les boutons Actif et Coupé ne portent que leur libellé (la colonne de 70 px ne loge pas une icône en plus)', async ({ page }) => {
   await open(page);
   for (const id of ['muet-mic', 'muet-bureau']) {
-    const formes = page.locator(`#${id} svg`);
-    const st = await formes.evaluate((svg) => {
-      const c = getComputedStyle(svg);
-      const enfants = [...svg.querySelectorAll('path, rect')].map((e) => { const x = getComputedStyle(e); return { fill: x.fill, stroke: x.stroke, w: x.strokeWidth }; });
-      return { fill: c.fill, stroke: c.stroke, enfants };
-    });
-    expect(st.enfants.length).toBeGreaterThan(0);
-    for (const e of st.enfants) {
-      expect(e.fill, `${id} : fill`).toBe('none');
-      expect(e.stroke, `${id} : stroke`).not.toBe('none');
-      expect(parseFloat(e.w)).toBeGreaterThan(0);
-    }
+    await expect(page.locator(`#${id} svg`)).toHaveCount(0);
+    await expect(page.locator(`#${id}`)).toHaveText('Actif');
   }
 });
 
@@ -3895,4 +3950,94 @@ test('adresse reçue : application fermée, la scène demandée au lancement est
   await open(page, '?demande=fin');
   await expect(sceneBtn(page, 'Fin')).toHaveAttribute('aria-pressed', 'true');
   expect((await calls(page, 'apply_scene')).map((c) => c.args)).toEqual([{ name: 'Fin' }]);
+});
+
+
+// Retouches de la Régie : boutons Actif / Coupé du mixeur
+test('mixeur : les boutons Actif / Coupé ont la géométrie des boutons, la même typographie et ne débordent ni dans un état ni dans l\'autre', async ({ page }) => {
+  await open(page);
+  await ajouterMusique(page, 0);
+  await expect(page.locator('#tranche-musique')).toBeVisible();
+  const ref = await page.locator('#ajouter-bouton').evaluate((e) => {
+    const c = getComputedStyle(e);
+    return { famille: c.fontFamily, taille: c.fontSize, graisse: c.fontWeight, etirement: c.fontStretch, variation: c.fontVariationSettings };
+  });
+  for (const [id, nom] of [['muet-mic', 'Micro'], ['muet-bureau', 'Jeu'], ['muet-musique', 'Musique']] as const) {
+    const b = page.locator(`#${id}`);
+    const largeurs: number[] = [];
+    for (const [etat, libelle] of [['false', 'Actif'], ['true', 'Coupé']] as const) {
+      if ((await b.getAttribute('aria-pressed')) !== etat) await b.click();
+      await expect(b).toHaveAttribute('aria-pressed', etat);
+      await expect(b).toHaveText(libelle);
+      const m = await b.evaluate((e) => {
+        const c = getComputedStyle(e), s = e.querySelector('span')!;
+        const r = e.getBoundingClientRect(), t = s.getBoundingClientRect();
+        return {
+          debord: e.scrollWidth - e.clientWidth, debordTexte: s.scrollWidth - s.clientWidth,
+          largeur: r.width, margeTexte: r.right - t.right, margeDebut: t.left - r.left,
+          famille: c.fontFamily, taille: c.fontSize, graisse: c.fontWeight, etirement: c.fontStretch, variation: c.fontVariationSettings, hauteur: parseFloat(c.height),
+          rayon: parseFloat(c.borderTopLeftRadius),
+        };
+      });
+      expect(m.debord, `${nom} ${libelle} déborde`).toBeLessThanOrEqual(0);
+      expect(m.debordTexte, `${nom} ${libelle} texte coupé`).toBeLessThanOrEqual(0);
+      expect(m.margeTexte, `${nom} ${libelle} marge côté texte`).toBeGreaterThanOrEqual(8);
+      expect(m.margeDebut, `${nom} ${libelle} marge côté début`).toBeGreaterThanOrEqual(8);
+      expect(Math.abs(m.margeDebut - m.margeTexte), `${nom} ${libelle} texte centré`).toBeLessThanOrEqual(1);
+      expect(m.rayon, `${nom} pilule`).toBeGreaterThanOrEqual(m.hauteur / 2 - 0.5);
+      expect({ famille: m.famille, taille: m.taille, graisse: m.graisse, etirement: m.etirement, variation: m.variation }, `${nom} typographie`)
+        .toEqual(ref);
+      expect((await hit(b)).height, `${nom} cible tactile`).toBeGreaterThanOrEqual(44);
+      largeurs.push(m.largeur);
+    }
+    expect(largeurs[1], `${nom} : même largeur Actif et Coupé`).toBeCloseTo(largeurs[0], 1);
+    const colonne = await docBox(page.locator(`#console .tranche:has(#${id})`));
+    const bb = await docBox(b);
+    expect(bb.x).toBeGreaterThanOrEqual(colonne.x - 0.5);
+    expect(bb.x + bb.width).toBeLessThanOrEqual(colonne.x + colonne.width + 0.5);
+  }
+  const mm = await Promise.all(['muet-mic', 'muet-bureau', 'muet-musique'].map((id) => docBox(page.locator(`#${id}`))));
+  expect(mm[1].width).toBeCloseTo(mm[0].width, 1);
+  expect(mm[2].width).toBeCloseTo(mm[0].width, 1);
+  expect(await page.locator('#console').evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+});
+
+// Retouches de la Régie : musique sur les six scènes livrées (diagnostic de « Pause et Fin »)
+test('musique : chacune des six scènes livrées reçoit une musique, une par une, avec son calque, sa tranche et l\'entrée du menu qui se désactive', async ({ page }) => {
+  await open(page);
+  for (const nom of SCENES) {
+    await sceneBtn(page, nom).click();
+    await expect(sceneBtn(page, nom)).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('button', { name: 'Ajouter' }).click();
+    const entree = page.locator('#ajouter-menu').getByRole('button', { name: 'Musique', exact: true });
+    await expect(entree, `${nom} : entrée libre avant l'ajout`).toBeEnabled();
+    await page.keyboard.press('Escape');
+    await ajouterMusique(page, 0);
+    const saved = await lastSaved(page);
+    expect(saved.name).toBe(nom);
+    expect(saved.items.filter((i) => i.kind.type === 'Music'), `${nom} : une seule musique`).toHaveLength(1);
+    await expect(page.locator('#calques > li').first().locator('.calque-bouton'), `${nom} : calque Musique`).toHaveText('Musique');
+    await expect(sceneBtn(page, nom).locator('.vignette-musique')).toHaveCount(1);
+    await expect(page.locator('#tranche-musique'), `${nom} : tranche Musique`).toBeVisible();
+    await page.getByRole('button', { name: 'Ajouter' }).click();
+    await expect(entree, `${nom} : entrée désactivée après l'ajout`).toBeDisabled();
+    await page.keyboard.press('Escape');
+  }
+  for (const nom of SCENES) {
+    await sceneBtn(page, nom).click();
+    await expect(sceneBtn(page, nom).locator('.vignette-musique'), `${nom} : note sur la vignette`).toHaveCount(1);
+    await expect(page.locator('#calques > li').first().locator('.calque-bouton'), `${nom} : calque Musique conservé`).toHaveText('Musique');
+    await expect(page.locator('#tranche-musique')).toBeVisible();
+    await page.getByRole('button', { name: 'Ajouter' }).click();
+    await expect(page.locator('#ajouter-menu').getByRole('button', { name: 'Musique', exact: true })).toBeDisabled();
+    await page.keyboard.press('Escape');
+  }
+  await sceneBtn(page, 'Pause').click();
+  await page.locator('#calques > li').first().locator('.calque-bouton').click();
+  await page.locator('#outil-supprimer').click();
+  await expect(sceneBtn(page, 'Pause').locator('.vignette-musique')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Ajouter' }).click();
+  await expect(page.locator('#ajouter-menu').getByRole('button', { name: 'Musique', exact: true })).toBeEnabled();
+  await page.keyboard.press('Escape');
+  await expect(sceneBtn(page, 'Fin').locator('.vignette-musique')).toHaveCount(1);
 });

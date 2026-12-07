@@ -90,7 +90,7 @@ h1, h2, p, dl, dd { margin: 0; }
 @media (pointer: coarse) { .btn { --btn-h: 2.75rem; } }
 @media (hover: hover) { .btn:not([aria-disabled="true"]):hover { background: color-mix(in oklab, var(--btn-bg), var(--btn-fg) 8%); } }
 .btn:active { scale: .97; }
-.btn:focus-visible, .scene-btn:focus-visible, .lien:focus-visible, .adresse:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.btn:focus-visible, .lien:focus-visible, .adresse:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .btn[aria-disabled="true"] { opacity: .45; cursor: not-allowed; scale: none; }
 .btn[aria-busy="true"] > * { visibility: hidden; }
 .btn[aria-busy="true"]::after {
@@ -129,17 +129,20 @@ h1, h2, p, dl, dd { margin: 0; }
 .scenes { flex: none; display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 8px 20px 16px; }
 @media (max-width: 959.98px) { .scenes { padding-inline: var(--gouttiere); } }
 .scenes::-webkit-scrollbar { display: none; }
-/* Vignette de scène : image 16:9 à angles de 8 px, numéro de raccourci, nom et point d'antenne */
+/* Vignette de scène : image 16:9 à angles de 8 px, numéro de raccourci et nom */
 .scene-btn {
   position: relative; flex: 0 0 164px; inline-size: 164px; display: flex; flex-direction: column; gap: 9px; padding: 0; border: 0; border-radius: 8px;
   background: none; color: var(--text-2); font: inherit; text-align: start; cursor: pointer;
   touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: color .15s, translate .15s, scale .1s;
 }
 .scene-btn:active { scale: .97; }
-.scene-btn[aria-pressed="true"] { color: var(--text); }
 @media (hover: hover) { .scene-btn:hover { translate: 0 -3px; } }
 .vignette { position: relative; display: block; aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); transition: box-shadow .2s; }
-.scene-btn[aria-pressed="true"] .vignette { box-shadow: 0 0 0 2px var(--text); }
+/* Scène choisie : liseré rouge antenne sur la vignette (le numéro et le nom suivent plus bas) */
+.scene-btn[aria-pressed="true"] .vignette { box-shadow: 0 0 0 2px var(--danger); }
+/* État violet : le liseré suit l'arrondi de la vignette (rayon 8 px + 2 px de recul), pas la tuile entière */
+.scene-btn:focus-visible { outline: none; }
+.scene-btn:focus-visible .vignette { outline: 2px solid var(--focus); outline-offset: 2px; }
 .scene-btn[data-antenne="true"] .vignette { box-shadow: 0 0 0 2px var(--danger), 0 0 14px rgba(255, 68, 51, .5); }
 .vignette-affiche { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: cover; pointer-events: none; }
 .vignette::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08); pointer-events: none; }
@@ -156,10 +159,10 @@ h1, h2, p, dl, dd { margin: 0; }
 .bloc[data-type="countdown"] .bloc-texte { font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
 .scene-pied { display: flex; align-items: center; gap: 8px; min-inline-size: 0; font-size: .875rem; font-weight: 500; }
 .scene-btn[aria-pressed="true"] .scene-pied { font-weight: 650; }
+.scene-btn[aria-pressed="true"] .scene-nom { color: var(--text); } /* le rouge antenne sur ce fond fait 4,48:1, sous les 4,5:1 : nom en clair et gras */
+.scene-btn[aria-pressed="true"] .scene-numero { background: var(--danger); color: var(--on-danger); }
 .scene-numero { min-inline-size: 20px; block-size: 20px; padding-inline: 4px; display: grid; place-items: center; border-radius: 5px; background: var(--surface); color: var(--text-2); font-size: .75rem; font-weight: 600; flex: none; }
 .scene-nom { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.scene-point { inline-size: 8px; block-size: 8px; border-radius: 50%; background: var(--danger); flex: none; visibility: hidden; }
-.scene-btn[data-antenne="true"] .scene-point { visibility: visible; }
 /* Avertissement : encoche au coin, hors flux, sans effet sur la boîte du bouton */
 .avert { position: absolute; inset-block-start: 6px; inset-inline-end: 6px; inline-size: 10px; block-size: 10px; background: var(--warn); clip-path: polygon(50% 0, 100% 100%, 0 100%); pointer-events: none; }
 
@@ -303,9 +306,12 @@ h1, h2, p, dl, dd { margin: 0; }
 .tranche-pied { display: flex; flex-direction: column; align-items: stretch; gap: 4px; min-inline-size: 0; }
 .tranche-pied .valeur { text-align: center; }
 .valeur { font-variant-numeric: tabular-nums; color: var(--text-2); font-size: .875rem; min-inline-size: 2ch; }
-.btn-muet { padding-inline: .25rem; min-inline-size: 0; justify-content: center; }
-.btn-muet svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.btn-muet svg * { fill: none; }
+.btn-muet { padding-inline: .5rem; min-inline-size: 0; justify-content: center; }
+/* Sans icône : la colonne de 70 px de la console ne contient pas icône + libellé (97 px). Largeur réservée pour le plus long des deux libellés */
+.btn-muet > span { display: inline-block; }
+.btn-muet > span::before, .btn-muet > span::after { display: block; block-size: 0; overflow: hidden; visibility: hidden; font-weight: 500; }
+.btn-muet > span::before { content: "Actif"; }
+.btn-muet > span::after { content: "Coupé"; }
 
 /* Menu Paramètres (barre du haut) : liste Caméra, Micro, Pause, puis le jumelage iPad */
 .stats-liste { inline-size: 100%; display: grid; margin: 0; border-block-start: 1px solid var(--line); }
