@@ -46,6 +46,18 @@ Choix : D.
 - Bouton « Afficher le tchat » / « Masquer le tchat » dans l'en-tête du cadre Résultat, à gauche de « Détacher », largeur fixe, même place dans les deux états. En direct comme hors antenne. État enregistré.
 - Position commune : quand il est affiché, le Tchat apparaît dans le Plan de chaque scène (boîte schématique, déplaçable et redimensionnable, toujours au-dessus) et dans Calques (rang « Tchat », détail « toutes les scènes », sans Supprimer). Une seule géométrie, enregistrée à la fin du geste. Défaut : bas à gauche (x 2 %, y 52 %, largeur 26 %, hauteur 44 %).
 
+## Mode hybride (phase 2, proposée par l'utilisateur le 2026-12-07)
+
+Idée de l'utilisateur : emotes animées quand on discute, mode économe quand on joue.
+
+- **Règle** (précisée par l'utilisateur : « c'est surtout quand le jeu démarre, sur le bureau il n'y a aucun souci ») : mode animé par défaut, sur toutes les scènes ; mode économe (emotes fixes, comme en phase 1) tant qu'un jeu tourne. Ce n'est donc pas la scène qui décide, mais la présence du jeu.
+- **Détecter le jeu**, deux pistes à départager à la réalisation : (a) Windows signale qu'une application en plein écran est au premier plan (une seule interrogation du système, toutes les deux secondes) ; (b) le moteur de diffusion signale qu'il commence à prendre du retard sur ses images, et le tchat repasse en économe jusqu'au retour au calme. (a) est prévisible, (b) suit la charge réelle. Les deux peuvent se cumuler.
+- **Principe du mode animé** : le panneau reste l'image dessinée par StreamLight, redessinée seulement à chaque message. Les emotes animées n'y sont pas peintes : chacune est une petite image GIF posée par-dessus, à l'emplacement que la mise en page lui a réservé, et c'est le moteur de diffusion qui l'anime (sa source image sait lire les GIF). Aucun redessin continu du panneau.
+- **Garde-fous** : 16 emotes animées à la fois au plus, les suivantes restent fixes ; une emote à cheval sur le fondu du haut reste fixe ; les fichiers GIF sont téléchargés une fois dans le dossier de cache.
+- **Bascule** : au lancement ou à la fermeture du jeu, le panneau passe d'un mode à l'autre sans clignoter (les emotes fixes sont déjà dessinées dessous ou redessinées au même instant).
+- **À vérifier avant de réaliser** : format animé des emotes dans la documentation Twitch, lecture des GIF par la source image du moteur embarqué, regroupement du panneau et de ses emotes dans une scène imbriquée pour que le glissement latéral déplace le tout.
+- **Ordre** : la phase 1 est testée sous Windows par l'utilisateur avant de lancer la phase 2. La mise en page de la phase 1 doit pouvoir donner le rectangle de chaque emote.
+
 ## Budget de ressources
 
 - Entre deux messages : rien (une petite texture fixe).
@@ -54,7 +66,7 @@ Choix : D.
 
 ## Limites connues
 
-- Emotes animées affichées fixes. Emotes de services tiers (BTTV, 7TV, FFZ) en texte.
+- Phase 1 : emotes animées affichées fixes (animées en phase 2 hors scènes de jeu). Emotes de services tiers (BTTV, 7TV, FFZ) en texte.
 - Tout message passe à l'image tant que le panneau est affiché ; les suppressions suivent seulement si Twitch fournit l'événement.
 
 ## Hors périmètre

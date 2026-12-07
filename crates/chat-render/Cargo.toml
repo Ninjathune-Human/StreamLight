@@ -1,0 +1,17 @@
+[package]
+name = "studio-chat-render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "studio_chat_render"
+
+[dependencies]
+studio-core = { path = "../core" }
+cosmic-text = { version = "0.19", default-features = false, features = ["std", "swash"] }
+tiny-skia = "0.12"
+png = "0.18"
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }

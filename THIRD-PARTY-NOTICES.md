@@ -7,6 +7,8 @@ La page de tchat de l'iPad embarque, en base64 dans `crates/chat-server/src/page
 - Inter, graisses 400 et 500 : Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)
 - Fraunces, graisse 400 : Copyright 2020 The Fraunces Project Authors (github.com/undercasetype/Fraunces)
 
+Le rendu du tchat à l'antenne embarque aussi Archivo, graisses Regular et SemiBold (fichiers TTF complets de https://github.com/Omnibus-Type/Archivo, Copyright 2020 The Archivo Project Authors), dans `crates/chat-render/fonts/`, avec sa licence `OFL.txt` à côté (même SIL Open Font License 1.1).
+
 Ces deux polices sont distribuées sous la SIL Open Font License, version 1.1, dont le texte suit (identique pour les deux, tel que fourni dans le fichier `LICENSE` de chaque paquet).
 
 ```
