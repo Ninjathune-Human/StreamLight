@@ -1,10 +1,10 @@
 # État
 
-Généré par orchestrator/run-checks.sh le 2026-12-07T00:07:35Z.
+Généré par orchestrator/run-checks.sh le 2026-12-07T00:44:21Z.
 
 ## Critères
 
-Résultat : 39 réussis sur 39.
+Résultat : 40 réussis sur 40.
 
 | Id | Description | État |
 |---|---|---|
@@ -47,6 +47,7 @@ Résultat : 39 réussis sur 39.
 | C37 | Régie R1 (interface seule) : pleine fenêtre et séparateur déplaçable et mémorisé, ON AIR collé à la vidéo Résultat, durée et état du flux visibles, scènes en vignettes (touches 1 à 9), calques avec réglage de l'élément, tranches de mixeur et vumètres à deux barres, menu Paramètres unique (caméra, micro, pause, iPad), Archivo et jetons sombres, rectangle de la vidéo native suivant le séparateur en pixels physiques (le rendu réel de la vidéo, la fluidité et la lisibilité d'Archivo ne se vérifient que sous Windows) | réussi |
 | C38 | Texte net dans la vidéo : taille de police calculée pour que la source rendue soit au moins aussi haute que la boîte (jamais agrandie), bornée et sûre pour les valeurs non finies, réglages JSON de text_gdiplus (police Segoe UI Semibold, taille, anticrénelage, texte échappé), police et taille gardées à chaque mise à jour du compte à rebours dans le moteur factice (l'application des réglages par libobs, la netteté réelle et la hauteur de ligne GDI+ ne se vérifient que sous Windows) | réussi |
 | C39 | Musique des scènes d'attente : élément Musique (un par scène, sans boîte, nom de fichier simple validé, anciens scenes.json lisibles), dossier des musiques et commandes list_music et open_music_folder (extensions, taille, noms ignorés avec journal), canal Music du mixeur (volume et coupure enregistrés dans audio.json, niveaux, pas de signal sans musique à l'antenne), avertissement si le fichier a disparu, interface (Ajouter, Calques, menu du fichier, note sur la vignette, tranche Musique visible seulement si une scène en a, trois tranches dans la console, Micro et Jeu immobiles) ; la lecture réelle, la boucle sans raccord et l'ouverture de l'explorateur ne se vérifient que sous Windows (obs.rs et src-tauri ne sont pas compilés sous Linux) | réussi |
+| C40 | Tchat à l'antenne (phase 1) : couleur du pseudo (normalisée, absente tolérée), retraits Twitch (message, auteur, tchat vidé), crate de rendu (couleurs lisibles, badges, emotes, mentions, mots longs, fondu du haut, rectangles des emotes, temps de rendu), images et cache borné à 256 avec repli, glissement latéral de 300 ms (bord le plus proche, décélération, entrée et sortie), calque côté application (4 rendus par seconde au plus, jamais masqué, deux fichiers alternés, re-rendu à la bonne taille, mémoire bornée), état tchat.json et commandes get_chat_layer et set_chat_layer, interface (bouton à largeur fixe, boîte commune dans le Plan, rang Tchat sans Supprimer, enregistrement à la fin du geste) ; le rendu réel par libobs, la transparence sur le jeu, la fluidité du glissement et l'absence d'images perdues ne se vérifient que sous Windows (obs.rs et src-tauri ne sont pas compilés sous Linux) | réussi |
 
 ## Tâches
 
