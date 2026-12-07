@@ -24,6 +24,9 @@
       "csp": "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'"
     }
   },
+  "plugins": {
+    "deep-link": { "desktop": { "schemes": ["streamlight"] } }
+  },
   "bundle": {
     "active": true,
     "targets": ["nsis"],

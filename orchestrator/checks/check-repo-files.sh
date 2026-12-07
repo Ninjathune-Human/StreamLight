@@ -54,7 +54,7 @@ else:
     if 'unsafe' in csp: bad.append('csp avec unsafe')
 cap = json.load(open('src-tauri/capabilities/main.json'))
 perms = [p if isinstance(p, str) else p['identifier'] for p in cap['permissions']]
-if sorted(perms) != ['core:event:allow-listen', 'core:event:allow-unlisten', 'dialog:allow-open', 'opener:allow-open-url']: bad.append('permissions de la capacite: %r' % perms)
+if sorted(perms) != ['core:event:allow-listen', 'core:event:allow-unlisten', 'dialog:allow-open', 'drag:default', 'opener:allow-open-url']: bad.append('permissions de la capacite: %r' % perms)
 for b in bad: print('ERREUR: tauri.conf.json / capacite : ' + b)
 sys.exit(1 if bad else 0)
 PY

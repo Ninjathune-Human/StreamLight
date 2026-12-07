@@ -22,6 +22,8 @@ Moteur de diffusion libobs piloté par un cœur Rust, interface web dans une fen
 
 Mise à jour : chaque changement de l'appli publie une version GitHub ; StreamLight la repère (un point sur Paramètres) et l'installe en un clic, jamais pendant un direct. Contrôle de la taille et de l'empreinte SHA-256 avant lancement.
 
+Stream Deck : glissez une vignette de scène hors de la bande des scènes vers une touche du Stream Deck Neo ; la touche montre ensuite la scène, même si StreamLight vient d'être lancé. Les raccourcis (`streamlight://scene/<id>`) sont dans `%APPDATA%\obs-leger\raccourcis\`, accessibles aussi par Paramètres, « Ouvrir le dossier des raccourcis ».
+
 ### Licences
 
 Projet sous GPL-3.0 (voir `LICENSE`). Polices Inter et Fraunces : SIL OFL 1.1 (voir `THIRD-PARTY-NOTICES.md`).
@@ -47,6 +49,8 @@ A lightweight Twitch streaming studio for Windows: pick a scene, set the sound, 
 libobs streaming engine driven by a Rust core, web interface in a Tauri window. Twitch sign-in by device code, no password or secret. The stream key is never displayed nor written to disk. The chat page is served on the local network and paired with the iPad by QR code.
 
 Updates: each app change publishes a GitHub release; StreamLight spots it (a dot on Settings) and installs it in one click, never during a live. Size and SHA-256 are checked before launch.
+
+Stream Deck: drag a scene thumbnail out of the scene strip onto a Stream Deck Neo key; pressing the key then shows the scene, even if StreamLight was just started. The shortcuts (`streamlight://scene/<id>`) live in `%APPDATA%\obs-leger\raccourcis\`, also reachable through Settings, "Ouvrir le dossier des raccourcis".
 
 ### License
 

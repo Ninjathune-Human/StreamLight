@@ -151,6 +151,13 @@ impl AppDeps {
     }
 }
 
+/// Met le dossier des raccourcis à jour ; un échec est écrit au journal, il n'empêche jamais d'enregistrer une scène.
+fn sync_shortcuts(shortcuts: &crate::shortcuts::Shortcuts, scenes: &[Scene]) {
+    if let Err(e) = shortcuts.sync(scenes) {
+        studio_engine::diag::warn(&format!("raccourcis : dossier non mis à jour ({e})"));
+    }
+}
+
 struct SceneBook {
     scenes: Vec<Scene>,
     current: Option<String>,
@@ -199,6 +206,8 @@ pub struct AppCore {
     engine: Mutex<Box<dyn StreamEngine + Send>>,
     book: Mutex<SceneBook>,
     scene_file: SceneFile,
+    /// Dossier des raccourcis de scènes (glisser vers le Stream Deck), à côté des scènes.
+    shortcuts: crate::shortcuts::Shortcuts,
     /// Fichier du choix de caméra (à côté des scènes) et choix courant.
     webcam_path: PathBuf,
     /// Réglages audio (micro choisi) à côté de webcam.json.
@@ -496,6 +505,7 @@ impl AppCore {
         let (music_volume, music_muted) = read_music_prefs(&audio_path);
         engine.set_volume(studio_engine::AudioChannel::Music, music_volume);
         engine.set_muted(studio_engine::AudioChannel::Music, music_muted);
+        let shortcuts = crate::shortcuts::Shortcuts::new(deps.scenes_path.with_file_name("raccourcis"));
         let scene_file = SceneFile::new(deps.scenes_path);
         let mut loaded = scene_file.load();
         // Une musique dont le fichier a disparu n'est pas une erreur : avertissement dans le bandeau et ligne de journal.
@@ -514,8 +524,12 @@ impl AppCore {
         if loaded.migrated {
             // Version 1 migrée : réécrite tout de suite en version 2 (l'ancien fichier est gardé à côté).
             studio_engine::diag::info("scènes : fichier de version 1 migré (Pause et fonds ajoutés)");
+        }
+        if loaded.migrated || loaded.ids_added {
+            // Les identifiants attribués à la lecture sont enregistrés tout de suite : ils ne changent plus ensuite.
             let _ = scene_file.save(&loaded.scenes);
         }
+        sync_shortcuts(&shortcuts, &loaded.scenes);
         // Le compte à rebours par défaut vise « maintenant + 5 minutes » à chaque lancement (la cible enregistrée
         // d'une session passée est périmée).
         let filter = Arc::new(Mutex::new(BotFilter::new(
@@ -527,6 +541,7 @@ impl AppCore {
             engine: Mutex::new(engine),
             book: Mutex::new(SceneBook { scenes: loaded.scenes, current: None, warning: loaded.warning }),
             scene_file,
+            shortcuts,
             webcam_path,
             audio_path,
             music_dir,
@@ -580,6 +595,46 @@ impl AppCore {
     /// Commande `list_scenes`.
     pub fn list_scenes(&self) -> Vec<SceneDto> {
         lock(&self.book).scenes.iter().map(SceneDto::from).collect()
+    }
+
+    /// Nom de la scène qui porte cet identifiant (l'adresse d'un raccourci), s'il existe.
+    pub fn scene_name_for_id(&self, id: &str) -> Option<String> {
+        lock(&self.book).scenes.iter().find(|s| s.id == id).map(|s| s.name.clone())
+    }
+
+    /// Commande `scene_shortcut { id }` : met le dossier à jour et rend le chemin du raccourci de la scène
+    /// (le fichier que l'interface fait glisser).
+    pub fn scene_shortcut(&self, id: &str) -> Result<PathBuf, CommandError> {
+        let scenes = lock(&self.book).scenes.clone();
+        if !scenes.iter().any(|s| s.id == id) {
+            return Err(CommandError::new("scene_inconnue", "Cette scène n'existe pas."));
+        }
+        let paths = self
+            .shortcuts
+            .sync(&scenes)
+            .map_err(|e| CommandError::new("raccourcis", format!("Le dossier des raccourcis n'est pas accessible : {e}")))?;
+        paths.get(id).cloned().ok_or_else(|| CommandError::new("scene_inconnue", "Cette scène n'existe pas."))
+    }
+
+    /// Commande `set_scene_icon { id, png }` : l'icône du raccourci d'une scène (sa vignette en PNG, base64).
+    pub fn set_scene_icon(&self, id: &str, png_base64: &str) -> Result<(), CommandError> {
+        use base64::Engine as _;
+        if self.scene_name_for_id(id).is_none() {
+            return Err(CommandError::new("scene_inconnue", "Cette scène n'existe pas."));
+        }
+        let png = base64::engine::general_purpose::STANDARD
+            .decode(png_base64.trim())
+            .map_err(|_| CommandError::new("icone", "L'image de la vignette est illisible."))?;
+        self.shortcuts.set_icon_png(id, &png).map_err(|e| CommandError::new("icone", e))
+    }
+
+    /// Commande `open_shortcuts_folder` : le dossier des raccourcis, créé et à jour (l'enveloppe l'ouvre).
+    pub fn shortcuts_folder(&self) -> Result<PathBuf, CommandError> {
+        let scenes = lock(&self.book).scenes.clone();
+        self.shortcuts
+            .sync(&scenes)
+            .map_err(|e| CommandError::new("raccourcis", format!("Le dossier des raccourcis n'est pas accessible : {e}")))?;
+        Ok(self.shortcuts.dir().to_path_buf())
     }
 
     /// Commande `apply_scene { name }`. En cas d'échec la scène à l'antenne ne change pas.
@@ -824,14 +879,26 @@ impl AppCore {
     /// scène si elle est à l'antenne (une webcam absente est alors signalée, la scène reste
     /// enregistrée).
     pub fn save_scene(&self, dto: SceneDto) -> Result<(), CommandError> {
-        let scene = dto
+        let mut scene = dto
             .into_scene()
             .map_err(|e| CommandError::new("scene_invalide", e.to_string()))?;
-        let active = {
+        let (active, list) = {
             let mut book = lock(&self.book);
             let mut list = book.scenes.clone();
-            match list.iter_mut().find(|s| s.name == scene.name) {
-                Some(slot) => *slot = scene.clone(),
+            // La scène se retrouve par son identifiant (un renommage garde le même), à défaut par son nom.
+            let slot = list
+                .iter()
+                .position(|s| !scene.id.is_empty() && s.id == scene.id)
+                .or_else(|| list.iter().position(|s| s.name == scene.name));
+            let mut renamed_from = None;
+            match slot {
+                Some(i) => {
+                    scene.id = list[i].id.clone();
+                    if list[i].name != scene.name {
+                        renamed_from = Some(list[i].name.clone());
+                    }
+                    list[i] = scene.clone();
+                }
                 None => {
                     if list.len() >= MAX_SCENES {
                         return Err(CommandError::new(
@@ -840,14 +907,23 @@ impl AppCore {
                         ));
                     }
                     list.push(scene.clone());
+                    // Une scène nouvelle reçoit son identifiant (le sien s'il est libre).
+                    studio_core::scene::ensure_ids(&mut list, crate::persist::new_scene_id);
+                    scene.id = list.last().map(|s| s.id.clone()).unwrap_or_default();
                 }
             }
             validate_scene_list(&list).map_err(|e| CommandError::new("scene_invalide", e.to_string()))?;
             self.scene_file.save(&list)?;
-            book.scenes = list;
+            book.scenes = list.clone();
             book.warning = None;
-            book.current.as_deref() == Some(scene.name.as_str())
+            if let (Some(old), Some(current)) = (renamed_from, book.current.as_mut()) {
+                if *current == old {
+                    *current = scene.name.clone();
+                }
+            }
+            (book.current.as_deref() == Some(scene.name.as_str()), list)
         };
+        sync_shortcuts(&self.shortcuts, &list);
         if active {
             let mut engine = lock(&self.engine);
             self.put_on_air(&mut **engine, &scene)?;

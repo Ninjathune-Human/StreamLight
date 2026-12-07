@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde::{Deserialize, Serialize};
 use studio_core::config::Config;
-use studio_core::scene::{default_scenes, migrate_v1_to_v2, Scene};
+use studio_core::scene::{default_scenes, ensure_ids, migrate_v1_to_v2, Scene};
 
 use crate::dto::{validate_scene_list, SceneDto};
 use crate::error::CommandError;
@@ -34,6 +34,21 @@ pub struct Loaded {
     pub warning: Option<String>,
     /// Vrai si un fichier de version 1 vient d'être migré en mémoire (l'appelant le réécrit).
     pub migrated: bool,
+    /// Vrai si des identifiants de scène ont été attribués à la lecture (l'appelant réécrit le fichier).
+    pub ids_added: bool,
+}
+
+/// Nouvel identifiant de scène : 12 caractères hexadécimaux tirés de l'heure, du processus et d'un compteur
+/// (suffisant : l'unicité est de toute façon vérifiée par `ensure_ids`).
+pub fn new_scene_id() -> String {
+    use sha2::{Digest, Sha256};
+    let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let digest = Sha256::digest(format!("{nanos}-{}-{n}", std::process::id()).as_bytes());
+    digest.iter().take(6).map(|b| format!("{b:02x}")).collect()
 }
 
 /// `<dossier de configuration>/obs-leger/scenes.json`, à côté de `config.json`.
@@ -42,7 +57,7 @@ pub fn default_scenes_path() -> Option<PathBuf> {
 }
 
 fn fallback(warning: &str) -> Loaded {
-    Loaded { scenes: default_scenes(), warning: Some(warning.to_string()), migrated: false }
+    Loaded { scenes: default_scenes(), warning: Some(warning.to_string()), migrated: false, ids_added: false }
 }
 
 const ACCESS_WARNING: &str =
@@ -62,7 +77,7 @@ fn corrupt<E>(_: E) -> ReadError {
 }
 
 /// Scènes lues et vrai si elles viennent d'un fichier de version 1 (migré).
-fn read(path: &Path) -> Result<(Vec<Scene>, bool), ReadError> {
+fn read(path: &Path) -> Result<(Vec<Scene>, bool, bool), ReadError> {
     let meta = fs::metadata(path).map_err(|_| ReadError::Io)?;
     if meta.len() > MAX_FILE_BYTES {
         return Err(ReadError::Corrupt);
@@ -87,7 +102,8 @@ fn read(path: &Path) -> Result<(Vec<Scene>, bool), ReadError> {
     if from_v1 {
         migrate_v1_to_v2(&mut scenes);
     }
-    Ok((scenes, from_v1))
+    let ids_added = ensure_ids(&mut scenes, new_scene_id);
+    Ok((scenes, from_v1, ids_added))
 }
 
 /// Nom de sauvegarde `<fichier>.illisible-<secondes Unix>` (suffixe numérique si déjà pris) :
@@ -116,18 +132,18 @@ fn backup_path(path: &Path) -> PathBuf {
 pub fn load_scenes(path: &Path) -> Loaded {
     match fs::metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Loaded { scenes: default_scenes(), warning: None, migrated: false }
+            return Loaded { scenes: default_scenes(), warning: None, migrated: false, ids_added: false }
         }
         Err(_) => return fallback(ACCESS_WARNING),
         Ok(_) => {}
     }
     match read(path) {
-        Ok((scenes, migrated)) => {
+        Ok((scenes, migrated, ids_added)) => {
             if migrated {
                 // L'ancien fichier est gardé tel quel avant la première réécriture en version 2.
                 let _ = fs::copy(path, path.with_file_name("scenes.json.avant-v2"));
             }
-            Loaded { scenes, warning: None, migrated }
+            Loaded { scenes, warning: None, migrated, ids_added }
         }
         Err(ReadError::Io) => fallback(ACCESS_WARNING),
         Err(ReadError::Corrupt) => {

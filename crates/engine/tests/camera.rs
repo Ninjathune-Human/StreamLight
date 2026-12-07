@@ -8,7 +8,7 @@ fn scene(name: &str, webcam: bool) -> Scene {
     } else {
         Vec::new()
     };
-    Scene { name: name.to_string(), items }
+    Scene { id: String::new(), name: name.to_string(), items }
 }
 
 #[test]

@@ -48,6 +48,9 @@ pub struct SceneItem {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scene {
+    /// Identifiant stable (minuscules, chiffres, tirets), enregistré dans `scenes.json` : il survit à un
+    /// changement de nom et sert d'adresse `streamlight://scene/<id>`. Vide tant qu'il n'a pas été attribué.
+    pub id: String,
     pub name: String,
     pub items: Vec<SceneItem>,
 }
@@ -57,7 +60,53 @@ fn item(kind: ItemKind, transform: Transform) -> SceneItem {
 }
 
 fn scene(name: &str, items: Vec<SceneItem>) -> Scene {
-    Scene { name: name.to_string(), items }
+    Scene { id: default_id_for(name).unwrap_or_default().to_string(), name: name.to_string(), items }
+}
+
+/// Longueur maximale d'un identifiant de scène.
+pub const MAX_ID_CHARS: usize = 40;
+
+/// Identifiant valide : 1 à 40 caractères parmi `a-z`, `0-9` et `-`.
+pub fn is_valid_scene_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= MAX_ID_CHARS && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// Identifiant fixe des scènes livrées, retrouvé par leur nom (fichier créé avant les identifiants).
+pub fn default_id_for(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "Démarrage" => "demarrage",
+        "Jeu" => "jeu",
+        "Jeu + Webcam" => "jeu-webcam",
+        "Webcam" => "webcam",
+        "Pause" => "pause",
+        "Fin" => "fin",
+        _ => return None,
+    })
+}
+
+/// Complète les identifiants manquants, invalides ou en double (le premier garde le sien). Une scène livrée
+/// reçoit son identifiant fixe, les autres celui que renvoie `fresh`. Vrai si quelque chose a changé.
+pub fn ensure_ids(scenes: &mut [Scene], mut fresh: impl FnMut() -> String) -> bool {
+    let mut changed = false;
+    let mut used: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for s in scenes.iter_mut() {
+        if is_valid_scene_id(&s.id) && !used.contains(&s.id) {
+            used.insert(s.id.clone());
+            continue;
+        }
+        let mut next = default_id_for(&s.name).map(str::to_string).filter(|d| !used.contains(d));
+        while next.is_none() {
+            let candidate = fresh();
+            if is_valid_scene_id(&candidate) && !used.contains(&candidate) {
+                next = Some(candidate);
+            }
+        }
+        let next = next.unwrap_or_default();
+        used.insert(next.clone());
+        s.id = next;
+        changed = true;
+    }
+    changed
 }
 
 /// Thème livré par défaut.

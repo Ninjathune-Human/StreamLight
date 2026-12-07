@@ -61,6 +61,7 @@ fn les_comptes_a_rebours_par_defaut_durent_cinq_minutes() {
 fn la_migration_ajoute_pause_et_fonds_sans_rien_toucher_d_autre() {
     use studio_core::scene::{migrate_v1_to_v2, Scene, SceneItem};
     let plain = |name: &str, kind: ItemKind| Scene {
+        id: String::new(),
         name: name.into(),
         items: vec![SceneItem { kind, transform: Transform::FULL, mirror: false }],
     };
@@ -80,4 +81,52 @@ fn la_migration_ajoute_pause_et_fonds_sans_rien_toucher_d_autre() {
     assert_eq!(scenes[3].items[1].kind, ItemKind::Text("Au revoir".into()));
     // Une seconde passe ne change plus rien.
     assert!(!migrate_v1_to_v2(&mut scenes));
+}
+
+#[test]
+fn les_scenes_livrees_ont_un_identifiant_fixe_et_valide() {
+    use studio_core::scene::is_valid_scene_id;
+    let ids: Vec<String> = default_scenes().into_iter().map(|s| s.id).collect();
+    assert_eq!(ids, ["demarrage", "jeu", "jeu-webcam", "webcam", "pause", "fin"]);
+    assert!(ids.iter().all(|i| is_valid_scene_id(i)));
+}
+
+#[test]
+fn un_identifiant_valide_est_court_et_sans_caractere_special() {
+    use studio_core::scene::is_valid_scene_id;
+    for bon in ["a", "jeu-2", "0f3a9c"] {
+        assert!(is_valid_scene_id(bon), "{bon}");
+    }
+    for mauvais in ["", "Jeu", "a b", "a/b", "a_b", "é", &"x".repeat(41)] {
+        assert!(!is_valid_scene_id(mauvais), "{mauvais}");
+    }
+}
+
+#[test]
+fn ensure_ids_complete_sans_toucher_aux_identifiants_existants() {
+    use studio_core::scene::{ensure_ids, Scene};
+    let s = |id: &str, name: &str| Scene { id: id.into(), name: name.into(), items: vec![] };
+    let mut scenes = vec![s("", "Jeu"), s("mien", "Ma scène"), s("", "Autre"), s("mien", "Doublon"), s("Majuscule", "Fin")];
+    let mut n = 0;
+    let changed = ensure_ids(&mut scenes, || {
+        n += 1;
+        format!("neuf-{n}")
+    });
+    assert!(changed);
+    let ids: Vec<&str> = scenes.iter().map(|s| s.id.as_str()).collect();
+    // « Jeu » et « Fin » retrouvent leur identifiant fixe, « mien » reste au premier, les autres sont tirés.
+    assert_eq!(ids, ["jeu", "mien", "neuf-1", "neuf-2", "fin"]);
+    // Un second passage ne change plus rien : les identifiants sont stables.
+    assert!(!ensure_ids(&mut scenes, || unreachable!()));
+}
+
+#[test]
+fn ensure_ids_ne_reprend_pas_un_identifiant_fixe_deja_pris() {
+    use studio_core::scene::{ensure_ids, Scene};
+    let s = |id: &str, name: &str| Scene { id: id.into(), name: name.into(), items: vec![] };
+    // Une scène de l'utilisateur a déjà pris « jeu » : la scène « Jeu » reçoit un identifiant tiré.
+    let mut scenes = vec![s("jeu", "Autre nom"), s("", "Jeu")];
+    ensure_ids(&mut scenes, || "tire".into());
+    assert_eq!(scenes[0].id, "jeu");
+    assert_eq!(scenes[1].id, "tire");
 }

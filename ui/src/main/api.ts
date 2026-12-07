@@ -83,6 +83,8 @@ export interface SceneItem {
 }
 
 export interface Scene {
+  /** Identifiant stable donné par le backend (adresse `streamlight://scene/<id>` du raccourci) ; absent d'une scène neuve. */
+  id?: string;
   name: string;
   items: SceneItem[];
 }
@@ -275,6 +277,18 @@ export interface Api {
   openPreviewWindow(): Promise<void>;
   /** Commande `close_preview_window` : referme cette fenêtre (jamais l'application ni le direct). */
   closePreviewWindow(): Promise<void>;
+  /** Commande `scene_shortcut { id }` : chemin du fichier raccourci (.url) de la scène, créé ou mis à jour au besoin. */
+  sceneShortcut(id: string): Promise<string>;
+  /** Commande `set_scene_icon { id, png }` : l'icône du raccourci d'une scène, sa vignette en PNG (base64, sans préfixe). */
+  setSceneIcon(id: string, png: string): Promise<void>;
+  /** Commande `open_shortcuts_folder` : ouvre le dossier des raccourcis dans l'explorateur (créé au besoin). */
+  openShortcutsFolder(): Promise<void>;
+  /** Commande `take_scene_request` : nom de la scène demandée par une adresse reçue (touche du Stream Deck), une seule fois ; `null` s'il n'y en a pas. */
+  takeSceneRequest(): Promise<string | null>;
+  /** Lance le glisser-déposer natif du fichier (plugin `tauri-plugin-drag`), avec l'icône (`data:image/png`) comme image. */
+  startSceneDrag(file: string, icon: string): Promise<void>;
+  /** `handler` est appelé quand une adresse de scène arrive : l'interface demande alors la scène par `takeSceneRequest`. */
+  onSceneRequest(handler: () => void): void;
   /** Quitte l'application après avoir arrêté le direct (fermeture confirmée pendant la diffusion). */
   quitAfterStop(): Promise<void>;
   /** `handler` est appelé quand la fenêtre demande à se fermer pendant le direct (la fermeture est suspendue). */
@@ -283,6 +297,8 @@ export interface Api {
 
 /** Nom de l'événement émis par l'enveloppe (src-tauri/src/lib.rs, `CLOSE_REQUESTED_EVENT`). */
 export const CLOSE_REQUESTED_EVENT = 'fermeture-demandee';
+/** Nom de l'événement émis quand une adresse de scène arrive (src-tauri/src/lib.rs, `SCENE_REQUEST_EVENT`). */
+export const SCENE_REQUEST_EVENT = 'scene-demandee';
 
 // ---------------------------------------------------------------------------------------------
 // Tauri
@@ -291,6 +307,8 @@ export interface TauriGlobal {
   core: { invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> };
   event?: { listen(name: string, handler: (e: unknown) => void): Promise<unknown> };
   /** Plugin `tauri-plugin-dialog` : `open` rend le chemin choisi, ou `null` si le dialogue est annulé. */
+  /** Plugin `tauri-plugin-drag` (API globale) : lance un glisser-déposer natif de fichiers. */
+  drag?: { startDrag(item: { item: string[]; icon: string; mode?: 'copy' | 'move' }, onEvent?: (result: unknown) => void): Promise<void> };
   dialog?: { open(options: { multiple: boolean; directory: boolean; filters: { name: string; extensions: string[] }[] }): Promise<string | string[] | null> };
 }
 
@@ -354,6 +372,23 @@ export function tauriApi(tauri: TauriGlobal): Api {
     getLevels: () => call('get_levels'),
     openPreviewWindow: () => call('open_preview_window'),
     closePreviewWindow: () => call('close_preview_window'),
+    sceneShortcut: (id) => call('scene_shortcut', { id }),
+    setSceneIcon: (id, png) => call('set_scene_icon', { id, png }),
+    openShortcutsFolder: () => call('open_shortcuts_folder'),
+    takeSceneRequest: async () => (await call<string | null>('take_scene_request')) ?? null,
+    startSceneDrag: async (file, icon) => {
+      const drag = tauri.drag;
+      if (!drag) throw new ApiError("Le glisser vers le Stream Deck n'est pas disponible ici : ouvrez le dossier des raccourcis.", 'glisser');
+      try {
+        await drag.startDrag({ item: [file], icon, mode: 'copy' });
+      } catch (e) {
+        throw toError(e);
+      }
+    },
+    onSceneRequest: (handler) => {
+      // Sans écoute possible, une demande reste récupérable par `takeSceneRequest` au prochain lancement.
+      void new Promise((resolve) => resolve(tauri.event?.listen(SCENE_REQUEST_EVENT, () => handler()))).catch(() => undefined);
+    },
     quitAfterStop: () => call('quit_after_stop'),
     onCloseRequested: (handler) => {
       // Sans écoute possible (permission refusée, API absente), la fermeture reste suspendue côté Rust :
@@ -420,6 +455,8 @@ export interface MockOptions {
   mesuresIndisponibles?: boolean;
   /** Nombre de scènes simulées (au-delà des six par défaut, la dernière porte un nom de 60 caractères). */
   sceneCount?: number;
+  /** Identifiant de scène demandé avant l'ouverture de la fenêtre (application fermée au moment de la touche). */
+  sceneRequest?: string;
   /** Fichiers du dossier des musiques (défaut : trois exemples ; liste vide : dossier vide). */
   musicFiles?: string[];
   /** Tchat à l'antenne déjà affiché au démarrage. */
@@ -442,6 +479,8 @@ export interface MockApi extends Api {
   setLevels(levels: { available: boolean; mic: number; desktop: number; music?: number }): void;
   /** Simule la demande de fermeture de la fenêtre pendant le direct. */
   requestClose(): void;
+  /** Simule l'arrivée d'une adresse `streamlight://scene/<id>` (touche du Stream Deck), comme le backend la reçoit. */
+  receiveSceneUrl(url: string): void;
 }
 
 /** Drapeau de construction (esbuild define) : vrai pour `dev:main` et les tests, faux pour la production. */
@@ -464,6 +503,7 @@ function defaultScenes(): Scene[] {
   const chrono = (x: number, y: number, w: number, h: number): SceneItem => ({ kind: { type: 'Countdown', durationSecs: 300 }, transform: { x, y, w, h } });
   return [
     {
+      id: 'demarrage',
       name: 'Démarrage',
       items: [
         fond('starting'),
@@ -472,16 +512,18 @@ function defaultScenes(): Scene[] {
         texte('Bienvenue', 0.15, 0.64, 0.7, 0.1),
       ],
     },
-    { name: 'Jeu', items: [{ kind: { type: 'Screen' }, transform: full }] },
+    { id: 'jeu', name: 'Jeu', items: [{ kind: { type: 'Screen' }, transform: full }] },
     {
+      id: 'jeu-webcam',
       name: 'Jeu + Webcam',
       items: [
         { kind: { type: 'Screen' }, transform: full },
         { kind: { type: 'Webcam' }, transform: { x: 0.72, y: 0.7, w: 0.26, h: 0.26 } },
       ],
     },
-    { name: 'Webcam', items: [{ kind: { type: 'Webcam' }, transform: full }] },
+    { id: 'webcam', name: 'Webcam', items: [{ kind: { type: 'Webcam' }, transform: full }] },
     {
+      id: 'pause',
       name: 'Pause',
       items: [
         fond('pause'),
@@ -492,6 +534,7 @@ function defaultScenes(): Scene[] {
       ],
     },
     {
+      id: 'fin',
       name: 'Fin',
       items: [
         fond('ending'),
@@ -511,7 +554,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   let scenes = defaultScenes();
   for (let i = scenes.length + 1; i <= (o.sceneCount ?? 0); i += 1) {
     const name = i === o.sceneCount ? 'Scène au nom très long '.repeat(3).slice(0, 60) : `Scène ${i}`;
-    scenes.push({ name, items: [{ kind: { type: 'Screen' }, transform: { x: 0, y: 0, w: 1, h: 1 } }] });
+    scenes.push({ id: `scene-${i}`, name, items: [{ kind: { type: 'Screen' }, transform: { x: 0, y: 0, w: 1, h: 1 } }] });
   }
   const volumes: Record<Channel, number> = { Mic: 0.8, Desktop: 0.6, Music: 1 };
   let streaming = false;
@@ -543,6 +586,9 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   const calls: MockCall[] = [];
   let closeHandler: (() => void) | null = null;
   const log = (cmd: string, args?: unknown) => calls.push({ cmd, args: args === undefined ? null : clone(args) });
+  let sceneHandler: (() => void) | null = null;
+  // Demande de scène en attente (id) : posée au lancement ou à l'arrivée d'une adresse, consommée par `takeSceneRequest`.
+  let pendingScene: string | null = o.sceneRequest ?? null;
 
   return {
     calls,
@@ -606,6 +652,37 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
           upd.percent = null;
         }
       }, 400);
+    },
+    async sceneShortcut(id) {
+      log('scene_shortcut', { id });
+      const s = scenes.find((x) => x.id === id);
+      if (!s) throw new ApiError('Cette scène n\'existe pas.', 'scene_inconnue');
+      return `C:\\Users\\moi\\AppData\\Roaming\\obs-leger\\raccourcis\\${s.name}.url`;
+    },
+    async setSceneIcon(id, png) {
+      log('set_scene_icon', { id, png });
+    },
+    async openShortcutsFolder() {
+      log('open_shortcuts_folder');
+    },
+    async takeSceneRequest() {
+      log('take_scene_request');
+      const id = pendingScene;
+      pendingScene = null;
+      return scenes.find((s) => s.id === id)?.name ?? null;
+    },
+    async startSceneDrag(file, icon) {
+      log('start_drag', { item: [file], icon });
+    },
+    onSceneRequest(handler) {
+      sceneHandler = handler;
+    },
+    receiveSceneUrl(url) {
+      // Même règle que le backend (crates/app/src/shortcuts.rs) : seule `scene/<identifiant>` est acceptée.
+      const m = /^streamlight:\/\/scene\/([a-z0-9-]{1,40})\/?$/i.exec(url.trim());
+      if (m && m[1] === m[1]!.toLowerCase()) pendingScene = m[1]!;
+      else return;
+      sceneHandler?.();
     },
     async listMusic() {
       log('list_music');
@@ -803,6 +880,7 @@ export function selectApi(): Api | null {
       configWarning: q.get('configavert') === '1' ? 'Le fichier de configuration était illisible : saisissez de nouveau les informations.' : undefined,
       mesuresIndisponibles: q.get('mesures') === 'nd',
       sceneCount: q.get('scenes') ? Number(q.get('scenes')) : undefined,
+      sceneRequest: q.get('demande') ?? undefined,
       musicFiles: q.get('musiques') === 'aucune' ? [] : undefined,
       chatShown: q.get('tchat') === '1',
       updateMode: ((m) => (['aucune', 'disponible', 'jour', 'hors', 'nouvelle', 'echec', 'installee'].includes(m ?? '') ? m : undefined) as MockOptions['updateMode'])(q.get('maj')),

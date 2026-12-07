@@ -3743,3 +3743,156 @@ test('tchat : masquer le tchat retire la boîte et le rang, même sélectionnés
   await expect(rangTchat(page)).toHaveCount(0);
   await expect(page.locator('#outil-supprimer')).toBeHidden();
 });
+
+// ---------------------------------------------------------------- glisser une scène vers le Stream Deck
+
+const scenePressed = (page: Page) => page.locator('#scenes .scene-btn[aria-pressed="true"]').getAttribute('data-scene');
+
+/** Un point hors de la bande des scènes, à `gap` px de son bord, resté dans la fenêtre. */
+async function outsideStrip(page: Page, gap: number): Promise<{ x: number; y: number }> {
+  const strip = await page.locator('#scenes').evaluate((e) => {
+    const r = e.getBoundingClientRect();
+    return { x: r.x, y: r.y, width: r.width, height: r.height };
+  });
+  const vp = page.viewportSize()!;
+  const cx = strip.x + strip.width / 2;
+  if (strip.y - gap >= 0) return { x: cx, y: strip.y - gap };
+  if (strip.y + strip.height + gap <= vp.height) return { x: cx, y: strip.y + strip.height + gap };
+  throw new Error('aucun point hors de la bande dans la fenêtre');
+}
+
+test('glisser : une vignette tirée hors de la bande lance le glisser natif du fichier raccourci de la scène, avec son icône', async ({ page }) => {
+  await open(page);
+  const jeu = sceneBtn(page, 'Jeu');
+  const b = await box(jeu);
+  const dehors = await outsideStrip(page, 40);
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(dehors.x, dehors.y, { steps: 6 });
+  await expect.poll(async () => (await calls(page, 'start_drag')).length).toBe(1);
+  await page.mouse.up();
+  const drag = (await calls(page, 'start_drag'))[0]!.args as { item: string[]; icon: string };
+  expect(drag.item).toEqual(['C:\\Users\\moi\\AppData\\Roaming\\obs-leger\\raccourcis\\Jeu.url']);
+  expect(drag.icon).toMatch(/^data:image\/png;base64,[A-Za-z0-9+/=]{100,}$/);
+  // Le fichier est demandé pour la bonne scène, et l'icône (la vignette en PNG) est enregistrée pour elle avant le glisser.
+  expect((await calls(page, 'scene_shortcut')).map((c) => c.args)).toEqual([{ id: 'jeu' }]);
+  const icones = await calls(page, 'set_scene_icon');
+  expect(icones.map((c) => (c.args as { id: string }).id)).toEqual(['jeu']);
+  expect((icones[0]!.args as { png: string }).png).toMatch(/^[A-Za-z0-9+/=]{100,}$/);
+  const ordre = (await calls(page)).map((c) => c.cmd).filter((c) => ['set_scene_icon', 'scene_shortcut', 'start_drag'].includes(c));
+  expect(ordre.at(-1)).toBe('start_drag');
+  // Tirer n'est pas choisir : la scène à l'antenne ne change pas.
+  expect(await calls(page, 'apply_scene')).toEqual([]);
+  expect(await scenePressed(page)).toBe('Démarrage');
+});
+
+test('glisser : l\'icône est un PNG carré de 256 pixels', async ({ page }) => {
+  await open(page);
+  const b = await box(sceneBtn(page, 'Pause'));
+  const dehors = await outsideStrip(page, 40);
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(dehors.x, dehors.y, { steps: 4 });
+  await expect.poll(async () => (await calls(page, 'start_drag')).length).toBe(1);
+  await page.mouse.up();
+  const png = (await calls(page, 'set_scene_icon'))[0]!.args as { png: string };
+  const taille = await page.evaluate(
+    (data) =>
+      new Promise<{ w: number; h: number }>((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve({ w: img.naturalWidth, h: img.naturalHeight });
+        img.onerror = () => reject(new Error('PNG illisible'));
+        img.src = `data:image/png;base64,${data}`;
+      }),
+    png.png,
+  );
+  expect(taille).toEqual({ w: 256, h: 256 });
+});
+
+test('glisser : un clic sans mouvement montre toujours la scène et ne lance aucun glisser', async ({ page }) => {
+  await open(page);
+  await sceneBtn(page, 'Jeu').click();
+  await expect(sceneBtn(page, 'Jeu')).toHaveAttribute('aria-pressed', 'true');
+  expect((await calls(page, 'apply_scene')).map((c) => c.args)).toEqual([{ name: 'Jeu' }]);
+  expect(await calls(page, 'start_drag')).toEqual([]);
+  expect(await calls(page, 'scene_shortcut')).toEqual([]);
+});
+
+test('glisser : un déplacement qui reste dans la bande, ou qui dépasse à peine son bord, ne fait rien', async ({ page }) => {
+  await open(page);
+  const a = await box(sceneBtn(page, 'Jeu'));
+  const c = await box(sceneBtn(page, 'Webcam'));
+  // Jusqu'à une autre vignette, dans la bande.
+  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(c.x + c.width / 2, c.y + c.height / 2, { steps: 8 });
+  await page.mouse.up();
+  // Quelques pixels au-delà du bord : un geste hésitant n'est pas un glisser.
+  const presque = await outsideStrip(page, 3);
+  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(presque.x, presque.y, { steps: 4 });
+  await page.mouse.up();
+  expect(await calls(page, 'start_drag')).toEqual([]);
+  expect(await calls(page, 'scene_shortcut')).toEqual([]);
+  expect(await calls(page, 'apply_scene')).toEqual([]);
+  expect(await scenePressed(page)).toBe('Démarrage');
+});
+
+test('glisser : un glisser lancé ne se relance pas à chaque mouvement', async ({ page }) => {
+  await open(page);
+  const b = await box(sceneBtn(page, 'Fin'));
+  const dehors = await outsideStrip(page, 40);
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(dehors.x, dehors.y, { steps: 5 });
+  await page.mouse.move(dehors.x + 30, dehors.y, { steps: 5 });
+  await expect.poll(async () => (await calls(page, 'start_drag')).length).toBe(1);
+  await page.mouse.up();
+  expect(await calls(page, 'start_drag')).toHaveLength(1);
+});
+
+test('glisser : la ligne « Ouvrir le dossier des raccourcis » est toujours au même endroit du menu Paramètres', async ({ page }) => {
+  const rangees = async (query: string) => {
+    await open(page, query);
+    await page.locator('#reglages-bouton').click();
+    const menu = page.locator('#reglages-panneau');
+    await expect(menu).toBeVisible();
+    return menu.locator('dl > div > dt').allTextContents();
+  };
+  const sansMaj = await rangees('');
+  expect(sansMaj).toEqual(['Caméra', 'Micro', 'Pause', 'Mise à jour', 'Stream Deck']);
+  expect(await rangees('?maj=disponible')).toEqual(sansMaj);
+  const bouton = page.getByRole('button', { name: 'Ouvrir le dossier des raccourcis' });
+  await expect(bouton).toBeVisible();
+  expect((await hit(bouton)).height).toBeGreaterThanOrEqual(44);
+  await insideViewport(page, page.locator('#reglages-panneau'), 'menu Paramètres');
+  await bouton.click();
+  expect(await calls(page, 'open_shortcuts_folder')).toHaveLength(1);
+});
+
+test('adresse reçue : une adresse de scène connue change la scène affichée, comme un clic sur la vignette', async ({ page }) => {
+  await open(page);
+  expect(await scenePressed(page)).toBe('Démarrage');
+  await page.evaluate(() => (window as unknown as { __mock: { receiveSceneUrl(u: string): void } }).__mock.receiveSceneUrl('streamlight://scene/pause'));
+  await expect(sceneBtn(page, 'Pause')).toHaveAttribute('aria-pressed', 'true');
+  expect((await calls(page, 'apply_scene')).map((c) => c.args)).toEqual([{ name: 'Pause' }]);
+  expect(await calls(page, 'take_scene_request')).not.toHaveLength(0);
+});
+
+test('adresse reçue : une scène inconnue ou une adresse mal formée ne change rien et n\'affiche aucune erreur', async ({ page }) => {
+  await open(page);
+  for (const url of ['streamlight://scene/n-existe-pas', 'streamlight://scene/', 'streamlight://autre/jeu', 'streamlight://scene/Jeu']) {
+    await page.evaluate((u) => (window as unknown as { __mock: { receiveSceneUrl(u: string): void } }).__mock.receiveSceneUrl(u), url);
+  }
+  await expect.poll(async () => (await calls(page, 'take_scene_request')).length).toBeGreaterThanOrEqual(1);
+  expect(await calls(page, 'apply_scene')).toEqual([]);
+  expect(await scenePressed(page)).toBe('Démarrage');
+  await expect(page.locator('#avis')).toBeHidden();
+});
+
+test('adresse reçue : application fermée, la scène demandée au lancement est montrée dès l\'ouverture', async ({ page }) => {
+  await open(page, '?demande=fin');
+  await expect(sceneBtn(page, 'Fin')).toHaveAttribute('aria-pressed', 'true');
+  expect((await calls(page, 'apply_scene')).map((c) => c.args)).toEqual([{ name: 'Fin' }]);
+});

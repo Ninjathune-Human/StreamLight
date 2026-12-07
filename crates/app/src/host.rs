@@ -83,6 +83,8 @@ pub struct AppHost {
     dev_notice: Option<String>,
     state: Mutex<HostState>,
     activated: AtomicBool,
+    /// Identifiant de scène demandé par une adresse `streamlight://scene/<id>` et pas encore montré.
+    pending_scene: Mutex<Option<String>>,
     /// Mise à jour de l'application : indépendante de la configuration Twitch.
     updater: Arc<crate::update::Updater>,
 }
@@ -184,8 +186,41 @@ impl AppHost {
             dev_notice,
             state: Mutex::new(state),
             activated: AtomicBool::new(false),
+            pending_scene: Mutex::new(None),
             updater,
         }
+    }
+
+    /// Une adresse de scène reçue (arguments de la ligne de commande de ce processus ou d'un second, transmis par
+    /// l'instance unique). Retient la demande et rend vrai s'il y en avait une valide ; une adresse
+    /// `streamlight:` mal formée est ignorée avec une ligne au journal. Les autres arguments (le relancement
+    /// `/R` de l'installateur n'en a aucun) ne sont jamais une demande.
+    pub fn scene_url_received(&self, args: &[String]) -> bool {
+        let is_ours = |a: &String| a.trim().to_ascii_lowercase().starts_with(&format!("{}:", crate::shortcuts::SCHEME));
+        match crate::shortcuts::scene_url_in_args(args) {
+            Some(id) => {
+                *lock(&self.pending_scene) = Some(id);
+                true
+            }
+            None => {
+                if args.iter().any(is_ours) {
+                    studio_engine::diag::warn("raccourci : adresse streamlight:// ignorée (seule scene/<identifiant> est acceptée)");
+                }
+                false
+            }
+        }
+    }
+
+    /// Commande `take_scene_request` : le nom de la scène demandée par une adresse reçue, une seule fois. Une
+    /// scène inconnue n'est qu'une ligne au journal. Sans coeur (premier lancement), la demande attend.
+    pub fn take_scene_request(&self) -> Option<String> {
+        let core = self.core().ok()?;
+        let id = lock(&self.pending_scene).take()?;
+        let name = core.scene_name_for_id(&id);
+        if name.is_none() {
+            studio_engine::diag::warn(&format!("raccourci : scène inconnue « {id} », demande ignorée"));
+        }
+        name
     }
 
     /// La mise à jour : l'enveloppe lance sa recherche périodique.

@@ -528,3 +528,45 @@ async fn la_modification_est_refusee_pendant_un_direct() {
     assert!(r.store.load_token().unwrap().is_some(), "rien n'a changé");
     assert_eq!(r.host.get_config().client_id, "abc123XYZ");
 }
+
+// ---------------------------------------------------------------------------------------------
+// Adresses de scènes reçues (touche du Stream Deck)
+
+fn args(v: &[&str]) -> Vec<String> {
+    v.iter().map(|s| s.to_string()).collect()
+}
+
+#[tokio::test]
+async fn une_adresse_de_scene_recue_devient_une_demande_de_scene_rendue_une_fois() {
+    let r = rig(Opts { config_file: Some(GOOD.into()), ..Opts::default() });
+    assert!(r.host.scene_url_received(&args(&["obs-leger.exe", "streamlight://scene/pause"])));
+    assert_eq!(r.host.take_scene_request().as_deref(), Some("Pause"));
+    assert_eq!(r.host.take_scene_request(), None, "la demande est consommée");
+}
+
+#[tokio::test]
+async fn une_scene_inconnue_ou_une_adresse_mal_formee_ne_demande_rien() {
+    let r = rig(Opts { config_file: Some(GOOD.into()), ..Opts::default() });
+    assert!(r.host.scene_url_received(&args(&["x.exe", "streamlight://scene/n-existe-pas"])));
+    assert_eq!(r.host.take_scene_request(), None, "scène inconnue : rien d'autre qu'une ligne au journal");
+    for bad in ["streamlight://scene/", "streamlight://autre/jeu", "streamlight://scene/Jeu", "streamlight://scene/a/b"] {
+        assert!(!r.host.scene_url_received(&args(&["x.exe", bad])), "{bad}");
+        assert_eq!(r.host.take_scene_request(), None, "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn le_relancement_de_l_installateur_n_est_pas_une_demande_de_scene() {
+    let r = rig(Opts { config_file: Some(GOOD.into()), ..Opts::default() });
+    assert!(!r.host.scene_url_received(&args(&["C:\\Program Files\\StreamLight\\obs-leger.exe"])));
+    assert_eq!(r.host.take_scene_request(), None);
+}
+
+#[tokio::test]
+async fn une_demande_arrivee_avant_la_configuration_attend_le_coeur() {
+    let r = rig(Opts::default());
+    assert!(r.host.scene_url_received(&args(&["x.exe", "streamlight://scene/fin"])));
+    assert_eq!(r.host.take_scene_request(), None, "pas de coeur : la demande reste en attente");
+    r.host.set_config("abc123XYZ".into(), "moncanal".into()).await.unwrap();
+    assert_eq!(r.host.take_scene_request().as_deref(), Some("Fin"));
+}

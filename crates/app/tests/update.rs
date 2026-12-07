@@ -269,6 +269,34 @@ async fn l_installation_telecharge_controle_lance_et_quitte() {
     assert_eq!(std::fs::read(&launched[0]).unwrap(), b"installateur");
 }
 
+/// Instance unique : `on_exit` est ce qui libère le verrou de l'instance (l'enveloppe y appelle `destroy` puis
+/// quitte). L'installateur doit déjà tourner à ce moment-là, et le relancement `/R` de l'installateur, qui
+/// démarre un nouveau processus sans argument, ne doit trouver aucun verrou : on ne le libère donc ni plus tôt
+/// (l'installateur n'aurait pas démarré, l'application resterait ouverte sans verrou) ni jamais.
+#[tokio::test]
+async fn le_verrou_d_instance_est_libere_apres_le_lancement_de_l_installateur() {
+    let e = env("0.1.21");
+    e.publish(b"installateur", "v0.1.22");
+    e.updater.check().await;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let launched_before_exit = Arc::new(AtomicBool::new(false));
+    {
+        let (calls, flag, launcher) = (calls.clone(), launched_before_exit.clone(), e.launcher.clone());
+        e.updater
+            .install(
+                Arc::new(|| false),
+                Arc::new(move || {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    flag.store(!launcher.launched.lock().unwrap().is_empty(), Ordering::SeqCst);
+                }),
+            )
+            .unwrap();
+    }
+    assert_eq!(e.settled().await.phase, "installing");
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "une seule libération");
+    assert!(launched_before_exit.load(Ordering::SeqCst), "l'installateur tourne déjà quand le verrou est libéré");
+}
+
 #[tokio::test]
 async fn une_empreinte_differente_refuse_supprime_et_ne_lance_rien() {
     let e = env("0.1.21");

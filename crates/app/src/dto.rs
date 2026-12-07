@@ -100,6 +100,9 @@ fn is_false(v: &bool) -> bool {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SceneDto {
+    /// Identifiant stable ; vide quand l'interface enregistre une scène connue seulement par son nom.
+    #[serde(default)]
+    pub id: String,
     pub name: String,
     pub items: Vec<SceneItemDto>,
 }
@@ -118,6 +121,7 @@ impl From<&Transform> for TransformDto {
 impl From<&Scene> for SceneDto {
     fn from(s: &Scene) -> Self {
         SceneDto {
+            id: s.id.clone(),
             name: s.name.clone(),
             items: s
                 .items
@@ -213,7 +217,9 @@ impl SceneDto {
             let mirror = it.mirror && kind == ItemKind::Webcam;
             items.push(SceneItem { kind, transform, mirror });
         }
-        Ok(Scene { name, items })
+        // L'identifiant n'est jamais fabriqué ici : un identifiant mal formé est écarté, il est (re)attribué plus loin.
+        let id = if studio_core::scene::is_valid_scene_id(&self.id) { self.id } else { String::new() };
+        Ok(Scene { id, name, items })
     }
 }
 

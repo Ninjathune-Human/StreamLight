@@ -1,5 +1,6 @@
 [
   {
+    "id": "demarrage",
     "name": "Démarrage",
     "items": [
       {
@@ -54,6 +55,7 @@
     ]
   },
   {
+    "id": "jeu",
     "name": "Jeu",
     "items": [
       {
@@ -70,6 +72,7 @@
     ]
   },
   {
+    "id": "jeu-webcam",
     "name": "Jeu + Webcam",
     "items": [
       {
@@ -97,6 +100,7 @@
     ]
   },
   {
+    "id": "webcam",
     "name": "Webcam",
     "items": [
       {
@@ -113,6 +117,7 @@
     ]
   },
   {
+    "id": "pause",
     "name": "Pause",
     "items": [
       {
@@ -179,6 +184,7 @@
     ]
   },
   {
+    "id": "fin",
     "name": "Fin",
     "items": [
       {

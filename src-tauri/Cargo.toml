@@ -31,8 +31,13 @@ tauri-plugin-dialog = "2"
 studio-app = { path = "../crates/app" }
 studio-core = { path = "../crates/core" }
 studio-engine = { path = "../crates/engine" }
+tauri-plugin-drag = { git = "https://github.com/crabnebula-dev/drag-rs", rev = "27a96ebe53cc60e1717c0e5f1e4c8f73133f30c9", version = "2.1.1" }
+tauri-plugin-deep-link = "2.6.3"
 
 [dev-dependencies]
 studio-twitch = { path = "../crates/twitch" }
 tauri = { version = "2", features = ["image-png", "test"] }
 serde_json = "1"
+
+[target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
+tauri-plugin-single-instance = { version = "2.5.5", features = ["deep-link"] }

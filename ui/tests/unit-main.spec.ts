@@ -19,7 +19,7 @@ import { SPLIT_CLE, SPLIT_DEFAUT, SPLIT_MAX, SPLIT_MIN, bornerSplit, ecrireSplit
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ApiError, CLOSE_REQUESTED_EVENT, createMockApi, errorCode, errorMessage, tauriApi, toError, type Scene, type TauriGlobal } from '../src/main/api';
+import { ApiError, CLOSE_REQUESTED_EVENT, SCENE_REQUEST_EVENT, createMockApi, errorCode, errorMessage, tauriApi, toError, type Scene, type TauriGlobal } from '../src/main/api';
 
 const inside = (r: { x: number; y: number; w: number; h: number }) => {
   expect(r.w).toBeGreaterThanOrEqual(0);
@@ -400,12 +400,16 @@ async function callEverything(api: ReturnType<typeof tauriApi>): Promise<void> {
   await api.getUpdate();
   await api.checkUpdate();
   await api.installUpdate();
+  await api.sceneShortcut('jeu');
+  await api.setSceneIcon('jeu', 'AAAA');
+  await api.openShortcutsFolder();
+  await api.takeSceneRequest();
 }
 
 test.describe('tauriApi : noms de commandes et clés d\'arguments', () => {
   test('chaque commande appelée existe dans commands.rs, avec exactement les clés camelCase de ses paramètres', async () => {
     const contract = rustContract();
-    expect(contract.size).toBe(36);
+    expect(contract.size).toBe(40);
     const { tauri, log } = fakeTauri();
     await callEverything(tauriApi(tauri));
     expect(log.map((l) => l.cmd).sort()).toEqual([...contract.keys()].sort());
@@ -433,6 +437,38 @@ test.describe('tauriApi : noms de commandes et clés d\'arguments', () => {
     expect(n).toBe(1);
   });
 
+  test('onSceneRequest écoute l\'événement émis par src-tauri/src/lib.rs', async () => {
+    const lib = readFileSync(resolve(here, '../../src-tauri/src/lib.rs'), 'utf8');
+    expect(lib).toContain(`SCENE_REQUEST_EVENT: &str = "${SCENE_REQUEST_EVENT}"`);
+    const listeners: { name: string; cb: (e: unknown) => void }[] = [];
+    const { tauri } = fakeTauri();
+    tauri.event = {
+      listen: (name, cb) => {
+        listeners.push({ name, cb });
+        return Promise.resolve(() => undefined);
+      },
+    };
+    let n = 0;
+    tauriApi(tauri).onSceneRequest(() => (n += 1));
+    await Promise.resolve();
+    expect(listeners.map((l) => l.name)).toEqual([SCENE_REQUEST_EVENT]);
+    listeners[0]!.cb({ payload: null });
+    expect(n).toBe(1);
+    // Sans API d'événements : rien ne se lève, le rattrapage au démarrage reste possible.
+    expect(() => tauriApi(fakeTauri().tauri).onSceneRequest(() => undefined)).not.toThrow();
+  });
+
+  test('startSceneDrag appelle le plugin de glisser natif avec le fichier du raccourci et l\'icône ; sans plugin, une erreur lisible', async () => {
+    const seen: unknown[] = [];
+    const { tauri } = fakeTauri();
+    tauri.drag = { startDrag: async (o) => { seen.push(o); } };
+    await tauriApi(tauri).startSceneDrag('C:\\r\\Jeu.url', 'data:image/png;base64,AAAA');
+    expect(seen).toEqual([{ item: ['C:\\r\\Jeu.url'], icon: 'data:image/png;base64,AAAA', mode: 'copy' }]);
+    await expect(tauriApi(fakeTauri().tauri).startSceneDrag('x', 'y')).rejects.toMatchObject({ code: 'glisser' });
+    tauri.drag = { startDrag: async () => { throw 'refusé'; } };
+    await expect(tauriApi(tauri).startSceneDrag('x', 'y')).rejects.toBeInstanceOf(Error);
+  });
+
   test('pickBackgroundFile : chemin choisi, annulation, filtre des extensions, dialogue absent', async () => {
     const seen: unknown[] = [];
     let answer: string | string[] | null = 'C:\\Fonds\\arcade.zip';
@@ -454,12 +490,12 @@ test.describe('tauriApi : noms de commandes et clés d\'arguments', () => {
     expect(() => tauriApi(tauri).onCloseRequested(() => undefined)).not.toThrow();
   });
 
-  test('la capacité autorise l\'écoute des événements et rien d\'autre que le lien Twitch', async () => {
+  test('la capacité autorise l\'écoute des événements, le glisser natif et rien d\'autre que le lien Twitch', async () => {
     const cap = JSON.parse(readFileSync(resolve(here, '../../src-tauri/capabilities/main.json'), 'utf8')) as {
       permissions: (string | { identifier: string })[];
     };
     const ids = cap.permissions.map((p) => (typeof p === 'string' ? p : p.identifier)).sort();
-    expect(ids).toEqual(['core:event:allow-listen', 'core:event:allow-unlisten', 'dialog:allow-open', 'opener:allow-open-url']);
+    expect(ids).toEqual(['core:event:allow-listen', 'core:event:allow-unlisten', 'dialog:allow-open', 'drag:default', 'opener:allow-open-url']);
   });
 
   test('les valeurs passent telles quelles (scène, canal, volume, configuration)', async () => {

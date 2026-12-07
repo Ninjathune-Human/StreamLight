@@ -241,3 +241,28 @@ fn mise_a_jour_get_update_a_les_bonnes_cles_et_installer_sans_version_connue_est
     let e = invoke(&w, "install_update", json!({})).unwrap_err();
     assert_eq!(e["code"], json!("mise_a_jour"), "{e}");
 }
+
+#[test]
+fn raccourcis_scene_shortcut_set_scene_icon_open_shortcuts_folder_et_take_scene_request() {
+    let (_app, w) = window(true);
+    let scenes = invoke(&w, "list_scenes", json!({})).unwrap();
+    let id = scenes[1]["id"].as_str().expect("chaque scène a un identifiant").to_string();
+    assert_eq!(id, "jeu");
+    // Le fichier à glisser existe et pointe la scène.
+    let path = invoke(&w, "scene_shortcut", json!({ "id": id })).unwrap();
+    let text = std::fs::read_to_string(path.as_str().unwrap()).unwrap();
+    assert!(text.contains("URL=streamlight://scene/jeu"), "{text}");
+    assert_eq!(invoke(&w, "scene_shortcut", json!({ "id": "inconnu" })).unwrap_err()["code"], json!("scene_inconnue"));
+    // Icône : un PNG de 1 x 1 pixel est accepté (conteneur ICO), autre chose est refusé.
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+    assert_eq!(invoke(&w, "set_scene_icon", json!({ "id": "jeu", "png": png })).unwrap(), Value::Null);
+    assert_eq!(invoke(&w, "set_scene_icon", json!({ "id": "jeu", "png": "AAAA" })).unwrap_err()["code"], json!("icone"));
+    // Une adresse qui n'est jamais arrivée ne demande rien.
+    assert_eq!(invoke(&w, "take_scene_request", json!({})).unwrap(), Value::Null);
+    let opened = invoke(&w, "open_shortcuts_folder", json!({}));
+    if cfg!(windows) {
+        assert!(opened.is_ok(), "{opened:?}");
+    } else {
+        assert_eq!(opened.unwrap_err()["code"], json!("dossier_raccourcis"));
+    }
+}

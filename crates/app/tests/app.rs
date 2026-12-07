@@ -54,6 +54,7 @@ fn les_scenes_par_defaut_font_l_aller_retour_sans_bruit_decimal() {
 
 fn dto_with(kind: ItemKindDto, t: [f64; 4]) -> SceneDto {
     SceneDto {
+        id: String::new(),
         name: "S".into(),
         items: vec![SceneItemDto { kind, transform: TransformDto { x: t[0], y: t[1], w: t[2], h: t[3] }, mirror: false }],
     }
@@ -110,7 +111,7 @@ fn un_ancien_fichier_a_echeance_absolue_reste_lisible_avec_cinq_minutes() {
 #[test]
 fn validation_des_noms_du_texte_et_du_nombre_d_elements() {
     let item = || SceneItemDto { kind: ItemKindDto::Screen, transform: TransformDto { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, mirror: false };
-    let named = |n: &str| SceneDto { name: n.into(), items: vec![] };
+    let named = |n: &str| SceneDto { id: String::new(), name: n.into(), items: vec![] };
     assert!(named("").into_scene().is_err());
     assert!(named("   ").into_scene().is_err());
     assert!(named(&"é".repeat(MAX_NAME_CHARS)).into_scene().is_ok());
@@ -130,7 +131,7 @@ fn validation_des_noms_du_texte_et_du_nombre_d_elements() {
 
 #[test]
 fn liste_de_scenes_noms_vides_ou_en_double_refuses() {
-    let s = |n: &str| Scene { name: n.into(), items: vec![] };
+    let s = |n: &str| Scene { id: String::new(), name: n.into(), items: vec![] };
     assert!(validate_scene_list(&[s("A"), s("B")]).is_ok());
     assert!(validate_scene_list(&[s("A"), s("A")]).is_err());
     assert!(validate_scene_list(&[s("A"), s(" ")]).is_err());
@@ -509,6 +510,7 @@ fn env_in(dir: PathBuf, o: Opts) -> Env {
 
 fn scene_dto(name: &str) -> SceneDto {
     SceneDto {
+        id: String::new(),
         name: name.into(),
         items: vec![SceneItemDto { kind: ItemKindDto::Screen, transform: TransformDto { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, mirror: false }],
     }
@@ -694,6 +696,9 @@ async fn save_scene_remplace_persiste_et_reapplique_si_active() {
     s.items.push(SceneItemDto { kind: ItemKindDto::Text { text: "Salut".into() }, transform: TransformDto { x: 0.1, y: 0.1, w: 0.5, h: 0.2 }, mirror: false });
     e.app.save_scene(s.clone()).unwrap();
     let got = e.app.list_scenes().into_iter().find(|x| x.name == "Jeu").unwrap();
+    // L'interface n'envoie pas d'identifiant : la scène garde celui qu'elle avait.
+    assert_eq!(got.id, "jeu");
+    s.id = got.id.clone();
     assert_eq!(got, s);
     assert_eq!(e.app.list_scenes().len(), 6, "remplacement, pas d'ajout");
     // Nouvelle scène : ajoutée à la fin.
@@ -712,10 +717,12 @@ async fn save_scene_refuse_les_scenes_invalides_sans_rien_changer() {
     let mut too_many = scene_dto("Trop");
     too_many.items = (0..51).map(|_| scene_dto("x").items.remove(0)).collect();
     let long_text = SceneDto {
+        id: String::new(),
         name: "Texte".into(),
         items: vec![SceneItemDto { kind: ItemKindDto::Text { text: "a".repeat(501) }, transform: TransformDto { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, mirror: false }],
     };
     let nan = SceneDto {
+        id: String::new(),
         name: "Nan".into(),
         items: vec![SceneItemDto { kind: ItemKindDto::Screen, transform: TransformDto { x: f64::NAN, y: 0.0, w: 1.0, h: 1.0 }, mirror: false }],
     };
@@ -1523,8 +1530,8 @@ async fn les_noms_de_scene_sont_rognes_et_comparés_rognes() {
     assert_eq!(names.len(), 6, "« Jeu  » remplace « Jeu », pas de doublon");
     assert!(names.iter().all(|n| n == n.trim()));
     let two = [
-        studio_core::scene::Scene { name: "A".into(), items: vec![] },
-        studio_core::scene::Scene { name: "A ".into(), items: vec![] },
+        studio_core::scene::Scene { id: String::new(), name: "A".into(), items: vec![] },
+        studio_core::scene::Scene { id: String::new(), name: "A ".into(), items: vec![] },
     ];
     assert!(validate_scene_list(&two).is_err());
 }
@@ -1809,6 +1816,7 @@ fn un_fichier_de_scenes_v1_est_migre_et_l_ancien_est_garde() {
 
 fn music_scene(name: &str, file: &str) -> SceneDto {
     SceneDto {
+        id: String::new(),
         name: name.into(),
         items: vec![SceneItemDto { kind: ItemKindDto::Music { file: file.into() }, transform: TransformDto { x: 0.3, y: 0.3, w: 0.2, h: 0.2 }, mirror: true }],
     }
@@ -2018,4 +2026,108 @@ async fn la_charge_du_direct_fait_passer_le_tchat_en_econome_puis_le_ramene_apre
     *e.output.lock().unwrap() = Some((1200 + 120 * 6, 0));
     e.app.poll_chat_load(t0 + Duration::from_secs(18));
     assert_eq!(e.app.chat_mode(), ChatMode::Animated);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Identifiants de scènes et raccourcis du Stream Deck
+
+fn png_header(w: u32, h: u32) -> Vec<u8> {
+    let mut v = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13];
+    v.extend_from_slice(b"IHDR");
+    v.extend_from_slice(&w.to_be_bytes());
+    v.extend_from_slice(&h.to_be_bytes());
+    v.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+    v
+}
+
+fn b64(bytes: &[u8]) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+#[tokio::test]
+async fn un_fichier_de_scenes_sans_identifiants_est_complete_et_reecrit_une_fois() {
+    let dir = temp_dir();
+    // Fichier de version 2 écrit avant les identifiants : une scène livrée, une scène à l'utilisateur.
+    let old = r#"{"version":2,"scenes":[
+      {"name":"Jeu","items":[{"kind":{"type":"Screen"},"transform":{"x":0,"y":0,"w":1,"h":1}}]},
+      {"name":"Ma scène","items":[]}]}"#;
+    std::fs::write(dir.join("scenes.json"), old).unwrap();
+    let e = env_in(dir.clone(), Opts::default());
+    let first: Vec<(String, String)> = e.app.list_scenes().into_iter().map(|s| (s.id, s.name)).collect();
+    assert_eq!(first[0], ("jeu".to_string(), "Jeu".to_string()), "la scène livrée garde son identifiant fixe");
+    assert_eq!(first[1].1, "Ma scène");
+    assert!(studio_core::scene::is_valid_scene_id(&first[1].0), "{}", first[1].0);
+    // Le fichier est réécrit avec les identifiants : un nouveau démarrage les retrouve tels quels.
+    let on_disk = std::fs::read_to_string(dir.join("scenes.json")).unwrap();
+    assert!(on_disk.contains(&format!("\"id\": \"{}\"", first[1].0)), "{on_disk}");
+    drop(e);
+    let again = env_in(dir, Opts::default());
+    let second: Vec<(String, String)> = again.app.list_scenes().into_iter().map(|s| (s.id, s.name)).collect();
+    assert_eq!(first, second, "les identifiants ne changent plus");
+}
+
+#[tokio::test]
+async fn les_raccourcis_suivent_les_scenes_enregistrees() {
+    let e = env(Opts::default());
+    let folder = e.app.shortcuts_folder().unwrap();
+    assert_eq!(folder, e.dir.join("raccourcis"));
+    let urls = |dir: &std::path::Path| {
+        let mut v: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|x| x.ok())
+            .map(|x| x.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".url"))
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(urls(&folder), ["Démarrage.url", "Fin.url", "Jeu + Webcam.url", "Jeu.url", "Pause.url", "Webcam.url"]);
+    // Nouvelle scène : un identifiant et un raccourci.
+    e.app.save_scene(scene_dto("Course")).unwrap();
+    let id = e.app.list_scenes().into_iter().find(|s| s.name == "Course").unwrap().id;
+    assert!(studio_core::scene::is_valid_scene_id(&id));
+    assert!(urls(&folder).contains(&"Course.url".to_string()));
+    let path = e.app.scene_shortcut(&id).unwrap();
+    assert_eq!(path, folder.join("Course.url"));
+    assert!(std::fs::read_to_string(&path).unwrap().contains(&format!("URL=streamlight://scene/{id}")));
+    // Enregistrer de nouveau la scène par son nom garde son identifiant.
+    e.app.save_scene(scene_dto("Course")).unwrap();
+    assert_eq!(e.app.list_scenes().into_iter().find(|s| s.name == "Course").unwrap().id, id);
+    // Renommer par l'identifiant : même scène, nouveau raccourci, l'ancien reste.
+    let mut renamed = scene_dto("Course finale");
+    renamed.id = id.clone();
+    e.app.save_scene(renamed).unwrap();
+    let scenes = e.app.list_scenes();
+    assert_eq!(scenes.iter().filter(|s| s.id == id).count(), 1, "pas de doublon");
+    assert_eq!(scenes.len(), 7);
+    assert!(urls(&folder).contains(&"Course finale.url".to_string()));
+    assert!(urls(&folder).contains(&"Course.url".to_string()), "l'ancien raccourci est gardé");
+    assert_eq!(e.app.scene_name_for_id(&id).as_deref(), Some("Course finale"));
+    assert_eq!(e.app.scene_name_for_id("inconnu"), None);
+}
+
+#[tokio::test]
+async fn un_renommage_garde_la_scene_a_l_antenne() {
+    let e = env(Opts::default());
+    e.app.apply_scene("Jeu").unwrap();
+    let mut renamed = scene_dto("Jeu principal");
+    renamed.id = "jeu".into();
+    e.app.save_scene(renamed).unwrap();
+    assert_eq!(e.app.scene_name_for_id("jeu").as_deref(), Some("Jeu principal"));
+    // La scène à l'antenne est toujours la même : la réappliquer par son nouveau nom marche.
+    e.app.apply_scene("Jeu principal").unwrap();
+}
+
+#[tokio::test]
+async fn l_icone_d_un_raccourci_vient_de_la_vignette() {
+    let e = env(Opts::default());
+    let png = png_header(256, 256);
+    e.app.set_scene_icon("jeu", &b64(&png)).unwrap();
+    let ico = std::fs::read(e.dir.join("raccourcis/.icones/jeu.ico")).unwrap();
+    assert_eq!(&ico[22..], &png[..]);
+    assert_eq!(e.app.set_scene_icon("inconnu", &b64(&png)).unwrap_err().code, "scene_inconnue");
+    assert_eq!(e.app.set_scene_icon("jeu", "pas du base64 !").unwrap_err().code, "icone");
+    assert_eq!(e.app.set_scene_icon("jeu", &b64(b"pas un png")).unwrap_err().code, "icone");
+    assert_eq!(e.app.scene_shortcut("inconnu").unwrap_err().code, "scene_inconnue");
 }

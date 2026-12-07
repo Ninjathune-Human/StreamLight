@@ -15,6 +15,7 @@ pub mod error;
 pub mod host;
 pub mod net;
 pub mod persist;
+pub mod shortcuts;
 pub mod theme_import;
 pub mod update;
 

@@ -230,10 +230,105 @@ function main(): void {
       pied.append(el('span', 'scene-nom', s.name), point);
       b.append(vig, pied);
       b.addEventListener('click', () => chooseScene(s.name));
+      b.addEventListener('pointerdown', (ev) => {
+        // Souris et stylet seulement : au doigt, la bande défile.
+        if (ev.button !== 0 || ev.pointerType === 'touch') return;
+        press = { name: s.name, started: false };
+      });
       scenesNav.append(b);
     }
     syncSceneBar();
   }
+
+  // ---------------------------------------------------------------- glisser une scène vers le Stream Deck
+
+  /** Distance, hors de la bande des scènes, à partir de laquelle un appui devient un glisser (un geste hésitant n'en est pas un). */
+  const DRAG_OUT_PX = 8;
+  /** Côté de l'icône du raccourci (celui du plus grand format d'icône Windows). */
+  const ICON_PX = 256;
+  const ICON_BLOC: Record<string, string> = {
+    screen: 'rgba(59, 130, 246, 0.75)',
+    webcam: 'rgba(34, 197, 94, 0.75)',
+    text: 'rgba(229, 231, 235, 0.85)',
+    countdown: 'rgba(245, 158, 11, 0.85)',
+  };
+  /** Appui en cours sur une vignette (souris ou stylet) : le glisser natif part quand le pointeur quitte la bande. */
+  let press: { name: string; started: boolean } | null = null;
+
+  /** Icône du raccourci : la vignette de la scène (affiche, puis schéma des éléments) en PNG carré, sans le préfixe `data:`. */
+  async function sceneIconPng(scene: Scene): Promise<string> {
+    const canvas = document.createElement('canvas');
+    canvas.width = ICON_PX;
+    canvas.height = ICON_PX;
+    const g = canvas.getContext('2d');
+    if (!g) throw new Error("L'icône de la scène n'a pas pu être dessinée.");
+    g.fillStyle = '#14161c';
+    g.fillRect(0, 0, ICON_PX, ICON_PX);
+    // L'image 16/9 de la scène, centrée dans le carré.
+    const fh = Math.round((ICON_PX * 9) / 16);
+    const fy = Math.round((ICON_PX - fh) / 2);
+    const v = vignetteDe(scene);
+    const poster = v.affiche ? posterOf(v.affiche.theme, v.affiche.clip) : null;
+    if (poster !== null) {
+      try {
+        const img = new Image();
+        img.src = poster;
+        await img.decode();
+        g.drawImage(img, 0, fy, ICON_PX, fh);
+      } catch {
+        // Affiche illisible : le schéma des éléments suffit.
+      }
+    }
+    for (const bl of v.blocs) {
+      g.fillStyle = ICON_BLOC[bl.type] ?? 'rgba(255, 255, 255, 0.6)';
+      g.fillRect(Math.round(bl.x * ICON_PX), fy + Math.round(bl.y * fh), Math.max(2, Math.round(bl.w * ICON_PX)), Math.max(2, Math.round(bl.h * fh)));
+    }
+    const url = canvas.toDataURL('image/png');
+    return url.slice(url.indexOf(',') + 1);
+  }
+
+  /** Prépare le raccourci de la scène (icône puis fichier) et lance le glisser natif de ce fichier. */
+  async function dragSceneOut(scene: Scene): Promise<void> {
+    const id = scene.id;
+    if (!id) return;
+    try {
+      const png = await sceneIconPng(scene);
+      await api.setSceneIcon(id, png);
+      const file = await api.sceneShortcut(id);
+      await api.startSceneDrag(file, `data:image/png;base64,${png}`);
+    } catch (e) {
+      showError(e);
+    }
+  }
+
+  document.addEventListener('pointermove', (ev) => {
+    if (!press || press.started) return;
+    if ((ev.buttons & 1) === 0) {
+      press = null;
+      return;
+    }
+    const r = scenesNav.getBoundingClientRect();
+    const dehors = ev.clientX < r.left - DRAG_OUT_PX || ev.clientX > r.right + DRAG_OUT_PX || ev.clientY < r.top - DRAG_OUT_PX || ev.clientY > r.bottom + DRAG_OUT_PX;
+    if (!dehors) return;
+    press.started = true;
+    const scene = state.scenes.find((s) => s.name === press!.name);
+    if (scene) void dragSceneOut(scene);
+  });
+  for (const fin of ['pointerup', 'pointercancel'] as const) document.addEventListener(fin, () => { press = null; });
+
+  /** Une adresse de scène est arrivée (touche du Stream Deck) : la scène demandée est montrée comme par un clic sur sa vignette. */
+  async function takeSceneRequest(): Promise<void> {
+    try {
+      const name = await api.takeSceneRequest();
+      if (name !== null && state.scenes.some((s) => s.name === name)) chooseScene(name);
+    } catch {
+      // Rien à montrer : une demande qui échoue n'interrompt ni le direct ni la régie.
+    }
+  }
+  api.onSceneRequest(() => void takeSceneRequest());
+  $('raccourcis-dossier').addEventListener('click', () => {
+    api.openShortcutsFolder().catch((e: unknown) => showError(e));
+  });
 
   /** La scène choisie est « à l'antenne » (contour et point rouges) tant que le direct est en cours. */
   function syncAntenne(): void {
@@ -2363,6 +2458,8 @@ function main(): void {
       showError(e);
     }
     await refreshStatus();
+    // Application fermée au moment d'une touche du Stream Deck : elle s'ouvre, puis montre la scène demandée.
+    await takeSceneRequest();
     window.setInterval(() => void refreshStatus(), STATUS_POLL_MS);
     startUpdatePolling();
     startSeparateur();

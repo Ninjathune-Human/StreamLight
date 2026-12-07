@@ -208,7 +208,13 @@ async fn check_update(host: State<'_, Arc<AppHost>>) -> Result<UpdateDto, Comman
 /// Générique sur le moteur d'exécution, comme `quit_after_stop`.
 #[tauri::command]
 async fn install_update<R: tauri::Runtime>(host: State<'_, Arc<AppHost>>, app: tauri::AppHandle<R>) -> Result<(), CommandError> {
-    host.inner().install_update(Arc::new(move || app.exit(0)))
+    // Le verrou de l'instance unique est libéré avant de quitter, puis l'application sort : le nouveau processus
+    // lancé par l'installateur (`/R`) ne doit trouver aucune instance à laquelle se transmettre, sans quoi il
+    // s'arrêterait sans fenêtre.
+    host.inner().install_update(Arc::new(move || {
+        tauri_plugin_single_instance::destroy(&app);
+        app.exit(0)
+    }))
 }
 
 #[tauri::command]
@@ -221,21 +227,47 @@ async fn list_music(host: State<'_, Arc<AppHost>>) -> Result<Vec<String>, Comman
 #[tauri::command]
 async fn open_music_folder(host: State<'_, Arc<AppHost>>) -> Result<(), CommandError> {
     let dir = host.inner().open_music_folder()?;
-    open_folder(&dir)
+    open_folder(&dir, "dossier_musiques", "Le dossier des musiques")
+}
+
+/// Chemin du fichier raccourci d'une scène (un `.url` vers `streamlight://scene/<id>`), créé ou mis à jour au
+/// besoin : c'est le fichier que l'interface fait glisser avec le plugin de glisser-déposer natif.
+#[tauri::command]
+async fn scene_shortcut(host: State<'_, Arc<AppHost>>, id: String) -> Result<String, CommandError> {
+    Ok(host.core()?.scene_shortcut(&id)?.to_string_lossy().into_owned())
+}
+
+/// Icône du raccourci d'une scène : sa vignette en PNG (base64), mise au format `.ico`.
+#[tauri::command]
+async fn set_scene_icon(host: State<'_, Arc<AppHost>>, id: String, png: String) -> Result<(), CommandError> {
+    host.core()?.set_scene_icon(&id, &png)
+}
+
+/// Ouvre le dossier des raccourcis dans l'explorateur de Windows (repli et accès au clavier).
+#[tauri::command]
+async fn open_shortcuts_folder(host: State<'_, Arc<AppHost>>) -> Result<(), CommandError> {
+    let dir = host.core()?.shortcuts_folder()?;
+    open_folder(&dir, "dossier_raccourcis", "Le dossier des raccourcis")
+}
+
+/// Nom de la scène demandée par une adresse reçue (touche du Stream Deck), une seule fois.
+#[tauri::command]
+async fn take_scene_request(host: State<'_, Arc<AppHost>>) -> Result<Option<String>, CommandError> {
+    Ok(host.inner().take_scene_request())
 }
 
 #[cfg(windows)]
-fn open_folder(dir: &std::path::Path) -> Result<(), CommandError> {
+fn open_folder(dir: &std::path::Path, code: &str, what: &str) -> Result<(), CommandError> {
     std::process::Command::new("explorer")
         .arg(dir)
         .spawn()
         .map(|_| ())
-        .map_err(|_| CommandError::new("dossier_musiques", "Le dossier des musiques n'a pas pu être ouvert."))
+        .map_err(|_| CommandError::new(code, format!("{what} n'a pas pu être ouvert.")))
 }
 
 #[cfg(not(windows))]
-fn open_folder(_dir: &std::path::Path) -> Result<(), CommandError> {
-    Err(CommandError::new("dossier_musiques", "L'ouverture du dossier n'est disponible que sous Windows."))
+fn open_folder(_dir: &std::path::Path, code: &str, _what: &str) -> Result<(), CommandError> {
+    Err(CommandError::new(code, "L'ouverture du dossier n'est disponible que sous Windows."))
 }
 
 #[tauri::command]
@@ -423,7 +455,14 @@ pub fn preview_window_event<R: tauri::Runtime>(window: &tauri::Window<R>, event:
 /// Branche l'état et les commandes sur un constructeur Tauri (réel ou simulé pour les tests).
 /// Un seul appel à `invoke_handler` : les suivants remplaceraient celui-ci.
 pub fn install<R: tauri::Runtime>(builder: tauri::Builder<R>, host: Arc<AppHost>) -> tauri::Builder<R> {
-    builder.manage(host).invoke_handler(tauri::generate_handler![
+    handlers(builder.manage(host))
+}
+
+/// Branche les seules commandes, sans état : l'application réelle crée son `AppHost` (qui démarre libobs) plus
+/// tard, dans `setup`, une fois l'instance unique garantie, puis le place elle-même en état (`app.manage`).
+/// Un seul appel à `invoke_handler` : les suivants remplaceraient celui-ci.
+pub fn handlers<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
+    builder.invoke_handler(tauri::generate_handler![
         list_scenes,
         apply_scene,
         save_scene,
@@ -456,6 +495,10 @@ pub fn install<R: tauri::Runtime>(builder: tauri::Builder<R>, host: Arc<AppHost>
         install_update,
         list_music,
         open_music_folder,
+        scene_shortcut,
+        set_scene_icon,
+        open_shortcuts_folder,
+        take_scene_request,
         get_chat_layer,
         set_chat_layer,
         get_pause_mute,
