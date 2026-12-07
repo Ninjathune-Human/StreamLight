@@ -2307,6 +2307,8 @@ test('ON AIR : bandeau plat collé au-dessus de la vidéo Résultat, de sa large
   expect(Math.abs(b.x - c.x)).toBeLessThanOrEqual(1);
   expect(Math.abs(b.y + b.height - c.y)).toBeLessThanOrEqual(1);
   expect(b.height).toBe(34);
+  // Le fond a une transition : attendre la couleur de repos avant de lire le style calculé.
+  await expect(onAir).toHaveCSS('background-color', 'rgb(46, 49, 54)');
   const style = await onAir.evaluate((e) => { const s = getComputedStyle(e); return { taille: parseFloat(s.fontSize), graisse: s.fontWeight, etirement: s.fontStretch, fond: s.backgroundColor }; });
   expect(style.taille).toBe(16);
   expect(style.graisse).toBe('800');
