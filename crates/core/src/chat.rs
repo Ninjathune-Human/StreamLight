@@ -38,3 +38,14 @@ pub fn normalize_color(raw: &str) -> Option<String> {
         None
     }
 }
+
+/// Retrait de messages signalé par Twitch (modération).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChatRemoval {
+    /// Un message supprimé (`channel.chat.message_delete`).
+    Message { message_id: String },
+    /// Auteur banni ou exclu temporairement : tous ses messages (`channel.chat.clear_user_messages`).
+    User { user_id: String },
+    /// Tchat vidé (`channel.chat.clear`).
+    All,
+}

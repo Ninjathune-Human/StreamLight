@@ -8,6 +8,6 @@ pub mod eventsub;
 pub use catalog::ImageCatalog;
 pub use client::{HttpTwitch, StreamKey, TwitchApi, TwitchError, TwitchUser};
 pub use eventsub::{
-    parse_chat_event, parse_ws_message, ChatStream, ChatSubscriber, ParseError, StreamConfig,
+    parse_chat_event, parse_ws_message, ChatEvent, ChatStream, ChatSubscriber, ParseError, StreamConfig,
     WsEvent, EVENTSUB_WS_URL,
 };

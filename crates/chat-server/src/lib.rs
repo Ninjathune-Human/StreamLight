@@ -16,7 +16,7 @@ use axum::Router;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use studio_core::bots::BotFilter;
-use studio_core::chat::ChatMessage;
+use studio_core::chat::{ChatMessage, ChatRemoval};
 use studio_twitch::{TwitchApi, TwitchError};
 use subtle::ConstantTimeEq;
 use tokio::sync::broadcast::{self, error::RecvError};
@@ -43,6 +43,7 @@ const PAGE_CSP: &str = include_str!("page.csp");
 pub struct AppState {
     api: Arc<dyn TwitchApi>,
     tx: broadcast::Sender<ChatMessage>,
+    removals: broadcast::Sender<ChatRemoval>,
     filter: Arc<Mutex<BotFilter>>,
     hidden: Arc<Mutex<HashSet<String>>>,
     badges: Arc<RwLock<HashMap<String, String>>>,
@@ -56,9 +57,11 @@ impl AppState {
     /// `filter` est partagé avec l'appli, qui bascule le masquage des bots.
     pub fn new(api: Arc<dyn TwitchApi>, filter: Arc<Mutex<BotFilter>>) -> Self {
         let (tx, _) = broadcast::channel(BROADCAST_CAPACITY);
+        let (removals, _) = broadcast::channel(BROADCAST_CAPACITY);
         Self {
             api,
             tx,
+            removals,
             filter,
             hidden: Arc::new(Mutex::new(HashSet::new())),
             badges: Arc::new(RwLock::new(HashMap::new())),
@@ -68,6 +71,16 @@ impl AppState {
     /// Remplace le catalogue des badges servi à la page : clé `"<set_id>/<id>"`, valeur URL de l'image.
     pub fn set_badge_catalog(&self, catalog: HashMap<String, String>) {
         *self.badges.write().unwrap_or_else(|e| e.into_inner()) = catalog;
+    }
+
+    /// Abonnement aux messages visibles (filtre de bots et comptes masqués déjà appliqués) : sert au tchat à l'antenne.
+    pub fn subscribe_messages(&self) -> broadcast::Receiver<ChatMessage> {
+        self.tx.subscribe()
+    }
+
+    /// Abonnement aux retraits de messages signalés par Twitch (suppression, bannissement, tchat vidé).
+    pub fn subscribe_removals(&self) -> broadcast::Receiver<ChatRemoval> {
+        self.removals.subscribe()
     }
 
     /// Nombre de clients WebSocket actuellement abonnés à la diffusion.
@@ -90,10 +103,20 @@ pub fn publish(state: &AppState, msg: ChatMessage) -> bool {
     true
 }
 
-/// Lit le flux du tchat jusqu'à sa fermeture et publie chaque message visible.
+/// Diffuse un retrait (aucun abonné : ce n'est pas une erreur).
+pub fn publish_removal(state: &AppState, removal: ChatRemoval) {
+    let _ = state.removals.send(removal);
+}
+
+/// Lit le flux du tchat jusqu'à sa fermeture et publie chaque message visible, ainsi que les retraits.
 pub async fn pump(mut stream: studio_twitch::ChatStream, state: AppState) {
-    while let Some(msg) = stream.next().await {
-        publish(&state, msg);
+    while let Some(event) = stream.next_event().await {
+        match event {
+            studio_twitch::ChatEvent::Message(msg) => {
+                publish(&state, msg);
+            }
+            studio_twitch::ChatEvent::Removal(r) => publish_removal(&state, r),
+        }
     }
 }
 

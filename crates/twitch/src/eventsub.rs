@@ -9,7 +9,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use serde_json::{json, Value};
-use studio_core::chat::{Badge, ChatMessage, Fragment};
+use studio_core::chat::{Badge, ChatMessage, ChatRemoval, Fragment};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -23,6 +23,9 @@ use crate::client::{HttpTwitch, TwitchError};
 pub const EVENTSUB_WS_URL: &str = "wss://eventsub.wss.twitch.tv/ws";
 
 const CHAT_TYPE: &str = "channel.chat.message";
+const DELETE_TYPE: &str = "channel.chat.message_delete";
+const CLEAR_USER_TYPE: &str = "channel.chat.clear_user_messages";
+const CLEAR_TYPE: &str = "channel.chat.clear";
 
 // ---------------------------------------------------------------------------
 // Analyse
@@ -136,6 +139,8 @@ pub enum WsEvent {
     Welcome { session_id: String, keepalive_secs: u64 },
     Keepalive,
     Chat(ChatMessage),
+    /// Message supprimé, auteur banni ou tchat vidé.
+    Removal(ChatRemoval),
     Reconnect { url: String },
     Revoked,
     Ignored,
@@ -163,10 +168,16 @@ pub fn parse_ws_message(json: &str) -> Result<WsEvent, ParseError> {
         }),
         "revocation" => Ok(WsEvent::Revoked),
         "notification" => {
-            if str_at(payload, &["subscription", "type"]) == Ok(CHAT_TYPE) {
-                Ok(WsEvent::Chat(chat_from_value(payload)?))
-            } else {
-                Ok(WsEvent::Ignored)
+            match str_at(payload, &["subscription", "type"]) {
+                Ok(CHAT_TYPE) => Ok(WsEvent::Chat(chat_from_value(payload)?)),
+                Ok(DELETE_TYPE) => Ok(WsEvent::Removal(ChatRemoval::Message {
+                    message_id: string_at(payload, &["event", "message_id"])?,
+                })),
+                Ok(CLEAR_USER_TYPE) => Ok(WsEvent::Removal(ChatRemoval::User {
+                    user_id: string_at(payload, &["event", "target_user_id"])?,
+                })),
+                Ok(CLEAR_TYPE) => Ok(WsEvent::Removal(ChatRemoval::All)),
+                _ => Ok(WsEvent::Ignored),
             }
         }
         _ => Ok(WsEvent::Ignored),
@@ -177,18 +188,10 @@ pub fn parse_ws_message(json: &str) -> Result<WsEvent, ParseError> {
 // Abonnement
 // ---------------------------------------------------------------------------
 
-/// Crée l'abonnement `channel.chat.message` pour une session WebSocket.
-#[async_trait]
-pub trait ChatSubscriber: Send + Sync {
-    async fn subscribe_chat(&self, session_id: &str) -> Result<(), TwitchError>;
-}
-
-#[async_trait]
-impl ChatSubscriber for HttpTwitch {
-    /// Scopes requis : `user:read:chat` (jeton utilisateur du compte `user_id`).
-    async fn subscribe_chat(&self, session_id: &str) -> Result<(), TwitchError> {
+impl HttpTwitch {
+    async fn subscribe_type(&self, kind: &str, session_id: &str) -> Result<(), TwitchError> {
         let req = self.post("/helix/eventsub/subscriptions")?.json(&json!({
-            "type": CHAT_TYPE,
+            "type": kind,
             "version": "1",
             "condition": {
                 "broadcaster_user_id": self.broadcaster_id(),
@@ -197,6 +200,37 @@ impl ChatSubscriber for HttpTwitch {
             "transport": {"method": "websocket", "session_id": session_id},
         }));
         self.send(req).await.map(|_| ())
+    }
+}
+
+/// Crée l'abonnement `channel.chat.message` pour une session WebSocket.
+#[async_trait]
+pub trait ChatSubscriber: Send + Sync {
+    async fn subscribe_chat(&self, session_id: &str) -> Result<(), TwitchError>;
+
+    /// Abonnements aux suppressions (message supprimé, auteur banni, tchat vidé). Un refus n'arrête pas le tchat :
+    /// les messages continuent d'arriver, seules les suppressions ne sont pas répercutées. Sans effet par défaut.
+    async fn subscribe_removals(&self, _session_id: &str) -> Result<(), TwitchError> {
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl ChatSubscriber for HttpTwitch {
+    /// Scopes requis : `user:read:chat` (jeton utilisateur du compte `user_id`).
+    async fn subscribe_chat(&self, session_id: &str) -> Result<(), TwitchError> {
+        self.subscribe_type(CHAT_TYPE, session_id).await
+    }
+
+    /// Mêmes conditions et même scope `user:read:chat` que le message (documentation EventSub, version 1).
+    async fn subscribe_removals(&self, session_id: &str) -> Result<(), TwitchError> {
+        let mut first_error = None;
+        for kind in [DELETE_TYPE, CLEAR_USER_TYPE, CLEAR_TYPE] {
+            if let Err(e) = self.subscribe_type(kind, session_id).await {
+                first_error.get_or_insert(e);
+            }
+        }
+        first_error.map_or(Ok(()), Err)
     }
 }
 
@@ -237,10 +271,18 @@ impl Default for StreamConfig {
     }
 }
 
+/// Ce que le flux livre : un message ou un retrait.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ChatEvent {
+    Message(ChatMessage),
+    Removal(ChatRemoval),
+}
+
 /// Flux de messages du tchat. Se reconnecte seul ; `next` ne rend `None`
 /// que si le flux a été fermé.
 pub struct ChatStream {
     rx: mpsc::Receiver<ChatMessage>,
+    removals: mpsc::Receiver<ChatRemoval>,
     task: JoinHandle<()>,
 }
 
@@ -259,13 +301,28 @@ impl ChatStream {
         config: StreamConfig,
     ) -> ChatStream {
         let (tx, rx) = mpsc::channel(config.channel_capacity.max(1));
-        let task = tokio::spawn(run(ws_url, subscriber, config, tx));
-        ChatStream { rx, task }
+        // Les retraits sont rares ; si personne ne les lit, les plus récents sont perdus plutôt que d'attendre.
+        let (rm_tx, removals) = mpsc::channel(256);
+        let task = tokio::spawn(run(ws_url, subscriber, config, tx, rm_tx));
+        ChatStream { rx, removals, task }
     }
 
     /// Prochain message, ou `None` si le flux est fermé.
     pub async fn next(&mut self) -> Option<ChatMessage> {
         self.rx.recv().await
+    }
+
+    /// Prochain retrait (message supprimé, auteur banni, tchat vidé), ou `None` si le flux est fermé.
+    pub async fn next_removal(&mut self) -> Option<ChatRemoval> {
+        self.removals.recv().await
+    }
+
+    /// Prochain message ou retrait, dans l'ordre d'arrivée approximatif ; `None` si le flux est fermé.
+    pub async fn next_event(&mut self) -> Option<ChatEvent> {
+        tokio::select! {
+            m = self.rx.recv() => m.map(ChatEvent::Message),
+            r = self.removals.recv() => r.map(ChatEvent::Removal),
+        }
     }
 
     /// Arrête la réception ; `next` rendra `None` une fois les messages en attente lus.
@@ -380,6 +437,7 @@ async fn run(
     subscriber: Arc<dyn ChatSubscriber>,
     cfg: StreamConfig,
     tx: mpsc::Sender<ChatMessage>,
+    rm_tx: mpsc::Sender<ChatRemoval>,
 ) {
     let mut dedup = Dedup::new(cfg.dedup_window);
     let mut backoff = cfg.backoff_base;
@@ -389,7 +447,7 @@ async fn run(
         }
         if let Some(ws) = open(&ws_url, &cfg).await {
             let conn = Conn::new(ws, false, &cfg);
-            match session(conn, &subscriber, &cfg, &tx, &mut dedup).await {
+            match session(conn, &subscriber, &cfg, &tx, &rm_tx, &mut dedup).await {
                 End::ReceiverGone => return,
                 End::Lost { healthy } => {
                     if healthy {
@@ -416,6 +474,7 @@ async fn session(
     subscriber: &Arc<dyn ChatSubscriber>,
     cfg: &StreamConfig,
     tx: &mpsc::Sender<ChatMessage>,
+    rm_tx: &mpsc::Sender<ChatRemoval>,
     dedup: &mut Dedup,
 ) -> End {
     let mut healthy = false;
@@ -441,8 +500,13 @@ async fn session(
                             return End::Lost { healthy: false };
                         }
                         cur.subscribed = true;
+                        // Un refus des suppressions ne gêne pas les messages.
+                        let _ = subscriber.subscribe_removals(&session_id).await;
                     }
                     healthy = true;
+                }
+                Recv::Event(WsEvent::Removal(r)) => {
+                    let _ = rm_tx.try_send(r);
                 }
                 Recv::Event(WsEvent::Chat(msg)) => {
                     if !forward(msg, dedup, tx).await {
@@ -476,6 +540,9 @@ async fn session(
                     if !forward(msg, dedup, tx).await {
                         return End::ReceiverGone;
                     }
+                }
+                Recv::Event(WsEvent::Removal(r)) => {
+                    let _ = rm_tx.try_send(r);
                 }
                 Recv::Event(_) => {}
             },

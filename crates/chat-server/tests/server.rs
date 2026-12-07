@@ -536,3 +536,21 @@ async fn hide_bots_mal_forme_refuse() {
     }
     assert!(publish(&e.state, msg("nightbot", "x")));
 }
+
+#[tokio::test]
+async fn les_retraits_et_les_messages_visibles_sont_diffuses_aux_abonnes_du_tchat_a_l_antenne() {
+    use studio_core::chat::ChatRemoval;
+    let env = start().await;
+    env.filter.lock().unwrap().set_hide(true);
+    let state = env.state.clone();
+    let mut messages = state.subscribe_messages();
+    let mut removals = state.subscribe_removals();
+    assert!(publish(&state, msg("alice", "salut")));
+    assert!(!publish(&state, msg("nightbot", "!commandes")), "un bot masqué n'est jamais diffusé");
+    studio_chat_server::publish_removal(&state, ChatRemoval::Message { message_id: "m1".into() });
+    studio_chat_server::publish_removal(&state, ChatRemoval::All);
+    assert_eq!(messages.recv().await.unwrap().login, "alice");
+    assert!(messages.try_recv().is_err());
+    assert_eq!(removals.recv().await.unwrap(), ChatRemoval::Message { message_id: "m1".into() });
+    assert_eq!(removals.recv().await.unwrap(), ChatRemoval::All);
+}

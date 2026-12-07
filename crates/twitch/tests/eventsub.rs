@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
-use studio_core::chat::{Badge, ChatMessage, Fragment};
+use studio_core::chat::{Badge, ChatMessage, ChatRemoval, Fragment};
 use studio_twitch::eventsub::{
     parse_chat_event, parse_ws_message, ChatStream, ChatSubscriber, ParseError, StreamConfig,
     WsEvent,
@@ -293,14 +293,18 @@ type Ws = WebSocketStream<TcpStream>;
 
 struct RecSub {
     calls: Mutex<Vec<String>>,
+    removals: Mutex<Vec<String>>,
 }
 
 impl RecSub {
     fn new() -> Arc<Self> {
-        Arc::new(Self { calls: Mutex::new(vec![]) })
+        Arc::new(Self { calls: Mutex::new(vec![]), removals: Mutex::new(vec![]) })
     }
     fn calls(&self) -> Vec<String> {
         self.calls.lock().unwrap().clone()
+    }
+    fn removal_calls(&self) -> Vec<String> {
+        self.removals.lock().unwrap().clone()
     }
 }
 
@@ -308,6 +312,11 @@ impl RecSub {
 impl ChatSubscriber for RecSub {
     async fn subscribe_chat(&self, session_id: &str) -> Result<(), TwitchError> {
         self.calls.lock().unwrap().push(session_id.to_string());
+        Ok(())
+    }
+
+    async fn subscribe_removals(&self, session_id: &str) -> Result<(), TwitchError> {
+        self.removals.lock().unwrap().push(session_id.to_string());
         Ok(())
     }
 }
@@ -700,4 +709,96 @@ async fn une_connexion_wss_vers_un_port_ferme_est_retentee_sans_panique() {
         tokio::time::timeout(Duration::from_millis(800), stream.next()).await.is_err(),
         "le flux devrait rester vivant et silencieux"
     );
+}
+
+// ---------- Suppressions de messages (modération) ----------
+
+fn removal_notification(kind: &str, event: Value) -> String {
+    envelope("notification", json!({"subscription": {"type": kind, "version": "1"}, "event": event}))
+}
+
+#[test]
+fn les_trois_evenements_de_suppression_sont_analyses() {
+    let delete = removal_notification(
+        "channel.chat.message_delete",
+        json!({"broadcaster_user_id": "1", "target_user_id": "7", "target_user_login": "bob", "message_id": "abc-123"}),
+    );
+    assert_eq!(parse_ws_message(&delete).unwrap(), WsEvent::Removal(ChatRemoval::Message { message_id: "abc-123".into() }));
+    let user = removal_notification(
+        "channel.chat.clear_user_messages",
+        json!({"broadcaster_user_id": "1", "target_user_id": "7", "target_user_login": "bob"}),
+    );
+    assert_eq!(parse_ws_message(&user).unwrap(), WsEvent::Removal(ChatRemoval::User { user_id: "7".into() }));
+    let clear = removal_notification("channel.chat.clear", json!({"broadcaster_user_id": "1"}));
+    assert_eq!(parse_ws_message(&clear).unwrap(), WsEvent::Removal(ChatRemoval::All));
+    // Champ obligatoire absent : erreur d'analyse (le flux l'ignore), jamais de panique.
+    let sans_id = removal_notification("channel.chat.message_delete", json!({"broadcaster_user_id": "1"}));
+    assert!(parse_ws_message(&sans_id).is_err());
+}
+
+#[tokio::test]
+async fn subscribe_removals_cree_les_trois_abonnements_avec_les_droits_deja_demandes() {
+    let server = MockServer::start().await;
+    for kind in ["channel.chat.message_delete", "channel.chat.clear_user_messages", "channel.chat.clear"] {
+        Mock::given(method("POST"))
+            .and(path("/helix/eventsub/subscriptions"))
+            .and(body_json(json!({
+                "type": kind,
+                "version": "1",
+                "condition": {"broadcaster_user_id": "B1", "user_id": "U1"},
+                "transport": {"method": "websocket", "session_id": "SESS"}
+            })))
+            .respond_with(ResponseTemplate::new(202).set_body_json(json!({"data": []})))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    twitch(&server).subscribe_removals("SESS").await.unwrap();
+}
+
+#[tokio::test]
+async fn les_suppressions_arrivent_par_le_flux_sans_gener_les_messages() {
+    let (l, url) = bind().await;
+    tokio::spawn(async move {
+        let mut ws = accept(&l).await;
+        send(&mut ws, welcome("S", 10)).await;
+        send(&mut ws, chat_notification("m1", "a")).await;
+        send(&mut ws, removal_notification("channel.chat.message_delete", json!({"target_user_id": "1", "message_id": "m1"}))).await;
+        send(&mut ws, removal_notification("channel.chat.clear", json!({}))).await;
+        send(&mut ws, chat_notification("m2", "b")).await;
+        until_closed(&mut ws).await;
+    });
+    let sub = RecSub::new();
+    let mut stream = ChatStream::connect_with_config(url, sub.clone(), fast());
+    assert_eq!(next_msg(&mut stream).await.id, "m1");
+    assert_eq!(next_msg(&mut stream).await.id, "m2");
+    let r1 = tokio::time::timeout(Duration::from_secs(5), stream.next_removal()).await.unwrap().unwrap();
+    let r2 = tokio::time::timeout(Duration::from_secs(5), stream.next_removal()).await.unwrap().unwrap();
+    assert_eq!(r1, ChatRemoval::Message { message_id: "m1".into() });
+    assert_eq!(r2, ChatRemoval::All);
+    // L'abonnement aux suppressions est demandé pour la même session.
+    assert_eq!(sub.removal_calls(), vec!["S".to_string()]);
+}
+
+#[tokio::test]
+async fn un_abonnement_aux_suppressions_refuse_ne_coupe_pas_le_tchat() {
+    struct Refuse;
+    #[async_trait]
+    impl ChatSubscriber for Refuse {
+        async fn subscribe_chat(&self, _: &str) -> Result<(), TwitchError> {
+            Ok(())
+        }
+        async fn subscribe_removals(&self, _: &str) -> Result<(), TwitchError> {
+            Err(TwitchError::Other("403".into()))
+        }
+    }
+    let (l, url) = bind().await;
+    tokio::spawn(async move {
+        let mut ws = accept(&l).await;
+        send(&mut ws, welcome("S", 10)).await;
+        send(&mut ws, chat_notification("m1", "toujours là")).await;
+        until_closed(&mut ws).await;
+    });
+    let mut stream = ChatStream::connect_with_config(url, Arc::new(Refuse), fast());
+    assert_eq!(next_msg(&mut stream).await.text, "toujours là");
 }
