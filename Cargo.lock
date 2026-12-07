@@ -2330,6 +2330,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "studio-chat-render",
  "studio-chat-server",
  "studio-core",
  "studio-engine",

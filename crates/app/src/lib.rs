@@ -5,6 +5,7 @@
 //! Licence GPL-3.0-only : cette crate lie `studio-engine` (libobs).
 
 pub mod chat;
+pub mod chat_images;
 mod core;
 pub mod dto;
 pub mod error;
