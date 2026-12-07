@@ -10,13 +10,17 @@ Le passage d'une scène à l'autre n'est plus une coupe sèche : une animation c
 
 - But : la transition joue à chaque changement de scène, d'où qu'il vienne (clic sur une vignette, touches 1 à 9, raccourci du Stream Deck).
 - But : aucune image de l'ancienne scène après la coupe, aucune image de la nouvelle avant.
-- Hors périmètre : fondu enchaîné (il demande un vrai mélange des deux scènes), transition différente par scène, son de transition, import de transitions par l'utilisateur. Le format ci-dessous doit pouvoir les accueillir plus tard.
+- Hors périmètre : fondu enchaîné, transition différente par scène, son de transition, import de transitions par l'utilisateur. Le format ci-dessous doit pouvoir les accueillir plus tard.
 
 ## Approches
 
-1. **Retenue : volet vidéo avec transparence, coupe sous le volet.** Les deux transitions demandées couvrent tout l'écran à mi-parcours. On joue donc une vidéo avec transparence par-dessus la scène, on change de scène pendant que l'écran est entièrement couvert, la vidéo finit et découvre la nouvelle scène. Aucun mélange d'images n'est nécessaire, et les briques du moteur existent déjà (source vidéo, élément commun à toutes les scènes comme le tchat, visibilité d'un élément).
-2. Écartée pour ce lot : les transitions de libobs (`obs-transitions`, dont le « stinger »). C'est la voie classique, mais l'enveloppe Rust utilisée ne les expose pas dans le code actuel : il faudrait des appels directs à libobs, donc du `unsafe` hors du module autorisé. À reprendre si le fondu enchaîné est demandé.
+Les deux transitions demandées couvrent tout l'écran à mi-parcours : la scène change sous le volet, sans mélange d'images. Deux façons de le faire, avec le même fichier de transition :
+
+1. **Préférée, à confirmer par la documentation : le « stinger » de libobs.** Le module `obs-transitions` fournit cette transition (vidéo avec transparence, instant de coupe), et l'enveloppe Rust `libobs-wrapper` 10.0.2 expose un type `sources::ManagedTransition`. C'est la voie prévue par OBS : coupe calée sur la vidéo par le moteur lui-même. À retenir si l'API permet, sans `unsafe`, de créer cette transition avec ses réglages (fichier, instant de coupe) et de changer de scène à travers elle.
+2. **Repli : volet posé par-dessus.** Une source vidéo avec transparence, commune à toutes les scènes comme le tchat, est rendue visible ; la scène change à l'instant de coupe pendant que l'écran est couvert ; la source est masquée à la fin. Tout existe déjà dans le moteur, mais la coupe dépend d'une minuterie et du délai de démarrage de la lecture.
 3. Écartée : suite d'images fixes échangées comme le tchat. Trop lent pour 60 images par seconde.
+
+Le rapport dit laquelle des deux a été retenue et pourquoi. Le fondu enchaîné reste hors périmètre, mais la voie 1 l'ouvrirait à peu de frais : le signaler si c'est le cas.
 
 ## Format d'une transition
 
