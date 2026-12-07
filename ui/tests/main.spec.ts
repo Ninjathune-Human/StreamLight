@@ -648,16 +648,16 @@ test('un texte très long est rogné dans son cadre sans agrandir l\'élément',
 // ---------------------------------------------------------------------------
 // Mixeur : console à tranches (reprise Régie, lot R1)
 
-const setLevels = (page: Page, l: { available: boolean; mic: number; desktop: number }) =>
+const setLevels = (page: Page, l: { available: boolean; mic: number; desktop: number; music?: number }) =>
   page.evaluate((v) => (window as unknown as { __mock: { setLevels(l: object): void } }).__mock.setLevels(v), l);
 const barres = (page: Page, canal: 'mic' | 'bureau') => page.locator(`#niveau-${canal} .vu-barre`);
 const clipDe = (page: Page, canal: 'mic' | 'bureau', i: number) => barres(page, canal).nth(i).locator('.vu-allume').evaluate((e) => (e as HTMLElement).style.clipPath);
 
 test('le mixeur a deux tranches côte à côte (Micro, Jeu), chacune avec un curseur vertical de 0 à 100 qui transmet le volume par l\'API', async ({ page }) => {
   await open(page);
-  const sliders = page.locator('input[type="range"]');
+  const sliders = page.locator('input[type="range"]:visible');
   await expect(sliders).toHaveCount(2);
-  const tranches = page.locator('#console .tranche');
+  const tranches = page.locator('#console .tranche:visible');
   await expect(tranches).toHaveCount(2);
   const a = await docBox(tranches.nth(0));
   const b = await docBox(tranches.nth(1));
@@ -742,7 +742,7 @@ test('mixeur : deux barres segmentées par tranche, alimentées par la même val
   expect(await clipDe(page, 'mic', 0)).toMatch(/inset\(20%/);
   expect(await clipDe(page, 'mic', 1)).toMatch(/inset\(20%/);
   // Graduation 0, 6, 12, 24, 48 et crête chiffrée.
-  await expect(page.locator('#console .tranche').first().locator('.tranche-echelle > span')).toHaveText(['0', '6', '12', '24', '48']);
+  await expect(page.locator('#console .tranche-echelle > span')).toHaveText(['0', '6', '12', '24', '48']);
   await expect(page.locator('#niveau-mic-db')).toHaveText('-12 dB');
   // Le repère de crête se pose à la hauteur du niveau maximal et la valeur de crête tient quand le niveau retombe.
   const pic = barres(page, 'mic').nth(0).locator('.vu-pic');
@@ -1956,8 +1956,8 @@ test('menu Ajouter : encoche, panneau entièrement dans la fenêtre, trois entr�
   }
   expect(await menu.evaluate((e) => parseFloat(getComputedStyle(e, '::before').top))).toBeLessThan(0);
   // Entrées entièrement visibles (texte non coupé) et cliquables.
-  const entrees = menu.locator('.btn');
-  await expect(entrees).toHaveCount(2);
+  const entrees = menu.locator('.btn:visible');
+  await expect(entrees).toHaveCount(3);
   for (const e of await entrees.all()) {
     await insideViewport(page, e, 'entrée du menu');
     const fits = await e.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
@@ -3200,4 +3200,244 @@ test('habillage : Archivo, sombre seul, bouton de 36 px à la souris et 44 px au
   for (const f of body.familles) expect(f).not.toMatch(/Fraunces|Inter/);
   const h = (await box(page.locator('#ajouter-bouton'))).height;
   expect(h).toBe(info.project.name === 'main-desktop' ? 36 : 44);
+});
+
+// ---------------------------------------------------------------------------
+// Musique des scènes d'attente
+
+async function ajouterMusique(page: Page, indice: number): Promise<void> {
+  await page.getByRole('button', { name: 'Ajouter' }).click();
+  await page.locator('#ajouter-menu').getByRole('button', { name: 'Musique', exact: true }).click();
+  await page.locator('#musique-liste .btn').nth(indice).click();
+}
+
+test('musique : Ajouter > Musique liste les fichiers du dossier et en pose un, sans boîte dans le Plan, avec son rang Musique dans Calques', async ({ page }) => {
+  await open(page);
+  const avant = await page.locator('#cadre .item').count();
+  await page.getByRole('button', { name: 'Ajouter' }).click();
+  const menu = page.locator('#ajouter-menu');
+  await expect(menu).toBeVisible();
+  const entree = menu.getByRole('button', { name: 'Musique', exact: true });
+  await expect(entree).toBeEnabled();
+  await entree.click();
+  const fichiers = page.locator('#musique-liste .btn');
+  await expect(fichiers).toHaveText(['Attente douce.mp3', 'Ambiance.ogg', 'Générique de fin.wav']);
+  await expect(menu.getByRole('button', { name: 'Ouvrir le dossier des musiques' })).toBeVisible();
+  await expect(page.locator('#musique-vide')).toBeHidden();
+  await insideViewport(page, menu, 'menu Ajouter avec la liste des musiques');
+  for (const f of await fichiers.all()) expect((await hit(f)).height).toBeGreaterThanOrEqual(44);
+  await fichiers.nth(1).click();
+  await expect(page.getByRole('button', { name: 'Ajouter' })).toHaveAttribute('aria-expanded', 'false');
+  const saved = await lastSaved(page);
+  expect(saved.name).toBe('Démarrage');
+  expect(saved.items.at(-1)!.kind).toEqual({ type: 'Music', file: 'Ambiance.ogg' });
+  // Rien dans le Plan : aucun nouvel élément dans le cadre.
+  await expect(page.locator('#cadre .item')).toHaveCount(avant);
+  await expect(page.locator('#cadre .item[data-kind="music"]')).toHaveCount(0);
+  // Calques : le rang Musique, au sommet, avec le nom du fichier en détail ; il est sélectionné.
+  const rang0 = page.locator('#calques > li').first();
+  await expect(rang0.locator('.calque-bouton')).toHaveText('Musique');
+  await expect(rang0.locator('.calque-detail')).toHaveText('Ambiance.ogg');
+  await expect(rang0).toHaveAttribute('aria-current', 'true');
+  await expect(page.locator('#cadre .item[aria-pressed="true"]')).toHaveCount(0);
+  // Réglage : le menu du fichier et Supprimer, ni champ ni Miroir.
+  await expect(page.locator('#outils-actif')).toBeVisible();
+  await expect(page.locator('#outil-label')).toHaveText('Musique');
+  await expect(page.locator('#outil-champ')).toBeHidden();
+  await expect(page.locator('#outil-miroir')).toBeHidden();
+  await expect(page.locator('#musique-bouton')).toContainText('Ambiance.ogg');
+  await expect(page.locator('#theme-ancre')).toBeHidden();
+  await expect(page.locator('#outil-supprimer')).toBeVisible();
+});
+
+test('musique : le réglage est un menu du fichier avec encoche, le choix est enregistré ; Supprimer retire la musique', async ({ page }) => {
+  await open(page);
+  await ajouterMusique(page, 0);
+  const bouton = page.locator('#musique-bouton');
+  await expect(bouton).toContainText('Attente douce.mp3');
+  await expect(bouton).toHaveAttribute('aria-expanded', 'false');
+  await bouton.click();
+  const menu = page.locator('#musique-menu');
+  await expect(menu).toBeVisible();
+  await settled(bouton);
+  await insideViewport(page, menu, 'menu du fichier de musique');
+  const notch = await menu.evaluate((e) => {
+    const b = getComputedStyle(e, '::before');
+    return { content: b.content, clip: b.clipPath, w: parseFloat(b.width), h: parseFloat(b.height) };
+  });
+  expect(notch.content).not.toBe('none');
+  expect(notch.clip).toContain('polygon');
+  expect(notch.w).toBeGreaterThan(0);
+  expect(notch.h).toBeGreaterThan(0);
+  await expect(menu.locator('.btn')).toHaveText(['Attente douce.mp3', 'Ambiance.ogg', 'Générique de fin.wav']);
+  await expect(menu.locator('.btn[aria-selected="true"]')).toHaveText('Attente douce.mp3');
+  await menu.locator('.btn', { hasText: 'Générique de fin.wav' }).click();
+  await expect(menu).toBeHidden();
+  await expect(bouton).toContainText('Générique de fin.wav');
+  await expect(page.locator('#calques > li').first().locator('.calque-detail')).toHaveText('Générique de fin.wav');
+  const saved = await lastSaved(page);
+  expect(saved.items.filter((i) => i.kind.type === 'Music').map((i) => i.kind)).toEqual([{ type: 'Music', file: 'Générique de fin.wav' }]);
+  // Supprimer : la musique disparaît de la scène et des Calques.
+  await page.locator('#outil-supprimer').click();
+  await expect(page.locator('#calques > li .calque-detail', { hasText: 'Générique de fin.wav' })).toHaveCount(0);
+  expect((await lastSaved(page)).items.some((i) => i.kind.type === 'Music')).toBe(false);
+});
+
+test('musique : dossier vide, un message et le bouton qui ouvre le dossier ; le bouton existe aussi quand il y a des fichiers', async ({ page }) => {
+  await open(page, '?musiques=aucune');
+  await page.getByRole('button', { name: 'Ajouter' }).click();
+  const menu = page.locator('#ajouter-menu');
+  await menu.getByRole('button', { name: 'Musique', exact: true }).click();
+  await expect(page.locator('#musique-liste .btn')).toHaveCount(0);
+  await expect(page.locator('#musique-vide')).toBeVisible();
+  await expect(page.locator('#musique-vide')).toContainText('Le dossier des musiques est vide');
+  await insideViewport(page, menu, 'menu Ajouter, dossier vide');
+  const ouvrir = menu.getByRole('button', { name: 'Ouvrir le dossier des musiques' });
+  expect((await hit(ouvrir)).height).toBeGreaterThanOrEqual(44);
+  await ouvrir.click();
+  expect(await calls(page, 'open_music_folder')).toHaveLength(1);
+});
+
+test('musique : une scène n\'a qu\'une musique, l\'entrée est alors désactivée avec son explication, et redevient libre sur une autre scène', async ({ page }) => {
+  await open(page);
+  await ajouterMusique(page, 0);
+  await page.getByRole('button', { name: 'Ajouter' }).click();
+  const entree = page.locator('#ajouter-menu').getByRole('button', { name: 'Musique', exact: true });
+  await expect(entree).toBeDisabled();
+  const info = page.locator('#ajouter-musique-info');
+  await expect(info).toBeVisible();
+  await expect(info).toHaveText('Cette scène a déjà une musique : supprimez-la ou changez son fichier dans les calques.');
+  await expect(entree).toHaveAttribute('aria-describedby', 'ajouter-musique-info');
+  await expect(page.locator('#musique-liste')).toBeHidden();
+  await page.keyboard.press('Escape');
+  await sceneBtn(page, 'Jeu').click();
+  await page.getByRole('button', { name: 'Ajouter' }).click();
+  await expect(entree).toBeEnabled();
+  await expect(info).toBeHidden();
+});
+
+test('musique : la vignette de la scène montre une petite note de musique au trait dans un coin, sans bloc ajouté', async ({ page }) => {
+  await open(page);
+  const vig = sceneBtn(page, 'Démarrage').locator('.vignette');
+  const blocs = await vig.locator('.bloc').count();
+  await expect(vig.locator('.vignette-musique')).toHaveCount(0);
+  await ajouterMusique(page, 0);
+  const note = vig.locator('.vignette-musique');
+  await expect(note).toHaveCount(1);
+  await expect(vig.locator('.bloc')).toHaveCount(blocs);
+  const v = await docBox(vig);
+  const n = await docBox(note);
+  expect(n.width).toBeGreaterThan(8);
+  expect(n.width).toBeLessThan(v.width / 4);
+  // Dans le coin bas gauche, entièrement dans la vignette.
+  expect(n.x).toBeGreaterThanOrEqual(v.x);
+  expect(n.y + n.height).toBeLessThanOrEqual(v.y + v.height + 0.5);
+  expect(n.x + n.width / 2).toBeLessThan(v.x + v.width / 3);
+  expect(n.y + n.height / 2).toBeGreaterThan(v.y + (v.height * 2) / 3);
+  // Dessin au trait : formes sans remplissage, contour visible.
+  const trait = await note.locator('svg > *').evaluateAll((els) => els.map((e) => ({ fill: getComputedStyle(e).fill, stroke: getComputedStyle(e).stroke })));
+  expect(trait.length).toBeGreaterThan(0);
+  for (const t of trait) {
+    expect(t.fill).toBe('none');
+    expect(t.stroke).not.toBe('none');
+  }
+  await expect(sceneBtn(page, 'Jeu').locator('.vignette-musique')).toHaveCount(0);
+  await page.locator('#outil-supprimer').click();
+  await expect(vig.locator('.vignette-musique')).toHaveCount(0);
+});
+
+test('musique : la tranche Musique n\'apparaît que si une scène contient une musique, sans déplacer Micro ni Jeu, et les trois tranches tiennent dans la console', async ({ page }) => {
+  await open(page);
+  const tranche = page.locator('#tranche-musique');
+  await expect(tranche).toBeHidden();
+  const mic = page.locator('#console .tranche[data-canal="Mic"]');
+  const jeu = page.locator('#console .tranche[data-canal="Desktop"]');
+  const micAvant = await docBox(mic);
+  const jeuAvant = await docBox(jeu);
+  await ajouterMusique(page, 0);
+  await expect(tranche).toBeVisible();
+  const micApres = await docBox(mic);
+  const jeuApres = await docBox(jeu);
+  for (const k of ['x', 'y', 'width', 'height'] as const) {
+    expect(micApres[k], `Micro ${k}`).toBeCloseTo(micAvant[k], 0);
+    expect(jeuApres[k], `Jeu ${k}`).toBeCloseTo(jeuAvant[k], 0);
+  }
+  // Trois tranches côte à côte, entièrement dans la console, sans défilement horizontal.
+  const musique = await docBox(tranche);
+  const consoleBox = await docBox(page.locator('#console'));
+  expect(Math.abs(musique.y - micApres.y)).toBeLessThanOrEqual(1);
+  expect(musique.x).toBeGreaterThan(jeuApres.x + jeuApres.width - 1);
+  expect(musique.x + musique.width).toBeLessThanOrEqual(consoleBox.x + consoleBox.width + 0.5);
+  expect(await page.locator('#console').evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+  // Chaque tranche : curseur, bouton et vumètre entièrement dans sa colonne ; textes non coupés au-delà de leur boîte.
+  for (const t of [mic, jeu, tranche]) {
+    const b = await docBox(t);
+    for (const sel of ['.fader', '.vu', '.btn-muet', '.valeur']) {
+      const c = await docBox(t.locator(sel));
+      expect(c.x, `${sel} bord gauche`).toBeGreaterThanOrEqual(b.x - 0.5);
+      expect(c.x + c.width, `${sel} bord droit`).toBeLessThanOrEqual(b.x + b.width + 0.5);
+    }
+  }
+  // Graduation en dB une seule fois, à gauche des tranches.
+  await expect(page.locator('#console .tranche-echelle')).toHaveCount(1);
+  await expect(page.locator('#console .tranche-graduation')).toHaveCount(0);
+  const echelle = await docBox(page.locator('#console .tranche-echelle'));
+  expect(echelle.x + echelle.width).toBeLessThanOrEqual(micApres.x + 1);
+  // Même hauteur de corps pour les trois tranches : la graduation est alignée sur chacune.
+  const hauteurs = await page.locator('#console .tranche:visible .tranche-corps').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)));
+  expect(new Set(hauteurs).size).toBe(1);
+  expect(Math.round((await docBox(page.locator('#console .tranche-echelle'))).height)).toBe(hauteurs[0]);
+  mkdirSync(shots, { recursive: true });
+  await page.locator('#console').screenshot({ path: `${shots}/${test.info().project.name}-mixeur-trois-tranches.png` });
+  await audit44(page, 'mixeur à trois tranches');
+  // Supprimer la seule musique : la tranche disparaît.
+  await page.locator('#outil-supprimer').click();
+  await expect(tranche).toBeHidden();
+});
+
+test('musique : la tranche a son curseur, sa coupure et son vumètre ; sans musique à l\'antenne, niveaux à zéro et pas de signal', async ({ page }) => {
+  await open(page);
+  await ajouterMusique(page, 0);
+  const curseur = page.locator('#vol-musique');
+  await expect(curseur).toHaveAttribute('aria-orientation', 'vertical');
+  await expect(curseur).toHaveValue('100');
+  await expect(page.locator('#vol-musique-val')).toHaveText('100');
+  await curseur.fill('40');
+  await expect(page.locator('#vol-musique-val')).toHaveText('40');
+  await expect.poll(async () => (await calls(page, 'set_volume')).at(-1)?.args).toEqual({ channel: 'Music', v: 0.4 });
+  // Vumètre : mêmes composants que les autres tranches, valeur lue sur le moteur.
+  const niveau = page.locator('#niveau-musique');
+  await expect(niveau).toHaveAttribute('role', 'meter');
+  await expect(page.locator('#niveau-musique .vu-barre')).toHaveCount(2);
+  await expect.poll(async () => Number(await niveau.getAttribute('aria-valuenow'))).toBe(-36);
+  await expect(page.locator('#niveau-musique-db')).toHaveText('-36 dB');
+  // Coupure : Actif ou Coupé, transmise au moteur.
+  const muet = page.locator('#muet-musique');
+  expect((await hit(muet)).height).toBeGreaterThanOrEqual(43.9);
+  await expect(muet).toHaveText('Actif');
+  await muet.click();
+  await expect(muet).toHaveAttribute('aria-pressed', 'true');
+  await expect(muet).toHaveText('Coupé');
+  expect((await calls(page, 'set_muted')).at(-1)!.args).toEqual({ channel: 'Music', muted: true });
+  await expect.poll(async () => Number(await niveau.getAttribute('aria-valuenow')), { timeout: 6000 }).toBe(-60);
+  await muet.click();
+  await expect(muet).toHaveText('Actif');
+  // Les autres canaux ne sont pas touchés par la musique.
+  await expect(page.locator('#muet-mic')).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('#vol-mic')).toHaveValue('80');
+  // Une scène sans musique à l'antenne : « pas de signal », barres éteintes ; la tranche reste (une autre scène a une musique).
+  await sceneBtn(page, 'Jeu').click();
+  await expect(page.locator('#niveau-musique-db')).toHaveText('pas de signal');
+  await expect(niveau).toHaveAttribute('data-absent', 'true');
+  await expect(page.locator('#tranche-musique')).toBeVisible();
+  await sceneBtn(page, 'Démarrage').click();
+  await expect(niveau).toHaveAttribute('data-absent', 'false');
+});
+
+test('musique : un scenes.json existant sans musique ne montre aucune tranche ni aucune note', async ({ page }) => {
+  await open(page);
+  await expect(page.locator('#tranche-musique')).toBeHidden();
+  await expect(page.locator('#console .tranche:visible')).toHaveCount(2);
+  await expect(page.locator('.vignette-musique')).toHaveCount(0);
+  await expect(page.locator('#calques .calque-bouton', { hasText: 'Musique' })).toHaveCount(0);
 });

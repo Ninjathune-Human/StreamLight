@@ -95,6 +95,14 @@ fn describe(devices: &[Device]) -> String {
     devices.iter().map(|d| format!("\"{}\"", d.name)).collect::<Vec<_>>().join(", ")
 }
 
+fn channel_index(ch: AudioChannel) -> usize {
+    match ch {
+        AudioChannel::Mic => 0,
+        AudioChannel::Desktop => 1,
+        AudioChannel::Music => 2,
+    }
+}
+
 fn backend(e: ObsError) -> EngineError {
     EngineError::Backend(e.to_string())
 }
@@ -106,6 +114,8 @@ struct Slot {
     def: Option<Scene>,
     mic: Option<SourceItem>,
     desktop: Option<SourceItem>,
+    /// Musique de la scène (une source `ffmpeg_source` audio propre à la scène, active seulement à l'antenne).
+    music: Option<SourceItem>,
     /// Textes de compte à rebours, mis à jour par `update_countdowns`.
     /// Chaque compte à rebours garde la taille de police calculée pour sa boîte : la mise à jour du texte ne la change pas.
     countdowns: Vec<(Countdown, SourceItem, u32)>,
@@ -123,6 +133,9 @@ pub struct ObsEngine {
     stream_counter: u32,
     mic: f32,
     desktop: f32,
+    music: f32,
+    /// Dossier des musiques de l'utilisateur.
+    music_dir: Option<std::path::PathBuf>,
     last_error: Option<String>,
     /// Faux quand la dernière scène à webcam n'a trouvé aucune caméra.
     webcam_found: Cell<bool>,
@@ -154,10 +167,12 @@ pub struct ObsEngine {
     /// Départ des comptes à rebours (voir `StreamEngine::set_countdown_start`).
     countdown_start: Option<SystemTime>,
     mic_names: RefCell<Vec<String>>,
-    muted: [bool; 2],
-    meters: RefCell<[Option<(ObsVolumeMeter, SignalReceiver<VolumeMeterFrame>)>; 2]>,
-    last_levels: [f32; 2],
-    meter_diag: RefCell<[MeterDiag; 2]>,
+    /// Coupure des canaux : micro, bureau, musique.
+    muted: [bool; 3],
+    /// Volmètres : micro, bureau, et celui de la musique de la scène à l'antenne (recréé à chaque changement de scène).
+    meters: RefCell<[Option<(ObsVolumeMeter, SignalReceiver<VolumeMeterFrame>)>; 3]>,
+    last_levels: [f32; 3],
+    meter_diag: RefCell<[MeterDiag; 3]>,
     started: Instant,
 }
 
@@ -216,6 +231,8 @@ impl ObsEngine {
             stream_counter: 0,
             mic: 1.0,
             desktop: 1.0,
+            music: 1.0,
+            music_dir: None,
             last_error: None,
             webcam_found: Cell::new(true),
             webcam_pref: None,
@@ -234,10 +251,10 @@ impl ObsEngine {
             themes: Vec::new(),
             countdown_start: None,
             mic_names: RefCell::new(Vec::new()),
-            muted: [false; 2],
-            meters: RefCell::new([None, None]),
-            last_levels: [0.0; 2],
-            meter_diag: RefCell::new([MeterDiag::default(), MeterDiag::default()]),
+            muted: [false; 3],
+            meters: RefCell::new([None, None, None]),
+            last_levels: [0.0; 3],
+            meter_diag: RefCell::new([MeterDiag::default(), MeterDiag::default(), MeterDiag::default()]),
             started: Instant::now(),
         })
     }
@@ -317,6 +334,7 @@ impl ObsEngine {
         slot.scene.clear().map_err(backend)?;
         slot.mic = None;
         slot.desktop = None;
+        slot.music = None;
         slot.countdowns.clear();
         slot.issues.clear();
         diag::info(&format!("scène « {} » : construction ({} éléments)", s.name, s.items.len()));
@@ -497,6 +515,7 @@ impl ObsEngine {
                 self.place(&item, &it.transform, false)
             }
             ItemKind::Background { theme, clip } => self.add_background(slot, key, name, it, theme, clip),
+            ItemKind::Music { file } => self.add_music(slot, key, name, file),
             ItemKind::Countdown(c) => {
                 let size = crate::text::font_size_for_transform(it.transform, CANVAS_H);
                 let settings = Self::text_settings(slot.scene.runtime(), &c.display(self.countdown_start, SystemTime::now()), size)?;
@@ -507,6 +526,58 @@ impl ObsEngine {
                 slot.countdowns.push((c.clone(), item, size));
                 Ok(())
             }
+        }
+    }
+
+    /// Élément « Musique » : lecture en boucle d'un fichier du dossier des musiques (`ffmpeg_source`, audio seul).
+    /// Mêmes clés que le Fond, lues dans libobs 32.1.0 (`obs-ffmpeg-source.c`) : `is_local_file`, `local_file`,
+    /// `looping`, `restart_on_activate` (repart du début à chaque arrivée de la scène à l'antenne) et
+    /// `close_when_inactive` (décodeur libéré hors antenne). La source n'a ni boîte ni placement : seule la scène à
+    /// l'antenne la fait entendre. Aucune écoute locale : le type de monitoring n'est pas touché. Un fichier
+    /// absent n'est pas une erreur : avertissement dans le bandeau et ligne de journal, la scène se construit sans.
+    fn add_music(&self, slot: &mut Slot, key: &str, name: String, file: &str) -> Result<(), EngineError> {
+        let path = self.music_dir.as_ref().map(|d| d.join(file)).filter(|p| p.is_file());
+        let Some(path) = path else {
+            diag::warn(&format!("scène « {key} » : musique « {file} » introuvable, aucune musique"));
+            slot.issues.push(format!("La musique « {file} » est introuvable : déposez-la dans le dossier des musiques."));
+            return Ok(());
+        };
+        let mut settings = self.context.data().map_err(backend)?;
+        settings
+            .bulk_update()
+            .set_bool("is_local_file", true)
+            .set_string("local_file", path.to_string_lossy().into_owned())
+            .set_bool("looping", true)
+            .set_bool("restart_on_activate", true)
+            .set_bool("close_when_inactive", true)
+            .apply()
+            .map_err(backend)?;
+        let item = self.add_source(&mut slot.scene, SRC_MEDIA, name, Some(settings)).map_err(|e| self.failed("musique", e))?;
+        // Comme le micro et le bureau : vers toutes les pistes de mixage, la sortie lit la piste 1.
+        if let Err(e) = item.inner_source().set_audio_mixes(AudioMixMask::all()) {
+            diag::error(&format!("musique : pistes de mixage non réglées : {e}"));
+            slot.issues.push("La musique n'est pas reliée à la sortie audio.".to_string());
+        }
+        if self.muted[2] {
+            let _ = item.inner_source().set_muted(true);
+        }
+        diag::info(&format!("scène « {key} » : musique « {file} » ({})", path.display()));
+        slot.music = Some(item);
+        Ok(())
+    }
+
+    /// Branche le volmètre sur la musique de la scène à l'antenne (le précédent est retiré) ; sans musique, il n'y en a plus.
+    fn attach_music_meter(&mut self, key: &str) {
+        self.meters.borrow_mut()[2] = None;
+        self.last_levels[2] = 0.0;
+        let Some(item) = self.slots.get(key).and_then(|s| s.music.as_ref()) else { return };
+        match item.inner_source().create_volume_meter(ObsFaderScale::Iec, ObsPeakMeterType::SamplePeak) {
+            Ok(meter) => {
+                let rx = meter.on_update();
+                self.meters.borrow_mut()[2] = Some((meter, rx));
+                self.meter_diag.borrow_mut()[2].opened(self.started.elapsed().as_millis() as u64);
+            }
+            Err(e) => diag::warn(&format!("musique : indicateur de niveau indisponible : {e}")),
         }
     }
 
@@ -627,7 +698,7 @@ impl ObsEngine {
     fn apply_volume_to(&mut self, key: &str) {
         let Some(slot) = self.slots.get(key) else { return };
         let mut errors = Vec::new();
-        for (item, v) in [(&slot.mic, self.mic), (&slot.desktop, self.desktop)] {
+        for (item, v) in [(&slot.mic, self.mic), (&slot.desktop, self.desktop), (&slot.music, self.music)] {
             let Some(item) = item else { continue };
             let result = LinearVolume::new(v).and_then(|lv| item.inner_source().set_volume(lv));
             if let Err(e) = result {
@@ -767,8 +838,17 @@ impl StreamEngine for ObsEngine {
     }
 
     fn set_muted(&mut self, ch: AudioChannel, muted: bool) {
-        let index = matches!(ch, AudioChannel::Desktop) as usize;
+        let index = channel_index(ch);
         self.muted[index] = muted;
+        if index == 2 {
+            // Une source de musique par scène : toutes suivent la coupure du canal.
+            for item in self.slots.values().filter_map(|s| s.music.as_ref()) {
+                if let Err(e) = item.inner_source().set_muted(muted) {
+                    diag::warn(&format!("muet : réglage de la musique refusé : {e}"));
+                }
+            }
+            return;
+        }
         let cell = if index == 1 { &self.desktop_src } else { &self.mic_src };
         if let Some(src) = cell.borrow().as_ref() {
             if let Err(e) = src.set_muted(muted) {
@@ -778,12 +858,12 @@ impl StreamEngine for ObsEngine {
     }
 
     fn muted(&self, ch: AudioChannel) -> bool {
-        self.muted[matches!(ch, AudioChannel::Desktop) as usize]
+        self.muted[channel_index(ch)]
     }
 
     fn levels(&mut self) -> Option<(f32, f32)> {
         let meters = self.meters.borrow();
-        if meters.iter().all(Option::is_none) {
+        if meters[..2].iter().all(Option::is_none) {
             return None;
         }
         for (i, m) in meters.iter().enumerate() {
@@ -800,7 +880,11 @@ impl StreamEngine for ObsEngine {
             if frames > 0 {
                 self.last_levels[i] = level_from_db(raw);
             }
-            let label = if i == 0 { "micro" } else { "son du bureau" };
+            let label = match i {
+                0 => "micro",
+                1 => "son du bureau",
+                _ => "musique",
+            };
             let now = self.started.elapsed().as_millis() as u64;
             match self.meter_diag.borrow_mut()[i].observe(now, frames, raw) {
                 Some(MeterEvent::FirstLevels { raw_peak }) => {
@@ -813,6 +897,14 @@ impl StreamEngine for ObsEngine {
             }
         }
         Some((self.last_levels[0], self.last_levels[1]))
+    }
+
+    fn music_level(&mut self) -> Option<f32> {
+        self.meters.borrow()[2].as_ref().map(|_| self.last_levels[2])
+    }
+
+    fn set_music_dir(&mut self, dir: std::path::PathBuf) {
+        self.music_dir = Some(dir);
     }
 
     fn set_webcam_device(&mut self, name: Option<String>) -> Result<(), EngineError> {
@@ -861,6 +953,7 @@ impl StreamEngine for ObsEngine {
                     def: None,
                     mic: None,
                     desktop: None,
+                    music: None,
                     countdowns: Vec::new(),
                     issues: Vec::new(),
                 },
@@ -877,6 +970,7 @@ impl StreamEngine for ObsEngine {
         slot.scene.set_to_channel(SCENE_CHANNEL).map_err(backend)?;
         self.current = Some(key.clone());
         self.apply_volume_to(&key);
+        self.attach_music_meter(&key);
         Ok(())
     }
 
@@ -925,6 +1019,7 @@ impl StreamEngine for ObsEngine {
         match ch {
             AudioChannel::Mic => self.mic = v,
             AudioChannel::Desktop => self.desktop = v,
+            AudioChannel::Music => self.music = v,
         }
         let keys: Vec<String> = self.slots.keys().cloned().collect();
         for key in keys {
@@ -936,6 +1031,7 @@ impl StreamEngine for ObsEngine {
         match ch {
             AudioChannel::Mic => self.mic,
             AudioChannel::Desktop => self.desktop,
+            AudioChannel::Music => self.music,
         }
     }
 

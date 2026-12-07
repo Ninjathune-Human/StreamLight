@@ -57,7 +57,7 @@ pub fn is_valid_id(id: &str) -> bool {
 }
 
 /// Nom de fichier simple : jamais de séparateur ni de `..` (un manifeste ne sort pas de son dossier).
-fn is_plain_file_name(n: &str) -> bool {
+pub fn is_plain_file_name(n: &str) -> bool {
     !n.is_empty() && n.len() <= 100 && !n.contains(['/', '\\', ':']) && n != "." && n != ".."
 }
 

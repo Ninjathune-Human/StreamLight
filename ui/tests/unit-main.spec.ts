@@ -232,6 +232,20 @@ test.describe('reducteur de scenes', () => {
     expect(reduce(s, { type: 'selectItem', index: 4 })).toBe(s);
     expect(reduce(s, { type: 'selectItem', index: -1 })).toBe(s);
   });
+  test('ajout d\'une musique : une seule par scene, selectionnee, sans boite utile ; setMusic change le fichier', () => {
+    let s = reduce(loaded(), { type: 'addMusic', file: 'Attente.mp3' });
+    expect(currentScene(s)?.items).toHaveLength(2);
+    expect(s.selected).toBe(1);
+    expect(currentScene(s)!.items[1]!.kind).toEqual({ type: 'Music', file: 'Attente.mp3' });
+    // Une seconde musique est refusee : l'etat ne change pas.
+    expect(reduce(s, { type: 'addMusic', file: 'Autre.ogg' })).toBe(s);
+    s = reduce(s, { type: 'setMusic', index: 1, file: 'Autre.ogg' });
+    expect(currentScene(s)!.items[1]!.kind).toEqual({ type: 'Music', file: 'Autre.ogg' });
+    // setMusic ne touche que les elements Musique ; le deplacement d'une musique est ignore.
+    expect(reduce(s, { type: 'setMusic', index: 0, file: 'x.mp3' })).toBe(s);
+    expect(reduce(s, { type: 'setTransform', index: 1, transform: { x: 0.2, y: 0.2, w: 0.3, h: 0.3 } })).toBe(s);
+    expect(currentScene(reduce(s, { type: 'deleteItem', index: 1 }))?.items).toHaveLength(1);
+  });
   test('ajout de texte et de compte a rebours : dans la scene courante, selectionnes, transform valide', () => {
     let s = reduce(loaded(), { type: 'addText' });
     expect(currentScene(s)?.items).toHaveLength(2);
@@ -373,6 +387,8 @@ async function callEverything(api: ReturnType<typeof tauriApi>): Promise<void> {
   await api.setMuted('Mic', true);
   await api.getLevels();
   await api.listThemes();
+  await api.listMusic();
+  await api.openMusicFolder();
   await api.getPauseMute();
   await api.setPauseMute(true);
   await api.openPreviewWindow();
@@ -383,7 +399,7 @@ async function callEverything(api: ReturnType<typeof tauriApi>): Promise<void> {
 test.describe('tauriApi : noms de commandes et clés d\'arguments', () => {
   test('chaque commande appelée existe dans commands.rs, avec exactement les clés camelCase de ses paramètres', async () => {
     const contract = rustContract();
-    expect(contract.size).toBe(28);
+    expect(contract.size).toBe(30);
     const { tauri, log } = fakeTauri();
     await callEverything(tauriApi(tauri));
     expect(log.map((l) => l.cmd).sort()).toEqual([...contract.keys()].sort());
@@ -668,7 +684,13 @@ test.describe('vignette de scène : affiche du Fond et schéma des éléments', 
     expect(v.blocs.map((b) => b.texte)).toEqual(['Le direct commence bientôt', '05:00', '01:05', undefined, undefined]);
   });
   test('scène vide : ni affiche ni bloc', () => {
-    expect(vignetteDe(scene([]))).toEqual({ affiche: null, blocs: [] });
+    expect(vignetteDe(scene([]))).toEqual({ affiche: null, blocs: [], musique: false });
+  });
+  test('une Musique n\'ajoute aucun bloc : elle allume seulement le repère de musique de la vignette', () => {
+    const avec = vignetteDe(scene([{ kind: { type: 'Screen' }, transform: plein }, { kind: { type: 'Music', file: 'Attente.mp3' }, transform: plein }]));
+    expect(avec.blocs.map((b) => b.type)).toEqual(['screen']);
+    expect(avec.musique).toBe(true);
+    expect(vignetteDe(scene([{ kind: { type: 'Screen' }, transform: plein }])).musique).toBe(false);
   });
   test('valeurs hors de 0 à 1 ou non finies : ramenées dans le cadre, jamais de NaN', () => {
     const v = vignetteDe(scene([{ kind: { type: 'Screen' }, transform: { x: NaN, y: -2, w: 3, h: Infinity } }]));

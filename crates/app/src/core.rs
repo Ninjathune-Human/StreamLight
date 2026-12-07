@@ -85,6 +85,15 @@ struct CountdownRun {
     key: Option<(String, Vec<u64>)>,
 }
 
+/// Musiques des scènes dont le fichier manque dans le dossier : (scène, fichier).
+fn missing_music(scenes: &[Scene], dir: &std::path::Path) -> Vec<(String, String)> {
+    scenes
+        .iter()
+        .flat_map(|s| s.items.iter().filter_map(move |i| if let ItemKind::Music { file } = &i.kind { Some((s.name.clone(), file.clone())) } else { None }))
+        .filter(|(_, file)| !dir.join(file).is_file())
+        .collect()
+}
+
 fn countdown_key(scene: &Scene) -> (String, Vec<u64>) {
     let durations = scene
         .items
@@ -194,6 +203,8 @@ pub struct AppCore {
     webcam_path: PathBuf,
     /// Réglages audio (micro choisi) à côté de webcam.json.
     audio_path: PathBuf,
+    /// Dossier des musiques de l'utilisateur (`musiques`, à côté des scènes).
+    music_dir: PathBuf,
     mic_pref: Mutex<Option<String>>,
     /// Fichier et dernière géométrie connue de la fenêtre d'aperçu natif.
     window_path: PathBuf,
@@ -253,6 +264,41 @@ fn read_saved_name(path: &std::path::Path, key: &str) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
     let v: serde_json::Value = serde_json::from_str(&text).ok()?;
     v.get(key)?.as_str().map(str::trim).filter(|n| !n.is_empty() && n.chars().count() <= 200).map(str::to_string)
+}
+
+/// Contenu de `audio.json` : un objet JSON (vide si le fichier est absent, illisible ou n'est pas un objet).
+fn read_audio_map(path: &std::path::Path) -> serde_json::Map<String, serde_json::Value> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| if let serde_json::Value::Object(m) = v { Some(m) } else { None })
+        .unwrap_or_default()
+}
+
+/// Modifie une clé de `audio.json` sans toucher aux autres ; le fichier est supprimé quand il devient vide.
+fn update_audio_json(path: &std::path::Path, change: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>)) -> std::io::Result<()> {
+    let mut map = read_audio_map(path);
+    change(&mut map);
+    if map.is_empty() {
+        return match std::fs::remove_file(path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+    }
+    std::fs::write(path, serde_json::Value::Object(map).to_string())
+}
+
+/// Volume (0 à 1) et coupure de la musique enregistrés ; défauts : 100 %, non coupée. Une valeur hors bornes
+/// ou d'un autre type est ignorée.
+fn read_music_prefs(path: &std::path::Path) -> (f32, bool) {
+    let map = read_audio_map(path);
+    let volume = map
+        .get("musicVolume")
+        .and_then(serde_json::Value::as_f64)
+        .filter(|v| (0.0..=1.0).contains(v))
+        .map_or(1.0, |v| v as f32);
+    let muted = map.get("musicMuted").and_then(serde_json::Value::as_bool).unwrap_or(false);
+    (volume, muted)
 }
 
 fn engine_error(e: &EngineError, secret: Option<&str>) -> CommandError {
@@ -377,8 +423,26 @@ impl AppCore {
         ));
         let mut engine = deps.engine;
         engine.set_theme_catalog(themes.clone());
+        let music_dir = deps.scenes_path.with_file_name("musiques");
+        engine.set_music_dir(music_dir.clone());
+        let (music_volume, music_muted) = read_music_prefs(&audio_path);
+        engine.set_volume(studio_engine::AudioChannel::Music, music_volume);
+        engine.set_muted(studio_engine::AudioChannel::Music, music_muted);
         let scene_file = SceneFile::new(deps.scenes_path);
-        let loaded = scene_file.load();
+        let mut loaded = scene_file.load();
+        // Une musique dont le fichier a disparu n'est pas une erreur : avertissement dans le bandeau et ligne de journal.
+        let missing = missing_music(&loaded.scenes, &music_dir);
+        if !missing.is_empty() {
+            for m in &missing {
+                studio_engine::diag::warn(&format!("musique « {} » introuvable (scène « {} »)", m.1, m.0));
+            }
+            let list = missing.iter().map(|(scene, file)| format!("« {file} » (scène « {scene} »)")).collect::<Vec<_>>().join(", ");
+            let note = format!("Musique introuvable : {list}. Déposez le fichier dans le dossier des musiques.");
+            loaded.warning = Some(match loaded.warning.take() {
+                Some(w) => format!("{w} {note}"),
+                None => note,
+            });
+        }
         if loaded.migrated {
             // Version 1 migrée : réécrite tout de suite en version 2 (l'ancien fichier est gardé à côté).
             studio_engine::diag::info("scènes : fichier de version 1 migré (Pause et fonds ajoutés)");
@@ -397,6 +461,7 @@ impl AppCore {
             scene_file,
             webcam_path,
             audio_path,
+            music_dir,
             mic_pref: Mutex::new(mic_pref),
             window_path,
             window_geometry: Mutex::new(window_geometry),
@@ -639,13 +704,14 @@ impl AppCore {
             }
         }
         lock(&self.engine).set_microphone_device(name.clone()).map_err(|e| engine_error(&e, None))?;
-        let saved = match &name {
-            Some(n) => std::fs::write(&self.audio_path, serde_json::json!({ "microphone": n }).to_string()),
-            None => match std::fs::remove_file(&self.audio_path) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-                _ => Ok(()),
-            },
-        };
+        let saved = update_audio_json(&self.audio_path, |m| match &name {
+            Some(n) => {
+                m.insert("microphone".into(), serde_json::Value::String(n.clone()));
+            }
+            None => {
+                m.remove("microphone");
+            }
+        });
         *lock(&self.mic_pref) = name;
         saved.map_err(|_| CommandError::new("enregistrement", "Le choix du micro n'a pas pu être enregistré sur le disque."))
     }
@@ -653,24 +719,61 @@ impl AppCore {
     /// Commande `set_muted { channel, muted }`.
     pub fn set_muted(&self, channel: ChannelDto, muted: bool) {
         lock(&self.engine).set_muted(channel.into(), muted);
+        if channel == ChannelDto::Music {
+            let _ = update_audio_json(&self.audio_path, |m| {
+                m.insert("musicMuted".into(), serde_json::Value::Bool(muted));
+            });
+        }
     }
 
     /// Commande `get_levels` : niveaux en direct et état muet (sans appel réseau).
     pub fn get_levels(&self) -> LevelsDto {
         let mut engine = lock(&self.engine);
         let levels = engine.levels();
+        let music = engine.music_level();
         LevelsDto {
             available: levels.is_some(),
             mic: levels.map_or(0.0, |l| l.0),
             desktop: levels.map_or(0.0, |l| l.1),
             mic_muted: engine.muted(studio_engine::AudioChannel::Mic),
             desktop_muted: engine.muted(studio_engine::AudioChannel::Desktop),
+            music: music.unwrap_or(0.0),
+            music_muted: engine.muted(studio_engine::AudioChannel::Music),
+            music_available: music.is_some(),
         }
     }
 
     /// Commande `set_volume { channel, v }` (borné à 0..1 par le moteur).
     pub fn set_volume(&self, channel: ChannelDto, v: f32) {
-        lock(&self.engine).set_volume(channel.into(), v);
+        let mut engine = lock(&self.engine);
+        engine.set_volume(channel.into(), v);
+        if channel == ChannelDto::Music {
+            // Enregistré tel que le moteur l'a borné ; une valeur trop fréquente (glissement du curseur) reste légère.
+            let v = engine.volume(studio_engine::AudioChannel::Music);
+            drop(engine);
+            let _ = update_audio_json(&self.audio_path, |m| {
+                m.insert("musicVolume".into(), serde_json::json!(f64::from((v * 1000.0).round() / 1000.0)));
+            });
+        }
+    }
+
+    /// Commande `list_music` : fichiers du dossier des musiques (wav, mp3, ogg, flac, m4a), triés ; les autres sont
+    /// ignorés avec une ligne de journal. Un dossier absent donne une liste vide.
+    pub fn list_music(&self) -> Vec<String> {
+        let mut log = Vec::new();
+        let names = studio_core::music::scan_music(&self.music_dir, &mut log);
+        for line in &log {
+            studio_engine::diag::warn(line);
+        }
+        names
+    }
+
+    /// Commande `open_music_folder` : crée le dossier au besoin et renvoie son chemin ; l'ouverture dans l'explorateur
+    /// est faite par la fenêtre native (`src-tauri`).
+    pub fn open_music_folder(&self) -> Result<PathBuf, CommandError> {
+        std::fs::create_dir_all(&self.music_dir)
+            .map_err(|_| CommandError::new("dossier_musiques", "Le dossier des musiques n'a pas pu être créé."))?;
+        Ok(self.music_dir.clone())
     }
 
     // -----------------------------------------------------------------------------------------

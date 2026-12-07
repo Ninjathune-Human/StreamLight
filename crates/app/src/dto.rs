@@ -79,6 +79,10 @@ pub enum ItemKindDto {
         theme: String,
         clip: String,
     },
+    /// Musique de la scène : nom d'un fichier du dossier des musiques (sans boîte dans le Plan).
+    Music {
+        file: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -124,6 +128,7 @@ impl From<&Scene> for SceneDto {
                         ItemKind::Webcam => ItemKindDto::Webcam,
                         ItemKind::Text(t) => ItemKindDto::Text { text: t.clone() },
                         ItemKind::Background { theme, clip } => ItemKindDto::Background { theme: theme.clone(), clip: clip.clone() },
+                        ItemKind::Music { file } => ItemKindDto::Music { file: file.clone() },
                         ItemKind::Countdown(c) => ItemKindDto::Countdown { duration_secs: c.duration.as_secs().min(MAX_DURATION_SECS) },
                     },
                     transform: TransformDto::from(&i.transform),
@@ -157,6 +162,7 @@ impl SceneDto {
             return invalid(format!("Une scène ne peut pas contenir plus de {MAX_ITEMS} éléments."));
         }
         let mut items = Vec::with_capacity(self.items.len());
+        let mut has_music = false;
         for it in self.items {
             let kind = match it.kind {
                 ItemKindDto::Screen => ItemKind::Screen,
@@ -176,6 +182,16 @@ impl SceneDto {
                     }
                     ItemKind::Background { theme, clip }
                 }
+                ItemKindDto::Music { file } => {
+                    if !studio_core::music::is_valid_music_name(&file) {
+                        return invalid("Le nom du fichier de musique est invalide (wav, mp3, ogg, flac ou m4a, sans dossier).");
+                    }
+                    if has_music {
+                        return invalid("Une scène ne peut contenir qu'une seule musique.");
+                    }
+                    has_music = true;
+                    ItemKind::Music { file }
+                }
                 ItemKindDto::Countdown { duration_secs } => {
                     if duration_secs > MAX_DURATION_SECS {
                         return invalid("La durée du compte à rebours est hors limites (24 h au plus).");
@@ -191,6 +207,8 @@ impl SceneDto {
                 h: to_f32("h", t.h)?,
             }
             .clamped();
+            // Une musique n'a pas de boîte : son transform est ramené à l'image entière, sans effet.
+            let transform = if matches!(kind, ItemKind::Music { .. }) { Transform::FULL } else { transform };
             // Le miroir n'a de sens que pour une webcam : ailleurs il est ignoré.
             let mirror = it.mirror && kind == ItemKind::Webcam;
             items.push(SceneItem { kind, transform, mirror });
@@ -218,11 +236,12 @@ pub fn validate_scene_list(scenes: &[Scene]) -> Result<(), ValidationError> {
 // ---------------------------------------------------------------------------------------------
 // Autres formes du contrat
 
-/// Canal audio : `'Mic' | 'Desktop'`.
+/// Canal audio : `'Mic' | 'Desktop' | 'Music'`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChannelDto {
     Mic,
     Desktop,
+    Music,
 }
 
 impl From<ChannelDto> for AudioChannel {
@@ -230,6 +249,7 @@ impl From<ChannelDto> for AudioChannel {
         match c {
             ChannelDto::Mic => AudioChannel::Mic,
             ChannelDto::Desktop => AudioChannel::Desktop,
+            ChannelDto::Music => AudioChannel::Music,
         }
     }
 }
@@ -320,6 +340,11 @@ pub struct LevelsDto {
     pub desktop: f32,
     pub mic_muted: bool,
     pub desktop_muted: bool,
+    /// Niveau de la musique de la scène à l'antenne ; 0 sans musique.
+    pub music: f32,
+    pub music_muted: bool,
+    /// Faux quand la scène à l'antenne n'a pas de musique ou que le moteur ne la mesure pas : « pas de signal ».
+    pub music_available: bool,
 }
 
 /// `list_webcams` : caméras vues par libobs et caméra choisie par l'utilisateur (`None` : automatique).

@@ -33,6 +33,9 @@ pub enum ItemKind {
     Countdown(Countdown),
     /// Fond animé plein cadre, toujours au plus bas : boucle `clip` (starting, pause ou ending) du thème `theme`.
     Background { theme: String, clip: String },
+    /// Musique de la scène : fichier du dossier des musiques, jouée en boucle tant que la scène est à l'antenne.
+    /// Un seul par scène, sans boîte (le `transform` est ignoré).
+    Music { file: String },
 }
 
 #[derive(Debug, Clone, PartialEq)]

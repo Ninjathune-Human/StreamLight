@@ -301,6 +301,16 @@ impl AppHost {
         Ok(self.core()?.list_themes())
     }
 
+    /// Commande `list_music`.
+    pub fn list_music(&self) -> Result<Vec<String>, CommandError> {
+        Ok(self.core()?.list_music())
+    }
+
+    /// Commande `open_music_folder` : crée le dossier et renvoie son chemin (l'ouverture est faite par `src-tauri`).
+    pub fn open_music_folder(&self) -> Result<std::path::PathBuf, CommandError> {
+        self.core()?.open_music_folder()
+    }
+
     /// Commande `get_pause_mute`.
     pub fn get_pause_mute(&self) -> Result<crate::dto::PauseMuteDto, CommandError> {
         Ok(self.core()?.get_pause_mute())

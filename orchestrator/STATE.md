@@ -1,10 +1,10 @@
 # État
 
-Généré par orchestrator/run-checks.sh le 2026-12-06T21:07:02Z.
+Généré par orchestrator/run-checks.sh le 2026-12-07T00:07:35Z.
 
 ## Critères
 
-Résultat : 37 réussis sur 37.
+Résultat : 39 réussis sur 39.
 
 | Id | Description | État |
 |---|---|---|
@@ -24,7 +24,7 @@ Résultat : 37 réussis sur 37.
 | C14 | Page de tchat iPad : suite Playwright (badges, emotes, appui long, interrupteur de bots, cibles de 44 px, XSS, reconnexion) | réussi |
 | C15 | Page de tchat versionnée identique à une reconstruction | réussi |
 | C16 | Page de tchat servie par le vrai serveur : marqueur, politique CSP, badges, hide_bots | réussi |
-| C17 | Fenêtre principale : logique pure (aimantation, bornes de Transform::clamped, compte à rebours en durée figée, réducteur de scènes dont le Fond fixe et son thème, contrat de 28 commandes) | réussi |
+| C17 | Fenêtre principale : logique pure (aimantation, bornes de Transform::clamped, compte à rebours en durée figée, réducteur de scènes dont le Fond fixe et son thème, contrat de 30 commandes) | réussi |
 | C18 | Fenêtre principale : suite Playwright (bureau et iPad : positions des boutons, encoches, cibles de 44 px, glisser et redimensionner souris, tactile et stylet, ajout, édition, suppression, mixeur, direct, stats, webcam absente, connexion, XSS, CSP) | réussi |
 | C19 | Fenêtre principale : la construction de production réussit, sans mock (aucune chaîne __mock) et avec une CSP stricte (aucune origine distante hors ipc) | réussi |
 | C20 | Coeur de l'application (commandes, scènes JSON et persistance, connexion, clé de diffusion jamais exposée, jumelage du tchat, concurrence) | réussi |
@@ -45,6 +45,8 @@ Résultat : 37 réussis sur 37.
 | C35 | Aperçu natif intégré : cadre Résultat dans la fenêtre principale (rectangle signalé en pixels physiques, suivi du redimensionnement et du défilement, masqué sous un menu ou une boîte de dialogue), affichage libobs enfant de la fenêtre principale, Détacher et Rattacher, plan et résultat côte à côte en large et empilés en étroit en 16:9 (le rendu, l'échelle d'écran, le second écran et l'ordre des fenêtres ne se vérifient que sous Windows) | réussi |
 | C36 | Scènes animées : élément Fond (plein cadre, au plus bas, fixe), chargeur de thèmes (livrés et utilisateur, l'utilisateur prévaut, thème invalide ignoré avec journal), scène Pause avant Fin, migration de scenes.json en version 2 (ajoute Pause et Fond, une seule fois, ancien fichier gardé), menu Thème avec encoche, option Couper le micro en Pause (désactivée par défaut), compte à rebours en durée (départ à pleine durée au lancement du direct et à chaque arrivée de sa scène, relancé si la durée change, retour à la durée entière à l'arrêt), thème Nocturne conforme (rien du rendu libobs, de la boucle sans raccord, du décodage matériel ni de l'installateur ne se vérifie sous Linux) | réussi |
 | C37 | Régie R1 (interface seule) : pleine fenêtre et séparateur déplaçable et mémorisé, ON AIR collé à la vidéo Résultat, durée et état du flux visibles, scènes en vignettes (touches 1 à 9), calques avec réglage de l'élément, tranches de mixeur et vumètres à deux barres, menu Paramètres unique (caméra, micro, pause, iPad), Archivo et jetons sombres, rectangle de la vidéo native suivant le séparateur en pixels physiques (le rendu réel de la vidéo, la fluidité et la lisibilité d'Archivo ne se vérifient que sous Windows) | réussi |
+| C38 | Texte net dans la vidéo : taille de police calculée pour que la source rendue soit au moins aussi haute que la boîte (jamais agrandie), bornée et sûre pour les valeurs non finies, réglages JSON de text_gdiplus (police Segoe UI Semibold, taille, anticrénelage, texte échappé), police et taille gardées à chaque mise à jour du compte à rebours dans le moteur factice (l'application des réglages par libobs, la netteté réelle et la hauteur de ligne GDI+ ne se vérifient que sous Windows) | réussi |
+| C39 | Musique des scènes d'attente : élément Musique (un par scène, sans boîte, nom de fichier simple validé, anciens scenes.json lisibles), dossier des musiques et commandes list_music et open_music_folder (extensions, taille, noms ignorés avec journal), canal Music du mixeur (volume et coupure enregistrés dans audio.json, niveaux, pas de signal sans musique à l'antenne), avertissement si le fichier a disparu, interface (Ajouter, Calques, menu du fichier, note sur la vignette, tranche Musique visible seulement si une scène en a, trois tranches dans la console, Micro et Jeu immobiles) ; la lecture réelle, la boucle sans raccord et l'ouverture de l'explorateur ne se vérifient que sous Windows (obs.rs et src-tauri ne sont pas compilés sous Linux) | réussi |
 
 ## Tâches
 

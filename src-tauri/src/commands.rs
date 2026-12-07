@@ -190,6 +190,33 @@ async fn list_themes(host: State<'_, Arc<AppHost>>) -> Result<Vec<ThemeDto>, Com
 }
 
 #[tauri::command]
+async fn list_music(host: State<'_, Arc<AppHost>>) -> Result<Vec<String>, CommandError> {
+    host.inner().list_music()
+}
+
+/// Crée le dossier des musiques au besoin et l'ouvre dans l'explorateur de Windows (`explorer.exe <dossier>`, sans
+/// plugin ni dépendance : le chemin vient du coeur, jamais de la fenêtre).
+#[tauri::command]
+async fn open_music_folder(host: State<'_, Arc<AppHost>>) -> Result<(), CommandError> {
+    let dir = host.inner().open_music_folder()?;
+    open_folder(&dir)
+}
+
+#[cfg(windows)]
+fn open_folder(dir: &std::path::Path) -> Result<(), CommandError> {
+    std::process::Command::new("explorer")
+        .arg(dir)
+        .spawn()
+        .map(|_| ())
+        .map_err(|_| CommandError::new("dossier_musiques", "Le dossier des musiques n'a pas pu être ouvert."))
+}
+
+#[cfg(not(windows))]
+fn open_folder(_dir: &std::path::Path) -> Result<(), CommandError> {
+    Err(CommandError::new("dossier_musiques", "L'ouverture du dossier n'est disponible que sous Windows."))
+}
+
+#[tauri::command]
 async fn get_pause_mute(host: State<'_, Arc<AppHost>>) -> Result<PauseMuteDto, CommandError> {
     host.inner().get_pause_mute()
 }
@@ -391,6 +418,8 @@ pub fn install<R: tauri::Runtime>(builder: tauri::Builder<R>, host: Arc<AppHost>
         set_muted,
         get_levels,
         list_themes,
+        list_music,
+        open_music_folder,
         get_pause_mute,
         set_pause_mute,
     ])

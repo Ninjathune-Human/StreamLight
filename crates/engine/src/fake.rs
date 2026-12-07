@@ -21,7 +21,11 @@ pub struct FakeEngine {
     native: Option<(isize, u32, u32)>,
     native_rect: Option<(i32, i32, u32, u32, bool)>,
     mic_choice: Option<String>,
-    muted: [bool; 2],
+    muted: [bool; 3],
+    music_volume: f32,
+    /// La scène à l'antenne a une musique.
+    music_on_air: bool,
+    music_dir: Option<std::path::PathBuf>,
     camera: crate::camera::CameraDevice,
     shared: crate::camera::SharedCamera,
     /// Comptes à rebours de la scène à l'antenne, leur instant de départ et le texte affiché au dernier tick.
@@ -44,7 +48,7 @@ const FAKE_STATS: EngineStats = EngineStats {
 impl FakeEngine {
     /// Moteur avec webcam disponible.
     pub fn new() -> Self {
-        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, native_rect: None, mic_choice: None, muted: [false; 2], camera: Default::default(), shared: Default::default(), countdowns: Vec::new(), countdown_start: None, texts: Arc::default(), fonts: Arc::default() }
+        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, native_rect: None, mic_choice: None, muted: [false; 3], music_volume: 1.0, music_on_air: false, music_dir: None, camera: Default::default(), shared: Default::default(), countdowns: Vec::new(), countdown_start: None, texts: Arc::default(), fonts: Arc::default() }
     }
 
     /// Moteur dont la scène à l'antenne signale ces problèmes de sources.
@@ -113,6 +117,14 @@ impl FakeEngine {
     }
 }
 
+fn channel_index(ch: AudioChannel) -> usize {
+    match ch {
+        AudioChannel::Mic => 0,
+        AudioChannel::Desktop => 1,
+        AudioChannel::Music => 2,
+    }
+}
+
 impl Default for FakeEngine {
     fn default() -> Self {
         Self::new()
@@ -135,6 +147,7 @@ impl StreamEngine for FakeEngine {
             }
         }
         self.scene = Some(s.name.clone());
+        self.music_on_air = s.items.iter().any(|i| matches!(i.kind, ItemKind::Music { .. }));
         self.countdowns = s
             .items
             .iter()
@@ -175,6 +188,7 @@ impl StreamEngine for FakeEngine {
         match ch {
             AudioChannel::Mic => self.mic = v,
             AudioChannel::Desktop => self.desktop = v,
+            AudioChannel::Music => self.music_volume = v,
         }
     }
 
@@ -182,6 +196,7 @@ impl StreamEngine for FakeEngine {
         match ch {
             AudioChannel::Mic => self.mic,
             AudioChannel::Desktop => self.desktop,
+            AudioChannel::Music => self.music_volume,
         }
     }
 
@@ -223,11 +238,19 @@ impl StreamEngine for FakeEngine {
     }
 
     fn set_muted(&mut self, ch: AudioChannel, muted: bool) {
-        self.muted[matches!(ch, AudioChannel::Desktop) as usize] = muted;
+        self.muted[channel_index(ch)] = muted;
     }
 
     fn muted(&self, ch: AudioChannel) -> bool {
-        self.muted[matches!(ch, AudioChannel::Desktop) as usize]
+        self.muted[channel_index(ch)]
+    }
+
+    fn music_level(&mut self) -> Option<f32> {
+        self.music_on_air.then(|| if self.muted[2] { 0.0 } else { 0.4 })
+    }
+
+    fn set_music_dir(&mut self, dir: std::path::PathBuf) {
+        self.music_dir = Some(dir);
     }
 
     fn levels(&mut self) -> Option<(f32, f32)> {

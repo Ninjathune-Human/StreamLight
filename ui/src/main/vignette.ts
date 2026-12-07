@@ -20,6 +20,8 @@ export interface Vignette {
   affiche: { theme: string; clip: string } | null;
   /** Les autres éléments, dans l'ordre d'empilement. */
   blocs: BlocVignette[];
+  /** Vrai si la scène contient une Musique (repère en note de musique ; aucun bloc). */
+  musique: boolean;
 }
 
 const TYPES: Partial<Record<string, TypeBloc>> = { Screen: 'screen', Webcam: 'webcam', Text: 'text', Countdown: 'countdown' };
@@ -29,7 +31,12 @@ const fraction = (v: number): number => (Number.isFinite(v) ? Math.min(Math.max(
 export function vignetteDe(scene: Scene): Vignette {
   let affiche: Vignette['affiche'] = null;
   const blocs: BlocVignette[] = [];
+  let musique = false;
   for (const it of scene.items) {
+    if (it.kind.type === 'Music') {
+      musique = true;
+      continue;
+    }
     if (it.kind.type === 'Background') {
       if (affiche === null) affiche = { theme: it.kind.theme, clip: it.kind.clip };
       continue;
@@ -43,7 +50,7 @@ export function vignetteDe(scene: Scene): Vignette {
     else if (it.kind.type === 'Countdown') bloc.texte = formatCountdown(it.kind.durationSecs);
     blocs.push(bloc);
   }
-  return { affiche, blocs };
+  return { affiche, blocs, musique };
 }
 
 /** Touche « 1 » à « 9 » : indice de la scène (0 à 8) si elle existe, sinon `null`. */

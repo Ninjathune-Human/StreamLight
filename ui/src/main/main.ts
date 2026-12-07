@@ -37,7 +37,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
   return e;
 }
 
-const kindKey = (it: SceneItem): 'screen' | 'webcam' | 'text' | 'countdown' | 'background' => it.kind.type.toLowerCase() as 'screen';
+const kindKey = (it: SceneItem): 'screen' | 'webcam' | 'text' | 'countdown' | 'background' | 'music' => it.kind.type.toLowerCase() as 'screen';
 const pct = (v: number): string => `${(v * 100).toFixed(4)}%`;
 
 function withTimeout<T>(p: Promise<T>, ms = REQUEST_TIMEOUT_MS): Promise<T> {
@@ -150,6 +150,11 @@ function main(): void {
     ['circle', { cx: '12', cy: '8.5', r: '3.6' }],
     ['path', { d: 'M4.5 20.5c0-4.2 3.3-6.8 7.5-6.8s7.5 2.6 7.5 6.8' }],
   ];
+  const NOTE: Forme[] = [
+    ['path', { d: 'M9 18V5l11-2v13' }],
+    ['circle', { cx: '6.5', cy: '18', r: '2.5' }],
+    ['circle', { cx: '17.5', cy: '16', r: '2.5' }],
+  ];
   function pictogramme(formes: Forme[]): SVGSVGElement {
     const svg = document.createElementNS(NS_SVG, 'svg');
     svg.setAttribute('viewBox', '0 0 24 24');
@@ -185,6 +190,12 @@ function main(): void {
       else if (bl.type === 'screen') e.append(pictogramme(MONITEUR));
       else if (bl.type === 'webcam') e.append(pictogramme(PERSONNE));
       vig.append(e);
+    }
+    // La musique n'a pas de boîte : une petite note au trait dans le coin bas gauche.
+    if (v.musique) {
+      const m = el('span', 'vignette-musique');
+      m.append(pictogramme(NOTE));
+      vig.append(m);
     }
   }
 
@@ -331,7 +342,8 @@ function main(): void {
   }
 
   const itemEls = (): HTMLElement[] => [...cadre.querySelectorAll<HTMLElement>(':scope > .item')];
-  const itemAt = (i: number): HTMLElement | undefined => itemEls()[i];
+  // L'indice est celui de l'élément dans la scène : la Musique n'a pas de boîte dans le Plan, les rangs ne se suivent pas toujours.
+  const itemAt = (i: number): HTMLElement | undefined => cadre.querySelector<HTMLElement>(`:scope > .item[data-index="${i}"]`) ?? undefined;
 
   function setGeometry(e: HTMLElement, t: Rect): void {
     e.style.setProperty('left', pct(t.x));
@@ -349,6 +361,7 @@ function main(): void {
       case 'Text': return `Texte : ${it.kind.text.slice(0, 40)}`;
       case 'Countdown': return 'Compte à rebours';
       case 'Background': return 'Fond';
+      case 'Music': return 'Musique';
     }
   }
 
@@ -402,6 +415,9 @@ function main(): void {
         if (img.getAttribute('src') !== poster) img.src = poster;
         break;
       }
+      case 'Music':
+        // Pas de boîte dans le Plan : renderItems ne crée jamais d'élément pour une Musique.
+        break;
     }
   }
 
@@ -418,6 +434,7 @@ function main(): void {
         const theme = it.kind.theme;
         return themes.find((t) => t.id === theme)?.name ?? theme;
       }
+      case 'Music': return it.kind.file;
     }
   }
 
@@ -458,6 +475,7 @@ function main(): void {
     for (const e of itemEls()) e.remove();
     const scene = currentScene(state);
     (scene?.items ?? []).forEach((it, i) => {
+      if (it.kind.type === 'Music') return;
       const e = el('div', 'item');
       e.dataset.kind = kindKey(it);
       e.dataset.index = String(i);
@@ -470,13 +488,14 @@ function main(): void {
     });
     renderCalques();
     syncSelection();
+    syncMusicTranche();
   }
 
   /** Poignées et état de sélection, sans recréer les éléments (le geste en cours doit survivre). */
   function syncSelection(): void {
     syncCalques();
-    itemEls().forEach((e, i) => {
-      const sel = i === state.selected;
+    itemEls().forEach((e) => {
+      const sel = Number(e.dataset.index) === state.selected;
       e.dataset.selected = String(sel);
       e.setAttribute('aria-pressed', String(sel));
       const has = e.querySelector('.poignee') !== null;
@@ -676,6 +695,8 @@ function main(): void {
   const outilMiroir = $('outil-miroir');
   const themeAncre = $('theme-ancre');
   const themeNom = $('theme-nom');
+  const musiqueAncre = $('musique-ancre');
+  const musiqueNom = $('musique-nom');
 
   function selectedItem(): SceneItem | undefined {
     return state.selected === null ? undefined : currentScene(state)?.items[state.selected];
@@ -699,7 +720,13 @@ function main(): void {
       closeMenu(themeMenu);
       themeNom.textContent = themes.find((t) => t.id === k.theme)?.name ?? k.theme;
     }
-    outilLabel.textContent = k.type === 'Text' ? 'Texte' : k.type === 'Countdown' ? 'Durée en minutes' : k.type === 'Screen' ? 'Écran' : k.type === 'Background' ? 'Fond' : 'Webcam';
+    // Musique : le menu du fichier remplace le champ (la musique n'a ni boîte, ni miroir).
+    musiqueAncre.hidden = k.type !== 'Music';
+    if (k.type === 'Music') {
+      closeMenu(musiqueMenu);
+      musiqueNom.textContent = k.file;
+    }
+    outilLabel.textContent = k.type === 'Text' ? 'Texte' : k.type === 'Countdown' ? 'Durée en minutes' : k.type === 'Screen' ? 'Écran' : k.type === 'Background' ? 'Fond' : k.type === 'Music' ? 'Musique' : 'Webcam';
     if (k.type === 'Text') {
       outilChamp.inputMode = 'text';
       if (refill) outilChamp.value = k.text;
@@ -914,11 +941,53 @@ function main(): void {
     }));
   }
 
+  // Fichier de la musique sélectionnée : une ligne par fichier du dossier des musiques, un clic.
+  const musiqueMenu: Menu = { button: $('musique-bouton'), panel: $('musique-menu'), onOpen: () => void fillMusicMenu() };
+  menus.push(musiqueMenu);
+  musiqueMenu.button.addEventListener('click', () => toggle(musiqueMenu));
+  async function fillMusicMenu(): Promise<void> {
+    let files: string[];
+    try {
+      files = await api.listMusic();
+    } catch (e) {
+      showError(e);
+      return;
+    }
+    const it = selectedItem();
+    if (it?.kind.type !== 'Music') return;
+    const courant = it.kind.file;
+    // Le fichier choisi reste proposé même s'il a disparu du dossier : l'utilisateur voit ce qui est enregistré.
+    const noms = files.includes(courant) ? files : [courant, ...files];
+    musiqueMenu.panel.replaceChildren(...noms.map((nom) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn';
+      b.dataset.variant = 'discret';
+      b.dataset.fichier = nom;
+      b.setAttribute('role', 'option');
+      b.setAttribute('aria-selected', String(nom === courant));
+      b.append(el('span', '', nom));
+      b.addEventListener('click', () => {
+        closeMenu(musiqueMenu, true);
+        const index = state.selected;
+        if (index === null || selectedItem()?.kind.type !== 'Music') return;
+        dispatch({ type: 'setMusic', index, file: nom });
+        renderCalques();
+        renderTools(false);
+        persist();
+      });
+      return b;
+    }));
+  }
+
   // Ajouter
 
-  const ajouter: Menu = { button: $('ajouter-bouton'), panel: $('ajouter-menu') };
+  const ajouter: Menu = { button: $('ajouter-bouton'), panel: $('ajouter-menu'), onClose: () => resetMusicChoice() };
   menus.push(ajouter);
-  ajouter.button.addEventListener('click', () => toggle(ajouter));
+  ajouter.button.addEventListener('click', () => {
+    if (!isOpen(ajouter)) syncAddMusicEntry();
+    toggle(ajouter);
+  });
   const afterAdd = (): void => {
     abortDrag();
     closeMenu(ajouter);
@@ -934,6 +1003,57 @@ function main(): void {
   $('ajouter-chrono').addEventListener('click', () => {
     dispatch({ type: 'addCountdown', durationSecs: secondsFromMinutes(DEFAULT_MINUTES) });
     afterAdd();
+  });
+
+  // Ajouter > Musique : la liste des fichiers s'ouvre dans le menu ; une scène n'a qu'une musique (entrée désactivée, avec son explication).
+  const ajouterMusique = $<HTMLButtonElement>('ajouter-musique');
+  const ajouterMusiqueInfo = $('ajouter-musique-info');
+  const musiqueChoix = $('musique-choix');
+  const musiqueListe = $('musique-liste');
+  const musiqueVide = $('musique-vide');
+  function resetMusicChoice(): void {
+    musiqueChoix.hidden = true;
+    ajouterMusique.setAttribute('aria-expanded', 'false');
+  }
+  function syncAddMusicEntry(): void {
+    const deja = currentScene(state)?.items.some((it) => it.kind.type === 'Music') === true;
+    ajouterMusique.disabled = deja;
+    ajouterMusiqueInfo.hidden = !deja;
+    resetMusicChoice();
+  }
+  ajouterMusique.addEventListener('click', () => {
+    if (ajouterMusique.disabled) return;
+    const ouvrir = musiqueChoix.hidden;
+    musiqueChoix.hidden = !ouvrir;
+    ajouterMusique.setAttribute('aria-expanded', String(ouvrir));
+    if (ouvrir) void fillAddMusic();
+  });
+  async function fillAddMusic(): Promise<void> {
+    let files: string[];
+    try {
+      files = await api.listMusic();
+    } catch (e) {
+      showError(e);
+      return;
+    }
+    musiqueVide.hidden = files.length > 0;
+    musiqueListe.hidden = files.length === 0;
+    musiqueListe.replaceChildren(...files.map((nom) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn';
+      b.dataset.variant = 'discret';
+      b.dataset.fichier = nom;
+      b.append(el('span', '', nom));
+      b.addEventListener('click', () => {
+        dispatch({ type: 'addMusic', file: nom });
+        afterAdd();
+      });
+      return b;
+    }));
+  }
+  $('musique-dossier').addEventListener('click', () => {
+    api.openMusicFolder().catch((e: unknown) => showError(e));
   });
 
 
@@ -1220,8 +1340,8 @@ function main(): void {
     if (status.loggedIn) closeMenu(login);
     else closeMenu(twitchMenu);
     syncSceneBar();
-    for (const [i, e] of itemEls().entries()) {
-      const it = currentScene(state)?.items[i];
+    for (const e of itemEls()) {
+      const it = currentScene(state)?.items[Number(e.dataset.index)];
       if (it?.kind.type === 'Webcam') paintContent(e, it);
     }
     renderDirect();
@@ -1390,15 +1510,16 @@ function main(): void {
     };
   }
   // Muet, niveaux en direct et choix du micro. L'état muet et les niveaux viennent du moteur (une seule source de vérité).
-  const muteButtons: Record<Channel, HTMLElement> = { Mic: $('muet-mic'), Desktop: $('muet-bureau') };
-  const meterEls: Record<Channel, HTMLElement> = { Mic: $('niveau-mic'), Desktop: $('niveau-bureau') };
-  const muteState: Record<Channel, boolean> = { Mic: false, Desktop: false };
+  const CANAUX = ['Mic', 'Desktop', 'Music'] as const;
+  const muteButtons: Record<Channel, HTMLElement> = { Mic: $('muet-mic'), Desktop: $('muet-bureau'), Music: $('muet-musique') };
+  const meterEls: Record<Channel, HTMLElement> = { Mic: $('niveau-mic'), Desktop: $('niveau-bureau'), Music: $('niveau-musique') };
+  const muteState: Record<Channel, boolean> = { Mic: false, Desktop: false, Music: false };
   function paintMute(channel: Channel): void {
     const b = muteButtons[channel];
     b.setAttribute('aria-pressed', String(muteState[channel]));
     (b.querySelector('span') as HTMLElement).textContent = muteState[channel] ? 'Coupé' : 'Actif';
   }
-  for (const channel of ['Mic', 'Desktop'] as const) {
+  for (const channel of CANAUX) {
     muteButtons[channel].addEventListener('click', () => {
       muteState[channel] = !muteState[channel];
       paintMute(channel);
@@ -1434,7 +1555,7 @@ function main(): void {
       disponible: false,
     };
   }
-  const vus: Record<Channel, Vu> = { Mic: buildVu(meterEls.Mic, $('niveau-mic-db')), Desktop: buildVu(meterEls.Desktop, $('niveau-bureau-db')) };
+  const vus: Record<Channel, Vu> = { Mic: buildVu(meterEls.Mic, $('niveau-mic-db')), Desktop: buildVu(meterEls.Desktop, $('niveau-bureau-db')), Music: buildVu(meterEls.Music, $('niveau-musique-db')) };
   function paintVu(vu: Vu): void {
     const { niveau, crete } = vu.etat;
     const coupe = `inset(${((1 - niveau) * 100).toFixed(2)}% 0 0 0)`;
@@ -1454,7 +1575,7 @@ function main(): void {
   function vuTick(now: number): void {
     vuFrame = 0;
     let encore = false;
-    for (const channel of ['Mic', 'Desktop'] as const) {
+    for (const channel of CANAUX) {
       const vu = vus[channel];
       const cible = vu.disponible ? vu.mesure : 0;
       const apres = avancerVu(vu.etat, cible, now);
@@ -1468,25 +1589,28 @@ function main(): void {
   function planVu(): void {
     if (vuFrame === 0) vuFrame = window.requestAnimationFrame(vuTick);
   }
-  for (const channel of ['Mic', 'Desktop'] as const) paintVu(vus[channel]);
+  for (const channel of CANAUX) paintVu(vus[channel]);
   async function levelsTick(): Promise<number> {
     if (document.visibilityState === 'hidden') return 500;
     try {
       const l = await api.getLevels();
-      const values: Record<Channel, number> = { Mic: l.mic, Desktop: l.desktop };
+      const values: Record<Channel, number> = { Mic: l.mic, Desktop: l.desktop, Music: l.music };
+      // La musique n'a de signal que si la scène à l'antenne en contient une.
+      const dispo: Record<Channel, boolean> = { Mic: l.available, Desktop: l.available, Music: l.available && l.musicAvailable };
       muteState.Mic = l.micMuted;
       muteState.Desktop = l.desktopMuted;
-      for (const channel of ['Mic', 'Desktop'] as const) {
+      muteState.Music = l.musicMuted;
+      for (const channel of CANAUX) {
         paintMute(channel);
         const vu = vus[channel];
         const etaitDisponible = vu.disponible;
         vu.mesure = values[channel];
-        vu.disponible = l.available;
+        vu.disponible = dispo[channel];
         // Sans mesure du moteur, la barre est éteinte tout de suite (aucune descente simulée).
-        if (!l.available && etaitDisponible) {
+        if (!dispo[channel] && etaitDisponible) {
           vu.etat = { ...etatVuInitial(), t: vu.etat.t };
           paintVu(vu);
-        } else if (l.available !== etaitDisponible) {
+        } else if (dispo[channel] !== etaitDisponible) {
           paintVu(vu);
         }
       }
@@ -1543,7 +1667,11 @@ function main(): void {
       showError(e);
     }
   }
-  const loadVolumes = [setupSlider('vol-mic', 'vol-mic-val', 'Mic'), setupSlider('vol-bureau', 'vol-bureau-val', 'Desktop')];
+  const loadVolumes = [setupSlider('vol-mic', 'vol-mic-val', 'Mic'), setupSlider('vol-bureau', 'vol-bureau-val', 'Desktop'), setupSlider('vol-musique', 'vol-musique-val', 'Music')];
+  /** La tranche Musique n'existe que si une scène au moins contient une Musique (les deux autres ne bougent pas : colonne réservée). */
+  function syncMusicTranche(): void {
+    $('tranche-musique').hidden = !state.scenes.some((sc) => sc.items.some((it) => it.kind.type === 'Music'));
+  }
 
   // ---------------------------------------------------------------- premier lancement
 

@@ -43,6 +43,8 @@ pub struct AppliedText {
 pub enum AudioChannel {
     Mic,
     Desktop,
+    /// Musique de la scène à l'antenne (une source par scène qui en a une).
+    Music,
 }
 
 /// Paramètres de diffusion. `Debug` est écrit à la main : la clé de diffusion ne doit jamais
@@ -188,6 +190,13 @@ pub trait StreamEngine {
     fn levels(&mut self) -> Option<(f32, f32)> {
         None
     }
+    /// Niveau de la musique de la scène à l'antenne, de 0 à 1 ; `None` quand elle n'a pas de musique (ou que le
+    /// moteur ne la mesure pas). À appeler après `levels`, qui relève les mesures.
+    fn music_level(&mut self) -> Option<f32> {
+        None
+    }
+    /// Dossier des musiques (`%APPDATA%\obs-leger\musiques`) : les éléments `Music` y désignent un fichier par son nom.
+    fn set_music_dir(&mut self, _dir: std::path::PathBuf) {}
     /// Met à jour le texte des comptes à rebours de la scène à l'antenne (appelée chaque seconde).
     /// Sans effet par défaut : seul le moteur réel dessine un texte.
     fn tick_countdowns(&mut self, _now: std::time::SystemTime) {}

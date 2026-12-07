@@ -239,6 +239,12 @@ impl StreamEngine for RecEngine {
     fn levels(&mut self) -> Option<(f32, f32)> {
         self.inner.levels()
     }
+    fn music_level(&mut self) -> Option<f32> {
+        self.inner.music_level()
+    }
+    fn set_music_dir(&mut self, dir: PathBuf) {
+        self.inner.set_music_dir(dir)
+    }
     fn native_preview_attach(&mut self, hwnd: isize, x: i32, y: i32, width: u32, height: u32) -> Result<(), EngineError> {
         self.inner.native_preview_attach(hwnd, x, y, width, height)
     }
@@ -447,7 +453,11 @@ fn token(clock: &TestClock, expires_in: Duration) -> Token {
 }
 
 fn env(o: Opts) -> Env {
-    let dir = temp_dir();
+    env_in(temp_dir(), o)
+}
+
+/// Comme `env`, dans un dossier donné (relance de l'application sur les mêmes fichiers).
+fn env_in(dir: PathBuf, o: Opts) -> Env {
     let clock = TestClock::new();
     let twitch = FakeTwitch::new();
     let store = Arc::new(MemoryStore::default());
@@ -1757,4 +1767,142 @@ fn un_fichier_de_scenes_v1_est_migre_et_l_ancien_est_garde() {
     let again = SceneFile::new(path).load();
     assert!(!again.migrated);
     assert_eq!(again.scenes.len(), 4);
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// Musique des scènes
+
+fn music_scene(name: &str, file: &str) -> SceneDto {
+    SceneDto {
+        name: name.into(),
+        items: vec![SceneItemDto { kind: ItemKindDto::Music { file: file.into() }, transform: TransformDto { x: 0.3, y: 0.3, w: 0.2, h: 0.2 }, mirror: true }],
+    }
+}
+
+#[test]
+fn l_element_musique_fait_l_aller_retour_sans_boite_ni_miroir() {
+    let scene = music_scene("Attente", "boucle chiptune.wav").into_scene().unwrap();
+    assert_eq!(scene.items[0].kind, ItemKind::Music { file: "boucle chiptune.wav".into() });
+    assert!(!scene.items[0].mirror, "le miroir ne concerne que la webcam");
+    let json = serde_json::to_value(SceneDto::from(&scene)).unwrap();
+    assert_eq!(json["items"][0]["kind"], json!({ "type": "Music", "file": "boucle chiptune.wav" }));
+    let back: SceneDto = serde_json::from_value(json).unwrap();
+    assert_eq!(back.into_scene().unwrap(), scene);
+}
+
+#[test]
+fn une_musique_au_nom_non_simple_ou_a_l_extension_inconnue_est_refusee() {
+    for bad in ["", "../secret.wav", "dossier/x.wav", "dossier\\x.wav", "C:x.wav", "x.exe", "x"] {
+        assert!(music_scene("S", bad).into_scene().is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn une_scene_a_une_musique_au_plus() {
+    let mut dto = music_scene("S", "a.wav");
+    dto.items.push(dto.items[0].clone());
+    let e = dto.into_scene().unwrap_err().to_string();
+    assert!(e.contains("musique"), "{e}");
+}
+
+#[test]
+fn les_scenes_existantes_restent_lisibles_et_sans_musique() {
+    let dtos: Vec<SceneDto> = serde_json::from_str(FIXTURE).unwrap();
+    for d in dtos {
+        let s = d.into_scene().unwrap();
+        assert!(!s.items.iter().any(|i| matches!(i.kind, ItemKind::Music { .. })));
+    }
+}
+
+#[tokio::test]
+async fn list_music_donne_les_fichiers_valides_et_open_music_folder_cree_le_dossier() {
+    let e = env(Opts::default());
+    let dir = e.dir.join("musiques");
+    assert!(!dir.exists());
+    assert!(e.app.list_music().is_empty(), "dossier absent : liste vide, sans erreur");
+    let path = e.app.open_music_folder().unwrap();
+    assert_eq!(path, dir);
+    assert!(dir.is_dir());
+    for n in ["b.WAV", "a.mp3", "z.txt", "c.ogg"] {
+        std::fs::write(dir.join(n), b"x").unwrap();
+    }
+    let big = std::fs::File::create(dir.join("gros.flac")).unwrap();
+    big.set_len(200 * 1024 * 1024 + 1).unwrap();
+    assert_eq!(e.app.list_music(), ["a.mp3", "b.WAV", "c.ogg"]);
+}
+
+#[tokio::test]
+async fn une_musique_absente_au_chargement_donne_un_avertissement_sans_erreur() {
+    let dir = temp_dir();
+    let first = env_in(dir.clone(), Opts::default());
+    first.app.save_scene(music_scene("Attente", "absente.wav")).unwrap();
+    let second = env_in(dir.clone(), Opts::default());
+    let w = second.app.get_status().await.warning.expect("avertissement");
+    assert!(w.contains("absente.wav") && w.contains("Attente"), "{w}");
+    // Le fichier présent : plus d'avertissement.
+    std::fs::create_dir_all(dir.join("musiques")).unwrap();
+    std::fs::write(dir.join("musiques").join("absente.wav"), b"x").unwrap();
+    let third = env_in(dir, Opts::default());
+    assert!(third.app.get_status().await.warning.is_none());
+}
+
+#[tokio::test]
+async fn le_canal_musique_a_son_volume_sa_coupure_et_ses_niveaux() {
+    let e = env(Opts::default());
+    assert_eq!(e.app.get_volume(ChannelDto::Music), 1.0);
+    let l = e.app.get_levels();
+    assert!(!l.music_available && l.music == 0.0 && !l.music_muted);
+    // Sans musique à l'antenne : « pas de signal ».
+    e.app.save_scene(music_scene("Attente", "a.wav")).unwrap();
+    e.app.apply_scene("Jeu").unwrap();
+    assert!(!e.app.get_levels().music_available);
+    e.app.apply_scene("Attente").unwrap();
+    let l = e.app.get_levels();
+    assert!(l.music_available && l.music > 0.0);
+    e.app.set_muted(ChannelDto::Music, true);
+    let l = e.app.get_levels();
+    assert!(l.music_muted && l.music == 0.0 && !l.mic_muted);
+    let json = serde_json::to_string(&l).unwrap();
+    assert!(json.contains("\"musicMuted\":true") && json.contains("\"musicAvailable\":true"), "{json}");
+    e.app.set_volume(ChannelDto::Music, 0.4);
+    assert!((e.app.get_volume(ChannelDto::Music) - 0.4).abs() < 1e-6);
+    assert_eq!(serde_json::to_string(&ChannelDto::Music).unwrap(), "\"Music\"");
+}
+
+#[tokio::test]
+async fn le_volume_et_la_coupure_de_la_musique_sont_enregistres_dans_audio_json() {
+    let dir = temp_dir();
+    // Ancien fichier : seulement le micro choisi. Défaut de la musique : 100, non coupée.
+    std::fs::write(dir.join("audio.json"), r#"{"microphone":"Microphone (Realtek)"}"#).unwrap();
+    let e = env_in(dir.clone(), Opts::default());
+    assert_eq!(e.app.get_volume(ChannelDto::Music), 1.0);
+    assert!(!e.app.get_levels().music_muted);
+    e.app.set_volume(ChannelDto::Music, 0.3);
+    e.app.set_muted(ChannelDto::Music, true);
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("audio.json")).unwrap()).unwrap();
+    assert_eq!(saved["microphone"], "Microphone (Realtek)", "le micro choisi est gardé");
+    assert!((saved["musicVolume"].as_f64().unwrap() - 0.3).abs() < 1e-6);
+    assert_eq!(saved["musicMuted"], true);
+    // Revenir à « Automatique » n'efface pas la musique.
+    e.app.set_microphone(None).unwrap();
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("audio.json")).unwrap()).unwrap();
+    assert!(saved.get("microphone").is_none());
+    assert_eq!(saved["musicMuted"], true);
+    // Relance : volume et coupure rétablis.
+    let again = env_in(dir, Opts::default());
+    assert!((again.app.get_volume(ChannelDto::Music) - 0.3).abs() < 1e-6);
+    assert!(again.app.get_levels().music_muted);
+}
+
+#[tokio::test]
+async fn un_audio_json_illisible_ou_hors_bornes_donne_les_valeurs_par_defaut() {
+    let dir = temp_dir();
+    std::fs::write(dir.join("audio.json"), r#"{"musicVolume": 7, "musicMuted": "oui"}"#).unwrap();
+    let e = env_in(dir.clone(), Opts::default());
+    assert_eq!(e.app.get_volume(ChannelDto::Music), 1.0);
+    assert!(!e.app.get_levels().music_muted);
+    std::fs::write(dir.join("audio.json"), "pas du json").unwrap();
+    let e = env_in(dir, Opts::default());
+    assert_eq!(e.app.get_volume(ChannelDto::Music), 1.0);
 }

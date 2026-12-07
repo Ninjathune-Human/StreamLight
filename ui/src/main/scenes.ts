@@ -17,6 +17,8 @@ export type Action =
   | { type: 'setTransform'; index: number; transform: Transform }
   | { type: 'addText'; text?: string }
   | { type: 'addCountdown'; durationSecs: number }
+  | { type: 'addMusic'; file: string }
+  | { type: 'setMusic'; index: number; file: string }
   | { type: 'setText'; index: number; text: string }
   | { type: 'setMirror'; index: number; mirror: boolean }
   | { type: 'setCountdown'; index: number; durationSecs: number }
@@ -59,8 +61,8 @@ export function reduce(s: State, a: Action): State {
       if (a.index === null) return s.selected === null ? s : { ...s, selected: null };
       return valid(a.index) ? { ...s, selected: a.index } : s;
     case 'setTransform': {
-      // Le fond reste plein cadre : il ne se déplace ni ne se redimensionne.
-      if (!valid(a.index) || items[a.index]!.kind.type === 'Background') return s;
+      // Le fond reste plein cadre et la musique n'a pas de boîte : ni l'un ni l'autre ne se déplace.
+      if (!valid(a.index) || items[a.index]!.kind.type === 'Background' || items[a.index]!.kind.type === 'Music') return s;
       const next = items.map((it, i) => (i === a.index ? { ...it, transform: clampTransform(a.transform) } : it));
       return withItems(s, next, s.selected);
     }
@@ -79,6 +81,17 @@ export function reduce(s: State, a: Action): State {
         transform: clampTransform(COUNTDOWN_FRAME),
       };
       return withItems(s, [...items, item], items.length);
+    }
+    case 'addMusic': {
+      // Une seule musique par scène ; son transform est ignoré par le moteur.
+      if (!scene || items.some((it) => it.kind.type === 'Music')) return s;
+      const item: SceneItem = { kind: { type: 'Music', file: a.file }, transform: { x: 0, y: 0, w: 1, h: 1 } };
+      return withItems(s, [...items, item], items.length);
+    }
+    case 'setMusic': {
+      if (!valid(a.index) || items[a.index]!.kind.type !== 'Music') return s;
+      const next = items.map((it, i) => (i === a.index ? { ...it, kind: { type: 'Music' as const, file: a.file } } : it));
+      return withItems(s, next, s.selected);
     }
     case 'setText': {
       if (!valid(a.index) || items[a.index]!.kind.type !== 'Text') return s;

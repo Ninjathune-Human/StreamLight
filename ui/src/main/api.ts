@@ -55,7 +55,7 @@ export function toError(e: unknown): Error {
   return new ApiError(errorMessage(e), errorCode(e));
 }
 
-export type Channel = 'Mic' | 'Desktop';
+export type Channel = 'Mic' | 'Desktop' | 'Music';
 
 export interface Transform {
   x: number;
@@ -71,7 +71,9 @@ export type ItemKind =
   /** Durée en secondes (0 à 86400). Hors direct le compte à rebours affiche la durée entière, figée. */
   | { type: 'Countdown'; durationSecs: number }
   /** Fond plein cadre d'un thème (boucle `clip` : starting, pause ou ending), au plus bas, non déplaçable. */
-  | { type: 'Background'; theme: string; clip: string };
+  | { type: 'Background'; theme: string; clip: string }
+  /** Musique de la scène : nom d'un fichier du dossier des musiques ; une seule par scène, sans boîte (transform ignoré). */
+  | { type: 'Music'; file: string };
 
 export interface SceneItem {
   kind: ItemKind;
@@ -157,6 +159,11 @@ export interface Levels {
   desktop: number;
   micMuted: boolean;
   desktopMuted: boolean;
+  /** Niveau de la musique de la scène à l'antenne (0 sans musique). */
+  music: number;
+  musicMuted: boolean;
+  /** Faux sans musique à l'antenne ou sans mesure : « pas de signal ». */
+  musicAvailable: boolean;
 }
 
 /** Réponse de `list_webcams` : caméras vues par libobs et caméra choisie (`null` : automatique). */
@@ -219,6 +226,10 @@ export interface Api {
   setMicrophone(name: string | null): Promise<void>;
   /** Commande `list_themes` -> ThemeInfo[] : thèmes livrés et thèmes de l'utilisateur (l'utilisateur prévaut). */
   listThemes(): Promise<ThemeInfo[]>;
+  /** Commande `list_music` -> noms de fichiers du dossier des musiques (wav, mp3, ogg, flac, m4a). */
+  listMusic(): Promise<string[]>;
+  /** Commande `open_music_folder` : ouvre le dossier des musiques dans l'explorateur (créé au besoin). */
+  openMusicFolder(): Promise<void>;
   /** Commande `get_pause_mute` -> { enabled } : « Couper le micro en Pause » (désactivé par défaut). */
   getPauseMute(): Promise<boolean>;
   /** Commande `set_pause_mute { enabled }` */
@@ -281,6 +292,8 @@ export function tauriApi(tauri: TauriGlobal): Api {
     listMicrophones: () => call('list_microphones'),
     setMicrophone: (name) => call('set_microphone', { name }),
     listThemes: () => call('list_themes'),
+    listMusic: () => call('list_music'),
+    openMusicFolder: () => call('open_music_folder'),
     getPauseMute: async () => (await call<{ enabled?: boolean } | null>('get_pause_mute'))?.enabled === true,
     setPauseMute: (enabled) => call('set_pause_mute', { enabled }),
     setMuted: (channel, muted) => call('set_muted', { channel, muted }),
@@ -329,6 +342,8 @@ export interface MockOptions {
   mesuresIndisponibles?: boolean;
   /** Nombre de scènes simulées (au-delà des six par défaut, la dernière porte un nom de 60 caractères). */
   sceneCount?: number;
+  /** Fichiers du dossier des musiques (défaut : trois exemples ; liste vide : dossier vide). */
+  musicFiles?: string[];
 }
 
 export interface MockApi extends Api {
@@ -340,7 +355,7 @@ export interface MockApi extends Api {
   /** Pour les tests : l'ouverture de la fenêtre d'aperçu échoue avec ce message (`null` : elle réussit). */
   setPreviewWindowError(message: string | null): void;
   /** Pour les tests : le moteur mesure (ou non) les niveaux ; `mic` et `desktop` valent 0 à 1. */
-  setLevels(levels: { available: boolean; mic: number; desktop: number }): void;
+  setLevels(levels: { available: boolean; mic: number; desktop: number; music?: number }): void;
   /** Simule la demande de fermeture de la fenêtre pendant le direct. */
   requestClose(): void;
 }
@@ -414,7 +429,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     const name = i === o.sceneCount ? 'Scène au nom très long '.repeat(3).slice(0, 60) : `Scène ${i}`;
     scenes.push({ name, items: [{ kind: { type: 'Screen' }, transform: { x: 0, y: 0, w: 1, h: 1 } }] });
   }
-  const volumes: Record<Channel, number> = { Mic: 0.8, Desktop: 0.6 };
+  const volumes: Record<Channel, number> = { Mic: 0.8, Desktop: 0.6, Music: 1 };
   let streaming = false;
   let startedAt = 0;
   let polls = 0;
@@ -424,8 +439,9 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   let previewDetached = false;
   let micChoice: string | null = null;
   let pauseMute = false;
-  const muted: Record<Channel, boolean> = { Mic: false, Desktop: false };
-  let mockLevels = { available: true, mic: 0.5, desktop: 0.25 };
+  const muted: Record<Channel, boolean> = { Mic: false, Desktop: false, Music: false };
+  let mockLevels = { available: true, mic: 0.5, desktop: 0.25, music: 0.4 };
+  const musicFiles = o.musicFiles ?? ['Attente douce.mp3', 'Ambiance.ogg', 'Générique de fin.wav'];
   let webcamChoice: string | null = null;
   const calls: MockCall[] = [];
   let closeHandler: (() => void) | null = null;
@@ -437,7 +453,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       previewWindowError = message;
     },
     setLevels: (l) => {
-      mockLevels = l;
+      mockLevels = { music: 0.4, ...l };
     },
     async listMicrophones() {
       log('list_microphones');
@@ -450,6 +466,13 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     async listThemes() {
       log('list_themes');
       return clone(MOCK_THEMES);
+    },
+    async listMusic() {
+      log('list_music');
+      return [...musicFiles];
+    },
+    async openMusicFolder() {
+      log('open_music_folder');
     },
     async getPauseMute() {
       log('get_pause_mute');
@@ -464,7 +487,18 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       muted[channel] = m;
     },
     async getLevels() {
-      return { available: mockLevels.available, mic: muted.Mic ? 0 : mockLevels.mic, desktop: muted.Desktop ? 0 : mockLevels.desktop, micMuted: muted.Mic, desktopMuted: muted.Desktop };
+      const onAirScene = scenes.find((sc) => sc.name === current);
+      const musicOn = !!onAirScene?.items.some((it) => it.kind.type === 'Music');
+      return {
+        available: mockLevels.available,
+        mic: muted.Mic ? 0 : mockLevels.mic,
+        desktop: muted.Desktop ? 0 : mockLevels.desktop,
+        micMuted: muted.Mic,
+        desktopMuted: muted.Desktop,
+        music: musicOn && !muted.Music ? mockLevels.music : 0,
+        musicMuted: muted.Music,
+        musicAvailable: mockLevels.available && musicOn,
+      };
     },
     async openPreviewWindow() {
       log('open_preview_window');
@@ -621,6 +655,7 @@ export function selectApi(): Api | null {
       configWarning: q.get('configavert') === '1' ? 'Le fichier de configuration était illisible : saisissez de nouveau les informations.' : undefined,
       mesuresIndisponibles: q.get('mesures') === 'nd',
       sceneCount: q.get('scenes') ? Number(q.get('scenes')) : undefined,
+      musicFiles: q.get('musiques') === 'aucune' ? [] : undefined,
       pairingError: q.get('ipad') === 'erreur' ? 'Connexion à Twitch nécessaire : connectez-vous d\'abord.' : undefined,
       latencyMs: latency ? Number(latency) : 0,
     });

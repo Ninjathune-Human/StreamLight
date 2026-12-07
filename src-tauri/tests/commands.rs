@@ -205,3 +205,24 @@ fn micro_muet_et_niveaux_ont_les_bonnes_cles_camel_case() {
     assert_eq!(lv["micMuted"], json!(true), "{lv}");
     assert!(lv.get("available").is_some() && lv.get("desktopMuted").is_some());
 }
+
+#[test]
+fn musique_list_music_open_music_folder_et_canal_music_ont_les_bonnes_formes() {
+    let (_app, w) = window(true);
+    let list = invoke(&w, "list_music", json!({})).unwrap();
+    assert!(list.is_array(), "{list}");
+    invoke(&w, "set_volume", json!({ "channel": "Music", "v": 0.25 })).unwrap();
+    let v = invoke(&w, "get_volume", json!({ "channel": "Music" })).unwrap();
+    assert!((v.as_f64().unwrap() - 0.25).abs() < 1e-6, "{v}");
+    invoke(&w, "set_muted", json!({ "channel": "Music", "muted": true })).unwrap();
+    let lv = invoke(&w, "get_levels", json!({})).unwrap();
+    assert_eq!(lv["musicMuted"], json!(true), "{lv}");
+    assert!(lv.get("music").is_some() && lv.get("musicAvailable").is_some(), "{lv}");
+    // Hors Windows l'ouverture de l'explorateur est refusée avec un code, jamais un plantage.
+    let opened = invoke(&w, "open_music_folder", json!({}));
+    if cfg!(windows) {
+        assert!(opened.is_ok(), "{opened:?}");
+    } else {
+        assert_eq!(opened.unwrap_err()["code"], json!("dossier_musiques"));
+    }
+}
