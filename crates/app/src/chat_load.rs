@@ -1,4 +1,4 @@
-//! Détection du jeu, sans unsafe : le tchat repasse en mode économe dès que le direct prend du retard, et revient
+//! Détection du jeu, sans appel système à risque : le tchat repasse en mode économe dès que le direct prend du retard, et revient
 //! au mode animé après 10 s de calme. Signal : la cadence réelle des images de sortie du moteur (sous 90 % de la
 //! cadence cible) ou des images réseau perdues en hausse, mesurés toutes les 2 s. Hors direct, rien ne gêne : le
 //! mode reste animé. Fonctions pures, sans horloge ni moteur, pour tester sans Windows.

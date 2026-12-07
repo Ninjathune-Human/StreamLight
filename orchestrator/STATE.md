@@ -1,10 +1,10 @@
 # État
 
-Généré par orchestrator/run-checks.sh le 2026-12-07T00:44:21Z.
+Généré par orchestrator/run-checks.sh le 2026-12-07T01:18:16Z.
 
 ## Critères
 
-Résultat : 40 réussis sur 40.
+Résultat : 41 réussis sur 41.
 
 | Id | Description | État |
 |---|---|---|
@@ -48,6 +48,7 @@ Résultat : 40 réussis sur 40.
 | C38 | Texte net dans la vidéo : taille de police calculée pour que la source rendue soit au moins aussi haute que la boîte (jamais agrandie), bornée et sûre pour les valeurs non finies, réglages JSON de text_gdiplus (police Segoe UI Semibold, taille, anticrénelage, texte échappé), police et taille gardées à chaque mise à jour du compte à rebours dans le moteur factice (l'application des réglages par libobs, la netteté réelle et la hauteur de ligne GDI+ ne se vérifient que sous Windows) | réussi |
 | C39 | Musique des scènes d'attente : élément Musique (un par scène, sans boîte, nom de fichier simple validé, anciens scenes.json lisibles), dossier des musiques et commandes list_music et open_music_folder (extensions, taille, noms ignorés avec journal), canal Music du mixeur (volume et coupure enregistrés dans audio.json, niveaux, pas de signal sans musique à l'antenne), avertissement si le fichier a disparu, interface (Ajouter, Calques, menu du fichier, note sur la vignette, tranche Musique visible seulement si une scène en a, trois tranches dans la console, Micro et Jeu immobiles) ; la lecture réelle, la boucle sans raccord et l'ouverture de l'explorateur ne se vérifient que sous Windows (obs.rs et src-tauri ne sont pas compilés sous Linux) | réussi |
 | C40 | Tchat à l'antenne (phase 1) : couleur du pseudo (normalisée, absente tolérée), retraits Twitch (message, auteur, tchat vidé), crate de rendu (couleurs lisibles, badges, emotes, mentions, mots longs, fondu du haut, rectangles des emotes, temps de rendu), images et cache borné à 256 avec repli, glissement latéral de 300 ms (bord le plus proche, décélération, entrée et sortie), calque côté application (4 rendus par seconde au plus, jamais masqué, deux fichiers alternés, re-rendu à la bonne taille, mémoire bornée), état tchat.json et commandes get_chat_layer et set_chat_layer, interface (bouton à largeur fixe, boîte commune dans le Plan, rang Tchat sans Supprimer, enregistrement à la fin du geste) ; le rendu réel par libobs, la transparence sur le jeu, la fluidité du glissement et l'absence d'images perdues ne se vérifient que sous Windows (obs.rs et src-tauri ne sont pas compilés sous Linux) | réussi |
+| C41 | Tchat à l'antenne (phase 2, mode hybride) : emote animée connue par le champ format de Twitch (absent : fixe) et URL du GIF, rendu hybride (emotes animées entièrement visibles non peintes, 16 au plus et les plus récentes, emote à cheval sur le fondu ou sans image fixe peinte, rectangles rendus), cache de GIF (une seule requête, signature GIF, échecs retenus, identifiants hostiles refusés, dossier borné à 64 fichiers), modes animé et économe du calque (tout peint en économe, GIF indisponible : emote fixe, nouveau rendu à chaque bascule, ordre d'application sans emote manquante ni doublée), emotes qui suivent le glissement du panneau (même décalage, 16 au plus, rien si masqué), détection du jeu par la charge du direct sans unsafe (immédiat vers l'économe, 10 s de calme pour revenir, mesure toutes les 2 s) ; la lecture réelle des GIF par libobs, le suivi pendant le glissement, l'absence de clignotement à la bascule et les images perdues ne se vérifient que sous Windows (obs.rs n'est pas compilé sous Linux) | réussi |
 
 ## Tâches
 
