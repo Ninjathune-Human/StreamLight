@@ -11,8 +11,8 @@
   "text_color": "#ffffff",
   "accent": "#ff5a4f",
   "scenes": {
-    "starting": { "video": "starting.mp4", "poster": "starting.jpg" },
-    "pause": { "video": "pause.mp4", "poster": "pause.jpg" },
-    "ending": { "video": "ending.mp4", "poster": "ending.jpg" }
+    "starting": { "video": "starting.mp4", "poster": "starting.jpg", "duration_s": 48, "crf": 21 },
+    "pause": { "video": "pause.mp4", "poster": "pause.jpg", "duration_s": 30 },
+    "ending": { "video": "ending.mp4", "poster": "ending.jpg", "duration_s": 30 }
   }
 }

@@ -45,7 +45,6 @@ const html = readFileSync(join(source, 'page.html'), 'utf8').replace('/*POLICES*
 const { fps, duration_s: duree } = manifeste;
 // Aplats : images intermédiaires sans perte (clé "intermediaire": "png" du manifeste), sinon JPEG.
 const sansPerte = manifeste.intermediaire === 'png';
-const total = limite ?? fps * duree;
 
 function encoder(fichier, crf) {
   const ff = spawn('ffmpeg', [
@@ -65,7 +64,8 @@ const page = await nav.newPage({ viewport: { width: 1920, height: 1080 } });
 await page.setContent(html);
 await page.evaluate(() => window.pret);
 
-async function boucle(ecran, avecTextes, fichier, crf) {
+// La durée d'un écran peut être fixée dans le manifeste ("duration_s" de la scène), sinon c'est celle du thème.
+async function boucle(ecran, avecTextes, fichier, crf, total) {
   const { ff, fini } = encoder(fichier, crf);
   const debut = Date.now();
   for (let i = 0; i < total; i++) {
@@ -80,15 +80,15 @@ async function boucle(ecran, avecTextes, fichier, crf) {
 
 for (const [ecran, f] of Object.entries(manifeste.scenes)) {
   if (seul && seul !== ecran) continue;
-  const crf = f.crf ?? manifeste.crf ?? 18;
-  await boucle(ecran, false, join(sortie, f.video), crf);
+  const crf = f.crf ?? manifeste.crf ?? 18, total = limite ?? fps * (f.duration_s ?? duree);
+  await boucle(ecran, false, join(sortie, f.video), crf, total);
   // Affiche : une image fixe de la boucle, à 3 s, réduite pour le sélecteur.
   await page.evaluate(([e]) => window.rendu(3, e, false), [ecran]);
   const jpg = Buffer.from((await page.evaluate(() => window.image('image/jpeg', 0.9))).split(',')[1], 'base64');
   const brut = join('/tmp', `${theme}-${ecran}-affiche.jpg`);
   writeFileSync(brut, jpg);
   spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', brut, '-vf', 'scale=960:540:flags=lanczos', '-q:v', '3', join(sortie, f.poster)], { stdio: 'inherit' });
-  if (apercu) await boucle(ecran, true, join(sortieApercu, `apercu-${f.video}`), crf);
+  if (apercu) await boucle(ecran, true, join(sortieApercu, `apercu-${f.video}`), crf, total);
 }
 copyFileSync(join(source, 'theme.json'), join(sortie, 'theme.json'));
 await nav.close();

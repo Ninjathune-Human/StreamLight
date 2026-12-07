@@ -33,7 +33,8 @@ for (const [ecran, f] of Object.entries(m.scenes ?? {})) {
   note(sonde.codec_name === 'h264', `${ecran} : codec ${sonde.codec_name}`);
   note(sonde.width === 1920 && sonde.height === 1080, `${ecran} : ${sonde.width} x ${sonde.height}`);
   note(n / d === m.fps, `${ecran} : ${n / d} images par seconde`);
-  note(Number(sonde.nb_read_frames) === m.fps * m.duration_s, `${ecran} : ${sonde.nb_read_frames} images (attendu ${m.fps * m.duration_s})`);
+  const attendu = m.fps * (f.duration_s ?? m.duration_s);   // durée propre à l'écran si le manifeste la donne
+  note(Number(sonde.nb_read_frames) === attendu, `${ecran} : ${sonde.nb_read_frames} images (attendu ${attendu})`);
 
   // Raccord de boucle : toutes les images en gris 480 x 270. Le codec fait varier l'écart d'une image à l'autre (images d'ancrage, images B) :
   // le raccord dernière image / première image doit rester dans l'étendue des écarts de la boucle elle-même, en moyenne et en part de pixels changés.

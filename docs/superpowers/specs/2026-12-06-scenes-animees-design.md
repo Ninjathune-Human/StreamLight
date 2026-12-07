@@ -75,7 +75,7 @@ nocturne/
   ending.mp4     ending.jpg
 ```
 
-`theme.json` : `schema` (1), `id`, `name` (fr, en), `author`, `licence`, `fps`, `duration_s`, `text_color`, `accent`, et pour chaque scène le nom du fichier vidéo et de l'affiche. Les affiches sont des images fixes de l'animation : elles servent d'aperçu dans le sélecteur et de fond au plan de placement.
+`theme.json` : `schema` (1), `id`, `name` (fr, en), `author`, `licence`, `fps`, `duration_s`, `text_color`, `accent`, et pour chaque scène le nom du fichier vidéo et de l'affiche, avec au besoin sa propre durée (`duration_s`) et sa propre qualité (`crf`) quand elles diffèrent de celles du thème. Les affiches sont des images fixes de l'animation : elles servent d'aperçu dans le sélecteur et de fond au plan de placement.
 
 Règle de conception commune à tous les thèmes : des « zones sûres » identiques (titre dans le tiers supérieur centré, compte à rebours au centre, sous-titre dessous). Ainsi n'importe quel thème convient à n'importe quelle disposition de textes, sans fichier de mise en page à gérer.
 

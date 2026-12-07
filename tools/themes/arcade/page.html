@@ -9,11 +9,13 @@ canvas { display: block; }
 <script>
 // Thème Arcade : pixel art affirmé (gros pixels, contours noirs, couleurs acidulées) et transitions de motion design.
 // Tout est dessiné sur une grille de 240 x 135 gros pixels (1 pour 8), agrandie sans lissage. Chaque objet reçoit
-// automatiquement un contour noir d'un pixel. Personnages, objets et décors sont originaux : cinq tableaux évoquent
-// des GENRES (donjon, aventure, manoir hanté, tir spatial, combat), aucun jeu ni personnage existant.
-// rendu(t) dessine l'image à l'instant t (secondes). Boucle sans raccord : à t = 0 et t = 10 un volet couvre l'écran.
+// automatiquement un contour noir d'un pixel. Personnages, objets et décors sont originaux : les tableaux évoquent
+// des GENRES (donjon, plateforme, manoir hanté, course, aventure, tir spatial, casse-briques, combat, puis pêche,
+// jardin et podium pour la pause et la fin), aucun jeu ni personnage existant.
+// rendu(t) dessine l'image à l'instant t (secondes). Boucle sans raccord : au début et à la fin de chaque
+// boucle un volet couvre l'écran. La durée d'un écran est la somme des durées de ses tableaux (ECRANS).
 // Rythme : 120 battements par minute (0,5 s).
-const W = 1920, H = 1080, VW = 240, VH = 135, DUREE = 10, BAT = 0.5, SOL = 106, PIED = 128;
+const W = 1920, H = 1080, VW = 240, VH = 135, BAT = 0.5, SOL = 106, PIED = 128;
 const toile = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
 const cv = document.getElementById('c'), ctx = cv.getContext('2d');
 const petit = toile(VW, VH), g = petit.getContext('2d');
@@ -21,8 +23,8 @@ const tmp = toile(128, 128), TT = tmp.getContext('2d'), sil = toile(128, 128), S
 let G = g;
 const PAL = { x: '#17102b', W: '#ffffff', w: '#fff4d6', g: '#f2c49b', R: '#ff5fa8', r: '#d42a7a', Y: '#ffe83a', y: '#ffb01f', o: '#ff7a1a',
   L: '#b4ff39', l: '#3fd24f', f: '#12924a', C: '#29e6ff', c: '#1fa3ff', B: '#2b5bff', b: '#1b2a9e', V: '#8a3dff', v: '#5a1fd1', n: '#1a1040', N: '#2c1b66',
-  T: '#12c7b2', t: '#0a8f8f', K: '#d6d0ea', k: '#8f86b8', D: '#4a4170', M: '#ff3b5c', m: '#b81e45', E: '#c47a3c', e: '#7a4424', U: '#8f1f8a', u: '#701670' };
-const SOMBRE = { v: '#4f19bd', B: '#2450e6', U: '#7d1a79', n: '#150c36', r: '#bf2470', b: '#17248a', V: '#7a33e6', t: '#088080' };
+  T: '#12c7b2', t: '#0a8f8f', K: '#d6d0ea', k: '#8f86b8', D: '#4a4170', M: '#ff3b5c', m: '#b81e45', E: '#c47a3c', e: '#7a4424', U: '#8f1f8a', u: '#701670', O: '#f0502a' };
+const SOMBRE = { v: '#4f19bd', B: '#2450e6', U: '#7d1a79', n: '#150c36', r: '#bf2470', b: '#17248a', V: '#7a33e6', t: '#088080', O: '#d94522' };
 
 const cl = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 const pr = (t, debut, duree) => cl((t - debut) / duree);
@@ -126,41 +128,158 @@ function nombre(x, y, texte, c) { objet(x, y, texte.length * 8 - 2, 10, () => { 
 function coeurs(lt, t) { for (let i = 0; i < 3; i++) coeur(6 + i * 12, 6 - (bat(t) % 3 === i ? Math.round(2 * coup(t)) : 0) - glisse(lt, i * .05) * 24); }
 function score(lt, valeur) { nombre(188, 6 - glisse(lt) * 24, String(valeur).padStart(6, '0'), 'Y'); }
 
-// ---- Tableau 1 : le donjon ----------------------------------------------------------------------------------------
+// ---- Outils de chorégraphie ----------------------------------------------------------------------------------------
+const ph = (lt, a, d) => (lt >= a && lt < a + d ? (lt - a) / d : -1);          // progression dans une fenêtre, -1 en dehors
+const saut = (lt, sauts) => { let h = 0; for (const [a, d, k] of sauts) { const p = ph(lt, a, d); if (p >= 0) h += Math.sin(Math.PI * p) * k; } return h; };
+const compte = (lt, moments) => moments.filter((m) => lt >= m).length;
+function piste(lt, k) {                                   // positions clés [instant, valeur], rejointes en ralentissant à l'arrivée
+  if (lt <= k[0][0]) return k[0][1];
+  for (let i = 1; i < k.length; i++) if (lt < k[i][0]) return k[i - 1][1] + (k[i][1] - k[i - 1][1]) * outCubic((lt - k[i - 1][0]) / (k[i][0] - k[i - 1][0]));
+  return k[k.length - 1][1];
+}
+function gain(x, y, p, v) { if (p <= 0 || p >= 1) return; const s = String(v); nombre(x - s.length * 4, y - 12 * outCubic(p), s, Math.floor(p * 12) % 2 ? 'Y' : 'W'); }
+let choc = [0, 0];
+function secoue(lt, T) { if (lt > T && lt < T + .18) choc = [[2, 0], [-2, 1], [1, -1], [-1, 0], [0, 1]][Math.floor((lt - T) * 30) % 5]; }
+function gelee(x, y, c, c2) { objet(x, y, 12, 10, () => { P(1, 0, 10, 10, c); P(0, 2, 12, 8, c); P(0, 8, 12, 2, c2); P(2, 1, 3, 1, 'W'); P(3, 4, 2, 3, 'x'); P(7, 4, 2, 3, 'x'); }); }
+function coeursCalmes(lt, t) { for (let i = 0; i < 3; i++) coeur(6 + i * 12, 6 - (Math.floor(t) % 3 === i ? 1 : 0) - glisse(lt, i * .05) * 24); }
+function trainee(x, y, pasX) { for (let k = 3; k >= 1; k--) { P(x - k * pasX, y, 16, 14, 'x'); P(x - k * pasX + 1, y + 1, 14, 12, ['C', 'c', 'B'][k - 1]); } }
+
+// ---- Tableau : le donjon -------------------------------------------------------------------------------------------
 function donjon(lt, t) {
-  motif('v', t); grandeForme('losange', lt, t, 'v'); coeurs(lt, t); score(lt, lt > .75 ? 150 : 100);
+  const X = (s) => 26 + 29 * Math.min(s, 5.5), T1 = .95, T2 = 2, TC = 3.1, TM = 4.45, CA = ['E', 'y', 'e', 'Y'];
+  const c1 = X(T1) + 16, c2 = X(T2) + 16, kx = X(TC) + 17, mx = X(TM) + 10;
+  motif('v', t); grandeForme('losange', lt, t, 'v'); coeurs(lt, t); score(lt, 100 + 50 * (lt >= T1) + 100 * (lt >= T2) + 200 * (lt >= TM));
   P(0, SOL, VW, 29, 'D'); for (let x = 0; x < VW; x += 16) P(x, SOL + 8, 1, 21, 'x'); P(0, SOL + 20, VW, 1, 'x'); for (let x = 8; x < VW; x += 16) P(x + 2, SOL + 10, 3, 1, 'k');
   P(0, SOL, VW, 8, 'k'); P(0, SOL, VW, 1, 'K'); for (let x = 0; x < VW; x += 12) P(x, SOL, 1, 8, 'D'); P(0, SOL + 4, VW, 1, 'D'); P(0, SOL + 7, VW, 1, 'x');
   const f = Math.floor(t / (BAT / 2)) % 2;
   for (const x of [48, 108, 168]) torche(x, SOL - 9, f);
-  const ouvert = outCubic(pr(lt, 1.2, .3));
+  const ouvert = outCubic(pr(lt, TC, .3));
   objet(204, SOL + 2, 24, 26, () => { P(0, 0, 24, 26, 'K'); P(3, 3, 18, 23, 'x'); for (let i = 0; i < 4; i++) P(5 + i * 4, 3, 2, 23 * (1 - ouvert), 'k'); P(0, 0, 24, 1, 'W'); });
-  const hx = 26 + Math.min(lt, 1.9) * 62, casse = lt >= .7, pris = lt >= 1.25;
-  if (!casse) caisse(84, PIED - 14); else { debris(91, PIED - 8, pr(lt, .7, .45), ['E', 'y', 'e', 'Y'], 12, 3); boum(91, PIED - 8, pr(lt, .7, .22)); }
-  if (casse && lt < 1.3) piece(91, PIED - 16 - 18 * Math.sin(Math.PI * pr(lt, .7, .6)), t);
-  if (!pris) cle(124, PIED - 14 + Math.round(Math.sin(t * 8))); else etincelle(130, PIED - 11, pr(lt, 1.25, .3), 'Y');
-  heros(hx, PIED - 16 + cache(lt) - (Math.floor(lt * 8) % 2), { pas: Math.floor(lt * 8) % 2, bouche: lt > .65 && lt < .9 });
-  if (pris) cle(hx + 2, PIED - 27 - Math.round(3 * coup(t)));
+  const hx = X(lt), pas = Math.floor(lt * 8) % 2, h = saut(lt, [[TM - .45, .6, 16]]);
+  if (lt < T1) caisse(c1, PIED - 14); else { debris(c1 + 7, PIED - 8, pr(lt, T1, .45), CA, 12, 3); boum(c1 + 7, PIED - 8, pr(lt, T1, .22)); }
+  if (lt >= T1 && lt < T1 + .6) piece(c1 + 7, PIED - 16 - 18 * Math.sin(Math.PI * pr(lt, T1, .6)), t);
+  for (let k = 0; k < 2; k++) { const tk = T2 + k * .1, y = PIED - 14 - k * 14; if (lt < tk) caisse(c2, y); else { debris(c2 + 7, y + 6, pr(lt, tk, .5), CA, 12, 20 + k * 9, 1.2); boum(c2 + 7, y + 6, pr(lt, tk, .22)); } }
+  if (lt < TC) cle(kx, PIED - 14 + Math.round(Math.sin(t * 8))); else etincelle(kx + 6, PIED - 11, pr(lt, TC, .3), 'Y');
+  if (lt >= TC + .45 && lt < TM) gelee(206 + (mx - 206) * pr(lt, TC + .45, TM - TC - .45), PIED - 10 - Math.round(Math.abs(Math.sin(lt * 10)) * 3), 'L', 'l');
+  else if (lt >= TM) { debris(mx + 6, PIED - 5, pr(lt, TM, .5), ['L', 'l', 'W'], 12, 41, 1.1); boum(mx + 6, PIED - 5, pr(lt, TM, .22)); }
+  heros(hx, PIED - 16 + cache(lt) - h - (h < 1 ? pas : 0), { pas, vol: h > 2, bouche: (lt > T1 - .05 && lt < T1 + .25) || h > 2 });
+  if (lt >= TC) cle(hx + 2, PIED - 27 - h - Math.round(3 * coup(t)));
+  gain(c1 + 7, PIED - 22, pr(lt, T1 + .1, .7), 50); gain(c2 + 7, PIED - 34, pr(lt, T2 + .15, .7), 100); gain(mx + 6, PIED - 18, pr(lt, TM + .05, .7), 200);
   const gx = -50 * glisse(lt), dx = 50 * glisse(lt, .1);
   objet(8 + gx, 44, 26, 46, () => { P(0, 4, 26, 42, 'k'); P(3, 0, 20, 6, 'K'); P(0, 4, 26, 2, 'K'); P(5, 10, 16, 36, 'x'); P(1, 8, 2, 38, 'D'); P(23, 8, 2, 38, 'D'); P(8, 14, 2, 2, 'M'); P(15, 14, 2, 2, 'M'); });
   torche(1 + gx, 58, f); torche(35 + gx, 58, 1 - f);
-  const leve = outBack(pr(lt, .5, .3));
   objet(204 + dx, 80, 30, 12, () => { P(0, 0, 30, 4, 'K'); P(4, 4, 22, 8, 'k'); P(4, 10, 22, 2, 'D'); P(0, 0, 30, 1, 'W'); });
-  coffre(210 + dx, 67, leve);
+  coffre(210 + dx, 67, outBack(pr(lt, .5, .3)));
   for (let i = 0; i < 3; i++) { const p = pr(lt, .55 + i * .12, .7); if (p > 0 && p < 1) piece(219 + dx + (i - 1) * 12 * p, 62 - 26 * Math.sin(Math.PI * p) - 6 * p, t); }
+  if (lt > 1.5) etincelle(219 + dx, 62, frac(lt / 1.2) * 1.4, 'Y');
 }
 
-// ---- Tableau 2 : l'aventure ---------------------------------------------------------------------------------------
+// ---- Tableau : la plateforme ---------------------------------------------------------------------------------------
+function bloc(x, y, c, c2, marque) { objet(x, y, 10, 10, () => { P(0, 0, 10, 10, c); P(0, 8, 10, 2, c2); P(8, 0, 2, 10, c2); P(1, 1, 3, 1, 'W'); if (marque) { P(4, 2, 2, 6, 'W'); P(2, 4, 6, 2, 'W'); } }); }
+function plateforme(lt, t) {
+  const def = 46 * lt, sx = (T) => 78 + 46 * T - def, PI = [.85, 1, 1.15], TE = 2.93, TB = 3.95, TR = 4.85, YB = 89;
+  const h = saut(lt, [[.72, .56, 16], [1.68, .7, 16], [2.62, .4, 15], [TE, .36, 9], [TB - .27, .54, 13], [TR - .27, .54, 13]]), pas = Math.floor(lt * 8) % 2;
+  motif('t', t); grandeForme('croix', lt, t, 't'); coeurs(lt, t); score(lt, 600 + 10 * compte(lt, PI) + 100 * (lt >= TE) + 100 * (lt >= TB) + 50 * (lt >= TR));
+  for (let i = 0; i < 5; i++) rond(((i * 70 - def * .3) % 350 + 350) % 350 - 50, PIED + 8, 22 + (i % 2) * 8, SOMBRE.t);
+  P(0, PIED - 1, VW, 1, 'x'); P(0, PIED, VW, 7, 'E'); P(0, PIED, VW, 2, 'L'); P(0, PIED + 2, VW, 1, 'f'); for (let k = 0; k < 16; k++) P(((k * 16 - def) % 256 + 256) % 256 - 8, PIED + 3, 1, 4, 'e');
+  const px = sx(2.03) - 7; P(px, PIED - 1, 14, 8, 't'); P(px - 1, PIED - 1, 1, 8, 'x'); P(px + 14, PIED - 1, 1, 8, 'x');
+  PI.forEach((T, k) => { const y = PIED - [22, 28, 22][k]; if (lt < T) piece(sx(T), y, t); else etincelle(78, y, pr(lt, T, .3), 'Y'); });
+  const cx = 72 + (TE - lt) * 60;
+  if (lt < TE) { if (cx < 250) gelee(cx, PIED - 10 - Math.round(Math.abs(Math.sin(lt * 10)) * 3), 'o', 'y'); }
+  else { debris(78, PIED - 5, pr(lt, TE, .45), ['o', 'y', 'W'], 10, 23); boum(78, PIED - 5, pr(lt, TE, .22)); }
+  const bp = ph(lt, TB, .18), pc = ph(lt, TB, .5);
+  if (pc >= 0) piece(sx(TB), YB - 6 - 16 * Math.sin(Math.PI * pc * .9), t);
+  bloc(sx(TB) - 5, YB - (bp >= 0 ? Math.round(3 * Math.sin(Math.PI * bp)) : 0), lt >= TB ? 'k' : 'Y', lt >= TB ? 'D' : 'y', lt < TB);
+  for (let k = -1; k <= 1; k++) { const x = sx(TR) - 6 + k * 13; if (k !== 0 || lt < TR) brique(x, YB + 2, 'R', 'r'); else { debris(x + 6, YB + 6, pr(lt, TR, .5), ['R', 'r', 'W'], 10, 67, 1.2); boum(x + 6, YB + 6, pr(lt, TR, .22)); } }
+  heros(70, PIED - 16 + cache(lt) - h - (h < 1 ? pas : 0), { pas, vol: h > 2, bouche: h > 8 });
+  gain(78, PIED - 20, pr(lt, TE + .05, .7), 100); gain(sx(TB), YB - 8, pr(lt, TB + .1, .7), 100); gain(sx(TR), YB - 6, pr(lt, TR + .05, .7), 50);
+  const gx = -50 * glisse(lt), dx = 50 * glisse(lt, .1), flotte = Math.round(Math.sin(t * 2) * 2);
+  objet(5 + gx, 60 + flotte, 34, 26, () => { P(15, 6, 3, 10, 'E'); rond(16, 6, 6, 'l'); rond(14, 4, 3, 'L'); P(0, 14, 34, 3, 'L'); P(0, 17, 34, 1, 'f'); P(2, 18, 30, 3, 'E'); P(6, 21, 22, 3, 'e'); P(11, 24, 12, 2, 'e'); P(26, 9, 4, 5, 'R'); P(27, 8, 2, 1, 'R'); });
+  piece(31 + gx, 50 + flotte, t);
+  for (let c = 0; c < 3; c++) for (let r = 0; r <= c; r++) bloc(203 + dx + c * 11, 82 - r * 11, r === c ? 'Y' : 'o', r === c ? 'y' : 'E', false);
+  etoile(226 + dx, 46 - Math.round(2 * coup(t))); etincelle(230 + dx, 44, frac(t) * 1.3, 'W');
+}
+
+// ---- Tableau : le manoir hanté -------------------------------------------------------------------------------------
+function follet(x, y, a, c) { objet(x, y, 9, 12, () => { P(3 + a, 0, 2, 2, c); P(2, 2, 5, 2, c); P(1, 4, 7, 6, c); P(0, 5, 9, 4, c); P(2, 10, 5, 2, c); P(2, 5, 5, 4, 'W'); P(3, 6, 1, 2, 'x'); P(5, 6, 1, 2, 'x'); }); }
+function chauve(x, y, a) { objet(x, y, 15, 7, () => { if (a) { P(0, 0, 4, 4, 'V'); P(11, 0, 4, 4, 'V'); P(3, 2, 9, 4, 'V'); } else { P(0, 3, 4, 4, 'V'); P(11, 3, 4, 4, 'V'); P(3, 1, 9, 4, 'V'); } P(5, 0 + (a ? 1 : 0), 2, 2, 'V'); P(8, 0 + (a ? 1 : 0), 2, 2, 'V'); P(5, 3, 2, 1, 'Y'); P(8, 3, 2, 1, 'Y'); }); }
+function citrouille(x, y, allume) { objet(x, y, 13, 11, () => { P(5, 0, 2, 2, 'f'); P(1, 2, 11, 9, 'o'); P(0, 4, 13, 5, 'o'); P(1, 9, 11, 2, 'y'); P(2, 3, 2, 1, 'W'); const c = allume ? 'Y' : 'x'; P(3, 5, 2, 2, c); P(8, 5, 2, 2, c); P(4, 8, 5, 1, c); P(5, 7, 1, 1, c); P(7, 7, 1, 1, c); }); }
+function tombe(x, y) { objet(x, y, 10, 13, () => { P(1, 0, 8, 13, 'k'); P(0, 2, 10, 11, 'k'); P(0, 11, 10, 2, 'D'); P(4, 3, 2, 6, 'D'); P(3, 5, 4, 2, 'D'); P(1, 1, 3, 1, 'K'); }); }
+function manoir(lt, t) {
+  const TF = 3.2, TX = [72, 124, 176], TP = [3.5, 3.32, 3.66], TB = 4.9;
+  motif('U', t); grandeForme('disque', lt, t, 'U'); coeurs(lt, t); score(lt, 800 + 100 * compte(lt, TP) + 300 * (lt >= TB));
+  for (let x = 1; x < VW; x += 8) { P(x, SOL - 9 + (x % 3), 3, 10, 'n'); P(x + 1, SOL - 11 + (x % 3), 1, 2, 'n'); } P(0, SOL - 5, VW, 2, 'n');
+  P(0, SOL, VW, 29, 'n'); P(0, SOL, VW, 1, 'V'); for (let i = 0; i < 20; i++) P(i * 13 + 4, SOL + 1, 2, 1 + (i % 3), 'N'); for (let i = 0; i < 9; i++) P(i * 29 + 10, SOL + 14 + (i % 3) * 4, 6, 1, 'N');
+  const hx = 40 + Math.min(lt, 5.4) * 20, pas = Math.floor(lt * 6) % 2, peur = ph(lt, 1, .5), h = peur >= 0 ? Math.sin(Math.PI * peur) * 5 : 0, lx = hx + 21, ly = PIED - 9, pf = ph(lt, TF, .55);
+  rond(hx + 22, PIED - 8, 14, 'N'); rond(hx + 22, PIED - 8, 8, 'v');
+  for (const x of TX) tombe(x, PIED - 22);
+  citrouille(14, PIED - 11, bat(t) % 2 === 1);
+  if (lt < TB) citrouille(196, PIED - 11 - saut(lt, [[4.3, .25, 5], [4.6, .3, 8]]), bat(t) % 2 === 0 || lt > 4.2);
+  else { debris(202, PIED - 6, pr(lt, TB, .6), ['R', 'Y', 'L', 'C', 'o'], 18, 77, 1.4); boum(202, PIED - 6, pr(lt, TB, .22)); }
+  if (pf >= 0 && pf < .25) rond(lx, ly, 11, 'Y');
+  heros(hx, PIED - 16 + cache(lt) - h - (h < 1 ? pas : 0), { pas, bouche: peur >= 0 || frac(t) < .3 || lt >= TB });
+  objet(hx + 18, PIED - 14 - h, 7, 11, () => { P(3, 0, 1, 2, 'k'); P(1, 2, 5, 1, 'k'); P(0, 3, 7, 6, 'Y'); P(2, 4, 3, 4, 'W'); P(1, 9, 5, 2, 'k'); });
+  if (pf >= 0) { const R = 6 + 70 * pf; for (let k = 0; k < 18; k++) { const a = k / 18 * 6.283 + pf; P(lx + Math.cos(a) * R - 1, ly + Math.sin(a) * R * .6 - 1, 4, 4, 'x'); P(lx + Math.cos(a) * R, ly + Math.sin(a) * R * .6, 2, 2, k % 2 ? 'Y' : 'W'); } }
+  for (let i = 0; i < 3; i++) { const te = 1 + i * .35, x = TX[i] + Math.sin(t * 2.5 + i * 2.1) * 7, y = PIED - 12 - 14 * outBack(pr(lt, te, .4)) + Math.cos(t * 3 + i) * 3, c = ['L', 'C', 'R'][i];
+    if (lt >= te && lt < TP[i]) follet(x, y, Math.floor(t * 6 + i) % 2, c);
+    else if (lt >= TP[i]) { debris(TX[i] + 4, PIED - 20, pr(lt, TP[i], .5), [c, 'W'], 8, 60 + i * 7, .9); boum(TX[i] + 4, PIED - 20, pr(lt, TP[i], .2)); gain(TX[i] + 4, PIED - 30, pr(lt, TP[i] + .05, .7), 100); } }
+  gain(202, PIED - 20, pr(lt, TB + .05, .8), 300);
+  for (let i = 0; i < 2; i++) chauve(230 - ((lt * 80 + i * 130) % 290), 18 + i * 5 + Math.round(Math.sin(t * 7 + i) * 2), Math.floor(t * 9 + i) % 2);
+  const gx = -50 * glisse(lt), dx = 50 * glisse(lt, .1);
+  objet(4 + gx, 40, 34, 34, () => { rond(17, 17, 16, 'w'); rond(11, 11, 4, 'K'); rond(23, 22, 3, 'K'); P(20, 8, 3, 2, 'K'); rond(8, 22, 2, 'K'); P(6, 6, 4, 2, 'W'); });
+  chauve(10 + gx + Math.sin(t * 2) * 8, 52, Math.floor(t * 9) % 2);
+  objet(204 + dx, 36, 28, 56, () => { P(0, 0, 28, 52, 'k'); P(0, 0, 28, 2, 'K'); P(3, 4, 22, 44, 'x'); P(13, 4, 2, 44, 'k'); P(3, 24, 22, 2, 'k'); P(0, 52, 28, 4, 'K');
+    if (frac(t / 1.0) < .82 && lt > .5) { P(6, 12, 2, 3, 'Y'); P(10, 12, 2, 3, 'Y'); } if (frac(t / 1.0 + .5) < .8 && lt > .9) { P(17, 34, 2, 3, 'L'); P(21, 34, 2, 3, 'L'); } });
+}
+
+// ---- Tableau : la course -------------------------------------------------------------------------------------------
+function kart(x, y, c, c2, tete, joue) { objet(x, y, 24, 14, () => { P(1, 7, 21, 5, c); P(20, 8, 4, 3, c); P(0, 3, 3, 5, c2); P(1, 10, 21, 2, c2); P(8, 0, 9, 8, tete); P(8, 6, 9, 2, c2); P(13, 2, 2, 3, 'x'); P(9, 1, 3, 1, 'W'); P(10, 5, 2, 1, joue); rond(5, 11, 2, 'x'); rond(18, 11, 2, 'x'); P(5, 11, 1, 1, 'K'); P(18, 11, 1, 1, 'K'); }); }
+function course(lt, t) {
+  const D = (u) => { const s = Math.max(0, u - .95); return 180 * (s - .3 * (1 - Math.exp(-s / .3))); }, def = D(lt), roule = lt > .95;
+  const TBo = 2.9, TR = 3.55, TM = 4.6, TA = 5.25, vers = (T, x0) => x0 + D(T) - def;
+  motif('O', t); grandeForme('disque', lt, t, 'O'); coeurs(lt, t); score(lt, 2000 + 300 * (lt >= TM) + 500 * (lt >= TA));
+  P(0, SOL, VW, 29, 'D'); P(0, SOL, VW, 5, 'x'); for (let k = 0; k < 16; k++) P(((k * 16 - def) % 256 + 256) % 256 - 8, SOL + 1, 8, 3, k % 2 ? 'M' : 'W');
+  for (let k = 0; k < 9; k++) P(((k * 32 - def) % 288 + 288) % 288 - 20, SOL + 17, 14, 2, 'K');
+  P(0, VH - 2, VW, 2, 'x');
+  if (roule) for (let i = 0; i < 8; i++) P(((hasard(i) * 260 - lt * (300 + i * 40)) % 260 + 260) % 260 - 10, SOL + 7 + Math.floor(hasard(i + 30) * 20), 6 + (i % 3) * 4, 1, 'k');
+  const ax = vers(TA, 112); for (let j = 0; j < 6; j++) for (let i = 0; i < 2; i++) P(ax + i * 4, SOL + 5 + j * 4, 4, 4, (i + j) % 2 ? 'W' : 'x');
+  const bx = vers(TBo, 90); for (let k = 0; k < 3; k++) { P(bx + k * 7, SOL + 19, 2, 2, 'Y'); P(bx + k * 7 + 2, SOL + 21, 2, 2, 'Y'); P(bx + k * 7, SOL + 23, 2, 2, 'Y'); }
+  const rx = vers(TR, 102); objet(rx, PIED - 6, 16, 9, () => { for (let i = 0; i < 8; i++) P(i * 2, 8 - i, 2, i + 1, i % 2 ? 'Y' : 'o'); });
+  for (let k = 0; k < 3; k++) objet(rx + 26 + k * 12, PIED - 5, 6, 8, () => { P(2, 0, 2, 2, 'o'); P(1, 2, 4, 2, 'W'); P(1, 4, 4, 2, 'o'); P(0, 6, 6, 2, 'o'); });
+  const kx = piste(lt, [[0, 36], [.95, 36], [1.7, 84], [TBo, 84], [3.3, 108], [4.3, 98]]), ky = PIED - 12 - saut(lt, [[TR, .6, 16]]) - (roule ? Math.floor(lt * 16) % 2 : 0) + cache(lt);
+  const mx = vers(TM, 122);
+  if (lt < TM) { caisse(mx, PIED - 12); caisse(mx, PIED - 26); }
+  else { for (let k = 0; k < 2; k++) debris(mx + 7, PIED - 6 - k * 14, pr(lt, TM, .5), ['E', 'y', 'e', 'Y'], 12, 9 + k * 17, 1.5); boum(mx + 7, PIED - 12, pr(lt, TM, .22)); secoue(lt, TM); }
+  kart(piste(lt, [[0, 64], [.95, 64], [1.6, 128], [TBo, 150], [3.5, 40], [4, -40]]), PIED - 18 - (roule ? Math.floor(lt * 16 + .5) % 2 : 0) + cache(lt), 'B', 'b', 'C', 'B');
+  kart(piste(lt, [[3.6, 250], [4.4, 172], [5.2, -40]]), PIED - 18 - Math.floor(lt * 16 + .5) % 2, 'L', 'f', 'R', 'r');
+  if (!roule && lt > .15) { const p = frac(lt * 3); P(kx - 5 - p * 8, ky + 7 - p * 4, 3, 3, 'K'); }
+  if (lt > TBo && lt < 4.3) { const fl = (Math.floor(lt * 30) % 2) * 3; P(kx - 10 - fl, ky + 6, 11 + fl, 6, 'x'); P(kx - 9 - fl, ky + 7, 10 + fl, 4, 'o'); P(kx - 5, ky + 8, 6, 2, 'Y'); }
+  kart(kx, ky, 'M', 'm', 'w', 'R');
+  debris(118, PIED - 14, pr(lt, TA, .6), ['R', 'Y', 'L', 'C'], 16, 5, 1.5);
+  gain(129, PIED - 30, pr(lt, TM + .05, .7), 300); gain(118, PIED - 26, pr(lt, TA + .05, .7), 500);
+  const gx = -50 * glisse(lt), dx = 50 * glisse(lt, .1), rang = lt < 3.3 ? 3 : lt < 4.9 ? 2 : 1;
+  objet(14 + gx, 44, 14, 46, () => { P(5, 34, 4, 12, 'k'); P(0, 0, 14, 34, 'D'); P(1, 1, 12, 1, 'k'); for (let k = 0; k < 3; k++) rond(7, 7 + k * 10, 3, lt >= .95 ? 'L' : lt >= .2 + k * .25 ? 'M' : 'x'); });
+  objet(204 + dx, 34, 30, 30, () => { P(0, 0, 2, 30, 'K'); for (let j = 0; j < 4; j++) for (let i = 0; i < 6; i++) P(2 + i * 4, 2 + j * 4 + Math.round(Math.sin(t * 6 + i * .9) * 1.5), 4, 4, (i + j) % 2 ? 'W' : 'x'); });
+  objet(210 + dx, 72, 16, 18, () => { P(0, 0, 16, 18, 'W'); P(2, 2, 12, 14, 'x'); const b = CHIFFRES[rang]; for (let j = 0; j < 5; j++) for (let i = 0; i < 3; i++) if (b[j * 3 + i] === '1') P(5 + i * 2, 4 + j * 2, 2, 2, 'Y'); });
+}
+
+// ---- Tableau : l'aventure ------------------------------------------------------------------------------------------
 function buisson(x, y) { objet(x, y, 22, 12, () => { rond(7, 7, 6, 'l'); rond(15, 6, 5, 'l'); rond(6, 5, 3, 'L'); rond(15, 4, 2, 'L'); P(0, 10, 22, 2, 'f'); P(9, 8, 2, 2, 'M'); P(17, 7, 2, 2, 'M'); }); }
 function nuage(x, y) { objet(x, y, 24, 9, () => { rond(7, 5, 4, 'W'); rond(14, 4, 4, 'W'); rond(19, 6, 3, 'W'); P(2, 7, 20, 2, 'K'); }); }
 function aventure(lt, t) {
-  motif('B', t); grandeForme('disque', lt, t, 'B'); coeurs(lt, t); score(lt, 200);
-  const def = t * 40;
+  const TS = 4.3, def = 40 * Math.min(lt, TS), marche = lt < TS, sx = (T) => 108 + 40 * T - def, PI = [.9, 1.3, 1.7], TG = 4.85;
+  motif('B', t); grandeForme('disque', lt, t, 'B'); coeurs(lt, t); score(lt, 3000 + 20 * compte(lt, PI) + 500 * (lt >= TG));
   P(0, SOL, VW, 29, 'l'); P(0, SOL, VW, 3, 'L'); P(0, SOL + 3, VW, 1, 'f'); P(0, SOL + 13, VW, 9, 'y'); P(0, SOL + 13, VW, 1, 'E'); P(0, SOL + 22, VW, 1, 'E');
   for (let i = 0; i < 16; i++) { const x = ((i * 31 + 7 - def) % 260 + 260) % 260 - 10; P(x, SOL + 16 + (i % 3) * 2, 3, 1, 'E'); if (i % 2) { P(x + 9, SOL + 25, 1, 3, 'f'); P(x + 8, SOL + 24, 3, 2, i % 4 === 1 ? 'R' : 'Y'); } }
   for (let i = 0; i < 3; i++) buisson(((i * 96 + 40 - def) % 288 + 288) % 288 - 26, SOL - 6);
-  heros(92, PIED - 16 + cache(lt) - (Math.floor(lt * 8) % 2), { pas: Math.floor(lt * 8) % 2 });
-  for (let i = 0; i < 3; i++) { const x = 124 + i * 26 + Math.sin(t * 3 + i * 2) * 8, y = SOL - 8 + Math.cos(t * 4 + i) * 5 - glisse(lt, .1 * i) * 30, c = ['R', 'Y', 'C'][i], a = Math.floor(t * 10 + i) % 2;
+  for (const T of PI) { if (lt < T) piece(sx(T) + 5, PIED - 9, t); else etincelle(112, PIED - 9, pr(lt, T, .3), 'Y'); }
+  const cx = 100 - (lt - 2.42) * 52; if (cx > -14) gelee(cx, PIED - 10 - Math.round(Math.abs(Math.sin(lt * 10)) * 3), 'R', 'r');
+  const pas = Math.floor(lt * 8) % 2, h = saut(lt, [[2.12, .7, 16]]) + (lt >= TG ? Math.abs(Math.sin((lt - TG) * Math.PI * 2.5)) * 4 : 0);
+  coffre(sx(TS) + 6, PIED - 13, outBack(pr(lt, 4.4, .3)));
+  heros(92, PIED - 16 + cache(lt) - h - (marche && h < 1 ? pas : 0), { pas: marche ? pas : 0, vol: h > 2, bouche: lt >= 4.5 });
+  if (lt >= 4.5) { const p = outCubic(pr(lt, 4.5, .35)), ex = 118 + (96 - 118) * p, ey = PIED - 20 + (-9 - h) * p; etoile(ex, ey); etincelle(ex + 4, ey + 4, frac(lt * 2.5), 'W'); }
+  gain(100, PIED - 36, pr(lt, TG, .8), 500);
+  for (let i = 0; i < 3; i++) { const x = 130 + i * 26 + Math.sin(t * 3 + i * 2) * 8, y = SOL - 8 + Math.cos(t * 4 + i) * 5 - glisse(lt, .1 * i) * 30, c = ['R', 'Y', 'C'][i], a = Math.floor(t * 10 + i) % 2;
     objet(x, y, 7, 5, () => { if (a) { P(0, 0, 3, 4, c); P(4, 0, 3, 4, c); } else { P(1, 1, 2, 3, c); P(4, 1, 2, 3, c); } P(3, 0, 1, 5, 'x'); }); }
   const gx = -50 * glisse(lt), dx = 50 * glisse(lt, .1), vent = bat(t) % 2;
   objet(4 + gx, 38, 36, 54, () => { P(15, 30, 7, 24, 'E'); P(19, 30, 3, 24, 'e'); rond(18 + vent, 16, 13, 'l'); rond(9 + vent, 24, 8, 'l'); rond(27 + vent, 24, 8, 'l'); rond(15 + vent, 12, 8, 'L'); rond(26 + vent, 20, 4, 'L'); rond(20 + vent, 28, 6, 'f');
@@ -171,43 +290,27 @@ function aventure(lt, t) {
   coeur(212 + dx, 36 + Math.round(Math.sin(t * 6) * 2)); etincelle(216 + dx, 34, frac(t / 1) * 1.3, 'W');
 }
 
-// ---- Tableau 3 : le manoir hanté ----------------------------------------------------------------------------------
-function follet(x, y, a, c) { objet(x, y, 9, 12, () => { P(3 + a, 0, 2, 2, c); P(2, 2, 5, 2, c); P(1, 4, 7, 6, c); P(0, 5, 9, 4, c); P(2, 10, 5, 2, c); P(2, 5, 5, 4, 'W'); P(3, 6, 1, 2, 'x'); P(5, 6, 1, 2, 'x'); }); }
-function chauve(x, y, a) { objet(x, y, 15, 7, () => { if (a) { P(0, 0, 4, 4, 'V'); P(11, 0, 4, 4, 'V'); P(3, 2, 9, 4, 'V'); } else { P(0, 3, 4, 4, 'V'); P(11, 3, 4, 4, 'V'); P(3, 1, 9, 4, 'V'); } P(5, 0 + (a ? 1 : 0), 2, 2, 'V'); P(8, 0 + (a ? 1 : 0), 2, 2, 'V'); P(5, 3, 2, 1, 'Y'); P(8, 3, 2, 1, 'Y'); }); }
-function citrouille(x, y, allume) { objet(x, y, 13, 11, () => { P(5, 0, 2, 2, 'f'); P(1, 2, 11, 9, 'o'); P(0, 4, 13, 5, 'o'); P(1, 9, 11, 2, 'y'); P(2, 3, 2, 1, 'W'); const c = allume ? 'Y' : 'x'; P(3, 5, 2, 2, c); P(8, 5, 2, 2, c); P(4, 8, 5, 1, c); P(5, 7, 1, 1, c); P(7, 7, 1, 1, c); }); }
-function manoir(lt, t) {
-  motif('U', t); grandeForme('disque', lt, t, 'U'); coeurs(lt, t); score(lt, 300);
-  for (let x = 1; x < VW; x += 8) { P(x, SOL - 9 + (x % 3), 3, 10, 'n'); P(x + 1, SOL - 11 + (x % 3), 1, 2, 'n'); } P(0, SOL - 5, VW, 2, 'n');
-  P(0, SOL, VW, 29, 'n'); P(0, SOL, VW, 1, 'V'); for (let i = 0; i < 20; i++) P(i * 13 + 4, SOL + 1, 2, 1 + (i % 3), 'N'); for (let i = 0; i < 9; i++) P(i * 29 + 10, SOL + 14 + (i % 3) * 4, 6, 1, 'N');
-  const hx = 50 + Math.min(lt, 1.9) * 34;
-  rond(hx + 22, PIED - 8, 14, 'N'); rond(hx + 22, PIED - 8, 8, 'v');
-  citrouille(150, PIED - 11, bat(t) % 2 === 0); citrouille(22, PIED - 11, bat(t) % 2 === 1);
-  heros(hx, PIED - 16 + cache(lt) - (Math.floor(lt * 6) % 2), { pas: Math.floor(lt * 6) % 2, bouche: frac(t) < .3 });
-  objet(hx + 18, PIED - 14, 7, 11, () => { P(3, 0, 1, 2, 'k'); P(1, 2, 5, 1, 'k'); P(0, 3, 7, 6, 'Y'); P(2, 4, 3, 4, 'W'); P(1, 9, 5, 2, 'k'); });
-  for (let i = 0; i < 3; i++) follet(118 + i * 34 + Math.sin(t * 2.5 + i * 2.1) * 10, PIED - 22 + Math.cos(t * 3 + i) * 5 + glisse(lt, .15 * i) * 40, Math.floor(t * 6 + i) % 2, ['L', 'C', 'R'][i]);
-  for (let i = 0; i < 2; i++) chauve(230 - ((lt * 80 + i * 130) % 290), 18 + i * 5 + Math.round(Math.sin(t * 7 + i) * 2), Math.floor(t * 9 + i) % 2);
-  const gx = -50 * glisse(lt), dx = 50 * glisse(lt, .1);
-  objet(4 + gx, 40, 34, 34, () => { rond(17, 17, 16, 'w'); rond(11, 11, 4, 'K'); rond(23, 22, 3, 'K'); P(20, 8, 3, 2, 'K'); rond(8, 22, 2, 'K'); P(6, 6, 4, 2, 'W'); });
-  chauve(10 + gx + Math.sin(t * 2) * 8, 52, Math.floor(t * 9) % 2);
-  objet(204 + dx, 36, 28, 56, () => { P(0, 0, 28, 52, 'k'); P(0, 0, 28, 2, 'K'); P(3, 4, 22, 44, 'x'); P(13, 4, 2, 44, 'k'); P(3, 24, 22, 2, 'k'); P(-0, 52, 28, 4, 'K');
-    if (frac(t / 1.0) < .82 && lt > .5) { P(6, 12, 2, 3, 'Y'); P(10, 12, 2, 3, 'Y'); } if (frac(t / 1.0 + .5) < .8 && lt > .9) { P(17, 34, 2, 3, 'L'); P(21, 34, 2, 3, 'L'); } });
-}
-
-// ---- Tableau 4 : le tir spatial -----------------------------------------------------------------------------------
+// ---- Tableau : le tir spatial --------------------------------------------------------------------------------------
+function drone(x, y, i) { objet(x, y, 12, 10, () => { P(0, 0, 12, 10, ['V', 'R', 'T', 'o'][i % 4]); P(0, 8, 12, 2, 'x'); P(10, 0, 2, 10, ['v', 'r', 't', 'y'][i % 4]); P(1, 1, 4, 1, 'W'); P(3, 3, 6, 4, 'x'); P(4, 4, 2, 2, 'M'); P(7, 4, 1, 2, 'M'); }); }
 function espace(lt, t) {
-  motif('n', t); grandeForme('etoile', lt, t, 'n'); coeurs(lt, t); score(lt, 400 + Math.max(0, Math.floor((lt - .7) / .4) + 1) * 50);
+  const DR = [[.25, 0], [.65, 1], [1.05, 0], [1.45, 1], [2, 0], [2.2, 1], [2.4, 0], [2.6, 1], [2.8, 0], [3.1, 1], [3.3, 0], [3.5, 1]], VOL = .75, TP = 3.3, TA = 3.9, TB = 5.05;
+  motif('n', t); grandeForme('etoile', lt, t, 'n'); coeurs(lt, t); score(lt, 4000 + 50 * DR.filter((d) => lt >= d[0] + VOL).length + 1000 * (lt >= TB));
   P(0, SOL, VW, 29, 'x'); P(0, SOL, VW, 1, 'V');
   for (let i = 0; i < 40; i++) { const v = 40 + (i % 3) * 70, x = ((hasard(i) * 250 - t * v) % 250 + 250) % 250 - 5; P(x, SOL + 2 + Math.floor(hasard(i + 50) * 26), 1 + (i % 3) * 2, 1, ['D', 'k', 'W'][i % 3]); }
-  const vy = PIED - 16 + Math.round(Math.sin(t * 5) * 3) + cache(lt), vx = 30;
+  const vy = PIED - 16 + Math.round(Math.sin(t * 5) * 3) + cache(lt), vx = 30, double = lt >= TP;
+  const bx = 246 - outCubic(pr(lt, TA, .6)) * 54, by = SOL + 3 + Math.round(Math.sin(t * 3) * 2);
   objet(vx - 7, vy + 3, 8, 6, () => { const l = 4 + (Math.floor(t * 20) % 2) * 3; P(8 - l, 1, l, 4, 'o'); P(8 - l + 2, 2, l - 2, 2, 'Y'); });
   objet(vx, vy, 24, 12, () => { P(4, 0, 6, 3, 'M'); P(4, 9, 6, 3, 'M'); P(2, 2, 16, 8, 'K'); P(0, 4, 22, 4, 'K'); P(18, 5, 6, 2, 'K'); P(2, 8, 16, 2, 'k'); P(9, 3, 8, 6, 'c'); P(10, 4, 6, 4, 'C'); P(11, 4, 2, 1, 'W'); P(2, 2, 6, 1, 'W'); });
-  for (let i = 0; i < 8; i++) { const age = lt - i * .25 - .2; if (age > 0 && age < .5) { P(vx + 25 + age * 240, vy + 5, 6, 2, 'x'); P(vx + 26 + age * 240, vy + 5, 5, 1, 'Y'); } }
-  for (let i = 0; i < 4; i++) {
-    const age = lt - .25 - i * .4, fin = .75, x = 246 - age * 130, y = SOL + 6 + (i % 2) * 11 + Math.round(Math.sin(t * 6 + i) * 2), xf = 246 - fin * 130;
-    if (age <= 0) continue;
-    if (age < fin) objet(x, y, 12, 10, () => { P(0, 0, 12, 10, ['V', 'R', 'T', 'o'][i]); P(0, 8, 12, 2, 'x'); P(10, 0, 2, 10, ['v', 'r', 't', 'y'][i]); P(1, 1, 4, 1, 'W'); P(3, 3, 6, 4, 'x'); P(4, 4, 2, 2, 'M'); P(7, 4, 1, 2, 'M'); });
-    else { debris(xf + 6, y + 5, (age - fin) / .45, [['V', 'R', 'T', 'o'][i], 'Y', 'W'], 12, i * 7 + 1); boum(xf + 6, y + 5, (age - fin) / .22); }
-  }
+  for (let i = 0; i < 22; i++) { const age = lt - i * .25 - .2, x = vx + 25 + age * 240; if (age > 0 && age < .5 && (lt < TA || lt >= TB || x < bx - 4)) for (const dy of double ? [2, 8] : [5]) { P(x, vy + dy, 6, 2, 'x'); P(x + 1, vy + dy, 5, 1, double ? 'C' : 'Y'); } }
+  DR.forEach(([dep, voie], i) => { const age = lt - dep, y = SOL + 6 + voie * 11, xf = 246 - VOL * 130;
+    if (age <= 0) return;
+    if (age < VOL) drone(246 - age * 130, y + Math.round(Math.sin(t * 6 + i) * 2), i);
+    else { debris(xf + 6, y + 5, (age - VOL) / .45, [['V', 'R', 'T', 'o'][i % 4], 'Y', 'W'], 12, i * 7 + 1); boum(xf + 6, y + 5, (age - VOL) / .22); } });
+  const pc = ph(lt, 2.75, TP - 2.75); if (pc >= 0) objet(150 - 100 * pc, SOL + 8 + (vy - SOL - 5) * pc, 8, 8, () => { P(0, 0, 8, 8, 'L'); P(3, 1, 2, 6, 'W'); P(1, 3, 6, 2, 'W'); });
+  etincelle(vx + 12, vy + 5, pr(lt, TP, .35), 'L');
+  if (lt >= TA && lt < TB) { const blanc = lt > TA + .5 && frac((lt - TA) / .25) < .3, c = blanc ? 'W' : 'V', c2 = blanc ? 'W' : 'v';
+    objet(bx, by, 26, 24, () => { P(2, 0, 22, 24, c); P(0, 4, 26, 16, c); P(2, 20, 22, 4, c2); P(22, 2, 2, 20, c2); P(4, 2, 8, 2, 'W'); P(4, 7, 14, 9, 'x'); P(6, 9, 6, 5, 'M'); P(7, 10, 2, 2, 'W'); P(14, 9, 2, 5, 'M'); P(8, 18, 10, 2, 'x'); P(0, 10, 3, 4, 'Y'); });
+  } else if (lt >= TB) { for (let k = 0; k < 3; k++) { debris(bx + 13 + (k - 1) * 8, SOL + 15, pr(lt, TB + k * .08, .7), ['V', 'R', 'Y', 'W', 'C'], 12, 91 + k * 13, 1.6); boum(bx + 13 + (k - 1) * 9, SOL + 15 + (k - 1) * 5, pr(lt, TB + k * .08, .25)); } gain(bx + 13, SOL + 2, pr(lt, TB + .1, .8), 1000); secoue(lt, TB); }
   const gx = -50 * glisse(lt), dx = 50 * glisse(lt, .1), n = bat(t) % 4;
   P(2 + gx, 62, 38, 2, 'y');
   objet(8 + gx, 48, 26, 26, () => { rond(13, 13, 12, 'R'); P(3, 8, 20, 3, 'r'); P(5, 17, 16, 2, 'r'); rond(8, 8, 2, 'W'); });
@@ -216,32 +319,66 @@ function espace(lt, t) {
   for (let i = 0; i < 3; i++) { const x = 212 + dx + (i - 1) * 9, y = 44 + i * 16 + Math.round(Math.sin(t * 4 + i * 2) * 3), r = 6 - i; objet(x - r, y - r, 2 * r + 1, 2 * r + 1, () => { rond(r, r, r, 'k'); rond(r - 1, r - 1, Math.max(1, r - 3), 'K'); P(r + 1, r + 1, 2, 2, 'D'); }); }
 }
 
-// ---- Tableau 5 : le combat ----------------------------------------------------------------------------------------
+// ---- Tableau : le casse-briques ------------------------------------------------------------------------------------
+function cassebriques(lt, t) {
+  const BAL = [[.4, 120, 103], [1.1, 44, 66], [1.8, 96, 103], [2.5, 196, 57], [3.2, 146, 103], [3.9, 44, 84], [4.6, 112, 103], [5.2, 196, 75], [5.75, 150, 103], [6.6, 70, 40]], TF = 4.6, TG = 5.2;
+  const pos = (u) => { if (u <= BAL[0][0]) return [BAL[0][1], BAL[0][2]]; for (let i = 1; i < BAL.length; i++) if (u < BAL[i][0]) { const p = (u - BAL[i - 1][0]) / (BAL[i][0] - BAL[i - 1][0]); return [BAL[i - 1][1] + (BAL[i][1] - BAL[i - 1][1]) * p, BAL[i - 1][2] + (BAL[i][2] - BAL[i - 1][2]) * p]; } return [70, 40]; };
+  const CLES = [[0, 120], [1.2, 120], [1.7, 96], [2.6, 96], [3.1, 146], [4, 146], [4.5, 112], [5.25, 112], [5.7, 150]], px = piste(lt, CLES), bouge = Math.abs(piste(lt + .05, CLES) - px) > .3, large = lt >= TF ? 20 : 14, feu = lt >= TF;
+  const CASSE = { G22: 1.1, D01: 2.5, G24: 3.9 }, COL = ['R', 'o', 'Y', 'L', 'C', 'W'], COL2 = ['r', 'y', 'y', 'l', 'c', 'K'];
+  for (let r = 2; r <= 4; r++) for (let c = 0; c < 3; c++) CASSE['D' + c + r] = TG + c * .06 + Math.abs(r - 3) * .05;
+  motif('V', t); grandeForme('losange', lt, t, 'V'); coeurs(lt, t); score(lt, 5000 + 50 * compte(lt, [1.1, 2.5, 3.9]) + 400 * (lt >= TG));
+  P(0, PIED - 1, VW, 1, 'x'); P(0, PIED, VW, 7, 'n'); P(0, PIED, VW, 1, 'C'); for (let i = 0; i < 15; i++) P(i * 16 + 4, PIED + 3, 8, 1, 'N');
+  const gx = -50 * glisse(lt), dx = 50 * glisse(lt, .1);
+  for (const cote of ['G', 'D']) for (let r = 0; r < 6; r++) for (let c = 0; c < 3; c++) {
+    const x = (cote === 'G' ? 4 + gx : 198 + dx) + c * 13, y = 44 + r * 9, td = CASSE[cote + c + r];
+    if (td === undefined || lt < td) brique(x, y, COL[r], COL2[r]); else { debris(x + 6, y + 4, pr(lt, td, .5), [COL[r], 'W'], 6, r * 11 + c * 5 + (cote === 'G' ? 0 : 50), 1.1); boum(x + 6, y + 4, pr(lt, td, .2)); } }
+  const pc = ph(lt, 3.9, .7); if (pc >= 0) objet(40 + 67 * pc, 86 + 13 * pc, 10, 6, () => { P(0, 0, 10, 6, 'L'); P(4, 0, 2, 6, 'W'); P(1, 1, 2, 1, 'W'); });
+  heros(px - 8, PIED - 16 + cache(lt) - (bouge ? Math.floor(lt * 8) % 2 : 0), { pas: bouge ? Math.floor(lt * 8) % 2 : 0, bouche: feu });
+  objet(px - large, PIED - 22 + cache(lt), 2 * large, 4, () => { P(0, 0, 2 * large, 4, 'W'); P(0, 0, 4, 4, feu ? 'o' : 'C'); P(2 * large - 4, 0, 4, 4, feu ? 'o' : 'C'); P(4, 3, 2 * large - 8, 1, 'K'); });
+  etincelle(px, PIED - 24, pr(lt, TF, .3), 'L');
+  for (const T of [1.8, 3.2, 4.6, 5.75]) etincelle(pos(T)[0], 102, pr(lt, T, .22), 'W');
+  if (lt > .15) { for (let k = 3; k >= 1; k--) { const [qx, qy] = pos(lt - k * .035); P(qx - 2, qy - 2, 4, 4, 'x'); P(qx - 1, qy - 1, 2, 2, feu ? ['Y', 'o', 'M'][k - 1] : 'k'); }
+    const [ex, ey] = pos(lt); objet(ex - 2, ey - 2, 4, 4, () => P(0, 0, 4, 4, feu ? 'Y' : 'W')); }
+  gain(48, 60, pr(lt, 1.15, .7), 50); gain(192, 51, pr(lt, 2.55, .7), 50); gain(48, 78, pr(lt, 3.95, .7), 50); gain(206, 62, pr(lt, TG + .1, .8), 400); secoue(lt, TG);
+}
+
+// ---- Tableau : le combat -------------------------------------------------------------------------------------------
 function banniere(x, y, c, c2, penche) { objet(x, y, 24, 48, () => { P(0, 0, 24, 3, 'K'); P(3 + penche, 3, 18, 40, c); P(3 + penche, 3, 3, 40, c2); for (let i = 0; i < 5; i++) P(3 + penche + i * 4, 43, 2, 2 + (i % 2) * 3, c); S(['...Y...', '..YYY..', 'YYYYYYY', '.YYYYY.', '.YY.YY.', 'YY...YY'], 9 + penche, 16); }); }
 function combat(lt, t) {
   motif('r', t); grandeForme('croix', lt, t, 'r');
   P(0, SOL, VW, 8, 'e'); for (let i = 0; i < 16; i++) { const x = 7 + i * 15, y = SOL + 7 - ((i + bat(t)) % 2) * 2; rond(x, y, 5, ['V', 'B', 'T', 'o', 'L'][i % 5]); P(x - 5, y + 4, 11, 4, 'x'); }
   P(0, SOL + 9, VW, 20, 'E'); P(0, SOL + 9, VW, 1, 'y'); for (let y = SOL + 15; y < VH; y += 6) P(0, y, VW, 1, 'e'); for (let i = 0; i < 10; i++) P(i * 26 + (i % 2) * 9, SOL + 9, 1, 20, 'e');
-  // Chorégraphie : face à face, direct du héros (0,35 s), riposte esquivée (0,65 s), uppercut sauté (0,95 s) qui envoie
-  // le rival dans les briques, puis victoire (1,5 s). Le volet suivant ne commence qu'après l'uppercut.
-  const n = lt < .35 ? 0 : lt < .65 ? 1 : lt < .95 ? 2 : lt < 1.5 ? 3 : 4, f = n === 1 ? (lt - .35) / .3 : n === 2 ? (lt - .65) / .3 : n === 3 ? (lt - .95) / .55 : 0;
-  const direct = n === 1 ? 1 - pr(f, 0, .5) : 0, riposte = n === 2 ? 1 - pr(f, 0, .5) : 0, esquive = n === 2 ? Math.sin(Math.PI * pr(f, 0, .8)) : 0;
-  const up = n === 3 ? pr(f, 0, .32) : 0, monte = n === 3 ? Math.sin(Math.PI * pr(f, 0, .95)) : 0, joie = n === 4 ? Math.abs(Math.sin((lt - 1.5) * Math.PI * 4)) : 0;
-  const x1 = 86 + direct * 7 - esquive * 8 + (n === 3 ? outCubic(up) * 12 : n === 4 ? 12 : 0), y1 = PIED - 16 - monte * 36 - joie * 9 + cache(lt) - (n < 3 ? bat(t * 2) % 2 : 0);
-  const ko = n === 3 ? pr(f, .12, .85) : n === 4 ? 1 : 0, x2 = 122 + (n === 1 ? direct * 5 : 0) - riposte * 9 + ko * 62, y2 = PIED - 16 - Math.sin(Math.PI * cl(ko * 1.15)) * 44 + cache(lt) - (n < 3 ? (bat(t * 2) + 1) % 2 : 0);
-  const casse = (n === 3 && f > .5) || n === 4;
-  for (let j = 0; j < 4; j++) for (let i = 0; i < 2; i++) { const bx = 190 + i * 13 + (j % 2) * 3, by = PIED - 9 - j * 9;
-    if (!casse) brique(bx, by, ['Y', 'C', 'L', 'R'][(i + j) % 4], ['y', 'c', 'l', 'r'][(i + j) % 4]);
-    else if (n === 3) debris(bx + 6, by + 4, pr(f, .5, .5), [['Y', 'C', 'L', 'R'][(i + j) % 4], 'W'], 4, j * 9 + i * 31, 1.3); }
-  if (n === 3 && casse) boum(200, PIED - 22, pr(f, .5, .22));
-  if (n === 3 && monte > .15 && f < .55) for (let k = 3; k >= 1; k--) { const m = Math.sin(Math.PI * cl(pr(f, 0, .95) - k * .05)); P(x1 - k * 3, PIED - 16 - m * 36, 16, 14, 'x'); P(x1 - k * 3 + 1, PIED - 15 - m * 36, 14, 12, ['C', 'c', 'B'][k - 1]); }
-  if (n === 3 && f < .6) { const h = Math.round(monte * 32); P(x1 + 13, PIED - h, 5, h, 'x'); P(x1 + 14, PIED - h, 3, h, 'o'); P(x1 + 15, PIED - h, 1, h, 'Y'); }
-  heros(x1, y1, { pas: n % 2, gant: ['M', 'm'], avant: n === 1 ? [Math.round(direct * 6), 0] : n === 3 ? [-2, -Math.round(12 * Math.min(1, up * 2))] : n === 4 ? [-2, -Math.round(10 * joie)] : [0, 0], vol: (n === 3 && monte > .1) || joie > .2, bouche: n >= 3 });
-  heros(x2, y2, { couleur: ['C', 'W', 'c'], regard: -1, yeux: n >= 3 && (n === 4 || f > .12) ? 'k' : 'c', joue: 'B', pas: (n + 1) % 2, gant: ['Y', 'y'], avant: [Math.round(riposte * 6), 0], vol: n === 3 && f > .12, bouche: n >= 3 });
-  if (n === 4) for (let i = 0; i < 3; i++) { const a = t * 8 + i * 2.1; P(x2 + 7 + Math.cos(a) * 9 - 1, y2 - 6 + Math.sin(a) * 2 - 1, 4, 4, 'x'); P(x2 + 7 + Math.cos(a) * 9, y2 - 6 + Math.sin(a) * 2, 2, 2, 'Y'); }
-  if (n === 1) { boum(114, PIED - 9, pr(f, 0, .5)); debris(114, PIED - 9, pr(f, 0, .6), ['Y', 'W'], 5, 77, .6); }
-  if (n === 3) { boum(x1 + 18, PIED - 20, pr(f, .08, .3)); debris(x1 + 18, PIED - 20, pr(f, .08, .5), ['Y', 'o', 'W'], 9, 55); }
-  const vie = n < 1 ? 1 : n < 3 || (n === 3 && f < .12) ? .66 : .12, y = 5 - glisse(lt) * 24;
+  // Chorégraphie : direct (0,7 s), riposte esquivée (1,2), brique lancée et brisée d'un direct (2,1), ruée et doublé (2,5 et 2,75),
+  // attaque sautée esquivée (3,2 à 3,6), étoile lancée (3,95 à 4,25), ruée et uppercut sauté (4,5), le rival finit dans les briques.
+  const tape = (T) => (lt >= T - .04 && lt < T + .22 ? 1 - pr(lt, T, .22) : 0);
+  const TU = 4.5, TK = TU + .4, ko = pr(lt, TU + .03, .5), fini = lt >= 5.05, SAUT = [[TU - .05, .6, 36]];
+  const monte = saut(lt, SAUT), joie = fini ? Math.abs(Math.sin((lt - 5.05) * Math.PI * 4)) : 0, garde = lt < TU - .15;
+  const x1 = piste(lt, [[0, 86], [.66, 86], [.72, 93], [1, 86], [1.15, 86], [1.3, 76], [1.6, 84], [2.4, 84], [2.5, 126], [2.7, 126], [2.78, 134], [3.2, 134], [3.5, 90], [4.38, 90], [4.5, 140]]);
+  const x2 = lt >= TU + .03 ? 158 + ko * 30 : piste(lt, [[0, 122], [.7, 122], [.78, 128], [1.05, 122], [1.15, 122], [1.24, 112], [1.45, 124], [1.62, 150], [2.5, 150], [2.58, 158], [2.75, 158], [2.83, 168], [3.2, 168], [3.6, 130], [3.62, 130], [3.9, 152], [4.25, 152], [4.33, 158]]);
+  const y1 = PIED - 16 - monte - joie * 9 + cache(lt) - (garde ? bat(t * 2) % 2 : 0);
+  const y2 = PIED - 16 - saut(lt, [[3.2, .4, 26]]) - (ko > 0 ? Math.sin(Math.PI * cl(ko * 1.15)) * 44 : 0) + cache(lt) - (garde ? (bat(t * 2) + 1) % 2 : 0);
+  for (let j = 0; j < 4; j++) for (let i = 0; i < 2; i++) { const bx = 190 + i * 13 + (j % 2) * 3, by = PIED - 9 - j * 9, c = ['Y', 'C', 'L', 'R'][(i + j) % 4];
+    if (lt < TK) brique(bx, by, c, ['y', 'c', 'l', 'r'][(i + j) % 4]); else debris(bx + 6, by + 4, pr(lt, TK, .5), [c, 'W'], 4, j * 9 + i * 31, 1.3); }
+  boum(200, PIED - 22, pr(lt, TK, .22));
+  const pv = ph(lt, 1.8, .3);
+  if (pv >= 0) brique(140 - 34 * pv, PIED - 28 + 14 * pv - Math.sin(Math.PI * pv) * 6, 'C', 'c');
+  else if (lt >= 2.1) { debris(112, PIED - 10, pr(lt, 2.1, .5), ['C', 'c', 'W'], 10, 17, 1.1); boum(112, PIED - 10, pr(lt, 2.1, .22)); }
+  debris(136, PIED - 2, pr(lt, 3.6, .35), ['W', 'K'], 6, 5, .5);
+  if (ph(lt, 2.4, .14) >= 0 || ph(lt, 4.38, .14) >= 0) trainee(x1, PIED - 16, 7);
+  if (monte > 5 && lt < TU + .3) for (let k = 3; k >= 1; k--) { const m = saut(lt - k * .03, SAUT); P(x1 - k * 3, PIED - 16 - m, 16, 14, 'x'); P(x1 - k * 3 + 1, PIED - 15 - m, 14, 12, ['C', 'c', 'B'][k - 1]); }
+  if (lt >= TU - .05 && lt < TU + .3) { const hh = Math.round(monte * .9); P(x1 + 13, PIED - hh, 5, hh, 'x'); P(x1 + 14, PIED - hh, 3, hh, 'o'); P(x1 + 15, PIED - hh, 1, hh, 'Y'); }
+  const direct = Math.max(tape(.7), tape(2.1), tape(2.5), tape(2.75), tape(3.95)), arme = ph(lt, 3.8, .13) >= 0, up = pr(lt, TU - .05, .2);
+  const av1 = lt >= TU - .05 && lt < TU + .5 ? [-2, -Math.round(12 * Math.min(1, up * 2))] : fini ? [-2, -Math.round(10 * joie)] : arme ? [-4, 0] : [Math.round(direct * 6), 0];
+  heros(x1, y1, { pas: Math.floor(lt * 4) % 2, gant: ['M', 'm'], avant: av1, vol: monte > 4 || joie > .2, bouche: lt >= TU - .05 });
+  const lance = ph(lt, 1.62, .18) >= 0, sonne = (lt >= 4.25 && lt < 4.4) || lt >= TU + .03;
+  heros(x2, y2, { couleur: ['C', 'W', 'c'], regard: -1, yeux: sonne ? 'k' : 'c', joue: 'B', pas: Math.floor(lt * 4 + .5) % 2, gant: ['Y', 'y'], avant: lance ? [0, -8] : [Math.round(Math.max(tape(1.2), tape(1.8)) * 6), 0], vol: (lt > 3.2 && lt < 3.6) || (ko > 0 && ko < 1), bouche: sonne });
+  const pj = ph(lt, 3.95, .3);
+  if (pj >= 0) { const ex = x1 + 22 + (146 - x1 - 22) * pj; for (let k = 1; k <= 3; k++) { P(ex - k * 5 + 2, PIED - 11, 4, 4, 'x'); P(ex - k * 5 + 3, PIED - 10, 2, 2, ['W', 'C', 'c'][k - 1]); } etoile(ex, PIED - 14, 'C'); }
+  if (fini) for (let i = 0; i < 3; i++) { const a = t * 8 + i * 2.1; P(x2 + 7 + Math.cos(a) * 9 - 1, y2 - 6 + Math.sin(a) * 2 - 1, 4, 4, 'x'); P(x2 + 7 + Math.cos(a) * 9, y2 - 6 + Math.sin(a) * 2, 2, 2, 'Y'); }
+  for (const [T, x] of [[.7, 114], [2.5, 146], [2.75, 154]]) { boum(x, PIED - 9, pr(lt, T, .25)); debris(x, PIED - 9, pr(lt, T, .4), ['Y', 'W'], 5, 77, .6); }
+  boum(152, PIED - 10, pr(lt, 4.25, .25)); debris(152, PIED - 10, pr(lt, 4.25, .4), ['C', 'W'], 8, 33, .8);
+  boum(158, PIED - 20, pr(lt, TU, .3)); debris(158, PIED - 20, pr(lt, TU, .5), ['Y', 'o', 'W'], 9, 55); secoue(lt, TU);
+  const vie = [1, .8, .65, .5, .3, .04][compte(lt, [.7, 2.5, 2.75, 4.25, TU])], y = 5 - glisse(lt) * 24;
   objet(10, y, 92, 8, () => { P(0, 0, 92, 8, 'W'); P(2, 2, 88, 4, 'L'); P(2, 5, 88, 1, 'l'); });
   objet(138, y, 92, 8, () => { P(0, 0, 92, 8, 'W'); P(2, 2, 88, 4, 'm'); P(2, 2, 88 * vie, 4, 'Y'); P(2, 5, 88 * vie, 1, 'y'); });
   const chrono = String(99 - Math.floor(lt * 2));
@@ -270,26 +407,99 @@ function camp(lt, t, fond) {
   for (let i = 0; i < 6; i++) { const x = 206 + dx + hasard(i) * 26, y = 30 + hasard(i + 20) * 60, on = frac(t / 2.5 + hasard(i + 40)) < .6; if (on) etoile(x, y, i % 2 ? 'W' : 'Y'); else { P(x + 3, y + 3, 3, 3, 'x'); P(x + 4, y + 4, 1, 1, 'W'); } }
 }
 
+// ---- Pause : la pêche ----------------------------------------------------------------------------------------------
+function poisson(x, y, c, c2) { objet(x, y, 12, 7, () => { P(3, 0, 7, 7, c); P(2, 1, 9, 5, c); P(0, 1, 2, 5, c2); P(1, 2, 2, 3, c2); P(9, 2, 1, 2, 'x'); P(4, 1, 3, 1, 'W'); P(4, 5, 4, 1, c2); }); }
+function peche(lt, t) {
+  const EAU = 118, PR = [[3.6, 'o', 'y'], [7.6, 'R', 'r']], HX = 124;
+  motif('t', t / 3); grandeForme('disque', lt, t / 4, 't'); coeursCalmes(lt, t);
+  P(100, EAU - 1, 140, 1, 'x'); P(100, EAU, 140, VH - EAU, 'c'); P(100, EAU, 140, 1, 'C');
+  for (let k = 0; k < 9; k++) P(104 + k * 16 + (Math.floor(t * 1.5) % 2) * 4, EAU + 4 + (k % 3) * 4, 5, 1, 'C');
+  objet(184, EAU + 6, 10, 4, () => { P(0, 0, 10, 4, 'l'); P(1, 0, 4, 1, 'L'); P(6, 1, 2, 2, 'R'); });
+  P(0, SOL - 1, 101, 1, 'x'); P(0, SOL, 100, 29, 'f'); P(0, SOL, 100, 2, 'l'); P(100, SOL - 1, 1, 30, 'x'); for (let i = 0; i < 8; i++) { P(i * 13 + 4, SOL - 1, 2, 2, 'l'); P(i * 12 + 6, SOL + 9 + (i % 3) * 5, 4, 1, 'l'); }
+  for (const x of [108, 140]) { P(x - 1, 115, 4, 14, 'x'); P(x, 115, 2, 13, 'e'); }
+  objet(96, 112, 52, 4, () => { P(0, 0, 52, 4, 'E'); P(0, 0, 52, 1, 'y'); for (let i = 1; i < 6; i++) P(i * 9, 1, 1, 3, 'e'); });
+  let mord = false, by = EAU - 3 + Math.round(Math.sin(t * 3));
+  const hors = PR.some(([T]) => lt >= T + .4 && lt < T + 1.5), pris = PR.filter(([T]) => lt >= T + 1.1).length;
+  for (let k = 0; k < pris; k++) { P(103 + k * 5, 100, 5, 5, 'x'); P(104 + k * 5, 101, 3, 4, PR[k][1]); }
+  objet(101, 104, 14, 8, () => { P(0, 1, 14, 7, 'E'); P(0, 1, 14, 1, 'y'); for (let i = 0; i < 4; i++) P(2 + i * 3, 3, 1, 4, 'e'); });
+  for (const [T, c, c2] of PR) {
+    if (ph(lt, T, .4) >= 0) { mord = true; by += 3; for (let k = 0; k < 2; k++) { const r = 3 + 6 * frac((lt - T) * 2.5 + k * .5); P(153 - r, EAU + 1, 2, 1, 'W'); P(153 + r, EAU + 1, 2, 1, 'W'); } }
+    const p = ph(lt, T + .4, .7);
+    if (p >= 0) poisson(147 - 43 * p, EAU - 6 - Math.sin(Math.PI * p) * 12 - 8 * p, c, c2);
+    debris(153, EAU, pr(lt, T + .4, .4), ['C', 'W'], 8, 31, .7); debris(153, EAU, pr(lt, T + 1.5, .3), ['C', 'W'], 5, 12, .4);
+  }
+  for (const T of [1.6, 6.1]) { const p = ph(lt, T, .7); if (p >= 0) poisson(196 + 16 * p, EAU - 3 - Math.sin(Math.PI * p) * 10, 'L', 'l'); debris(200, EAU, pr(lt, T, .3), ['C', 'W'], 5, 44, .4); debris(214, EAU, pr(lt, T + .65, .3), ['C', 'W'], 5, 45, .4); }
+  heros(HX, 96 + (!mord && !hors && Math.floor(t / 1.25) % 2 ? 1 : 0), { yeux: mord || hors ? 'o' : 'f', bouche: mord || hors });
+  objet(HX + 15, 97, 14, 8, () => { for (let k = 0; k < 7; k++) P(k * 2, 7 - k, 2, 1, 'E'); });
+  if (!hors) { P(153, 98, 1, by - 98, 'W'); objet(151, by, 5, 5, () => { P(1, 0, 3, 2, 'M'); P(0, 2, 5, 1, 'W'); P(1, 3, 3, 2, 'W'); }); }
+  const gx = -50 * glisse(lt), dx = 50 * glisse(lt, .1);
+  objet(10 + gx, 56, 28, 36, () => { P(12, 14, 4, 22, 'E'); P(14, 14, 2, 22, 'e'); P(0, 0, 28, 16, 'w'); P(0, 14, 28, 2, 'g'); P(8, 5, 10, 6, 'c'); P(7, 6, 12, 4, 'c'); P(19, 5, 3, 6, 'C'); P(10, 7, 1, 1, 'x'); });
+  nuage(204 + dx + Math.sin(t) * 2, 38); nuage(212 + dx - Math.sin(t) * 2, 62);
+  for (let i = 0; i < 2; i++) { const x = 208 + dx + i * 14 + Math.sin(t * 1.5 + i) * 4, y = 82 + i * 5, a = Math.floor(t * 4 + i) % 2; P(x - 1, y - 1, 7, 4, 'x'); P(x, y + (a ? 0 : 1), 2, 1, 'W'); P(x + 2, y + 1, 1, 1, 'W'); P(x + 3, y + (a ? 0 : 1), 2, 1, 'W'); }
+}
+
+// ---- Pause : le jardin ---------------------------------------------------------------------------------------------
+function jardin(lt, t) {
+  const PL = [64, 94, 124, 154, 184], T0 = 1.2, PASJ = 1.7, FL = ['R', 'Y', 'C', 'o', 'W'], cles = [[0, 20]];
+  PL.forEach((x, k) => cles.push([T0 + k * PASJ - .2, x - 24], [T0 + k * PASJ + .9, x - 24]));
+  motif('V', t / 3); grandeForme('etoile', lt, t / 4, 'V'); coeursCalmes(lt, t);
+  P(0, SOL - 1, VW, 1, 'x'); P(0, SOL, VW, 29, 'f'); P(0, SOL, VW, 2, 'l'); for (let i = 0; i < 20; i++) { P(i * 13 + 4, SOL - 1, 2, 2, 'l'); P(i * 17 + 9, SOL + 9 + (i % 3) * 4, 4, 1, 'l'); }
+  const hx = piste(lt, cles), bouge = Math.abs(piste(lt + .05, cles) - hx) > .3, pas = bouge ? Math.floor(lt * 8) % 2 : 0;
+  let arrose = false;
+  PL.forEach((x, k) => { const T = T0 + k * PASJ, g = pr(lt, T + .3, .9), ht = Math.round(12 * g), c = FL[k], sway = g >= 1 ? Math.round(Math.sin(t * 2 + k)) : 0;
+    P(x - 3, PIED - 3, 16, 6, 'x'); P(x - 2, PIED - 2, 14, 4, 'e'); P(x - 2, PIED - 2, 14, 1, 'E');
+    if (ph(lt, T, .7) >= 0) { arrose = true; for (let d = 0; d < 3; d++) P(x + 2 + d * 3, PIED - 13 + frac(lt * 4 + d * .33) * 10, 1, 2, 'C'); }
+    if (ht > 0) { P(x + 3, PIED - 3 - ht, 4, ht + 1, 'x'); P(x + 4, PIED - 2 - ht, 2, ht, 'l'); }
+    if (g > .5) { P(x + 1, PIED - 9, 3, 2, 'L'); P(x + 6, PIED - 7, 3, 2, 'L'); }
+    if (g >= 1) { objet(x + sway, PIED - 22, 10, 9, () => { P(3, 0, 4, 9, c); P(0, 3, 10, 3, c); P(1, 1, 8, 7, c); P(3, 3, 4, 3, c === 'Y' ? 'o' : 'Y'); P(2, 1, 2, 1, 'W'); }); etincelle(x + 4, PIED - 18, pr(lt, T + 1.2, .35), 'W'); } });
+  heros(hx, PIED - 16 + cache(lt) - pas, { pas, bouche: arrose });
+  objet(hx + 15, PIED - 13 + (arrose ? 2 : 0) + cache(lt), 10, 7, () => { P(0, 1, 6, 6, 'C'); P(0, 5, 6, 2, 'c'); P(6, 2 + (arrose ? 1 : 0), 4, 2, 'C'); P(1, 0, 4, 1, 'K'); P(1, 2, 2, 1, 'W'); });
+  const gx = -50 * glisse(lt), dx = 50 * glisse(lt, .1), vent = Math.round(Math.sin(t * 1.5));
+  objet(8 + gx, 42, 32, 50, () => { P(14, 22, 4, 28, 'l'); P(6, 32, 8, 4, 'L'); P(18, 38, 8, 4, 'L'); rond(16 + vent, 12, 11, 'Y'); rond(16 + vent, 12, 6, 'E'); P(13 + vent, 9, 2, 2, 'e'); P(17 + vent, 13, 2, 2, 'e'); P(9 + vent, 5, 3, 2, 'W'); });
+  const tour = Math.floor(t * 3) % 2;
+  objet(204 + dx, 38, 30, 54, () => { P(7, 24, 16, 30, 'w'); P(9, 18, 12, 6, 'w'); P(19, 24, 4, 30, 'g'); P(8, 14, 14, 4, 'M'); P(12, 44, 6, 10, 'E'); P(12, 30, 4, 4, 'c');
+    if (tour) { P(14, 1, 2, 26, 'K'); P(2, 13, 26, 2, 'K'); } else for (let i = -11; i <= 11; i++) { P(15 + i * .8, 14 + i * .8, 2, 2, 'K'); P(15 + i * .8, 14 - i * .8, 2, 2, 'K'); } P(13, 12, 4, 4, 'x'); });
+}
+
 // ---- Fin : l'arrivée ----------------------------------------------------------------------------------------------
-function arrivee(lt, t, fond, fete) {
+function arrivee(lt, t, fond, fete, d) {
   motif(fond, t); grandeForme(fete ? 'etoile' : 'disque', lt, t / 4, fond);
   for (let i = 0; i < 4; i++) { const p = frac(t / 2.5 + i * .25), e = p < .2 ? p / .2 : 1 - pr(p, .6, .4); if (e > .5) etoile(66 + i * 34, 5 + (i % 2) * 3, i % 2 ? 'W' : 'Y'); }
   P(0, SOL, VW, 29, 'l'); P(0, SOL, VW, 3, 'L'); P(0, SOL + 3, VW, 1, 'f'); P(0, SOL + 13, VW, 9, 'y'); P(0, SOL + 13, VW, 1, 'E'); P(0, SOL + 22, VW, 1, 'E');
   for (let i = 0; i < 16; i++) P(((i * 31 + 7 - (fete ? 0 : t * 28)) % 260 + 260) % 260 - 10, SOL + 16 + (i % 3) * 2, 3, 1, 'E');
-  const fx = fete ? 140 : 140 + (5 - lt) * 26, agite = Math.floor(t / (BAT / 2)) % 2;
+  const fx = fete ? 140 : 140 + (d - lt) * 26, agite = Math.floor(t / (BAT / 2)) % 2;
   objet(fx, PIED - 44, 22, 44, () => { P(0, 0, 3, 44, 'K'); P(3, 1, 16, 5, 'M'); P(3 + agite, 6, 15, 5, 'M'); P(3, 11, 11 + agite * 2, 4, 'M'); P(3, 13, 9, 2, 'm'); P(4, 2, 4, 1, 'W'); });
   if (fete) {
     const s = Math.abs(Math.sin(t / BAT * Math.PI)) * 14; heros(112, PIED - 16 - s, { pas: bat(t) % 2, vol: s > 2, bouche: true });
     for (let i = 0; i < 16; i++) { const p = frac(t / 1.25 + hasard(i)), x = 90 + hasard(i + 5) * 80, y = SOL - 40 + p * 60; P(x - 1, y - 1, 4, 4, 'x'); P(x, y, 2, 2, ['R', 'Y', 'L', 'C'][i % 4]); }
   } else heros(92, PIED - 16 - (Math.floor(lt * 6) % 2), { pas: Math.floor(lt * 6) % 2 });
   const gx = -50 * glisse(lt), dx = 50 * glisse(lt, .1), LARG = [30, 18, 24, 0, 30, 22, 14, 26, 0, 20];
-  if (!fete) for (const [cx, dec] of [[6 + gx, 0], [204 + dx, 3]]) for (let k = -1; k < 20; k++) { const i = (((k + dec) % 10) + 10) % 10, y = k * 8 - frac(t / DUREE) * 80 + 4; if (LARG[i] && y > 22 && y < 96) { P(cx - 1, y - 1, LARG[i] + 2, 5, 'x'); P(cx, y, LARG[i], 3, i % 5 === 0 ? 'Y' : i % 3 === 0 ? 'C' : 'W'); } }
+  if (!fete) for (const [cx, dec] of [[6 + gx, 0], [204 + dx, 3]]) for (let k = -1; k < 20; k++) { const i = (((k + dec) % 10) + 10) % 10, y = k * 8 - (lt * 8) % 80 + 4; if (LARG[i] && y > 22 && y < 96) { P(cx - 1, y - 1, LARG[i] + 2, 5, 'x'); P(cx, y, LARG[i], 3, i % 5 === 0 ? 'Y' : i % 3 === 0 ? 'C' : 'W'); } }
   else {
     objet(10 + gx, 48 - Math.round(2 * coup(t)), 22, 22, () => { P(3, 0, 16, 12, 'Y'); P(0, 2, 22, 6, 'Y'); P(3, 2, 16, 6, 'Y'); P(1, 3, 1, 4, 'x'); P(20, 3, 1, 4, 'x'); P(5, 12, 12, 2, 'y'); P(9, 14, 4, 4, 'y'); P(5, 18, 12, 4, 'E'); P(5, 1, 2, 8, 'W'); });
     objet(8 + gx, 70, 26, 24, () => { P(0, 0, 26, 5, 'K'); P(3, 5, 20, 19, 'k'); P(0, 0, 26, 1, 'W'); P(3, 21, 20, 3, 'D'); });
     etincelle(21 + gx, 44, frac(t / 1), 'W');
     for (let i = 0; i < 3; i++) { const p = frac(t / 1.25 + i * .37), x = 212 + dx + (i - 1) * 9, y = 40 + i * 18; if (p < .25) { P(x - 1, y + 36 * (1 - p / .25), 3, 5, 'x'); P(x, y + 1 + 36 * (1 - p / .25), 1, 3, 'W'); } else { debris(x, y, (p - .25) / .7, [['R', 'Y', 'L'][i], 'W'], 10, i * 13, .8); } }
   }
+}
+
+// ---- Fin : le podium et le décompte des bonus ----------------------------------------------------------------------
+function marche(x, h, n) { objet(x, PIED - h, 24, h, () => { P(0, 0, 24, h, 'K'); P(0, 0, 24, 1, 'W'); P(21, 1, 3, h - 1, 'k'); const b = CHIFFRES[n], oy = Math.max(1, Math.floor((h - 5) / 2)); for (let j = 0; j < 5; j++) for (let i = 0; i < 3; i++) if (b[j * 3 + i] === '1') P(10 + i, oy + j, 1, 1, 'x'); }); }
+function podium(lt, t) {
+  const T3 = 1, T2 = 2, T1 = 3, fete = lt >= T1 + .3, hop = (k) => (fete ? Math.abs(Math.sin((t / BAT + k * .33) * Math.PI)) * 5 : 0);
+  motif('r', t / 2); grandeForme('etoile', lt, t / 4, 'r'); coeursCalmes(lt, t);
+  P(0, PIED - 1, VW, 1, 'x'); P(0, PIED, VW, 7, 'E'); P(0, PIED, VW, 1, 'y'); for (let i = 0; i < 10; i++) P(i * 26 + 9, PIED + 1, 1, 6, 'e');
+  marche(84, 10, 2); marche(108, 16, 1); marche(132, 6, 3);
+  if (lt >= T3) { gelee(138, PIED - 16 - saut(lt, [[T3, .3, 6]]) - hop(2), 'L', 'l'); etincelle(144, PIED - 12, pr(lt, T3, .3), 'W'); }
+  if (lt >= T2) { const h = saut(lt, [[T2, .3, 6]]) + hop(1); heros(88, PIED - 26 - h, { couleur: ['C', 'W', 'c'], joue: 'B', vol: h > 2 }); etincelle(96, PIED - 20, pr(lt, T2, .3), 'W'); }
+  if (lt >= T1) { const h = saut(lt, [[T1, .35, 8]]) + hop(0); heros(112, PIED - 32 - h, { bouche: true, vol: h > 2 }); etincelle(120, PIED - 26, pr(lt, T1, .3), 'Y'); }
+  if (fete) for (let i = 0; i < 16; i++) { const p = frac(t / 1.25 + hasard(i)), x = 70 + hasard(i + 5) * 100, y = SOL - 30 + p * 50; P(x - 1, y - 1, 4, 4, 'x'); P(x, y, 2, 2, ['Y', 'L', 'C', 'W'][i % 4]); }
+  const gx = -50 * glisse(lt), dx = 50 * glisse(lt, .1);
+  [[128, 4.2], [3, 5.2], [45, 6.2]].forEach(([v, dep], r) => { const y = 40 + r * 17, n = Math.round(v * pr(lt, dep, .9));
+    if (r === 0) piece(10 + gx, y + 5, t); else if (r === 1) coeur(5 + gx, y + 1); else etoile(5 + gx, y);
+    nombre(20 + gx, y, String(n).padStart(3, '0'), lt >= dep + .9 ? 'Y' : 'W'); });
+  objet(208 + dx, 34 - Math.round(2 * coup(t)), 24, 34, () => { P(5, 0, 5, 12, 'M'); P(14, 0, 5, 12, 'B'); rond(12, 21, 11, 'Y'); rond(12, 21, 8, 'y'); S(['...Y...', '..YYY..', 'YYYYYYY', '.YYYYY.', '.YY.YY.', 'YY...YY'], 9, 18, false, { Y: 'W' }); });
+  nombre(199 + dx, 76, String(Math.round(9990 * pr(lt, 7.3, 1.2))).padStart(5, '0'), lt >= 8.5 && Math.floor(t * 6) % 2 ? 'W' : 'Y');
 }
 
 // ---- Volets (sur la grille de gros pixels) ------------------------------------------------------------------------
@@ -314,40 +524,40 @@ function mur(arrive, explose) {
   }
 }
 
-// ---- Montage -----------------------------------------------------------------------------------------------------
+// ---- Montage -------------------------------------------------------------------------------------------------------
 const ECRANS = {
   starting: {
-    scenes: [{ d: 2, fond: 'v', f: donjon }, { d: 2, fond: 'B', f: aventure }, { d: 2, fond: 'U', f: manoir }, { d: 2, fond: 'n', f: espace }, { d: 2, fond: 'r', f: combat }],
-    volets: [['escalier', 'Y'], ['mur'], ['damier', 'L'], ['iris', 'C'], ['mur']],
+    scenes: [{ d: 6, fond: 'v', f: donjon }, { d: 6, fond: 't', f: plateforme }, { d: 6, fond: 'U', f: manoir }, { d: 6, fond: 'O', f: course },
+      { d: 6, fond: 'B', f: aventure }, { d: 6, fond: 'n', f: espace }, { d: 6, fond: 'V', f: cassebriques }, { d: 6, fond: 'r', f: combat }],
+    volets: [['escalier', 'Y'], ['mur'], ['damier', 'C'], ['stores', 'L'], ['iris', 'Y'], ['rideau', 'R'], ['iris', 'C'], ['mur']],
     textes: { titre: 'Le direct commence bientôt', compte: '05:00', sous: 'Bienvenue' },
   },
   pause: {
-    scenes: [{ d: 5, fond: 'b', f: (lt, t) => camp(lt, t, 'b') }, { d: 5, fond: 't', f: (lt, t) => camp(lt, t, 't') }],
-    volets: [['stores', 'L'], ['iris', 'Y']],
+    scenes: [{ d: 10, fond: 'b', f: (lt, t) => camp(lt, t, 'b') }, { d: 10, fond: 't', f: peche }, { d: 10, fond: 'V', f: jardin }],
+    volets: [['stores', 'L'], ['damier', 'C'], ['iris', 'Y']],
     textes: { titre: 'Pause', compte: '05:00', sous: 'Je reviens dans quelques minutes' },
   },
   ending: {
-    scenes: [{ d: 5, fond: 'B', f: (lt, t) => arrivee(lt, t, 'B', false) }, { d: 5, fond: 'V', f: (lt, t) => arrivee(lt, t, 'V', true) }],
-    volets: [['mur'], ['escalier', 'Y']],
+    scenes: [{ d: 10, fond: 'B', f: (lt, t) => arrivee(lt, t, 'B', false, 10) }, { d: 10, fond: 'r', f: podium }, { d: 10, fond: 'V', f: (lt, t) => arrivee(lt, t, 'V', true, 10) }],
+    volets: [['mur'], ['rideau', 'Y'], ['escalier', 'Y']],
     textes: { titre: 'Merci d’avoir regardé', compte: '', sous: 'À très bientôt' },
   },
 };
+for (const e of Object.values(ECRANS)) e.duree = e.scenes.reduce((s, sc) => s + sc.d, 0);
 
 function rendu(t, nom, avecTextes) {
   const E = ECRANS[nom], n = E.scenes.length;
-  t = ((t % DUREE) + DUREE) % DUREE;
+  t = ((t % E.duree) + E.duree) % E.duree;
   let i = 0, debut = 0;
   while (i < n - 1 && t >= debut + E.scenes[i].d) { debut += E.scenes[i].d; i++; }
   const sc = E.scenes[i], lt = t - debut, suivante = E.scenes[(i + 1) % n], prec = (i + n - 1) % n, fin = lt - sc.d;
-  G = g; P(0, 0, VW, VH, sc.fond);
+  G = g; choc = [0, 0]; P(0, 0, VW, VH, sc.fond);
   sc.f(lt, t);
   const v = E.volets[i], vp = E.volets[prec];
   if (v[0] === 'mur') { if (fin > -.5) mur(pr(fin, -.5, .45), 0); }
   else if (fin > -.42) { volet(v[0], pr(fin, -.42, .37), v[1]); volet(v[0], pr(fin, -.24, .37), suivante.fond); }
   if (vp[0] === 'mur') { if (lt < .45) mur(1, lt <= 0 ? 0 : lt / .45); }
   else if (lt < .13) { P(0, 0, VW, VH, vp[1]); volet(vp[0], pr(lt, -.24, .37), sc.fond); }
-  // Secousse de l'écran à l'impact de l'uppercut (tableau du combat).
-  const choc = nom === 'starting' && i === 4 && lt > 1.0 && lt < 1.18 ? [[2, 0], [-2, 1], [1, -1], [-1, 0], [0, 1]][Math.floor((lt - 1.0) * 30) % 5] : [0, 0];
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false;
   ctx.fillStyle = PAL[sc.fond]; ctx.fillRect(0, 0, W, H);
   ctx.drawImage(petit, 0, 0, VW, VH, choc[0] * 8, choc[1] * 8, W, H);
