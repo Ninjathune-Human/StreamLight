@@ -15,6 +15,7 @@ pub mod error;
 pub mod host;
 pub mod net;
 pub mod persist;
+pub mod theme_import;
 
 pub use crate::core::{
     AppCore, AppDeps, AppSettings, Clock, DEFAULT_BITRATE_KBPS, DEFAULT_CHAT_PORT, DEFAULT_INGEST_URL,

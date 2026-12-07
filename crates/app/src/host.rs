@@ -303,6 +303,14 @@ impl AppHost {
         Ok(self.core()?.list_themes())
     }
 
+    /// Commande `import_background { path }` : l'import (copie, décompression) tourne hors du fil asynchrone.
+    pub async fn import_background(&self, path: String) -> Result<crate::dto::ThemeDto, CommandError> {
+        let core = self.core()?;
+        tokio::task::spawn_blocking(move || core.import_background(std::path::Path::new(&path)))
+            .await
+            .map_err(|_| CommandError::new("import", "Import impossible : le traitement a été interrompu."))?
+    }
+
     /// Commande `list_music`.
     pub fn list_music(&self) -> Result<Vec<String>, CommandError> {
         Ok(self.core()?.list_music())

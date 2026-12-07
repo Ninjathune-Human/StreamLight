@@ -226,6 +226,10 @@ export interface Api {
   setMicrophone(name: string | null): Promise<void>;
   /** Commande `list_themes` -> ThemeInfo[] : thèmes livrés et thèmes de l'utilisateur (l'utilisateur prévaut). */
   listThemes(): Promise<ThemeInfo[]>;
+  /** Ouvre le dialogue natif de choix d'un fond (pack .zip, vidéo ou image) ; `null` si l'utilisateur annule. */
+  pickBackgroundFile(): Promise<string | null>;
+  /** Commande `import_background { path }` -> ThemeInfo : importe le pack, la vidéo ou l'image et rend le thème obtenu. */
+  importBackground(path: string): Promise<ThemeInfo>;
   /** Commande `list_music` -> noms de fichiers du dossier des musiques (wav, mp3, ogg, flac, m4a). */
   listMusic(): Promise<string[]>;
   /** Commande `open_music_folder` : ouvre le dossier des musiques dans l'explorateur (créé au besoin). */
@@ -261,7 +265,12 @@ export const CLOSE_REQUESTED_EVENT = 'fermeture-demandee';
 export interface TauriGlobal {
   core: { invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> };
   event?: { listen(name: string, handler: (e: unknown) => void): Promise<unknown> };
+  /** Plugin `tauri-plugin-dialog` : `open` rend le chemin choisi, ou `null` si le dialogue est annulé. */
+  dialog?: { open(options: { multiple: boolean; directory: boolean; filters: { name: string; extensions: string[] }[] }): Promise<string | string[] | null> };
 }
+
+/** Extensions acceptées par « Importer… » (mêmes que le côté Rust : crates/app/src/theme_import.rs). */
+export const BACKGROUND_EXTENSIONS = ['zip', 'mp4', 'webm', 'mov', 'mkv', 'png', 'jpg', 'jpeg', 'gif'];
 
 /**
  * Appelle `window.__TAURI__.core.invoke`, présent si `app.withGlobalTauri` vaut true.
@@ -296,6 +305,17 @@ export function tauriApi(tauri: TauriGlobal): Api {
     listMicrophones: () => call('list_microphones'),
     setMicrophone: (name) => call('set_microphone', { name }),
     listThemes: () => call('list_themes'),
+    pickBackgroundFile: async () => {
+      const dialog = tauri.dialog;
+      if (!dialog) throw new ApiError("Le choix d'un fichier n'est pas disponible ici.", 'dialogue');
+      try {
+        const picked = await dialog.open({ multiple: false, directory: false, filters: [{ name: 'Fonds (pack, vidéo, image)', extensions: BACKGROUND_EXTENSIONS }] });
+        return typeof picked === 'string' ? picked : null;
+      } catch (e) {
+        throw toError(e);
+      }
+    },
+    importBackground: (path) => call('import_background', { path }),
     listMusic: () => call('list_music'),
     openMusicFolder: () => call('open_music_folder'),
     getChatLayer: async () => normalizeChatLayer(await call<Partial<ChatLayer> | null>('get_chat_layer')),
@@ -376,6 +396,8 @@ export interface MockOptions {
   musicFiles?: string[];
   /** Tchat à l'antenne déjà affiché au démarrage. */
   chatShown?: boolean;
+  /** Import de fond simulé : `ok` (défaut), `refus` (message de refus) ou `annule` (dialogue annulé). */
+  importMode?: 'ok' | 'refus' | 'annule';
 }
 
 export interface MockApi extends Api {
@@ -471,6 +493,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   let previewDetached = false;
   let micChoice: string | null = null;
   let pauseMute = false;
+  const mockThemes: ThemeInfo[] = clone(MOCK_THEMES);
   let chatLayer: ChatLayer = { ...DEFAULT_CHAT_LAYER, shown: o.chatShown === true };
   const muted: Record<Channel, boolean> = { Mic: false, Desktop: false, Music: false };
   let mockLevels = { available: true, mic: 0.5, desktop: 0.25, music: 0.4 };
@@ -498,7 +521,19 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     },
     async listThemes() {
       log('list_themes');
-      return clone(MOCK_THEMES);
+      return clone(mockThemes);
+    },
+    async pickBackgroundFile() {
+      log('pick_background_file');
+      return o.importMode === 'annule' ? null : 'C:\\Fonds\\arcade.zip';
+    },
+    async importBackground(path) {
+      log('import_background', { path });
+      await wait();
+      if (o.importMode === 'refus') throw new ApiError('Pack refusé : le fichier « boucle.mp4 » est absent.', 'import');
+      const theme: ThemeInfo = { id: 'arcade', name: 'Arcade', posters: { starting: MOCK_POSTER, pause: MOCK_POSTER, ending: MOCK_POSTER } };
+      if (!mockThemes.some((t) => t.id === theme.id)) mockThemes.push(theme);
+      return clone(theme);
     },
     async listMusic() {
       log('list_music');
@@ -698,6 +733,7 @@ export function selectApi(): Api | null {
       sceneCount: q.get('scenes') ? Number(q.get('scenes')) : undefined,
       musicFiles: q.get('musiques') === 'aucune' ? [] : undefined,
       chatShown: q.get('tchat') === '1',
+      importMode: q.get('import') === 'refus' ? 'refus' : q.get('import') === 'annule' ? 'annule' : 'ok',
       pairingError: q.get('ipad') === 'erreur' ? 'Connexion à Twitch nécessaire : connectez-vous d\'abord.' : undefined,
       latencyMs: latency ? Number(latency) : 0,
     });

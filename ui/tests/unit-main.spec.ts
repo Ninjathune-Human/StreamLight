@@ -396,12 +396,13 @@ async function callEverything(api: ReturnType<typeof tauriApi>): Promise<void> {
   await api.openPreviewWindow();
   await api.closePreviewWindow();
   await api.quitAfterStop();
+  await api.importBackground('C:\\Fonds\\arcade.zip');
 }
 
 test.describe('tauriApi : noms de commandes et clés d\'arguments', () => {
   test('chaque commande appelée existe dans commands.rs, avec exactement les clés camelCase de ses paramètres', async () => {
     const contract = rustContract();
-    expect(contract.size).toBe(32);
+    expect(contract.size).toBe(33);
     const { tauri, log } = fakeTauri();
     await callEverything(tauriApi(tauri));
     expect(log.map((l) => l.cmd).sort()).toEqual([...contract.keys()].sort());
@@ -429,6 +430,22 @@ test.describe('tauriApi : noms de commandes et clés d\'arguments', () => {
     expect(n).toBe(1);
   });
 
+  test('pickBackgroundFile : chemin choisi, annulation, filtre des extensions, dialogue absent', async () => {
+    const seen: unknown[] = [];
+    let answer: string | string[] | null = 'C:\\Fonds\\arcade.zip';
+    const { tauri } = fakeTauri();
+    tauri.dialog = { open: async (o) => { seen.push(o); return answer; } };
+    const api = tauriApi(tauri);
+    expect(await api.pickBackgroundFile()).toBe('C:\\Fonds\\arcade.zip');
+    answer = null;
+    expect(await api.pickBackgroundFile()).toBeNull();
+    const opts = seen[0] as { multiple: boolean; directory: boolean; filters: { extensions: string[] }[] };
+    expect(opts.multiple).toBe(false);
+    expect(opts.directory).toBe(false);
+    expect(opts.filters[0]!.extensions).toEqual(['zip', 'mp4', 'webm', 'mov', 'mkv', 'png', 'jpg', 'jpeg', 'gif']);
+    await expect(tauriApi(fakeTauri().tauri).pickBackgroundFile()).rejects.toThrow();
+  });
+
   test('sans API d\'événements, onCloseRequested ne lève rien', async () => {
     const { tauri } = fakeTauri();
     expect(() => tauriApi(tauri).onCloseRequested(() => undefined)).not.toThrow();
@@ -439,7 +456,7 @@ test.describe('tauriApi : noms de commandes et clés d\'arguments', () => {
       permissions: (string | { identifier: string })[];
     };
     const ids = cap.permissions.map((p) => (typeof p === 'string' ? p : p.identifier)).sort();
-    expect(ids).toEqual(['core:event:allow-listen', 'core:event:allow-unlisten', 'opener:allow-open-url']);
+    expect(ids).toEqual(['core:event:allow-listen', 'core:event:allow-unlisten', 'dialog:allow-open', 'opener:allow-open-url']);
   });
 
   test('les valeurs passent telles quelles (scène, canal, volume, configuration)', async () => {

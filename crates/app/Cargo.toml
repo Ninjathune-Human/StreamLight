@@ -21,7 +21,10 @@ studio-core = { version = "0.1.0", path = "../core" }
 studio-engine = { version = "0.1.0", path = "../engine" }
 studio-twitch = { version = "0.1.0", path = "../twitch" }
 tokio = { version = "1", features = ["rt", "macros", "sync", "time", "net"] }
+# Lecture des packs de thème .zip (API lue dans les sources de la version 9.9.0 : ZipArchive::new, file_names, by_name).
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time", "io-util"] }
 wiremock = "0.6"
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }

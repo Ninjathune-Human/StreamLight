@@ -336,6 +336,11 @@ impl ObsEngine {
     }
 
     fn place(&self, item: &SourceItem, t: &studio_core::scene::Transform, mirror: bool) -> Result<(), EngineError> {
+        self.place_bounded(item, t, mirror, ObsBoundsType::ScaleInner)
+    }
+
+    /// Comme `place`, avec le mode de cadrage voulu (`Stretch` : l'image remplit la boîte, sans conserver ses proportions).
+    fn place_bounded(&self, item: &SourceItem, t: &studio_core::scene::Transform, mirror: bool, bounds: ObsBoundsType) -> Result<(), EngineError> {
         let (x, y, w, h) = to_canvas_rect(*t, CANVAS_W, CANVAS_H);
         let info = ObsTransformInfoBuilder::new()
             .set_pos(Vec2::new(x, y))
@@ -344,7 +349,7 @@ impl ObsEngine {
                 Vec2::new(sx, sy)
             })
             .set_bounds(Vec2::new(w, h))
-            .set_bounds_type(ObsBoundsType::ScaleInner)
+            .set_bounds_type(bounds)
             .set_alignment(ObsAlignment::LEFT | ObsAlignment::TOP)
             .build(CANVAS_W, CANVAS_H);
         item.set_transform_info(&info).map_err(backend)
@@ -746,14 +751,25 @@ impl ObsEngine {
         theme: &str,
         clip: &str,
     ) -> Result<(), EngineError> {
-        let video = self
-            .themes
-            .iter()
-            .find(|t| t.id == theme)
-            .and_then(|t| t.clips.get(clip))
-            .map(|c| c.video.clone())
-            .filter(|p| p.is_file());
+        let found = self.themes.iter().find(|t| t.id == theme).and_then(|t| t.clips.get(clip));
+        let is_image = found.is_some_and(|c| c.is_image());
+        let video = found.map(|c| c.video.clone()).filter(|p| p.is_file());
+        let mut stretch = false;
         let item = match video {
+            Some(path) if is_image => {
+                // Fond personnel en image : `image_source` (réglages comme ceux du tchat), étirée sur tout le cadre.
+                let mut settings = self.context.data().map_err(backend)?;
+                settings
+                    .bulk_update()
+                    .set_string("file", path.to_string_lossy().into_owned())
+                    .set_bool("unload", false)
+                    .set_bool("linear_alpha", false)
+                    .apply()
+                    .map_err(backend)?;
+                diag::info(&format!("scène « {key} » : fond image « {theme} / {clip} » ({})", path.display()));
+                stretch = true;
+                self.add_source(&mut slot.scene, SRC_IMAGE, name, Some(settings)).map_err(backend)?
+            }
             Some(path) => {
                 let mut settings = self.context.data().map_err(backend)?;
                 settings
@@ -784,7 +800,7 @@ impl ObsEngine {
                 self.add_source(&mut slot.scene, SRC_COLOR, name, Some(settings)).map_err(backend)?
             }
         };
-        self.place(&item, &it.transform, false)
+        self.place_bounded(&item, &it.transform, false, if stretch { ObsBoundsType::Stretch } else { ObsBoundsType::ScaleInner })
     }
 
     /// Choisit la caméra : la première caméra physique (Elgato Facecam d'abord), une caméra

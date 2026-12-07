@@ -14,13 +14,30 @@ use crate::scene::CLIPS;
 
 /// Poids maximal d'un fichier de thème (le contrôle `tools/themes/verifier.mjs` applique la même borne).
 pub const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
+/// Poids maximal du fichier d'un thème personnel (vidéo ou image libre importée par l'utilisateur).
+pub const MAX_PERSONAL_BYTES: u64 = 500 * 1024 * 1024;
 /// Taille maximale du manifeste.
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThemeClip {
+    /// Fichier du fond : vidéo (boucle) ou, pour un thème personnel, image.
     pub video: PathBuf,
-    pub poster: PathBuf,
+    /// Affiche (vignette du menu) ; facultative pour un thème personnel.
+    pub poster: Option<PathBuf>,
+}
+
+/// Extensions d'image acceptées comme fond.
+pub const IMAGE_EXTENSIONS: [&str; 4] = ["png", "jpg", "jpeg", "gif"];
+
+impl ThemeClip {
+    /// Vrai quand le fond est une image fixe (ou un GIF) plutôt qu'une vidéo, d'après l'extension du fichier.
+    pub fn is_image(&self) -> bool {
+        self.video
+            .extension()
+            .map(|e| e.to_string_lossy().to_ascii_lowercase())
+            .is_some_and(|e| IMAGE_EXTENSIONS.contains(&e.as_str()))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +46,8 @@ pub struct Theme {
     /// Nom en français.
     pub name: String,
     pub dir: PathBuf,
+    /// Thème créé par l'import d'un fichier libre : affiche facultative, borne de poids de 500 Mo.
+    pub personal: bool,
     pub clips: BTreeMap<String, ThemeClip>,
 }
 
@@ -40,7 +59,8 @@ struct Names {
 #[derive(Deserialize)]
 struct ClipFiles {
     video: String,
-    poster: String,
+    #[serde(default)]
+    poster: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -48,6 +68,8 @@ struct Manifest {
     schema: u32,
     id: String,
     name: Names,
+    #[serde(default)]
+    personal: bool,
     scenes: BTreeMap<String, ClipFiles>,
 }
 
@@ -86,7 +108,11 @@ pub fn load_theme(dir: &Path) -> Result<Theme, String> {
     let mut clips = BTreeMap::new();
     for clip in CLIPS {
         let files = m.scenes.get(clip).ok_or_else(|| format!("boucle « {clip} » absente"))?;
-        for name in [&files.video, &files.poster] {
+        if files.poster.is_none() && !m.personal {
+            return Err(format!("affiche de la boucle « {clip} » absente"));
+        }
+        let limit = if m.personal { MAX_PERSONAL_BYTES } else { MAX_FILE_BYTES };
+        for name in std::iter::once(&files.video).chain(files.poster.as_ref()) {
             if !is_plain_file_name(name) {
                 return Err(format!("nom de fichier « {name} » refusé"));
             }
@@ -94,13 +120,13 @@ pub fn load_theme(dir: &Path) -> Result<Theme, String> {
             if !meta.is_file() {
                 return Err(format!("« {name} » n'est pas un fichier"));
             }
-            if meta.len() > MAX_FILE_BYTES {
-                return Err(format!("fichier « {name} » trop lourd ({} octets, maximum {MAX_FILE_BYTES})", meta.len()));
+            if meta.len() > limit {
+                return Err(format!("fichier « {name} » trop lourd ({} octets, maximum {limit})", meta.len()));
             }
         }
-        clips.insert(clip.to_string(), ThemeClip { video: dir.join(&files.video), poster: dir.join(&files.poster) });
+        clips.insert(clip.to_string(), ThemeClip { video: dir.join(&files.video), poster: files.poster.as_ref().map(|p| dir.join(p)) });
     }
-    Ok(Theme { id: m.id, name: m.name.fr.trim().to_string(), dir: dir.to_path_buf(), clips })
+    Ok(Theme { id: m.id, name: m.name.fr.trim().to_string(), dir: dir.to_path_buf(), personal: m.personal, clips })
 }
 
 /// Thèmes d'un dossier parent ; les invalides sont ignorés et décrits dans `log`.

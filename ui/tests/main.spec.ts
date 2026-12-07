@@ -3167,6 +3167,73 @@ test('menu Thème du Fond : encoche, une ligne par thème avec affiche, un clic 
   await expect(bouton).toContainText('Nocturne');
 });
 
+async function selectBackground(page: Page): Promise<void> {
+  const f = await box(frame(page));
+  await page.mouse.click(f.x + 6, f.y + f.height - 6);
+  await expect(page.locator('#theme-bouton')).toBeVisible();
+}
+
+test('menu Thème : « Importer… » est la dernière ligne, sous un filet, cible de 44 px', async ({ page }) => {
+  await open(page);
+  await selectBackground(page);
+  await page.locator('#theme-bouton').click();
+  const menu = page.locator('#theme-menu');
+  await settled(page.locator('#theme-bouton'));
+  const importer = menu.locator('#theme-importer');
+  await expect(importer).toHaveText('Importer…');
+  await expect(menu.locator('hr.filet')).toHaveCount(1);
+  expect((await hit(importer)).height).toBeGreaterThanOrEqual(44);
+  const order = await menu.evaluate((e) => [...e.children].map((c) => c.tagName + (c.id ? '#' + c.id : '')));
+  expect(order.slice(-2)).toEqual(['HR', 'BUTTON#theme-importer']);
+  await insideViewport(page, menu, 'menu Thème');
+});
+
+test('import de fond réussi : chargement sans changer la largeur, thème appliqué et enregistré, menu refermé', async ({ page }) => {
+  await open(page, '?latence=400');
+  await selectBackground(page);
+  const bouton = page.locator('#theme-bouton');
+  await bouton.click();
+  await settled(bouton);
+  const importer = page.locator('#theme-importer');
+  const avant = (await box(importer)).width;
+  await importer.click();
+  await expect(importer).toHaveAttribute('aria-busy', 'true');
+  expect(Math.abs((await box(importer)).width - avant)).toBeLessThan(1);
+  await expect(page.locator('#theme-menu')).toBeHidden();
+  await expect(bouton).toContainText('Arcade');
+  expect(await calls(page, 'import_background')).toEqual([{ cmd: 'import_background', args: { path: 'C:\\Fonds\\arcade.zip' } }]);
+  const saved = await lastSaved(page);
+  expect(saved.items[0]!.kind).toEqual({ type: 'Background', theme: 'arcade', clip: 'starting' });
+  // Le thème importé est proposé au prochain affichage du menu.
+  await bouton.click();
+  await expect(page.locator('#theme-menu [data-theme="arcade"]')).toHaveCount(1);
+  await expect(page.locator('#alerte')).toBeHidden();
+});
+
+test('import de fond refusé : le message s\'affiche, le thème ne change pas', async ({ page }) => {
+  await open(page, '?import=refus');
+  await selectBackground(page);
+  const bouton = page.locator('#theme-bouton');
+  await bouton.click();
+  await page.locator('#theme-importer').click();
+  await expect(page.locator('#alerte')).toContainText('Pack refusé');
+  await expect(bouton).toContainText('Nocturne');
+  await expect(page.locator('#theme-importer')).not.toHaveAttribute('aria-busy', 'true');
+});
+
+test('import de fond annulé : ni message ni changement, le menu reste ouvert', async ({ page }) => {
+  await open(page, '?import=annule');
+  await selectBackground(page);
+  const bouton = page.locator('#theme-bouton');
+  await bouton.click();
+  await page.locator('#theme-importer').click();
+  await expect(page.locator('#theme-importer')).not.toHaveAttribute('aria-busy', 'true');
+  expect(await calls(page, 'import_background')).toEqual([]);
+  await expect(page.locator('#alerte')).toBeHidden();
+  await expect(bouton).toContainText('Nocturne');
+  await expect(page.locator('#theme-menu')).toBeVisible();
+});
+
 test('Paramètres : « Couper le micro en Pause » est désactivé par défaut, se règle et s\'enregistre', async ({ page }) => {
   await open(page);
   await page.locator('#reglages-bouton').click();

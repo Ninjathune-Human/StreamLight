@@ -190,6 +190,11 @@ async fn list_themes(host: State<'_, Arc<AppHost>>) -> Result<Vec<ThemeDto>, Com
 }
 
 #[tauri::command]
+async fn import_background(host: State<'_, Arc<AppHost>>, path: String) -> Result<ThemeDto, CommandError> {
+    host.inner().import_background(path).await
+}
+
+#[tauri::command]
 async fn list_music(host: State<'_, Arc<AppHost>>) -> Result<Vec<String>, CommandError> {
     host.inner().list_music()
 }
@@ -428,6 +433,7 @@ pub fn install<R: tauri::Runtime>(builder: tauri::Builder<R>, host: Arc<AppHost>
         set_muted,
         get_levels,
         list_themes,
+        import_background,
         list_music,
         open_music_folder,
         get_chat_layer,

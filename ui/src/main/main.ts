@@ -1151,7 +1151,45 @@ function main(): void {
         persist();
       });
       return b;
-    }));
+    }), el('hr', 'filet'), importerLigne());
+  }
+
+  // « Importer… » : dialogue natif, import (pack, vidéo ou image), puis le thème obtenu est appliqué au Fond sélectionné.
+  function importerLigne(): HTMLButtonElement {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.id = 'theme-importer';
+    b.className = 'btn theme-importer';
+    b.dataset.variant = 'discret';
+    b.append(el('span', '', 'Importer…'));
+    b.addEventListener('click', () => {
+      if (b.getAttribute('aria-busy') === 'true') return;
+      // `aria-busy` masque le contenu sans le retirer : la largeur de la ligne ne change pas.
+      b.setAttribute('aria-busy', 'true');
+      void (async () => {
+        try {
+          const path = await api.pickBackgroundFile();
+          if (path === null) return;
+          const imported = await api.importBackground(path);
+          themes = await api.listThemes();
+          closeMenu(themeMenu, true);
+          const index = state.selected;
+          if (index === null || selectedItem()?.kind.type !== 'Background') return;
+          dispatch({ type: 'setTheme', index, theme: imported.id });
+          const e = itemAt(index);
+          const now = selectedItem();
+          if (e && now) paintContent(e, now);
+          renderCalques();
+          renderTools(false);
+          persist();
+        } catch (e) {
+          showError(e);
+        } finally {
+          b.removeAttribute('aria-busy');
+        }
+      })();
+    });
+    return b;
   }
 
   // Fichier de la musique sélectionnée : une ligne par fichier du dossier des musiques, un clic.

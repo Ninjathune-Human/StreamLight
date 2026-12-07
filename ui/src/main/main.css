@@ -443,7 +443,8 @@ h1, h2, p, dl, dd { margin: 0; }
 
 /* Menu Thème : une ligne par thème, avec son affiche */
 #theme-menu { inline-size: max-content; max-inline-size: min(24rem, calc(100vw - 24px)); }
-.theme-ligne { justify-content: flex-start; gap: 12px; }
+.theme-ligne, .theme-importer { justify-content: flex-start; gap: 12px; }
+#theme-menu .filet { inline-size: 100%; block-size: 1px; margin: 4px 0; border: 0; background: var(--line); }
 .theme-affiche { inline-size: 64px; block-size: 36px; object-fit: cover; border-radius: 6px; flex: none; box-shadow: 0 0 0 1px var(--line); }
 
 /* Coupure : rouge quand le son est coupé */

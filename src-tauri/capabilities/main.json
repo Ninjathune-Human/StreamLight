@@ -1,11 +1,12 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "Fenêtre principale : écouter l'événement de fermeture demandée, et ouvrir dans le navigateur du système le seul lien d'activation de Twitch.",
+  "description": "Fenêtre principale : écouter l'événement de fermeture demandée, ouvrir dans le navigateur du système le seul lien d'activation de Twitch, et ouvrir le sélecteur de fichier (import de fonds).",
   "windows": ["main"],
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
+    "dialog:allow-open",
     {
       "identifier": "opener:allow-open-url",
       "allow": [{ "url": "https://www.twitch.tv/*" }]

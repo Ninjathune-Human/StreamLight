@@ -1761,6 +1761,27 @@ async fn les_themes_sont_listes_avec_leurs_affiches_et_le_catalogue_invalide_est
     assert!(json[0]["posters"].is_object() && json[0]["id"].is_string(), "{}", json.to_string().len());
 }
 
+#[tokio::test]
+async fn importer_un_fond_l_ajoute_au_catalogue_et_un_refus_ne_change_rien() {
+    let e = env(Opts::default());
+    let before = e.app.list_themes().len();
+    // Une image libre (png minimal) devient un thème personnel listé, avec son affiche.
+    let src = e.dir.join("Mon fond.png");
+    std::fs::write(&src, [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]).unwrap();
+    let imported = e.app.import_background(&src).expect("import d'une image");
+    assert_eq!(imported.id, "perso-mon-fond");
+    assert!(imported.posters["pause"].starts_with("data:image/png;base64,"));
+    let themes = e.app.list_themes();
+    assert_eq!(themes.len(), before + 1);
+    assert!(themes.iter().any(|t| t.id == "perso-mon-fond"));
+    // Un refus rend le message en français et laisse le catalogue tel quel.
+    let bad = e.dir.join("notes.txt");
+    std::fs::write(&bad, "x").unwrap();
+    let err = e.app.import_background(&bad).expect_err("type refusé");
+    assert!(err.message.starts_with("Ce type de fichier n'est pas pris en charge."), "{}", err.message);
+    assert_eq!(e.app.list_themes().len(), before + 1);
+}
+
 #[test]
 fn un_fichier_de_scenes_v1_est_migre_et_l_ancien_est_garde() {
     let dir = temp_dir();

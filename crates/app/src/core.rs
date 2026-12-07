@@ -210,7 +210,11 @@ pub struct AppCore {
     window_path: PathBuf,
     window_geometry: Mutex<Option<PreviewWindowDto>>,
     /// Thèmes d'écrans d'attente trouvés au lancement.
-    themes: Vec<studio_core::theme::Theme>,
+    themes: Mutex<Vec<studio_core::theme::Theme>>,
+    /// Dossier des thèmes de l'utilisateur (`themes`, à côté des scènes) : là où l'import écrit.
+    user_themes_dir: PathBuf,
+    /// Dossiers des thèmes livrés (rechargement du catalogue après un import).
+    builtin_theme_dirs: Vec<PathBuf>,
     /// Option « Couper le micro en Pause » et fichier qui la garde.
     pause_mute: std::sync::atomic::AtomicBool,
     pause_path: PathBuf,
@@ -244,6 +248,34 @@ pub struct AppCore {
     overlay_wake: Arc<tokio::sync::Notify>,
     /// Détection du jeu par la charge du direct (voir `chat_load`).
     load: Mutex<(crate::chat_load::LoadSampler, crate::chat_load::GameDetector)>,
+}
+
+/// Un thème pour l'interface : une affiche `data:` par boucle, quand elle existe et que l'interface sait l'afficher.
+fn theme_dto(t: &studio_core::theme::Theme) -> ThemeDto {
+    use base64::Engine as _;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    ThemeDto {
+        id: t.id.clone(),
+        name: t.name.clone(),
+        posters: t
+            .clips
+            .iter()
+            .filter_map(|(k, c)| {
+                let poster = c.poster.as_ref()?;
+                let ext = poster.extension()?.to_string_lossy().to_ascii_lowercase();
+                let mime = match ext.as_str() {
+                    "png" => "image/png",
+                    "jpg" | "jpeg" => "image/jpeg",
+                    _ => return None,
+                };
+                if std::fs::metadata(poster).ok()?.len() > 2 * 1024 * 1024 {
+                    return None;
+                }
+                let bytes = std::fs::read(poster).ok()?;
+                Some((k.clone(), format!("data:{mime};base64,{}", b64.encode(bytes))))
+            })
+            .collect(),
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -501,7 +533,9 @@ impl AppCore {
             mic_pref: Mutex::new(mic_pref),
             window_path,
             window_geometry: Mutex::new(window_geometry),
-            themes,
+            themes: Mutex::new(themes),
+            user_themes_dir: user_themes,
+            builtin_theme_dirs: deps.settings.builtin_theme_dirs.clone(),
             pause_mute: std::sync::atomic::AtomicBool::new(pause_mute),
             pause_path,
             muted_by_pause: std::sync::atomic::AtomicBool::new(false),
@@ -605,24 +639,23 @@ impl AppCore {
     }
 
     /// Commande `list_themes` : thèmes trouvés, avec leurs affiches (images `data:`).
+    /// Une affiche absente, trop lourde ou d'un format que l'interface n'affiche pas (gif) est simplement omise.
     pub fn list_themes(&self) -> Vec<ThemeDto> {
-        use base64::Engine as _;
-        let b64 = base64::engine::general_purpose::STANDARD;
-        self.themes
-            .iter()
-            .map(|t| ThemeDto {
-                id: t.id.clone(),
-                name: t.name.clone(),
-                posters: t
-                    .clips
-                    .iter()
-                    .filter_map(|(k, c)| {
-                        let bytes = std::fs::read(&c.poster).ok()?;
-                        Some((k.clone(), format!("data:image/jpeg;base64,{}", b64.encode(bytes))))
-                    })
-                    .collect(),
-            })
-            .collect()
+        lock(&self.themes).iter().map(theme_dto).collect()
+    }
+
+    /// Commande `import_background { path }` : importe un pack `.zip`, une vidéo ou une image, recharge le catalogue
+    /// (moteur compris) et renvoie le thème importé. Travail bloquant : l'appelant l'exécute hors du fil asynchrone.
+    pub fn import_background(&self, path: &std::path::Path) -> Result<ThemeDto, CommandError> {
+        let theme = crate::theme_import::import_background(path, &self.user_themes_dir).map_err(|e| CommandError::new("import", e.to_string()))?;
+        let mut log = Vec::new();
+        let catalog = studio_core::theme::load_catalog(&self.builtin_theme_dirs, Some(&self.user_themes_dir), &mut log);
+        for line in &log {
+            studio_engine::diag::warn(line);
+        }
+        lock(&self.engine).set_theme_catalog(catalog.clone());
+        *lock(&self.themes) = catalog;
+        Ok(theme_dto(&theme))
     }
 
     /// Commande `get_pause_mute`.

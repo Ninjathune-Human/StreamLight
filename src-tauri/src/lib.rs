@@ -44,6 +44,7 @@ pub fn run() {
             }
         })
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(move |_app| {
             // Spectateurs et tchat de l'iPad : démarrés en arrière-plan, la fenêtre ne les attend pas.
             let host = startup.clone();
