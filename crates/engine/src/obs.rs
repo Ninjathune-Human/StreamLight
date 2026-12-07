@@ -55,6 +55,7 @@ const SRC_WEBCAM: &str = "dshow_input";
 const SRC_TEXT: &str = "text_gdiplus";
 const SRC_MEDIA: &str = "ffmpeg_source";
 const SRC_COLOR: &str = "color_source";
+const SRC_IMAGE: &str = "image_source";
 const SRC_MIC: &str = "wasapi_input_capture";
 const SRC_DESKTOP: &str = "wasapi_output_capture";
 
@@ -116,6 +117,8 @@ struct Slot {
     desktop: Option<SourceItem>,
     /// Musique de la scène (une source `ffmpeg_source` audio propre à la scène, active seulement à l'antenne).
     music: Option<SourceItem>,
+    /// Élément du tchat à l'antenne (source image partagée, au-dessus de tout).
+    chat: Option<SourceItem>,
     /// Textes de compte à rebours, mis à jour par `update_countdowns`.
     /// Chaque compte à rebours garde la taille de police calculée pour sa boîte : la mise à jour du texte ne la change pas.
     countdowns: Vec<(Countdown, SourceItem, u32)>,
@@ -167,6 +170,11 @@ pub struct ObsEngine {
     /// Départ des comptes à rebours (voir `StreamEngine::set_countdown_start`).
     countdown_start: Option<SystemTime>,
     mic_names: RefCell<Vec<String>>,
+    /// Tchat à l'antenne : état et animation (logique pure), source image partagée par toutes les scènes, image
+    /// courante. Aucune lecture de fichier à moitié écrit : l'application alterne deux fichiers.
+    chat_layer: crate::chat_layer::ChatLayer,
+    chat_src: RefCell<Option<ObsSourceRef>>,
+    chat_file: Option<std::path::PathBuf>,
     /// Coupure des canaux : micro, bureau, musique.
     muted: [bool; 3],
     /// Volmètres : micro, bureau, et celui de la musique de la scène à l'antenne (recréé à chaque changement de scène).
@@ -251,6 +259,9 @@ impl ObsEngine {
             themes: Vec::new(),
             countdown_start: None,
             mic_names: RefCell::new(Vec::new()),
+            chat_layer: crate::chat_layer::ChatLayer::new(),
+            chat_src: RefCell::new(None),
+            chat_file: None,
             muted: [false; 3],
             meters: RefCell::new([None, None, None]),
             last_levels: [0.0; 3],
@@ -335,6 +346,7 @@ impl ObsEngine {
         slot.mic = None;
         slot.desktop = None;
         slot.music = None;
+        slot.chat = None;
         slot.countdowns.clear();
         slot.issues.clear();
         diag::info(&format!("scène « {} » : construction ({} éléments)", s.name, s.items.len()));
@@ -343,7 +355,65 @@ impl ObsEngine {
         }
         slot.mic = Some(self.audio_item(slot, key, false)?);
         slot.desktop = Some(self.audio_item(slot, key, true)?);
+        // Le tchat est ajouté en dernier : au-dessus de tout. Un échec ne fait pas échouer la scène.
+        if let Err(e) = self.add_chat(slot, key) {
+            diag::warn(&format!("scène « {key} » : tchat à l'antenne indisponible : {e}"));
+        }
         Ok(())
+    }
+
+    /// Source image du tchat : UNE source pour toutes les scènes (comme la webcam), la même image partout.
+    /// Clés lues dans libobs 32.1.0 (`plugins/image-source/image-source.c`) : `file` (chemin ; changer la valeur
+    /// recharge l'image sur-le-champ), `unload` (faux : l'image reste en mémoire) et `linear_alpha` (faux, alpha
+    /// prémultiplié standard). L'élément est posé à taille réelle (échelle 1, sans bornes) : le panneau est
+    /// rendu à sa taille finale par l'application, jamais agrandi.
+    fn add_chat(&self, slot: &mut Slot, key: &str) -> Result<(), EngineError> {
+        let shared = self.chat_src.borrow().clone();
+        let item = match shared {
+            Some(src) => slot.scene.add(src).map_err(backend)?,
+            None => {
+                let mut settings = self.context.data().map_err(backend)?;
+                settings
+                    .bulk_update()
+                    .set_string("file", self.chat_file.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
+                    .set_bool("unload", false)
+                    .set_bool("linear_alpha", false)
+                    .apply()
+                    .map_err(backend)?;
+                let item = self.add_source(&mut slot.scene, SRC_IMAGE, "tchat".to_string(), Some(settings)).map_err(backend)?;
+                *self.chat_src.borrow_mut() = Some(item.inner_source().clone());
+                diag::info(&format!("scène « {key} » : source du tchat créée"));
+                item
+            }
+        };
+        slot.chat = Some(item);
+        Ok(())
+    }
+
+    /// Pose l'élément du tchat de la scène donnée d'après l'image d'animation (position en pixels du canevas, à
+    /// taille réelle, visible ou non).
+    fn place_chat(&self, item: &SourceItem, frame: &crate::chat_layer::ChatFrame) {
+        let info = ObsTransformInfoBuilder::new()
+            .set_pos(Vec2::new((frame.rect.x * CANVAS_W as f32).round(), (frame.rect.y * CANVAS_H as f32).round()))
+            .set_scale(Vec2::new(1.0, 1.0))
+            .set_bounds_type(ObsBoundsType::None)
+            .set_alignment(ObsAlignment::LEFT | ObsAlignment::TOP)
+            .build(CANVAS_W, CANVAS_H);
+        if let Err(e) = item.set_transform_info(&info) {
+            diag::warn(&format!("tchat : placement impossible : {e}"));
+        }
+        if let Err(e) = item.set_visible(frame.visible) {
+            diag::warn(&format!("tchat : affichage impossible : {e}"));
+        }
+    }
+
+    /// Applique l'état courant du tchat à la scène à l'antenne.
+    fn apply_chat_frame(&mut self, now: Instant) -> bool {
+        let frame = self.chat_layer.frame(now);
+        if let Some(item) = self.current.as_ref().and_then(|k| self.slots.get(k)).and_then(|s| s.chat.as_ref()) {
+            self.place_chat(item, &frame);
+        }
+        frame.moving
     }
 
     /// Micro (`desktop` faux) ou son du bureau : la première scène crée la source, les suivantes y
@@ -943,6 +1013,35 @@ impl StreamEngine for ObsEngine {
         self.themes = themes;
     }
 
+    fn set_chat_layer(&mut self, shown: bool, rect: studio_core::scene::Transform) {
+        let now = Instant::now();
+        self.chat_layer.set(shown, rect, now);
+        self.apply_chat_frame(now);
+    }
+
+    fn set_chat_image(&mut self, path: std::path::PathBuf, width: u32, height: u32) {
+        diag::info(&format!("tchat : image {width} x {height} ({})", path.display()));
+        self.chat_file = Some(path.clone());
+        let src = self.chat_src.borrow().clone();
+        let Some(src) = src else { return };
+        match self.context.data() {
+            Ok(mut data) => {
+                if let Err(e) = data.bulk_update().set_string("file", path.to_string_lossy().into_owned()).apply() {
+                    diag::warn(&format!("tchat : réglage de l'image : {e}"));
+                    return;
+                }
+                if let Err(e) = src.update_settings(data) {
+                    diag::warn(&format!("tchat : chargement de l'image : {e}"));
+                }
+            }
+            Err(e) => diag::warn(&format!("tchat : réglages indisponibles : {e}")),
+        }
+    }
+
+    fn tick_chat(&mut self, now: std::time::Instant) -> bool {
+        self.apply_chat_frame(now)
+    }
+
     fn apply_scene(&mut self, s: &Scene) -> Result<(), EngineError> {
         let key = self.pick_key(s);
         if self.slots.get(&key).and_then(|sl| sl.def.as_ref()) != Some(s) {
@@ -954,6 +1053,7 @@ impl StreamEngine for ObsEngine {
                     mic: None,
                     desktop: None,
                     music: None,
+                    chat: None,
                     countdowns: Vec::new(),
                     issues: Vec::new(),
                 },
@@ -971,6 +1071,7 @@ impl StreamEngine for ObsEngine {
         self.current = Some(key.clone());
         self.apply_volume_to(&key);
         self.attach_music_meter(&key);
+        self.apply_chat_frame(Instant::now());
         Ok(())
     }
 

@@ -5,6 +5,7 @@
 
 pub mod audio;
 pub mod camera;
+pub mod chat_layer;
 pub mod diag;
 mod fake;
 pub mod preview;
@@ -20,7 +21,7 @@ use std::fmt;
 
 use studio_core::scene::{Scene, Transform};
 
-pub use fake::FakeEngine;
+pub use fake::{ChatRecord, FakeEngine};
 #[cfg(windows)]
 pub use obs::ObsEngine;
 pub use stats::{snapshot, StatsSnapshot};
@@ -197,6 +198,17 @@ pub trait StreamEngine {
     }
     /// Dossier des musiques (`%APPDATA%\obs-leger\musiques`) : les éléments `Music` y désignent un fichier par son nom.
     fn set_music_dir(&mut self, _dir: std::path::PathBuf) {}
+    /// Règle le calque du tchat à l'antenne : affiché ou non, et boîte commune à toutes les scènes (fractions du
+    /// cadre). Un changement d'affichage lance le glissement latéral, que `tick_chat` fait avancer.
+    fn set_chat_layer(&mut self, _shown: bool, _rect: Transform) {}
+    /// Pointe la source image du tchat sur ce fichier PNG, qui fait exactement `width` x `height` pixels du canevas
+    /// (jamais mis à l'échelle). Le moteur en garde l'image précédente tant que la nouvelle n'est pas chargée.
+    fn set_chat_image(&mut self, _path: std::path::PathBuf, _width: u32, _height: u32) {}
+    /// Fait avancer le glissement du tchat à l'instant `now` ; rend vrai tant qu'il continue (rappeler alors dans
+    /// les 20 ms environ).
+    fn tick_chat(&mut self, _now: std::time::Instant) -> bool {
+        false
+    }
     /// Met à jour le texte des comptes à rebours de la scène à l'antenne (appelée chaque seconde).
     /// Sans effet par défaut : seul le moteur réel dessine un texte.
     fn tick_countdowns(&mut self, _now: std::time::SystemTime) {}

@@ -1,7 +1,9 @@
 use std::sync::{Arc, Mutex};
 
 use studio_core::countdown::Countdown;
-use studio_core::scene::{ItemKind, Scene};
+use studio_core::scene::{ItemKind, Scene, Transform};
+
+use crate::chat_layer::{ChatFrame, ChatLayer};
 
 use crate::text::{font_size_for_transform, TEXT_FACE};
 use crate::{clamp_volume, AudioChannel, EngineError, EngineStats, StreamConfig, StreamEngine};
@@ -34,6 +36,19 @@ pub struct FakeEngine {
     texts: Arc<Mutex<Vec<String>>>,
     /// Texte, police et taille de chaque texte de la scène à l'antenne, comme appliqués par le vrai moteur.
     fonts: Arc<Mutex<Vec<crate::AppliedText>>>,
+    chat_layer: ChatLayer,
+    chat: Arc<Mutex<ChatRecord>>,
+}
+
+/// Ce que le moteur factice a appliqué pour le tchat à l'antenne (tests).
+#[derive(Debug, Default, Clone)]
+pub struct ChatRecord {
+    /// Chaque image d'animation rendue par `tick_chat`, dans l'ordre.
+    pub frames: Vec<ChatFrame>,
+    /// Chaque image PNG pointée : chemin, largeur, hauteur.
+    pub images: Vec<(std::path::PathBuf, u32, u32)>,
+    /// Chaque appel à `set_chat_layer` : affiché, boîte.
+    pub layer_calls: Vec<(bool, Transform)>,
 }
 
 /// Valeurs factices renvoyées pendant une diffusion simulée (aucune mesure réelle).
@@ -48,7 +63,7 @@ const FAKE_STATS: EngineStats = EngineStats {
 impl FakeEngine {
     /// Moteur avec webcam disponible.
     pub fn new() -> Self {
-        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, native_rect: None, mic_choice: None, muted: [false; 3], music_volume: 1.0, music_on_air: false, music_dir: None, camera: Default::default(), shared: Default::default(), countdowns: Vec::new(), countdown_start: None, texts: Arc::default(), fonts: Arc::default() }
+        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, native_rect: None, mic_choice: None, muted: [false; 3], music_volume: 1.0, music_on_air: false, music_dir: None, camera: Default::default(), shared: Default::default(), countdowns: Vec::new(), countdown_start: None, texts: Arc::default(), fonts: Arc::default(), chat_layer: ChatLayer::new(), chat: Arc::default() }
     }
 
     /// Moteur dont la scène à l'antenne signale ces problèmes de sources.
@@ -106,6 +121,11 @@ impl FakeEngine {
         self.fonts.clone()
     }
 
+    /// Journal du tchat à l'antenne : images d'animation, images PNG, réglages du calque (tests).
+    pub fn chat_handle(&self) -> Arc<Mutex<ChatRecord>> {
+        self.chat.clone()
+    }
+
     /// Nombre d'appels à `tick_countdowns`.
     pub fn countdown_ticks(&self) -> u32 {
         self.ticks
@@ -132,6 +152,21 @@ impl Default for FakeEngine {
 }
 
 impl StreamEngine for FakeEngine {
+    fn set_chat_layer(&mut self, shown: bool, rect: Transform) {
+        self.chat_layer.set(shown, rect, std::time::Instant::now());
+        self.chat.lock().unwrap_or_else(|e| e.into_inner()).layer_calls.push((shown, rect));
+    }
+
+    fn set_chat_image(&mut self, path: std::path::PathBuf, width: u32, height: u32) {
+        self.chat.lock().unwrap_or_else(|e| e.into_inner()).images.push((path, width, height));
+    }
+
+    fn tick_chat(&mut self, now: std::time::Instant) -> bool {
+        let frame = self.chat_layer.frame(now);
+        self.chat.lock().unwrap_or_else(|e| e.into_inner()).frames.push(frame);
+        frame.moving
+    }
+
     fn apply_scene(&mut self, s: &Scene) -> Result<(), EngineError> {
         let needs_webcam = s.items.iter().any(|i| matches!(i.kind, ItemKind::Webcam));
         if needs_webcam && !self.webcam_present {

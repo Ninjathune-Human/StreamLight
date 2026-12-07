@@ -6,6 +6,7 @@
 
 pub mod chat;
 pub mod chat_images;
+pub mod chat_overlay;
 mod core;
 pub mod dto;
 pub mod error;
