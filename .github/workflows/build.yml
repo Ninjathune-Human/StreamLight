@@ -245,9 +245,12 @@ jobs:
           if (-not $exe) { Write-Error "aucun exécutable installé"; exit 1 }
           if (-not (Test-Path (Join-Path $exe.DirectoryName 'obs.dll'))) { Write-Error "obs.dll n'est pas à côté de $($exe.Name)"; exit 1 }
           # Le numéro de version doit être inscrit dans l'exécutable installé.
-          $octets = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($exe.FullName))
-          if (-not $octets.Contains($env:STREAMLIGHT_VERSION)) { Write-Error "version $($env:STREAMLIGHT_VERSION) absente de $($exe.Name)"; exit 1 }
-          Write-Host "Version $($env:STREAMLIGHT_VERSION) inscrite dans $($exe.Name)"
+          # (`$exe` ci-dessus peut être un utilitaire d'OBS : l'application est obs-leger.exe, le nom du binaire de src-tauri.)
+          $appli = Join-Path 'C:\obs-installe' 'obs-leger.exe'
+          if (-not (Test-Path $appli)) { Write-Error "obs-leger.exe absent de C:\obs-installe"; exit 1 }
+          $octets = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($appli))
+          if (-not $octets.Contains($env:STREAMLIGHT_VERSION)) { Write-Error "version $($env:STREAMLIGHT_VERSION) absente de obs-leger.exe"; exit 1 }
+          Write-Host "Version $($env:STREAMLIGHT_VERSION) inscrite dans obs-leger.exe"
           # Les thèmes livrés doivent être installés à côté de l'exécutable (dossier themes\<id> : manifeste, 3 vidéos, 3 affiches).
           foreach ($id in 'nocturne','arcade') {
             $dossier = Join-Path $exe.DirectoryName "themes\$id"
