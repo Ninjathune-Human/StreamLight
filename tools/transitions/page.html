@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="fr"><meta charset="utf-8">
+<style>html, body { margin: 0; background: transparent; } canvas { display: block; }</style>
+<canvas id="c" width="1920" height="1080"></canvas>
+<script>
+// Transitions entre scènes : un volet sur fond transparent couvre l'écran, tient, puis découvre la scène suivante.
+// rendu(t, nom) dessine l'image à l'instant t (secondes). Première et dernière images : entièrement transparentes.
+// Entre COUVERT et DECOUVRE l'écran est entièrement opaque : c'est là que StreamLight change de scène (cut_ms).
+const W = 1920, H = 1080, COUVRE = .45, DECOUVRE = .70, FIN = 1.15;
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const cl = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const frac = (v) => v - Math.floor(v);
+const outCubic = (p) => 1 - Math.pow(1 - p, 3);
+const hasard = (i) => frac(Math.sin(i * 127.1 + 311.7) * 43758.5453);
+
+// ---- Briques : le mur multicolore du thème Arcade, sur une grille de 240 x 135 gros pixels (1 pour 8) ----------------
+const VW = 240, VH = 135, petit = document.createElement('canvas'); petit.width = VW; petit.height = VH;
+const g = petit.getContext('2d'), MUR = ['#ffe83a', '#ff5fa8', '#29e6ff', '#b4ff39', '#ff7a1a'];
+function P(x, y, w, h, c) { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); }
+function briques(t) {
+  const arrive = cl(t / COUVRE), explose = cl((t - DECOUVRE) / (FIN - DECOUVRE));
+  g.clearRect(0, 0, VW, VH);
+  if (t > 0 && explose < 1) for (let j = 0; j < 9; j++) for (let i = -1; i < 12; i++) {
+    const x0 = i * 20 + (j % 2) * 10, y0 = j * 15, k = j * 12 + i, c = MUR[(i + j * 2 + 20) % 5];
+    let x = x0, y = y0;
+    if (explose <= 0) { const e = outCubic(cl(arrive * 1.6 - (hasard(k) * .35 + (8 - j) * .03))); if (e <= 0) continue; y = Math.round((y0 - (1 - e) * (VH + 20)) / 3) * 3; }
+    else { const dx = x0 + 10 - VW / 2, dy = y0 + 7 - VH / 2, d = Math.hypot(dx, dy) + 1, v = 150 + hasard(k) * 120; x = x0 + dx / d * v * explose; y = y0 + dy / d * v * explose + 160 * explose * explose - 20 * explose; }
+    P(x, y, 20, 15, '#17102b'); P(x + 1, y + 1, 18, 13, c); P(x + 1, y + 11, 18, 3, 'rgba(23,16,43,.28)'); P(x + 2, y + 2, 8, 2, '#ffffff');
+  }
+  ctx.imageSmoothingEnabled = false; ctx.drawImage(petit, 0, 0, VW, VH, 0, 0, W, H);
+}
+
+// ---- Tuiles : un front de tuiles violettes balaie l'écran en diagonale et laisse un carrelage sombre ------------------
+const COTE = 120, COLS = 16, RANGS = 9, SOMBRE = ['#232528', '#2e3136'], FILET = '#383b40', ACCENT = '#a98bff';
+function tuiles(t) {
+  const pose = cl(t / COUVRE), leve = cl((t - DECOUVRE) / (FIN - DECOUVRE));
+  if (t <= 0 || leve >= 1) return;
+  for (let j = 0; j < RANGS; j++) for (let i = 0; i < COLS; i++) {
+    const rang = (i + j) / (COLS + RANGS - 2);
+    const a = outCubic(cl((pose - rang * .72) / .28)), b = outCubic(cl((leve - rang * .72) / .28)), s = a * (1 - b);   // front étroit : chaque tuile bouge pendant 28 % de la phase
+    if (s <= 0) continue;
+    const cote = COTE * s, x = i * COTE + (COTE - cote) / 2, y = j * COTE + (COTE - cote) / 2, enMouvement = s < 1;
+    ctx.fillStyle = enMouvement ? ACCENT : SOMBRE[(i + j) % 2]; ctx.fillRect(x, y, cote, cote);
+    if (!enMouvement) { ctx.fillStyle = FILET; ctx.fillRect(x, y, COTE, 2); ctx.fillRect(x, y, 2, COTE); }
+  }
+}
+
+function rendu(t, nom) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, W, H);
+  if (nom === 'briques') briques(t); else tuiles(t);
+}
+window.rendu = rendu;
+window.image = () => cv.toDataURL('image/png');
+</script>
+</html>

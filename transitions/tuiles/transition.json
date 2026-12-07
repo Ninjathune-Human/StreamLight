@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "tuiles",
+  "name": {
+    "fr": "Tuiles",
+    "en": "Tiles"
+  },
+  "fps": 60,
+  "duration_ms": 1200,
+  "cut_ms": 570,
+  "video": "transition.webm",
+  "poster": "poster.png"
+}

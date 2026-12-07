@@ -1,0 +1,4 @@
+[
+  { "id": "tuiles", "name": { "fr": "Tuiles", "en": "Tiles" }, "fps": 60, "duration_ms": 1200, "cut_ms": 570, "poster_ms": 300 },
+  { "id": "briques", "name": { "fr": "Briques", "en": "Bricks" }, "fps": 60, "duration_ms": 1200, "cut_ms": 570, "poster_ms": 300 }
+]
