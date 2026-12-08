@@ -2082,7 +2082,12 @@ test('ligne dépliée : le réglage et Supprimer tiennent dans la ligne à 390 p
   const miroir = await docBox(page.locator('#outil-miroir'));
   const cy = (b: Box) => b.y + b.height / 2;
   expect(supprimer.y).toBeGreaterThanOrEqual(nom.y + nom.height - 1);
-  expect(Math.abs(cy(miroir) - cy(supprimer))).toBeLessThanOrEqual(2);
+  // Monter et Descendre rejoignent les commandes : elles passent à la ligne si besoin, toutes dans la ligne dépliée.
+  for (const b of [miroir, supprimer, await docBox(page.locator('#outil-monter')), await docBox(page.locator('#outil-descendre'))]) {
+    expect(b.x).toBeGreaterThanOrEqual(l.x - 1);
+    expect(b.x + b.width).toBeLessThanOrEqual(l.x + l.width + 1);
+    expect(b.y + b.height).toBeLessThanOrEqual(l.y + l.height + 1);
+  }
   expect(supprimer.x + supprimer.width).toBeLessThanOrEqual(l.x + l.width);
   expect(supprimer.x + supprimer.width).toBeLessThanOrEqual(390);
   const ov = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -5137,5 +5142,195 @@ test('fiche dépliable : captures de la fiche dépliée (PC, iPad portrait et pa
     await settled(page.locator('.calques-zone'));
     await page.locator('.calques-zone').screenshot({ path: `${shots}/fiche-scene-depliee-${nom}.png` });
     await page.keyboard.press('Escape');
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Fiche de scène (tranche 2b) : réordonnancement des calques, au glisser (souris, doigt, stylet) et au clavier
+
+/** Noms des lignes de calque (hors Tchat, Musique, Transition), de haut en bas. */
+const ordreCalques = (page: Page) => page.locator('#calques > li.calque-item .calque-nom').allTextContents();
+const poignee = (page: Page, nom: string | RegExp) => ligneDe(page, nom).locator('.calque-poignee');
+const PAUSE_ORDRE = ['Compte à rebours', 'Retour dans', 'Je reviens dans quelques minutes', 'Pause', 'Fond'];
+
+/** Ordre d'empilement enregistré, du plus bas au plus haut. */
+const empilement = async (page: Page) => (await lastSaved(page)).items.map((i) => (i.kind.type === 'Text' ? i.kind.text! : i.kind.type));
+
+test('réordonner : Monter et Descendre dans la ligne dépliée changent l\'empilement, gardent la sélection et le focus @paysage', async ({ page }) => {
+  await open(page, '?scene=Pause');
+  expect(await ordreCalques(page)).toEqual(PAUSE_ORDRE);
+  const l = ligneDe(page, 'Retour dans');
+  await l.locator('.calque-bouton').click();
+  const monter = l.locator('#outil-monter');
+  const descendre = l.locator('#outil-descendre');
+  await expect(monter).toBeVisible();
+  await expect(descendre).toBeVisible();
+  await expect(monter).toHaveAccessibleName('Monter le calque');
+  await expect(descendre).toHaveAccessibleName('Descendre le calque');
+  expect((await hit(monter)).height).toBeGreaterThanOrEqual(43.9);
+  await monter.click();
+  expect(await ordreCalques(page)).toEqual(['Retour dans', 'Compte à rebours', 'Je reviens dans quelques minutes', 'Pause', 'Fond']);
+  expect(await empilement(page)).toEqual(['Background', 'Pause', 'Je reviens dans quelques minutes', 'Countdown', 'Retour dans']);
+  // La ligne reste dépliée et sélectionnée, le focus reste sur la commande, qui est devenue inactive : c'est le haut.
+  await expect(l).toHaveAttribute('data-ouvert', 'true');
+  await expect(page.locator('#cadre .item[data-selected="true"]')).toHaveCount(1);
+  await expect(monter).toBeDisabled();
+  // Le Plan suit : la boîte du texte est au-dessus de celle du compte à rebours.
+  const z = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('#cadre .item')].map((e) => e.dataset.kind + (e.dataset.selected === 'true' ? '*' : '')));
+  expect(z.at(-1)).toBe('text*');
+  expect(z.indexOf('countdown')).toBeLessThan(z.lastIndexOf('text*'));
+  // Descendre jusqu'au Fond : la dernière place est juste au-dessus de lui.
+  for (let i = 0; i < 4; i++) {
+    if (await descendre.isEnabled()) await descendre.click();
+  }
+  expect(await ordreCalques(page)).toEqual(['Compte à rebours', 'Je reviens dans quelques minutes', 'Pause', 'Retour dans', 'Fond']);
+  await expect(descendre).toBeDisabled();
+  expect((await empilement(page))[0]).toBe('Background');
+  // Au clavier : Entrée sur Monter.
+  await monter.focus();
+  await page.keyboard.press('Enter');
+  expect(await ordreCalques(page)).toEqual(['Compte à rebours', 'Je reviens dans quelques minutes', 'Retour dans', 'Pause', 'Fond']);
+  await expect(monter).toBeFocused();
+  // Le Fond et les lignes fixes n'ont ni Monter ni Descendre ; ils n'ont pas de poignée.
+  await ligneDe(page, 'Fond').locator('.calque-bouton').click();
+  await expect(page.locator('#outil-monter')).toBeHidden();
+  await expect(page.locator('#outil-descendre')).toBeHidden();
+  await expect(ligneDe(page, 'Fond').locator('.calque-poignee')).toHaveCount(0);
+  for (const c of ['calque-tchat', 'calque-musique', 'calque-transition']) await expect(page.locator(`#calques > li.${c} .calque-poignee`)).toHaveCount(0);
+});
+
+test('réordonner : la vignette et le fichier de la scène suivent, et un fichier relu garde l\'ordre', async ({ page }) => {
+  await open(page, '?scene=Pause');
+  await ligneDe(page, 'Pause').locator('.calque-bouton').click();
+  await page.locator('#outil-monter').click();
+  expect(await empilement(page)).toEqual(['Background', 'Je reviens dans quelques minutes', 'Pause', 'Retour dans', 'Countdown']);
+  const mock = await page.evaluate(() => (window as unknown as { __mock: { scenes: () => { name: string; items: { kind: { text?: string; type: string } }[] }[] } }).__mock.scenes().find((s) => s.name === 'Pause')!.items.map((i) => i.kind.text ?? i.kind.type));
+  expect(mock).toEqual(['Background', 'Je reviens dans quelques minutes', 'Pause', 'Retour dans', 'Countdown']);
+  // Autre scène puis retour : l'ordre est celui de la scène.
+  await sceneBtn(page, 'Jeu').click();
+  await sceneBtn(page, 'Pause').click();
+  expect(await ordreCalques(page)).toEqual(['Compte à rebours', 'Retour dans', 'Pause', 'Je reviens dans quelques minutes', 'Fond']);
+});
+
+for (const type of ['mouse', 'touch', 'pen'] as const) {
+  test(`réordonner : glisser la poignée à ${type === 'mouse' ? 'la souris' : type === 'touch' ? 'doigt' : 'stylet'} soulève la ligne, qui suit le pointeur au pixel près, les autres s'écartent, elle se cale à la dépose`, async ({ page }) => {
+    await open(page, '?scene=Pause');
+    const l = ligneDe(page, 'Compte à rebours');
+    const g = await box(l.locator('.calque-poignee'));
+    const ligneH = (await docBox(l)).height;
+    const p = await pointer(page, type);
+    const x = g.x + g.width / 2;
+    const y = g.y + g.height / 2;
+    await p.down(x, y);
+    await p.move(x, y + ligneH * 1.2, 8);
+    // La ligne est soulevée et suit le pointeur exactement ; la voisine a glissé d'une ligne vers le haut.
+    await expect(l).toHaveAttribute('data-leve', 'true');
+    const dy = await l.evaluate((e) => new DOMMatrixReadOnly(getComputedStyle(e).transform).m42);
+    expect(Math.abs(dy - ligneH * 1.2), 'suit le pointeur au pixel près').toBeLessThan(0.6);
+    const voisine = ligneDe(page, 'Retour dans');
+    await expect.poll(() => voisine.evaluate((e) => new DOMMatrixReadOnly(getComputedStyle(e).transform).m42), { message: 'la voisine s\'écarte' }).toBeCloseTo(-ligneH, 0);
+    const suivante = ligneDe(page, 'Je reviens dans quelques minutes');
+    await expect.poll(() => suivante.evaluate((e) => new DOMMatrixReadOnly(getComputedStyle(e).transform).m42)).toBeCloseTo(0, 0);
+    expect((await calls(page, 'save_scene')).length, 'rien n\'est enregistré pendant le geste').toBe(0);
+    await p.up();
+    await p.detach?.();
+    // Elle se cale : plus aucun décalage, nouvel ordre enregistré une seule fois.
+    await expect(l).not.toHaveAttribute('data-leve', 'true');
+    await expect.poll(() => ordreCalques(page)).toEqual(['Retour dans', 'Compte à rebours', 'Je reviens dans quelques minutes', 'Pause', 'Fond']);
+    await expect.poll(async () => (await calls(page, 'save_scene')).length).toBe(1);
+    expect(await empilement(page)).toEqual(['Background', 'Pause', 'Je reviens dans quelques minutes', 'Countdown', 'Retour dans']);
+    for (const li of await page.locator('#calques > li').all()) expect(await li.evaluate((e) => getComputedStyle(e).transform)).toBe('none');
+    // Un glisser ne sélectionne ni ne déplie rien.
+    await expect(page.locator('#calques > li[data-ouvert="true"]')).toHaveCount(0);
+  });
+}
+
+test('réordonner : on ne passe ni sous le Fond ni sur les lignes fixes ; Échap annule le glisser sans rien enregistrer', async ({ page }) => {
+  await open(page, '?scene=Pause');
+  const l = ligneDe(page, 'Pause');
+  const g = await box(l.locator('.calque-poignee'));
+  const ligneH = (await docBox(l)).height;
+  const p = await pointer(page, 'mouse');
+  await p.down(g.x + g.width / 2, g.y + g.height / 2);
+  // Très loin vers le bas : la ligne ne dépasse pas le bas de la dernière place (juste au-dessus du Fond).
+  await p.move(g.x + g.width / 2, g.y + ligneH * 6, 6);
+  const dyBas = await l.evaluate((e) => new DOMMatrixReadOnly(getComputedStyle(e).transform).m42);
+  expect(dyBas).toBeLessThanOrEqual(1 + 1e-6);
+  const fond = ligneDe(page, 'Fond');
+  expect(await fond.evaluate((e) => getComputedStyle(e).transform)).toBe('none');
+  // Très loin vers le haut : pas au-dessus des lignes fixes.
+  await p.move(g.x + g.width / 2, g.y - ligneH * 9, 6);
+  const haut = await l.evaluate((e) => e.getBoundingClientRect().top);
+  const liste = await docBox(page.locator('#calques > li.calque-transition'));
+  expect(haut + (await page.evaluate(() => window.scrollY))).toBeGreaterThanOrEqual(liste.y + liste.height - 1);
+  await page.keyboard.press('Escape');
+  await p.up();
+  expect(await ordreCalques(page)).toEqual(PAUSE_ORDRE);
+  expect((await calls(page, 'save_scene')).length).toBe(0);
+  for (const li of await page.locator('#calques > li').all()) expect(await li.evaluate((e) => getComputedStyle(e).transform)).toBe('none');
+});
+
+test('réordonner : la poignée garde le défilement de la liste libre au doigt ; seule elle retient le geste', async ({ page }) => {
+  await open(page, '?scene=Pause');
+  const l = ligneDe(page, 'Pause');
+  const ta = (sel: string) => l.locator(sel).evaluate((e) => getComputedStyle(e).touchAction);
+  expect(await ta('.calque-poignee')).toBe('none');
+  expect(await ta('.calque-bouton')).not.toBe('none');
+  expect(await page.locator('#calques').evaluate((e) => getComputedStyle(e).touchAction)).not.toBe('none');
+  expect((await hit(l.locator('.calque-poignee'))).height).toBeGreaterThanOrEqual(43.9);
+  expect((await hit(l.locator('.calque-poignee'))).width).toBeGreaterThanOrEqual(43.9);
+});
+
+test('réordonner : avec la préférence de mouvement réduit les lignes ne glissent plus en douceur, le geste marche pareil', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open(page, '?scene=Pause');
+  for (const li of await page.locator('#calques > li.calque-item').all()) {
+    expect(await li.evaluate((e) => getComputedStyle(e).transitionDuration)).toBe('0s');
+  }
+  const l = ligneDe(page, 'Compte à rebours');
+  const g = await box(l.locator('.calque-poignee'));
+  const ligneH = (await docBox(l)).height;
+  const p = await pointer(page, 'mouse');
+  await p.down(g.x + g.width / 2, g.y + g.height / 2);
+  await p.move(g.x + g.width / 2, g.y + g.height / 2 + ligneH * 1.2, 6);
+  await p.up();
+  await expect.poll(() => ordreCalques(page)).toEqual(['Retour dans', 'Compte à rebours', 'Je reviens dans quelques minutes', 'Pause', 'Fond']);
+  expect((await empilement(page)).at(-1)).toBe('Retour dans');
+});
+
+test('réordonner : glisser une ligne dépliée garde son réglage avec elle et la sélection du Plan', async ({ page }) => {
+  await open(page, '?scene=Pause');
+  const l = ligneDe(page, 'Compte à rebours');
+  await l.locator('.calque-bouton').click();
+  const g = await box(l.locator('.calque-poignee'));
+  const ligneH = (await docBox(l.locator('.calque-ligne'))).height;
+  const p = await pointer(page, 'mouse');
+  await p.down(g.x + g.width / 2, g.y + g.height / 2);
+  await p.move(g.x + g.width / 2, g.y + g.height / 2 + ligneH * 3.2, 8);
+  await p.up();
+  await expect.poll(() => ordreCalques(page)).toEqual(['Retour dans', 'Je reviens dans quelques minutes', 'Pause', 'Compte à rebours', 'Fond']);
+  await expect(ligneDe(page, 'Compte à rebours')).toHaveAttribute('data-ouvert', 'true');
+  await expect(ligneDe(page, 'Compte à rebours').locator('#outil-champ')).toHaveValue('5');
+  await expect(page.locator('#cadre .item[data-kind="countdown"]')).toHaveAttribute('data-selected', 'true');
+  expect(await empilement(page)).toEqual(['Background', 'Countdown', 'Pause', 'Je reviens dans quelques minutes', 'Retour dans']);
+});
+
+test('réordonner : captures de la fiche pendant un glisser (PC, iPad portrait et paysage, iPhone)', async ({ page }) => {
+  await open(page, '?scene=Pause');
+  for (const [nom, w, h] of [['pc', 1440, 900], ['ipad-portrait', 820, 1180], ['ipad-paysage', 1180, 820], ['iphone', 390, 844]] as const) {
+    await page.setViewportSize({ width: w, height: h });
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    const l = ligneDe(page, 'Retour dans');
+    await l.scrollIntoViewIfNeeded();
+    const g = await box(l.locator('.calque-poignee'));
+    const ligneH = (await docBox(l)).height;
+    const p = await pointer(page, 'mouse');
+    await p.down(g.x + g.width / 2, g.y + g.height / 2);
+    await p.move(g.x + g.width / 2, g.y + g.height / 2 + ligneH * 1.1, 6);
+    await settled(page.locator('.calques-zone'));
+    await page.locator('.calques-zone').screenshot({ path: `${shots}/fiche-scene-glisser-${nom}.png` });
+    await page.keyboard.press('Escape');
+    await p.up();
+    expect(await ordreCalques(page)).toEqual(PAUSE_ORDRE);
   }
 });

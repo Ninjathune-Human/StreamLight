@@ -227,6 +227,36 @@ test.describe('reducteur de scenes', () => {
     // Les autres scènes ne bougent pas.
     expect(s.scenes[1]).toBe(base[1]);
   });
+  test('moveItem : change l\'empilement, suit la sélection, laisse le Fond au plus bas et la musique de côté', () => {
+    const t = (n: string) => ({ kind: { type: 'Text' as const, text: n }, transform: { x: 0, y: 0, w: 1, h: 1 } });
+    const fond = { kind: { type: 'Background' as const, theme: 'nocturne', clip: 'pause' }, transform: { x: 0, y: 0, w: 1, h: 1 } };
+    const musique = { kind: { type: 'Music' as const, file: 'a.ogg' }, transform: { x: 0, y: 0, w: 1, h: 1 } };
+    const scenes: Scene[] = [{ name: 'S', items: [fond, t('a'), musique, t('b'), t('c')] }];
+    const noms = (s: State) => currentScene(s)!.items.map((i) => (i.kind.type === 'Text' ? i.kind.text : i.kind.type));
+    let s = reduce(reduce(initialState(), { type: 'load', scenes }), { type: 'selectItem', index: 3 });
+    // b (indice 3) prend la place de c (indice 4) : au-dessus de tout, la sélection le suit.
+    s = reduce(s, { type: 'moveItem', index: 3, to: 4 });
+    expect(noms(s)).toEqual(['Background', 'a', 'Music', 'c', 'b']);
+    expect(s.selected).toBe(4);
+    // Une autre ligne qui passe de part et d'autre de la sélection la décale.
+    s = reduce(s, { type: 'moveItem', index: 1, to: 4 });
+    expect(noms(s)).toEqual(['Background', 'Music', 'c', 'b', 'a']);
+    expect(s.selected).toBe(3);
+    s = reduce(s, { type: 'moveItem', index: 4, to: 1 });
+    expect(noms(s)).toEqual(['Background', 'a', 'Music', 'c', 'b']);
+    expect(s.selected).toBe(4);
+    // Le Fond ne bouge pas, rien ne passe dessous, la musique n'est pas une ligne d'empilement.
+    expect(reduce(s, { type: 'moveItem', index: 0, to: 2 })).toBe(s);
+    expect(reduce(s, { type: 'moveItem', index: 3, to: 0 })).toBe(s);
+    expect(reduce(s, { type: 'moveItem', index: 2, to: 4 })).toBe(s);
+    // Hors limites, ou sur place : sans effet.
+    expect(reduce(s, { type: 'moveItem', index: 3, to: 3 })).toBe(s);
+    expect(reduce(s, { type: 'moveItem', index: 9, to: 1 })).toBe(s);
+    expect(reduce(s, { type: 'moveItem', index: 3, to: 9 })).toBe(s);
+    // Sans Fond, la ligne du bas peut aller à l'indice 0.
+    const sans = reduce(reduce(initialState(), { type: 'load', scenes: [{ name: 'T', items: [t('x'), t('y')] }] }), { type: 'moveItem', index: 1, to: 0 });
+    expect(currentScene(sans)!.items.map((i) => (i.kind.type === 'Text' ? i.kind.text : ''))).toEqual(['y', 'x']);
+  });
   test('charge et choisit la premiere scene', () => {
     const s = loaded();
     expect(s.current).toBe('A');

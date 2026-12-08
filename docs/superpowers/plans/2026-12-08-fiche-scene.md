@@ -14,3 +14,8 @@ Tranche 2a : la fiche dépliable (interface seule).
 3. Menus de pastille flottants (posés sous ou sur leur bouton, hors de la liste qui défile), barre d'ajout en bas de la liste, interrupteur Tchat dans sa ligne (le bouton du Résultat disparaît).
 4. Tests : 12 nouveaux (« fiche dépliable »), un test unitaire du réducteur, 38 tests existants réécrits sans perte de couverture.
 
+
+Tranche 2b : le réordonnancement (interface seule).
+1. Tests d'abord : réducteur `moveItem` (unitaire), ordre reçu par le moteur (Rust), et Playwright « réordonner » (souris, doigt, stylet, clavier, Échap, bornes, mouvement réduit, captures).
+2. Réducteur `moveItem` (Fond au plus bas, musique de côté, sélection suivie) ; poignée de six points sur chaque ligne d'empilement (place vide sur les autres) ; geste en Pointer Events avec capture sur la poignée.
+3. Monter et Descendre dans la ligne dépliée ; l'ordre est enregistré une fois, à la dépose.

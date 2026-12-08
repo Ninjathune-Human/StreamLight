@@ -599,6 +599,21 @@ function main(): void {
     }
   }
 
+  /** Six points : la poignée d'un rang. */
+  const GRIP = (): SVGSVGElement => {
+    const svg = document.createElementNS(NS_SVG, 'svg');
+    svg.setAttribute('viewBox', '0 0 14 14');
+    svg.setAttribute('aria-hidden', 'true');
+    for (const cx of [4.500, 9.500]) for (const cy of [3, 7, 11]) {
+      const c = document.createElementNS(NS_SVG, 'circle');
+      c.setAttribute('cx', String(cx));
+      c.setAttribute('cy', String(cy));
+      c.setAttribute('r', '1.200');
+      svg.append(c);
+    }
+    return svg;
+  };
+
   const CHEVRON = (): SVGSVGElement => {
     const svg = document.createElementNS(NS_SVG, 'svg');
     svg.setAttribute('class', 'encoche');
@@ -628,6 +643,8 @@ function main(): void {
     /** `null` : une place vide, pour que les rangs sans interrupteur gardent la même largeur. */
     interrupteur: HTMLElement | null;
     masque?: boolean;
+    /** Le rang se réordonne : une poignée le saisit ; sinon une place vide garde l'alignement. */
+    poignee?: boolean;
   }
 
   function ligne(spec: LigneSpec): HTMLLIElement {
@@ -654,7 +671,13 @@ function main(): void {
       nom = el('span', 'calque-bouton calque-etiquette');
       nom.append(el('span', 'calque-nom', spec.nom));
     }
-    rang.append(icone, nom);
+    const poignee = spec.poignee ? el('span', 'calque-poignee') : el('span', 'calque-poignee-vide');
+    if (spec.poignee) {
+      poignee.setAttribute('aria-hidden', 'true');
+      poignee.append(GRIP());
+      poignee.addEventListener('pointerdown', (ev) => debutReordre(ev, li));
+    }
+    rang.append(poignee, icone, nom);
     if (spec.detail !== undefined) rang.append(el('span', 'calque-detail', spec.detail));
     if (spec.pastille) rang.append(spec.pastille);
     rang.append(spec.interrupteur ?? el('span', 'calque-interrupteur-vide'));
@@ -823,6 +846,7 @@ function main(): void {
         pastille,
         interrupteur: interrupteur(i, it),
         masque: it.visible === false,
+        poignee: it.kind.type !== 'Background',
       }));
     }
     syncAjouter();
@@ -1466,6 +1490,8 @@ function main(): void {
   const outilChamp = $<HTMLInputElement>('outil-champ');
   const outilSupprimer = $('outil-supprimer');
   const outilMiroir = $('outil-miroir');
+  const outilMonter = $('outil-monter');
+  const outilDescendre = $('outil-descendre');
   const imageAncre = $('image-ancre');
 
   function selectedItem(): SceneItem | undefined {
@@ -1486,6 +1512,14 @@ function main(): void {
     // Miroir : propre à l'élément Webcam de la scène (la source est partagée entre les scènes).
     outilMiroir.hidden = k.type !== 'Webcam';
     outilMiroir.setAttribute('aria-pressed', String(it.mirror === true));
+    // Monter / Descendre : toute ligne d'empilement, sauf le Fond ; éteints aux extrémités.
+    const mobile = k.type !== 'Background' && k.type !== 'Music';
+    outilMonter.hidden = !mobile;
+    outilDescendre.hidden = !mobile;
+    if (mobile && state.selected !== null) {
+      (outilMonter as HTMLButtonElement).disabled = voisinPile(state.selected, true) === null;
+      (outilDescendre as HTMLButtonElement).disabled = voisinPile(state.selected, false) === null;
+    }
     outilLabel.textContent = k.type === 'Text' ? 'Texte' : k.type === 'Countdown' ? 'Durée en minutes' : k.type === 'Screen' ? 'Écran' : k.type === 'Background' ? 'Fond' : k.type === 'Music' ? 'Musique' : 'Webcam';
     if (k.type === 'Text') {
       outilChamp.inputMode = 'text';
@@ -1619,6 +1653,164 @@ function main(): void {
     if (ev.key === 'Enter') outilChamp.blur();
   });
 
+  // ---------------------------------------------------------------- réordonner les calques
+
+  /** Rangs qu'on peut réordonner, de haut en bas (le Fond, les lignes fixes et la musique n'en font pas partie). */
+  function rangsMobiles(): HTMLElement[] {
+    return [...calquesListe.querySelectorAll<HTMLElement>(':scope > li.calque-item')].filter((li) => li.querySelector('.calque-poignee') !== null);
+  }
+
+  /** Change l'empilement du calque `index` pour `to` (indices de la scène), puis redessine, enregistre et garde la sélection. */
+  function deplacer(index: number, to: number): void {
+    if (index === to) return;
+    flushText();
+    dispatch({ type: 'moveItem', index, to });
+    renderItems();
+    renderTools(false);
+    persist();
+  }
+
+  /** Voisin de la ligne sélectionnée dans la pile : `haut` = plus haut dans l'empilement. */
+  function voisinPile(index: number, haut: boolean): number | null {
+    const items = currentScene(state)?.items ?? [];
+    const it = items[index];
+    if (!it || it.kind.type === 'Background' || it.kind.type === 'Music') return null;
+    for (let j = index + (haut ? 1 : -1); j >= 0 && j < items.length; j += haut ? 1 : -1) {
+      const t = items[j]!.kind.type;
+      if (t === 'Music') continue;
+      return t === 'Background' ? null : j;
+    }
+    return null;
+  }
+
+  function deplacerSelection(haut: boolean, bouton: HTMLElement): void {
+    const index = state.selected;
+    if (index === null) return;
+    const to = voisinPile(index, haut);
+    if (to === null) return;
+    deplacer(index, to);
+    // Les réglages ont changé de ligne (donc de parent) : le focus revient sur la commande, ou sur l'autre si elle vient de s'éteindre.
+    const cible = bouton instanceof HTMLButtonElement && !bouton.disabled ? bouton : haut ? outilDescendre : outilMonter;
+    cible.focus({ preventScroll: true });
+  }
+
+  interface Reordre {
+    li: HTMLElement;
+    poignee: HTMLElement;
+    id: number;
+    sy: number;
+    rangs: HTMLElement[];
+    p: number;
+    tops: number[];
+    cible: number;
+    dy: number;
+    hauteur: number;
+  }
+  let reordre: Reordre | null = null;
+
+  function placerReordre(r: Reordre, dy: number): void {
+    const min = r.tops[0]! - r.tops[r.p]!;
+    const max = r.tops[r.tops.length - 1]! - r.tops[r.p]!;
+    r.dy = Math.min(max, Math.max(min, dy));
+    // La place visée est celle dont le haut est le plus proche du haut de la ligne soulevée.
+    const top = r.tops[r.p]! + r.dy;
+    let q = 0;
+    for (let k = 1; k < r.tops.length; k += 1) if (Math.abs(r.tops[k]! - top) < Math.abs(r.tops[q]! - top)) q = k;
+    r.cible = q;
+    r.li.style.transform = `translateY(${r.dy}px)`;
+    r.rangs.forEach((li, k) => {
+      if (k === r.p) return;
+      let vers = k;
+      if (r.p < r.cible && k > r.p && k <= r.cible) vers = k - 1;
+      else if (r.cible < r.p && k >= r.cible && k < r.p) vers = k + 1;
+      li.style.transform = vers === k ? '' : `translateY(${r.tops[vers]! - r.tops[k]!}px)`;
+    });
+  }
+
+  function finReordre(r: Reordre): void {
+    window.removeEventListener('keydown', toucheReordre, true);
+    r.poignee.removeEventListener('pointermove', mouvementReordre);
+    r.poignee.removeEventListener('pointerup', leverReordre);
+    r.poignee.removeEventListener('pointercancel', annulerReordre);
+    r.poignee.removeEventListener('lostpointercapture', annulerReordre);
+    if (r.poignee.hasPointerCapture(r.id)) r.poignee.releasePointerCapture(r.id);
+    delete calquesListe.dataset.glisse;
+    reordre = null;
+  }
+
+  function remettreRangs(r: Reordre): void {
+    // Retour immédiat à la place de départ : pas de glissement de retour (il serait en cours si le geste est annulé).
+    for (const li of r.rangs) {
+      li.style.transition = 'none';
+      li.style.transform = '';
+      delete li.dataset.leve;
+      delete li.dataset.depose;
+    }
+    void calquesListe.offsetHeight;
+    for (const li of r.rangs) li.style.transition = '';
+  }
+
+  function debutReordre(ev: PointerEvent, li: HTMLElement): void {
+    if (reordre || (ev.pointerType === 'mouse' && ev.button !== 0)) return;
+    const rangs = rangsMobiles();
+    const p = rangs.indexOf(li);
+    if (p < 0) return;
+    ev.preventDefault();
+    abortDrag();
+    const poignee = ev.currentTarget as HTMLElement;
+    // La ligne soulevée se replie le temps du geste : toutes les places ont alors la même hauteur.
+    li.dataset.leve = 'true';
+    calquesListe.dataset.glisse = 'true';
+    const tops = rangs.map((r) => r.getBoundingClientRect().top);
+    reordre = { li, poignee, id: ev.pointerId, sy: ev.clientY, rangs, p, tops, cible: p, dy: 0, hauteur: li.getBoundingClientRect().height };
+    poignee.setPointerCapture(ev.pointerId);
+    poignee.addEventListener('pointermove', mouvementReordre);
+    poignee.addEventListener('pointerup', leverReordre);
+    poignee.addEventListener('pointercancel', annulerReordre);
+    poignee.addEventListener('lostpointercapture', annulerReordre);
+    window.addEventListener('keydown', toucheReordre, true);
+  }
+
+  function mouvementReordre(ev: PointerEvent): void {
+    if (!reordre || ev.pointerId !== reordre.id) return;
+    placerReordre(reordre, ev.clientY - reordre.sy);
+  }
+
+  function annulerReordre(): void {
+    const r = reordre;
+    if (!r) return;
+    finReordre(r);
+    remettreRangs(r);
+  }
+
+  function toucheReordre(ev: KeyboardEvent): void {
+    if (ev.key !== 'Escape' || !reordre) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    annulerReordre();
+  }
+
+  function leverReordre(ev: PointerEvent): void {
+    const r = reordre;
+    if (!r || ev.pointerId !== r.id) return;
+    placerReordre(r, ev.clientY - r.sy);
+    finReordre(r);
+    const de = Number(r.rangs[r.p]!.dataset.index);
+    const vers = Number(r.rangs[r.cible]!.dataset.index);
+    const fin = () => {
+      remettreRangs(r);
+      deplacer(de, vers);
+    };
+    if (r.cible === r.p && r.dy === 0) return fin();
+    // La ligne se cale sur sa place (la préférence de mouvement réduit coupe les transitions : elle y est tout de suite).
+    r.li.dataset.depose = 'true';
+    delete r.li.dataset.leve;
+    r.li.style.transform = `translateY(${r.tops[r.cible]! - r.tops[r.p]!}px)`;
+    const reduit = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduit) fin();
+    else window.setTimeout(fin, 160);
+  }
+
   function deleteSelected(): void {
     if (state.selected === null) return;
     abortDrag();
@@ -1630,6 +1822,8 @@ function main(): void {
     persist();
   }
   outilSupprimer.addEventListener('click', deleteSelected);
+  outilMonter.addEventListener('click', () => deplacerSelection(true, outilMonter));
+  outilDescendre.addEventListener('click', () => deplacerSelection(false, outilDescendre));
   outilMiroir.addEventListener('click', () => {
     const it = selectedItem();
     if (state.selected === null || it?.kind.type !== 'Webcam') return;

@@ -26,6 +26,7 @@ export type Action =
   | { type: 'addScreen' }
   | { type: 'addWebcam' }
   | { type: 'addBackground' }
+  | { type: 'moveItem'; index: number; to: number }
   | { type: 'renameScene'; name: string }
   | { type: 'setCountdown'; index: number; durationSecs: number }
   | { type: 'setTheme'; index: number; theme: string }
@@ -107,6 +108,24 @@ export function reduce(s: State, a: Action): State {
       if (!scene || items.some((it) => it.kind.type === 'Background')) return s;
       const fond: SceneItem = { kind: { type: 'Background', ...DEFAULT_BACKGROUND }, transform: { x: 0, y: 0, w: 1, h: 1 } };
       return withItems(s, [fond, ...items], 0);
+    }
+    case 'moveItem': {
+      // Change l'empilement : la ligne `index` prend la place de `to`. Le Fond reste au plus bas (rien ne passe dessous) et la musique
+      // n'est pas une ligne d'empilement.
+      const plancher = items[0]?.kind.type === 'Background' ? 1 : 0;
+      if (!valid(a.index) || !valid(a.to) || a.index === a.to || a.to < plancher) return s;
+      const type = items[a.index]!.kind.type;
+      if (type === 'Background' || type === 'Music') return s;
+      const next = [...items];
+      const [ligne] = next.splice(a.index, 1);
+      next.splice(a.to, 0, ligne!);
+      let selected = s.selected;
+      if (selected !== null) {
+        if (selected === a.index) selected = a.to;
+        else if (a.index < selected && a.to >= selected) selected -= 1;
+        else if (a.index > selected && a.to <= selected) selected += 1;
+      }
+      return withItems(s, next, selected);
     }
     case 'renameScene': {
       const name = a.name.trim();

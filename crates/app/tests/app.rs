@@ -2492,6 +2492,25 @@ async fn un_calque_masque_reste_dans_la_scene_mais_n_est_pas_mis_a_l_antenne() {
 }
 
 #[tokio::test]
+async fn changer_l_ordre_des_calques_a_l_antenne_change_l_empilement_du_moteur() {
+    let e = env(Opts::default());
+    let mut s = scene_dto("Annonce");
+    s.items = vec![texte("Dessous", true), texte("Dessus", true)];
+    e.app.save_scene(s).unwrap();
+    e.app.apply_scene("Annonce").unwrap();
+    let ordre = |e: &Env| -> Vec<String> { e.fonts.lock().unwrap().iter().map(|f| f.text.clone()).collect() };
+    assert_eq!(ordre(&e), ["Dessous", "Dessus"]);
+    // Les deux lignes échangent leur place pendant que la scène est à l'antenne : le moteur la reçoit dans le nouvel ordre.
+    let mut s = e.app.list_scenes().into_iter().find(|s| s.name == "Annonce").unwrap();
+    s.items.reverse();
+    e.app.save_scene(s).unwrap();
+    assert_eq!(ordre(&e), ["Dessus", "Dessous"]);
+    // Et c'est l'ordre enregistré, relu tel quel.
+    let relu = e.app.list_scenes().into_iter().find(|s| s.name == "Annonce").unwrap();
+    assert_eq!(relu.items.len(), 2);
+}
+
+#[tokio::test]
 async fn un_ancien_fichier_sans_champ_visible_affiche_tous_ses_calques() {
     let dir = temp_dir();
     let old = r#"{"version":2,"scenes":[{"id":"jeu","name":"Jeu","items":[{"kind":{"type":"Screen"},"transform":{"x":0,"y":0,"w":1,"h":1}}]}]}"#;

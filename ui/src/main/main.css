@@ -277,10 +277,19 @@ h1, h2, p, dl, dd { margin: 0; }
 .calques-zone { flex: 0 1 auto; min-block-size: 0; display: flex; flex-direction: column; margin-block-start: 0; --rang-h: 42px; }
 .calques-zone .rubrique { margin: 0 0 4px; flex: none; }
 .calques { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; min-block-size: 0; overflow-y: auto; scrollbar-width: thin; }
-.calque { flex: none; display: block; border-radius: 8px; transition: background-color .15s, box-shadow .15s; }
+.calque { flex: none; display: block; border-radius: 8px; transition: background-color .15s, box-shadow .15s, transform .15s; }
 .calque-ligne { display: flex; align-items: center; gap: 4px; block-size: var(--rang-h); }
 .calque[aria-current="true"] { background: rgba(169, 139, 255, .14); box-shadow: inset 0 0 0 1px rgba(169, 139, 255, .5); }
-.calque-icone { flex: none; inline-size: 30px; display: grid; place-items: center; padding-inline-start: 8px; color: var(--text-2); }
+/* Poignée de réordonnancement : seule elle retient le geste (touch-action: none), le reste de la ligne laisse défiler la liste au doigt */
+.calque-poignee { position: relative; flex: none; inline-size: 28px; block-size: 100%; display: grid; place-items: center; color: var(--text-2); cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; border-radius: 8px; }
+.calque-poignee > svg { inline-size: 14px; block-size: 14px; fill: currentColor; stroke: none; }
+.calque-poignee::before { content: ""; position: absolute; inset-inline: min(0px, calc((100% - 44px) / 2)); inset-block: min(0px, calc((100% - 44px) / 2)); }
+@media (hover: hover) { .calque-poignee:hover { color: var(--text); } }
+.calque-poignee-vide { flex: none; inline-size: 28px; }
+.calque[data-leve="true"] { position: relative; z-index: 6; background: var(--surface); box-shadow: 0 10px 28px rgba(0, 0, 0, .45), inset 0 0 0 1px var(--accent); transition: none; cursor: grabbing; }
+.calque[data-leve="true"] > .calque-panneau, .calque[data-depose="true"] > .calque-panneau { display: none; }
+.calque[data-depose="true"] { transition: transform .15s ease; }
+.calque-icone { flex: none; inline-size: 22px; display: grid; place-items: center; color: var(--text-2); }
 .calque-icone > svg { inline-size: 18px; block-size: 18px; fill: none; stroke: currentColor; stroke-width: 1.8px; stroke-linecap: round; stroke-linejoin: round; }
 .calque[aria-current="true"] .calque-icone { color: var(--accent); }
 .calque-bouton {
