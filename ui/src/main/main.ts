@@ -73,6 +73,15 @@ function main(): void {
   let chatSelected = false;
   /** Nom de la scène dont la ligne « Musique » (sans fichier : « Aucune ») est sélectionnée dans les calques. */
   let musicRow: string | null = null;
+  /** Ligne « Transition » sélectionnée (nom de la scène où elle l'a été) : propre à l'interface, comme la ligne Musique vide. */
+  let transitionRow: string | null = null;
+  const transitionRowActive = (): boolean => transitionRow !== null && transitionRow === currentScene(state)?.name && state.selected === null && !chatSelected;
+  const TRANSITIONS: { id: string | null; name: string }[] = [
+    { id: null, name: 'Aucune' },
+    { id: 'tuiles', name: 'Tuiles' },
+    { id: 'briques', name: 'Briques' },
+  ];
+  const transitionNom = (id: string | undefined): string => TRANSITIONS.find((t) => t.id === (id ?? null))?.name ?? 'Aucune';
   const musicRowActive = (): boolean => musicRow !== null && musicRow === currentScene(state)?.name && state.selected === null && !chatSelected;
 
   const app = $('app');
@@ -420,6 +429,7 @@ function main(): void {
     abortDrag();
     flushText();
     musicRow = null;
+    transitionRow = null;
     scenePicked = true;
     sceneChoice += 1;
     const choice = sceneChoice;
@@ -574,6 +584,16 @@ function main(): void {
     });
     mli.append(mb, el('span', 'calque-detail', mi >= 0 ? detailDe(items[mi]!) : 'Aucune'));
     calquesListe.append(mli);
+    // Puis la ligne « Transition » : celle de la scène, jouée quand on y arrive (toujours là, même place dans toutes les scènes).
+    const tli = el('li', 'calque calque-transition');
+    const tb = el('button', 'calque-bouton', 'Transition');
+    tb.type = 'button';
+    tb.setAttribute('aria-label', 'Transition');
+    tb.addEventListener('click', () => {
+      if (!transitionRowActive()) selectTransitionRow();
+    });
+    tli.append(tb, el('span', 'calque-detail', transitionNom(currentScene(state)?.transition)));
+    calquesListe.append(tli);
     for (let i = items.length - 1; i >= 0; i -= 1) {
       const it = items[i]!;
       if (it.kind.type === 'Music') continue;
@@ -595,7 +615,7 @@ function main(): void {
   /** Rang sélectionné : suit la sélection du Plan sans recréer la liste (le focus clavier reste en place). */
   function syncCalques(): void {
     for (const li of calquesListe.querySelectorAll<HTMLElement>(':scope > li')) {
-      const sel = li.classList.contains('calque-tchat') ? chatSelected : li.classList.contains('calque-musique-vide') ? musicRowActive() : Number(li.dataset.index) === state.selected;
+      const sel = li.classList.contains('calque-tchat') ? chatSelected : li.classList.contains('calque-musique-vide') ? musicRowActive() : li.classList.contains('calque-transition') ? transitionRowActive() : Number(li.dataset.index) === state.selected;
       if (sel) li.setAttribute('aria-current', 'true');
       else li.removeAttribute('aria-current');
       li.querySelector('.calque-bouton')!.setAttribute('aria-pressed', String(sel));
@@ -650,7 +670,21 @@ function main(): void {
     flushText();
     chatSelected = false;
     dispatch({ type: 'selectItem', index: null });
+    transitionRow = null;
     musicRow = currentScene(state)?.name ?? null;
+    syncChatSelection();
+    syncSelection();
+    renderTools(true);
+    renderMode();
+  }
+
+  /** Sélectionne la ligne « Transition » : son menu s'ouvre dans la rangée d'outils. */
+  function selectTransitionRow(): void {
+    flushText();
+    chatSelected = false;
+    musicRow = null;
+    dispatch({ type: 'selectItem', index: null });
+    transitionRow = currentScene(state)?.name ?? null;
     syncChatSelection();
     syncSelection();
     renderTools(true);
@@ -661,6 +695,7 @@ function main(): void {
     flushText();
     chatSelected = false;
     musicRow = null;
+    transitionRow = null;
     dispatch({ type: 'selectItem', index });
     syncChatSelection();
     syncSelection();
@@ -1030,6 +1065,8 @@ function main(): void {
   const themeNom = $('theme-nom');
   const musiqueAncre = $('musique-ancre');
   const musiqueNom = $('musique-nom');
+  const transitionAncre = $('transition-ancre');
+  const transitionNomEl = $('transition-nom');
 
   function selectedItem(): SceneItem | undefined {
     return state.selected === null ? undefined : currentScene(state)?.items[state.selected];
@@ -1039,9 +1076,21 @@ function main(): void {
   function renderTools(refill: boolean): void {
     const it = selectedItem();
     const vide = musicRowActive();
-    outilsAide.hidden = !!it || chatSelected || vide;
-    outilsActif.hidden = !it && !chatSelected && !vide;
-    outilSupprimer.hidden = chatSelected || vide;
+    const trans = transitionRowActive();
+    outilsAide.hidden = !!it || chatSelected || vide || trans;
+    outilsActif.hidden = !it && !chatSelected && !vide && !trans;
+    outilSupprimer.hidden = chatSelected || vide || trans;
+    transitionAncre.hidden = !trans || !!it;
+    if (trans && !it) {
+      outilChamp.hidden = true;
+      outilMiroir.hidden = true;
+      themeAncre.hidden = true;
+      musiqueAncre.hidden = true;
+      closeMenu(transitionMenu);
+      transitionNomEl.textContent = transitionNom(currentScene(state)?.transition);
+      outilLabel.textContent = 'Transition';
+      return;
+    }
     if (vide && !it) {
       outilChamp.hidden = true;
       outilMiroir.hidden = true;
@@ -1331,6 +1380,35 @@ function main(): void {
       })();
     });
     return b;
+  }
+
+  // Transition de la scène : trois choix fixes (Aucune, Tuiles, Briques), enregistrés avec la scène.
+  const transitionMenu: Menu = { button: $('transition-bouton'), panel: $('transition-menu'), onOpen: () => fillTransitionMenu() };
+  menus.push(transitionMenu);
+  transitionMenu.button.addEventListener('click', () => toggle(transitionMenu));
+  function fillTransitionMenu(): void {
+    const actuelle = currentScene(state)?.transition ?? null;
+    transitionMenu.panel.replaceChildren(
+      ...TRANSITIONS.map((t) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn';
+        b.dataset.variant = 'discret';
+        b.setAttribute('role', 'option');
+        b.setAttribute('aria-selected', String(t.id === actuelle));
+        b.dataset.transition = t.id ?? '';
+        b.append(el('span', '', t.name));
+        b.addEventListener('click', () => {
+          closeMenu(transitionMenu, true);
+          if (!transitionRowActive()) return;
+          dispatch({ type: 'setTransition', transition: t.id });
+          renderCalques();
+          renderTools(true);
+          persist();
+        });
+        return b;
+      }),
+    );
   }
 
   // Fichier de la musique sélectionnée : une ligne par fichier du dossier des musiques, un clic.

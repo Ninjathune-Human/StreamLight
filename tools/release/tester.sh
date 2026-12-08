@@ -14,6 +14,7 @@ cas oui src-tauri/Cargo.lock
 cas oui ui/src/main/main.ts
 cas oui ui/package-lock.json
 cas oui themes/nocturne/theme.json
+cas oui transitions/tuiles/transition.webm
 cas oui Cargo.lock
 cas oui Cargo.toml
 cas oui docs/notes.md crates/app/src/update.rs

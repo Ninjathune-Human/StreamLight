@@ -196,6 +196,12 @@ pub trait StreamEngine {
     fn music_level(&mut self) -> Option<f32> {
         None
     }
+    /// Joue le volet d'une transition (vidéo avec couche alpha, plein cadre, au-dessus de tout, tchat compris) : la
+    /// lecture repart du début. Vrai si le volet est lancé ; faux (moteur sans volet, fichier refusé) : l'appelant
+    /// coupe sans transition. Le volet s'efface seul à la fin de la vidéo.
+    fn play_transition(&mut self, _video: &std::path::Path) -> bool {
+        false
+    }
     /// Dossier des musiques (`%APPDATA%\obs-leger\musiques`) : les éléments `Music` y désignent un fichier par son nom.
     fn set_music_dir(&mut self, _dir: std::path::PathBuf) {}
     /// Règle le calque du tchat à l'antenne : affiché ou non, et boîte commune à toutes les scènes (fractions du

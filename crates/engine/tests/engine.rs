@@ -55,6 +55,7 @@ fn aucune_scene_appliquee_au_depart() {
 fn scene_avec_element_webcam_construit_a_la_main() {
     let mut e = FakeEngine::without_webcam();
     let s = Scene {
+        transition: None,
         id: String::new(),
         name: "Perso".into(),
         items: vec![SceneItem { kind: ItemKind::Webcam, transform: Transform::FULL, mirror: false }],

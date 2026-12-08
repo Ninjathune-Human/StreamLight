@@ -20,7 +20,7 @@ fn temp_dir() -> PathBuf {
 }
 
 fn scene(id: &str, name: &str) -> Scene {
-    Scene { id: id.into(), name: name.into(), items: vec![] }
+    Scene { id: id.into(), name: name.into(), items: vec![], transition: None }
 }
 
 fn names(dir: &Path) -> Vec<String> {

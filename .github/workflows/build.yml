@@ -115,11 +115,13 @@ jobs:
       - name: Décision de publication (cas de test)
         run: bash tools/release/tester.sh
       # Contrôle du thème livré (codec, taille, images par seconde, raccord de boucle) : ffprobe et ffmpeg sont requis.
-      - name: Thèmes livrés (vidéos 1080p60, boucles sans raccord)
+      - name: Thèmes et transitions livrés (vidéos 1080p60)
         run: |
           command -v ffprobe >/dev/null && command -v ffmpeg >/dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg; }
           node tools/themes/verifier.mjs themes/nocturne
           node tools/themes/verifier.mjs themes/arcade
+          node tools/transitions/verifier.mjs transitions/tuiles
+          node tools/transitions/verifier.mjs transitions/briques
 
   windows:
     name: Moteur libobs et enveloppe Tauri (Windows)
@@ -209,7 +211,7 @@ jobs:
         env:
           STREAMLIGHT_VERSION: ${{ needs.decide.outputs.version }}
         run: |
-          Set-Content -Path obs-resources.conf.json -Value ('{ "version": "' + $env:STREAMLIGHT_VERSION + '", "bundle": { "resources": { "obs-runtime": "", "../themes/nocturne": "themes/nocturne", "../themes/arcade": "themes/arcade" } } }')
+          Set-Content -Path obs-resources.conf.json -Value ('{ "version": "' + $env:STREAMLIGHT_VERSION + '", "bundle": { "resources": { "obs-runtime": "", "../themes/nocturne": "themes/nocturne", "../themes/arcade": "themes/arcade", "../transitions/tuiles": "transitions/tuiles", "../transitions/briques": "transitions/briques" } } }')
           cargo tauri build --config obs-resources.conf.json
         working-directory: src-tauri
       # Nom stable de l'installateur dans chaque version : celui que l'appli cherche (StreamLight-Setup.exe).
@@ -256,6 +258,13 @@ jobs:
             $dossier = Join-Path $exe.DirectoryName "themes\$id"
             foreach ($f in 'theme.json','starting.mp4','pause.mp4','ending.mp4','starting.jpg','pause.jpg','ending.jpg') {
               if (-not (Test-Path (Join-Path $dossier $f))) { Write-Error "thème $id incomplet : $f absent de $dossier"; exit 1 }
+            }
+          }
+          # Les transitions livrées aussi (dossier transitions\<id> : manifeste, vidéo, affiche).
+          foreach ($id in 'tuiles','briques') {
+            $dossier = Join-Path $exe.DirectoryName "transitions\$id"
+            foreach ($f in 'transition.json','transition.webm','poster.png') {
+              if (-not (Test-Path (Join-Path $dossier $f))) { Write-Error "transition $id incomplète : $f absent de $dossier"; exit 1 }
             }
           }
       # Essai de démarrage : l'application installée doit rester ouverte 15 s (sans obs.dll Windows la ferme aussitôt).

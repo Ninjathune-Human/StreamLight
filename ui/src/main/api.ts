@@ -87,6 +87,8 @@ export interface Scene {
   id?: string;
   name: string;
   items: SceneItem[];
+  /** Transition jouée à l'arrivée sur la scène (`tuiles`, `briques`) ; absente : coupe franche. */
+  transition?: string;
 }
 
 export interface EngineStats {

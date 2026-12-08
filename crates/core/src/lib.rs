@@ -5,3 +5,4 @@ pub mod countdown;
 pub mod music;
 pub mod scene;
 pub mod theme;
+pub mod transition;

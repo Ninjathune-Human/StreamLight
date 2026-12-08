@@ -19,6 +19,7 @@ export type Action =
   | { type: 'addCountdown'; durationSecs: number }
   | { type: 'addMusic'; file: string }
   | { type: 'setMusic'; index: number; file: string }
+  | { type: 'setTransition'; transition: string | null }
   | { type: 'setText'; index: number; text: string }
   | { type: 'setMirror'; index: number; mirror: boolean }
   | { type: 'setCountdown'; index: number; durationSecs: number }
@@ -92,6 +93,12 @@ export function reduce(s: State, a: Action): State {
       if (!valid(a.index) || items[a.index]!.kind.type !== 'Music') return s;
       const next = items.map((it, i) => (i === a.index ? { ...it, kind: { type: 'Music' as const, file: a.file } } : it));
       return withItems(s, next, s.selected);
+    }
+    case 'setTransition': {
+      if (!scene) return s;
+      const { transition: _ancienne, ...reste } = scene;
+      const next: Scene = a.transition === null ? reste : { ...reste, transition: a.transition };
+      return { ...s, scenes: s.scenes.map((x) => (x.name === s.current ? next : x)) };
     }
     case 'setText': {
       if (!valid(a.index) || items[a.index]!.kind.type !== 'Text') return s;

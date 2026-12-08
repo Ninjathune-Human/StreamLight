@@ -23,7 +23,10 @@ test.beforeEach(async ({ page }) => {
     if (m.type() === 'error') consoleErrors.push(m.text());
   });
   page.on('pageerror', (e) => consoleErrors.push(String(e)));
-  page.on('requestfailed', (r) => consoleErrors.push(`requête échouée ${r.url()}`));
+  // Une requête interrompue par un rechargement de la page (ERR_ABORTED) n'est pas une erreur de l'application.
+  page.on('requestfailed', (r) => {
+    if (r.failure()?.errorText !== 'net::ERR_ABORTED') consoleErrors.push(`requête échouée ${r.url()}`);
+  });
   await page.addInitScript(() => {
     document.addEventListener('securitypolicyviolation', (e) => {
       ((window as unknown as { __csp: string[] }).__csp ??= []).push(`${e.violatedDirective} ${e.blockedURI}`);
@@ -52,6 +55,7 @@ const calls = (page: Page, cmd?: string): Promise<Call[]> =>
 
 const lastSaved = async (page: Page) => (await calls(page, 'save_scene')).at(-1)!.args.scene as {
   name: string;
+  transition?: string;
   items: { kind: { type: string; text?: string; durationSecs?: number }; transform: { x: number; y: number; w: number; h: number } }[];
 };
 
@@ -2844,20 +2848,20 @@ test('scènes : la vignette de la scène choisie suit les modifications du Plan'
 // ---------------------------------------------------------------------------
 // Calques et réglage de l'élément (reprise Régie, lot R1)
 
-const rang = (page: Page, i: number) => page.locator('#calques > li:not(.calque-musique)').nth(i);
+const rang = (page: Page, i: number) => page.locator('#calques > li:not(.calque-musique):not(.calque-transition)').nth(i);
 
 test('calques : un rang par élément, le plus haut de l\'empilement en premier, avec son libellé et son détail', async ({ page }) => {
   await open(page);
-  const rangs = page.locator('#calques > li:not(.calque-musique)');
+  const rangs = page.locator('#calques > li:not(.calque-musique):not(.calque-transition)');
   await expect(rangs).toHaveCount(4);
   const lignes = await rangs.evaluateAll((els) => els.map((e) => [e.querySelector('.calque-bouton')!.textContent, e.querySelector('.calque-detail')!.textContent]));
   expect(lignes).toEqual([['Bienvenue', 'Texte'], ['Compte à rebours', '5 min'], ['Le direct commence bientôt', 'Texte'], ['Fond', 'Nocturne']]);
   await expect(rang(page, 0).locator('.calque-bouton')).toHaveAccessibleName('Texte : Bienvenue');
   await sceneBtn(page, 'Jeu + Webcam').click();
-  const l2 = await page.locator('#calques > li:not(.calque-musique)').evaluateAll((els) => els.map((e) => [e.querySelector('.calque-bouton')!.textContent, e.querySelector('.calque-detail')!.textContent]));
+  const l2 = await page.locator('#calques > li:not(.calque-musique):not(.calque-transition)').evaluateAll((els) => els.map((e) => [e.querySelector('.calque-bouton')!.textContent, e.querySelector('.calque-detail')!.textContent]));
   expect(l2).toEqual([['Webcam', 'Webcam'], ['Écran', 'Écran']]);
   // Aucun oeil de calque : un seul bouton par rang, celui qui sélectionne.
-  await expect(page.locator('#calques button')).toHaveCount(3);
+  await expect(page.locator('#calques button')).toHaveCount(4);
   await expect(page.locator('#calques [aria-label*="fficher"], #calques [aria-label*="asquer"]')).toHaveCount(0);
 });
 
@@ -2894,7 +2898,7 @@ test('calques : le clavier sélectionne un rang (Entrée) et Suppr supprime l\'�
   await expect(page.locator('#cadre .item[data-selected="true"]')).toHaveCount(1);
   await page.keyboard.press('Delete');
   await expect(page.locator('#cadre .item')).toHaveCount(3);
-  await expect(page.locator('#calques > li:not(.calque-musique)')).toHaveCount(3);
+  await expect(page.locator('#calques > li:not(.calque-musique):not(.calque-transition)')).toHaveCount(3);
   expect((await lastSaved(page)).items).toHaveLength(3);
 });
 
@@ -3002,7 +3006,7 @@ test('Plan : avec douze éléments c\'est la liste des calques qui défile, pas 
     await page.locator('#ajouter-bouton').click();
     await page.locator('#ajouter-texte').click();
   }
-  await expect(page.locator('#calques .calque:not(.calque-musique)')).toHaveCount(12);
+  await expect(page.locator('#calques .calque:not(.calque-musique):not(.calque-transition)')).toHaveCount(12);
   expect(await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)).toBeLessThanOrEqual(0);
   const liste = page.locator('#calques');
   expect(await liste.evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true);
@@ -4089,3 +4093,77 @@ for (const [w, h] of [[1440, 900], [1280, 600], [2560, 1080]] as const) {
     }
   });
 }
+
+// Transitions : une par scène, jouée à l'arrivée (ligne « Transition » des calques, sous « Musique »)
+const ligneTransition = (page: Page) => page.locator('#calques > li.calque-transition');
+
+test('transition : la ligne Transition est toujours là, juste sous Musique, au même rang dans les six scènes, avec Aucune par défaut', async ({ page }) => {
+  await open(page);
+  const rangs: number[] = [];
+  for (const nom of SCENES) {
+    await sceneBtn(page, nom).click();
+    await expect(ligneTransition(page), `${nom} : ligne Transition`).toHaveCount(1);
+    await expect(ligneTransition(page).locator('.calque-detail')).toHaveText('Aucune');
+    const [m, t] = await ligneTransition(page).evaluate((li) => {
+      const f = [...li.parentElement!.children];
+      return [f.indexOf(li.previousElementSibling!), f.indexOf(li)];
+    });
+    expect(t - m, 'juste sous la ligne précédente').toBe(1);
+    expect(await ligneMusique(page).evaluate((li) => li.nextElementSibling?.classList.contains('calque-transition')), `${nom} : sous Musique`).toBe(true);
+    rangs.push(t);
+  }
+  expect(new Set(rangs).size, 'même rang dans toutes les scènes').toBe(1);
+  expect((await hit(ligneTransition(page).locator('.calque-bouton'))).height).toBeGreaterThanOrEqual(44);
+});
+
+test('transition : la ligne ouvre Aucune, Tuiles, Briques dans la rangée d\'outils ; le choix est enregistré avec la scène et relu', async ({ page }) => {
+  await open(page);
+  await ligneTransition(page).locator('.calque-bouton').click();
+  await expect(page.locator('#outils-actif')).toBeVisible();
+  await expect(page.locator('#outil-label')).toHaveText('Transition');
+  await expect(page.locator('#outil-supprimer')).toBeHidden();
+  await expect(page.locator('#transition-nom')).toHaveText('Aucune');
+  await page.locator('#transition-bouton').click();
+  const menu = page.locator('#transition-menu');
+  await expect(menu.locator('[role="option"]')).toHaveText(['Aucune', 'Tuiles', 'Briques']);
+  await insideViewport(page, menu, 'menu des transitions');
+  for (const f of await menu.locator('.btn').all()) expect((await hit(f)).height).toBeGreaterThanOrEqual(44);
+  await menu.locator('[data-transition="briques"]').click();
+  const saved = await lastSaved(page);
+  expect(saved.name).toBe('Démarrage');
+  expect(saved.transition).toBe('briques');
+  await expect(ligneTransition(page).locator('.calque-detail')).toHaveText('Briques');
+  await expect(ligneTransition(page)).toHaveAttribute('aria-current', 'true');
+  await expect(page.locator('#transition-bouton')).toContainText('Briques');
+  // Relue : une autre scène garde la sienne (Aucune), et en revenant on retrouve Briques.
+  await sceneBtn(page, 'Jeu').click();
+  await expect(ligneTransition(page).locator('.calque-detail')).toHaveText('Aucune');
+  await sceneBtn(page, 'Démarrage').click();
+  await expect(ligneTransition(page).locator('.calque-detail')).toHaveText('Briques');
+  // « Aucune » retire le champ du fichier enregistré.
+  await ligneTransition(page).locator('.calque-bouton').click();
+  await page.locator('#transition-bouton').click();
+  await page.locator('#transition-menu [data-transition=""]').click();
+  const sans = await lastSaved(page);
+  expect('transition' in sans).toBe(false);
+  await expect(ligneTransition(page).locator('.calque-detail')).toHaveText('Aucune');
+});
+
+test('transition : une scène peut avoir Tuiles et une autre Briques, sans toucher à la musique ni aux éléments', async ({ page }) => {
+  await open(page);
+  const avant = await page.locator('#cadre .item').count();
+  await ligneTransition(page).locator('.calque-bouton').click();
+  await page.locator('#transition-bouton').click();
+  await page.locator('#transition-menu [data-transition="tuiles"]').click();
+  await sceneBtn(page, 'Jeu').click();
+  await ligneTransition(page).locator('.calque-bouton').click();
+  await page.locator('#transition-bouton').click();
+  await page.locator('#transition-menu [data-transition="briques"]').click();
+  const saved = await lastSaved(page);
+  expect(saved.name).toBe('Jeu');
+  expect(saved.transition).toBe('briques');
+  await sceneBtn(page, 'Démarrage').click();
+  await expect(ligneTransition(page).locator('.calque-detail')).toHaveText('Tuiles');
+  await expect(page.locator('#cadre .item')).toHaveCount(avant);
+  await expect(ligneMusique(page).locator('.calque-detail')).not.toHaveText('Tuiles');
+});

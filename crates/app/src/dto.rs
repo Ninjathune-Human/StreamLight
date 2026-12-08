@@ -105,6 +105,9 @@ pub struct SceneDto {
     pub id: String,
     pub name: String,
     pub items: Vec<SceneItemDto>,
+    /// Transition jouée à l'arrivée sur la scène ; absente : coupe franche (les anciens fichiers se lisent tels quels).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transition: Option<String>,
 }
 
 /// Arrondi à six décimales : évite d'afficher `0.7200000286102295` après le passage par `f32`.
@@ -123,6 +126,7 @@ impl From<&Scene> for SceneDto {
         SceneDto {
             id: s.id.clone(),
             name: s.name.clone(),
+            transition: s.transition.clone(),
             items: s
                 .items
                 .iter()
@@ -219,7 +223,10 @@ impl SceneDto {
         }
         // L'identifiant n'est jamais fabriqué ici : un identifiant mal formé est écarté, il est (re)attribué plus loin.
         let id = if studio_core::scene::is_valid_scene_id(&self.id) { self.id } else { String::new() };
-        Ok(Scene { id, name, items })
+        // Un identifiant de transition mal formé est écarté (coupe franche) ; un identifiant bien formé mais inconnu est
+        // gardé tel quel et vaut Aucune au moment de jouer.
+        let transition = self.transition.filter(|t| !t.is_empty() && t.len() <= 40 && t.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'));
+        Ok(Scene { id, name, items, transition })
     }
 }
 

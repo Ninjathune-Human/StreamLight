@@ -26,7 +26,7 @@ use libobs_wrapper::logger::ObsLogger;
 use libobs_wrapper::graphics::Vec2;
 use libobs_wrapper::scenes::{ObsSceneItemRef, ObsSceneRef, ObsTransformInfoBuilder, SceneItemTrait};
 use libobs_wrapper::signals::SignalReceiver;
-use libobs_wrapper::sources::{ObsFaderScale, ObsPeakMeterType, ObsSourceAudioExt, ObsSourceRef, ObsVolumeMeter, VolumeMeterFrame};
+use libobs_wrapper::sources::{ObsFaderScale, ObsMediaSourceExt, ObsPeakMeterType, ObsSourceAudioExt, ObsSourceRef, ObsVolumeMeter, VolumeMeterFrame};
 use libobs_wrapper::utils::{ObsError, ObsPath, SourceInfo};
 use studio_core::countdown::Countdown;
 use studio_core::scene::{ItemKind, Scene, SceneItem};
@@ -119,6 +119,8 @@ struct Slot {
     music: Option<SourceItem>,
     /// Élément du tchat à l'antenne (source image partagée, au-dessus de tout).
     chat: Option<SourceItem>,
+    /// Élément du volet de transition (source partagée, tout en haut).
+    transition: Option<SourceItem>,
     /// Piscine des emotes animées (GIF) : un élément par source partagée, masqué tant qu'il n'est pas utilisé.
     chat_emotes: Vec<SourceItem>,
     /// Textes de compte à rebours, mis à jour par `update_countdowns`.
@@ -176,6 +178,9 @@ pub struct ObsEngine {
     /// courante. Aucune lecture de fichier à moitié écrit : l'application alterne deux fichiers.
     chat_layer: crate::chat_layer::ChatLayer,
     chat_src: RefCell<Option<ObsSourceRef>>,
+    /// Volet des transitions : UNE source vidéo (alpha) pour toutes les scènes, ajoutée en dernier donc au-dessus de
+    /// tout, tchat compris ; relancée par `play_transition`, elle s'efface seule à la fin de la vidéo.
+    transition_src: RefCell<Option<ObsSourceRef>>,
     chat_file: Option<std::path::PathBuf>,
     /// Piscine de sources GIF partagées (`MAX_EMOTE_SLOTS`), fichier posé sur chacune, et emotes demandées.
     chat_emote_srcs: RefCell<Vec<ObsSourceRef>>,
@@ -196,6 +201,7 @@ impl Drop for ObsEngine {
         StreamEngine::native_preview_detach(self);
         self.camera.borrow_mut().release();
         *self.webcam_src.borrow_mut() = None;
+        *self.transition_src.borrow_mut() = None;
     }
 }
 
@@ -267,6 +273,7 @@ impl ObsEngine {
             mic_names: RefCell::new(Vec::new()),
             chat_layer: crate::chat_layer::ChatLayer::new(),
             chat_src: RefCell::new(None),
+            transition_src: RefCell::new(None),
             chat_file: None,
             chat_emote_srcs: RefCell::new(Vec::new()),
             chat_emote_files: vec![None; crate::chat_layer::MAX_EMOTE_SLOTS],
@@ -313,7 +320,7 @@ impl ObsEngine {
         let alt = format!("{}#2", s.name);
         for key in [&s.name, &alt] {
             if let Some(slot) = self.slots.get(key) {
-                if slot.def.as_ref() == Some(s) {
+                if slot.def.as_ref().is_some_and(|d| d.same_content(s)) {
                     return key.clone();
                 }
             }
@@ -361,6 +368,7 @@ impl ObsEngine {
         slot.desktop = None;
         slot.music = None;
         slot.chat = None;
+        slot.transition = None;
         slot.chat_emotes.clear();
         slot.countdowns.clear();
         slot.issues.clear();
@@ -378,6 +386,43 @@ impl ObsEngine {
         if let Err(e) = self.add_chat_emotes(slot, key) {
             diag::warn(&format!("scène « {key} » : emotes animées du tchat indisponibles : {e}"));
         }
+        // Enfin le volet des transitions, au-dessus de tout (le tchat reste dessous). Jamais bloquant.
+        if let Err(e) = self.add_transition(slot, key) {
+            diag::warn(&format!("scène « {key} » : volet de transition indisponible : {e}"));
+        }
+        Ok(())
+    }
+
+    /// Volet des transitions : `ffmpeg_source` partagée (clés lues dans libobs 32.1.0, `obs-ffmpeg-source.c`, comme pour
+    /// le Fond) : pas de boucle, `hw_decode` faux (le décodage matériel ne rend pas la couche alpha du VP9),
+    /// `restart_on_activate` et `close_when_inactive` faux (la source reste ouverte d'une scène à l'autre : la lecture
+    /// ne repart pas à la coupe), `clear_on_media_end` vrai (image vide, donc transparente, une fois la vidéo finie).
+    /// Posée plein cadre, étirée. Le fichier n'est donné qu'à `play_transition` : sans lui la source ne montre rien.
+    fn add_transition(&self, slot: &mut Slot, key: &str) -> Result<(), EngineError> {
+        let shared = self.transition_src.borrow().clone();
+        let item = match shared {
+            Some(src) => slot.scene.add(src).map_err(backend)?,
+            None => {
+                let mut settings = self.context.data().map_err(backend)?;
+                settings
+                    .bulk_update()
+                    .set_bool("is_local_file", true)
+                    .set_string("local_file", "")
+                    .set_bool("looping", false)
+                    .set_bool("hw_decode", false)
+                    .set_bool("restart_on_activate", false)
+                    .set_bool("close_when_inactive", false)
+                    .set_bool("clear_on_media_end", true)
+                    .apply()
+                    .map_err(backend)?;
+                let item = self.add_source(&mut slot.scene, SRC_MEDIA, "transition".to_string(), Some(settings)).map_err(backend)?;
+                *self.transition_src.borrow_mut() = Some(item.inner_source().clone());
+                diag::info(&format!("scène « {key} » : source du volet de transition créée"));
+                item
+            }
+        };
+        self.place_bounded(&item, &studio_core::scene::Transform::FULL, false, ObsBoundsType::Stretch)?;
+        slot.transition = Some(item);
         Ok(())
     }
 
@@ -1075,6 +1120,31 @@ impl StreamEngine for ObsEngine {
         self.music_dir = Some(dir);
     }
 
+    fn play_transition(&mut self, video: &std::path::Path) -> bool {
+        let Some(src) = self.transition_src.borrow().clone() else {
+            diag::warn("transition : aucune scène construite, le volet n'existe pas encore");
+            return false;
+        };
+        let started = self
+            .context
+            .data()
+            .and_then(|mut data| {
+                data.bulk_update().set_string("local_file", video.to_string_lossy().into_owned()).apply()?;
+                src.update_settings(data)
+            })
+            .and_then(|()| src.media_restart());
+        match started {
+            Ok(()) => {
+                diag::info(&format!("transition : volet lancé ({})", video.display()));
+                true
+            }
+            Err(e) => {
+                diag::warn(&format!("transition : volet refusé par libobs : {e}"));
+                false
+            }
+        }
+    }
+
     fn set_webcam_device(&mut self, name: Option<String>) -> Result<(), EngineError> {
         diag::info(&format!("webcam : choix de l'utilisateur : {}", name.as_deref().unwrap_or("automatique")));
         self.webcam_pref = name;
@@ -1172,7 +1242,7 @@ impl StreamEngine for ObsEngine {
 
     fn apply_scene(&mut self, s: &Scene) -> Result<(), EngineError> {
         let key = self.pick_key(s);
-        if self.slots.get(&key).and_then(|sl| sl.def.as_ref()) != Some(s) {
+        if !self.slots.get(&key).and_then(|sl| sl.def.as_ref()).is_some_and(|d| d.same_content(s)) {
             let mut slot = match self.slots.remove(&key) {
                 Some(slot) => slot,
                 None => Slot {
@@ -1182,6 +1252,7 @@ impl StreamEngine for ObsEngine {
                     desktop: None,
                     music: None,
                     chat: None,
+                    transition: None,
                     chat_emotes: Vec::new(),
                     countdowns: Vec::new(),
                     issues: Vec::new(),

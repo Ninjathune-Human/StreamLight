@@ -338,6 +338,7 @@ impl AppHost {
         // Le moteur reçoit la scène que l'interface affiche, et les comptes à rebours se mettent à jour chaque seconde.
         core.apply_initial_scene();
         drop(core.spawn_countdown_tick(Duration::from_secs(1)));
+        drop(core.spawn_transition_tick(Duration::from_millis(20)));
         drop(core.spawn_chat_overlay());
         drop(core.spawn_chat_load_poll(crate::chat_load::POLL_EVERY));
         // La tâche de relevé vit autant que le processus.

@@ -28,6 +28,7 @@ pub struct FakeEngine {
     /// La scène à l'antenne a une musique.
     music_on_air: bool,
     music_dir: Option<std::path::PathBuf>,
+    transition_plays: Arc<Mutex<Vec<std::path::PathBuf>>>,
     camera: crate::camera::CameraDevice,
     shared: crate::camera::SharedCamera,
     /// Comptes à rebours de la scène à l'antenne, leur instant de départ et le texte affiché au dernier tick.
@@ -71,7 +72,7 @@ const FAKE_STATS: EngineStats = EngineStats {
 impl FakeEngine {
     /// Moteur avec webcam disponible.
     pub fn new() -> Self {
-        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, native_rect: None, mic_choice: None, muted: [false; 3], music_volume: 1.0, music_on_air: false, music_dir: None, camera: Default::default(), shared: Default::default(), countdowns: Vec::new(), countdown_start: None, texts: Arc::default(), fonts: Arc::default(), chat_layer: ChatLayer::new(), chat: Arc::default(), chat_emotes: Vec::new(), output_frames: Arc::default() }
+        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, native_rect: None, mic_choice: None, muted: [false; 3], music_volume: 1.0, music_on_air: false, music_dir: None, transition_plays: Arc::new(Mutex::new(Vec::new())), camera: Default::default(), shared: Default::default(), countdowns: Vec::new(), countdown_start: None, texts: Arc::default(), fonts: Arc::default(), chat_layer: ChatLayer::new(), chat: Arc::default(), chat_emotes: Vec::new(), output_frames: Arc::default() }
     }
 
     /// Moteur dont la scène à l'antenne signale ces problèmes de sources.
@@ -132,6 +133,11 @@ impl FakeEngine {
     /// Compteurs de sortie simulés (tests) : `Some((images, perdues))` pendant un direct simulé.
     pub fn output_frames_handle(&self) -> Arc<Mutex<Option<(u64, u64)>>> {
         self.output_frames.clone()
+    }
+
+    /// Volets de transition lancés (fichiers vidéo, dans l'ordre) : tests.
+    pub fn transition_plays_handle(&self) -> Arc<Mutex<Vec<std::path::PathBuf>>> {
+        self.transition_plays.clone()
     }
 
     /// Journal du tchat à l'antenne : images d'animation, images PNG, réglages du calque (tests).
@@ -315,6 +321,11 @@ impl StreamEngine for FakeEngine {
 
     fn music_level(&mut self) -> Option<f32> {
         self.music_on_air.then(|| if self.muted[2] { 0.0 } else { 0.4 })
+    }
+
+    fn play_transition(&mut self, video: &std::path::Path) -> bool {
+        self.transition_plays.lock().unwrap().push(video.to_path_buf());
+        true
     }
 
     fn set_music_dir(&mut self, dir: std::path::PathBuf) {

@@ -61,6 +61,8 @@ pub struct AppSettings {
     pub token_margin: Duration,
     /// Dossiers des thèmes livrés (ressources de l'installateur), par ordre de préférence.
     pub builtin_theme_dirs: Vec<PathBuf>,
+    /// Dossiers des transitions livrées (ressources de l'installateur), par ordre de préférence.
+    pub builtin_transition_dirs: Vec<PathBuf>,
 }
 
 impl Default for AppSettings {
@@ -73,6 +75,7 @@ impl Default for AppSettings {
             viewer_poll_interval: DEFAULT_VIEWER_POLL,
             token_margin: Duration::from_secs(300),
             builtin_theme_dirs: default_builtin_theme_dirs(),
+            builtin_transition_dirs: default_builtin_dirs("transitions"),
         }
     }
 }
@@ -105,11 +108,16 @@ fn countdown_key(scene: &Scene) -> (String, Vec<u64>) {
 
 /// Thèmes livrés : dossier `themes/` à côté de l'exécutable installé, puis `themes/` du dossier courant (développement).
 fn default_builtin_theme_dirs() -> Vec<PathBuf> {
+    default_builtin_dirs("themes")
+}
+
+/// Dossier de ressources livré à côté de l'exécutable installé, puis du dossier courant (développement).
+fn default_builtin_dirs(name: &str) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("themes"))) {
+    if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join(name))) {
         dirs.push(dir);
     }
-    dirs.push(PathBuf::from("themes"));
+    dirs.push(PathBuf::from(name));
     dirs
 }
 
@@ -224,6 +232,9 @@ pub struct AppCore {
     user_themes_dir: PathBuf,
     /// Dossiers des thèmes livrés (rechargement du catalogue après un import).
     builtin_theme_dirs: Vec<PathBuf>,
+    /// Transitions livrées, lues au démarrage ; la séquence du volet en cours (un seul à la fois).
+    transitions: Vec<studio_core::transition::TransitionDef>,
+    sequencer: Mutex<studio_core::transition::Sequencer>,
     /// Option « Couper le micro en Pause » et fichier qui la garde.
     pause_mute: std::sync::atomic::AtomicBool,
     pause_path: PathBuf,
@@ -457,6 +468,12 @@ impl AppCore {
             .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
             .and_then(|v| v.get("muteInPause").and_then(serde_json::Value::as_bool))
             .unwrap_or(false);
+        let mut transition_log = Vec::new();
+        let transitions = studio_core::transition::load_catalog(&deps.settings.builtin_transition_dirs, &mut transition_log);
+        for line in &transition_log {
+            studio_engine::diag::warn(line);
+        }
+        studio_engine::diag::info(&format!("transitions : {} trouvée(s) ({})", transitions.len(), transitions.iter().map(|t| t.id.as_str()).collect::<Vec<_>>().join(", ")));
         // Thèmes : livrés puis ceux de l'utilisateur (ils prévalent) ; un thème invalide est ignoré avec une ligne de journal.
         let user_themes = deps.scenes_path.with_file_name("themes");
         let mut theme_log = Vec::new();
@@ -551,6 +568,8 @@ impl AppCore {
             themes: Mutex::new(themes),
             user_themes_dir: user_themes,
             builtin_theme_dirs: deps.settings.builtin_theme_dirs.clone(),
+            transitions,
+            sequencer: Mutex::new(studio_core::transition::Sequencer::default()),
             pause_mute: std::sync::atomic::AtomicBool::new(pause_mute),
             pause_path,
             muted_by_pause: std::sync::atomic::AtomicBool::new(false),
@@ -637,8 +656,59 @@ impl AppCore {
         Ok(self.shortcuts.dir().to_path_buf())
     }
 
-    /// Commande `apply_scene { name }`. En cas d'échec la scène à l'antenne ne change pas.
+    /// Commande `apply_scene { name }`. En cas d'échec la scène à l'antenne ne change pas. Si la scène d'arrivée
+    /// a une transition connue et qu'une scène est déjà à l'antenne, le volet démarre et la scène change à la
+    /// coupe (`tick_transitions`) ; sinon la scène change aussitôt.
     pub fn apply_scene(&self, name: &str) -> Result<(), CommandError> {
+        let scene = lock(&self.book).scenes.iter().find(|s| s.name == name).cloned().ok_or_else(|| CommandError::new("scene_inconnue", "Cette scène n'existe pas."))?;
+        let current = lock(&self.book).current.clone();
+        let def = scene.transition.as_ref().and_then(|id| self.transitions.iter().find(|t| &t.id == id)).cloned();
+        let mut seq = lock(&self.sequencer);
+        match (def, current) {
+            (Some(def), Some(current)) if current != name || seq.is_active() => {
+                match seq.request(name.to_string(), &def, self.now()) {
+                    studio_core::transition::Request::Start => {
+                        if lock(&self.engine).play_transition(&def.video) {
+                            return Ok(());
+                        }
+                        // Volet refusé par le moteur : coupe franche, une ligne de journal.
+                        studio_engine::diag::warn(&format!("transition « {} » : le moteur ne la joue pas, coupe franche", def.id));
+                        *seq = studio_core::transition::Sequencer::default();
+                    }
+                    studio_core::transition::Request::Retarget => return Ok(()),
+                    studio_core::transition::Request::CutNow => {}
+                }
+            }
+            _ => {}
+        }
+        drop(seq);
+        self.apply_scene_now(name)
+    }
+
+    /// Fait avancer le volet : à l'instant de la coupe la scène demandée en dernier est mise à l'antenne
+    /// (musique et comptes à rebours partent alors), puis le volet se termine seul. Appelée toutes les 20 ms.
+    pub fn tick_transitions(&self) {
+        let poll = lock(&self.sequencer).poll(self.now());
+        if let studio_core::transition::Poll::Cut(name) = poll {
+            if let Err(e) = self.apply_scene_now(&name) {
+                studio_engine::diag::warn(&format!("transition : la scène « {name} » n'a pas pu être mise à l'antenne à la coupe : {}", e.message));
+            }
+        }
+    }
+
+    /// Minuterie du volet (production : toutes les 20 ms). S'arrête quand le coeur est abandonné.
+    pub fn spawn_transition_tick(self: &Arc<Self>, every: Duration) -> JoinHandle<()> {
+        let weak: Weak<AppCore> = Arc::downgrade(self);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(every).await;
+                let Some(app) = weak.upgrade() else { break };
+                app.tick_transitions();
+            }
+        })
+    }
+
+    fn apply_scene_now(&self, name: &str) -> Result<(), CommandError> {
         let scene = lock(&self.book)
             .scenes
             .iter()

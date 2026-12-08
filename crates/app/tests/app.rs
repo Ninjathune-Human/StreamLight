@@ -57,6 +57,7 @@ fn dto_with(kind: ItemKindDto, t: [f64; 4]) -> SceneDto {
         id: String::new(),
         name: "S".into(),
         items: vec![SceneItemDto { kind, transform: TransformDto { x: t[0], y: t[1], w: t[2], h: t[3] }, mirror: false }],
+        transition: None,
     }
 }
 
@@ -111,7 +112,7 @@ fn un_ancien_fichier_a_echeance_absolue_reste_lisible_avec_cinq_minutes() {
 #[test]
 fn validation_des_noms_du_texte_et_du_nombre_d_elements() {
     let item = || SceneItemDto { kind: ItemKindDto::Screen, transform: TransformDto { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, mirror: false };
-    let named = |n: &str| SceneDto { id: String::new(), name: n.into(), items: vec![] };
+    let named = |n: &str| SceneDto { id: String::new(), name: n.into(), items: vec![], transition: None };
     assert!(named("").into_scene().is_err());
     assert!(named("   ").into_scene().is_err());
     assert!(named(&"é".repeat(MAX_NAME_CHARS)).into_scene().is_ok());
@@ -131,7 +132,7 @@ fn validation_des_noms_du_texte_et_du_nombre_d_elements() {
 
 #[test]
 fn liste_de_scenes_noms_vides_ou_en_double_refuses() {
-    let s = |n: &str| Scene { id: String::new(), name: n.into(), items: vec![] };
+    let s = |n: &str| Scene { id: String::new(), name: n.into(), items: vec![], transition: None };
     assert!(validate_scene_list(&[s("A"), s("B")]).is_ok());
     assert!(validate_scene_list(&[s("A"), s("A")]).is_err());
     assert!(validate_scene_list(&[s("A"), s(" ")]).is_err());
@@ -254,6 +255,9 @@ impl StreamEngine for RecEngine {
     }
     fn set_music_dir(&mut self, dir: PathBuf) {
         self.inner.set_music_dir(dir)
+    }
+    fn play_transition(&mut self, video: &std::path::Path) -> bool {
+        self.inner.play_transition(video)
     }
     fn native_preview_attach(&mut self, hwnd: isize, x: i32, y: i32, width: u32, height: u32) -> Result<(), EngineError> {
         self.inner.native_preview_attach(hwnd, x, y, width, height)
@@ -433,6 +437,7 @@ struct Env {
     fonts: Arc<Mutex<Vec<studio_engine::AppliedText>>>,
     chat: Arc<Mutex<studio_engine::ChatRecord>>,
     output: Arc<Mutex<Option<(u64, u64)>>>,
+    plays: Arc<Mutex<Vec<PathBuf>>>,
     dir: PathBuf,
 }
 
@@ -490,6 +495,7 @@ fn env_in(dir: PathBuf, o: Opts) -> Env {
     let fonts = inner.text_fonts_handle();
     let chat_rec = inner.chat_handle();
     let output = inner.output_frames_handle();
+    let plays = inner.transition_plays_handle();
     let engine = RecEngine { inner, started: started.clone(), starts: starts.clone(), ticks: ticks.clone(), fail_start: o.fail_start };
     let chat = Arc::new(FakeChat { catalog: Mutex::new(Ok(HashMap::new())) });
     let mut deps = AppDeps::new(
@@ -505,7 +511,8 @@ fn env_in(dir: PathBuf, o: Opts) -> Env {
     deps.settings.chat_host = Some(IpAddr::V4(Ipv4Addr::LOCALHOST));
     deps.settings.chat_port = 0;
     deps.settings.builtin_theme_dirs = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../themes")];
-    Env { app: Arc::new(AppCore::new(deps)), twitch, store, clock, started, starts, ticks, texts, fonts, chat: chat_rec, output, dir }
+    deps.settings.builtin_transition_dirs = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../transitions")];
+    Env { app: Arc::new(AppCore::new(deps)), twitch, store, clock, started, starts, ticks, texts, fonts, chat: chat_rec, output, plays, dir }
 }
 
 fn scene_dto(name: &str) -> SceneDto {
@@ -513,6 +520,7 @@ fn scene_dto(name: &str) -> SceneDto {
         id: String::new(),
         name: name.into(),
         items: vec![SceneItemDto { kind: ItemKindDto::Screen, transform: TransformDto { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, mirror: false }],
+        transition: None,
     }
 }
 
@@ -720,11 +728,13 @@ async fn save_scene_refuse_les_scenes_invalides_sans_rien_changer() {
         id: String::new(),
         name: "Texte".into(),
         items: vec![SceneItemDto { kind: ItemKindDto::Text { text: "a".repeat(501) }, transform: TransformDto { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, mirror: false }],
+        transition: None,
     };
     let nan = SceneDto {
         id: String::new(),
         name: "Nan".into(),
         items: vec![SceneItemDto { kind: ItemKindDto::Screen, transform: TransformDto { x: f64::NAN, y: 0.0, w: 1.0, h: 1.0 }, mirror: false }],
+        transition: None,
     };
     for bad in [scene_dto(""), scene_dto("   "), too_many, long_text, nan] {
         let err = e.app.save_scene(bad).unwrap_err();
@@ -1530,8 +1540,8 @@ async fn les_noms_de_scene_sont_rognes_et_comparés_rognes() {
     assert_eq!(names.len(), 6, "« Jeu  » remplace « Jeu », pas de doublon");
     assert!(names.iter().all(|n| n == n.trim()));
     let two = [
-        studio_core::scene::Scene { id: String::new(), name: "A".into(), items: vec![] },
-        studio_core::scene::Scene { id: String::new(), name: "A ".into(), items: vec![] },
+        studio_core::scene::Scene { id: String::new(), name: "A".into(), items: vec![], transition: None },
+        studio_core::scene::Scene { id: String::new(), name: "A ".into(), items: vec![], transition: None },
     ];
     assert!(validate_scene_list(&two).is_err());
 }
@@ -1819,6 +1829,7 @@ fn music_scene(name: &str, file: &str) -> SceneDto {
         id: String::new(),
         name: name.into(),
         items: vec![SceneItemDto { kind: ItemKindDto::Music { file: file.into() }, transform: TransformDto { x: 0.3, y: 0.3, w: 0.2, h: 0.2 }, mirror: true }],
+        transition: None,
     }
 }
 
@@ -2189,4 +2200,112 @@ async fn l_icone_d_un_raccourci_vient_de_la_vignette() {
     assert_eq!(e.app.set_scene_icon("jeu", "pas du base64 !").unwrap_err().code, "icone");
     assert_eq!(e.app.set_scene_icon("jeu", &b64(b"pas un png")).unwrap_err().code, "icone");
     assert_eq!(e.app.scene_shortcut("inconnu").unwrap_err().code, "scene_inconnue");
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// Transitions entre scènes (une par scène, jouée à l'arrivée)
+
+fn with_transition(e: &Env, name: &str, transition: Option<&str>) {
+    let mut dto = e.app.list_scenes().into_iter().find(|s| s.name == name).unwrap();
+    dto.transition = transition.map(str::to_string);
+    e.app.save_scene(dto).unwrap();
+}
+
+async fn on_air(e: &Env) -> Option<String> {
+    e.app.get_status().await.current_scene
+}
+
+#[tokio::test]
+async fn la_transition_de_la_scene_d_arrivee_est_jouee_et_la_scene_change_a_la_coupe() {
+    let e = env(Opts::default());
+    with_transition(&e, "Jeu", Some("tuiles"));
+    with_transition(&e, "Pause", Some("briques"));
+    // Première scène : rien à recouvrir, coupe immédiate.
+    e.app.apply_scene("Démarrage").unwrap();
+    assert_eq!(on_air(&e).await.as_deref(), Some("Démarrage"));
+    assert!(e.plays.lock().unwrap().is_empty());
+    // Arrivée sur Jeu : le volet des Tuiles démarre, la scène n'a pas encore changé.
+    e.app.apply_scene("Jeu").unwrap();
+    assert!(e.plays.lock().unwrap()[0].ends_with("tuiles/transition.webm"));
+    assert_eq!(on_air(&e).await.as_deref(), Some("Démarrage"));
+    e.clock.advance(Duration::from_millis(569));
+    e.app.tick_transitions();
+    assert_eq!(on_air(&e).await.as_deref(), Some("Démarrage"));
+    e.clock.advance(Duration::from_millis(1));
+    e.app.tick_transitions();
+    assert_eq!(on_air(&e).await.as_deref(), Some("Jeu"));
+    // Fin du volet, puis une scène sans transition change aussitôt, et celle de Pause est la sienne.
+    e.clock.advance(Duration::from_millis(700));
+    e.app.tick_transitions();
+    e.app.apply_scene("Webcam").unwrap();
+    assert_eq!(on_air(&e).await.as_deref(), Some("Webcam"));
+    assert_eq!(e.plays.lock().unwrap().len(), 1);
+    e.app.apply_scene("Pause").unwrap();
+    assert!(e.plays.lock().unwrap()[1].ends_with("briques/transition.webm"));
+}
+
+#[tokio::test]
+async fn sans_transition_connue_ou_pour_la_scene_deja_a_l_antenne_la_coupe_est_franche() {
+    let e = env(Opts::default());
+    with_transition(&e, "Jeu", Some("inconnue"));
+    with_transition(&e, "Pause", Some("tuiles"));
+    e.app.apply_scene("Démarrage").unwrap();
+    e.app.apply_scene("Jeu").unwrap();
+    assert_eq!(on_air(&e).await.as_deref(), Some("Jeu"), "identifiant inconnu : Aucune");
+    e.app.apply_scene("Pause").unwrap();
+    e.clock.advance(Duration::from_millis(1300));
+    e.app.tick_transitions();
+    let plays = e.plays.lock().unwrap().len();
+    assert_eq!(plays, 1);
+    // Scène déjà à l'antenne : aucun nouveau volet.
+    e.app.apply_scene("Pause").unwrap();
+    assert_eq!(e.plays.lock().unwrap().len(), plays);
+}
+
+#[tokio::test]
+async fn des_demandes_rapprochees_gardent_la_derniere_scene_avec_un_seul_volet() {
+    let e = env(Opts::default());
+    with_transition(&e, "Jeu", Some("tuiles"));
+    with_transition(&e, "Pause", Some("briques"));
+    e.app.apply_scene("Démarrage").unwrap();
+    e.app.apply_scene("Jeu").unwrap();
+    e.clock.advance(Duration::from_millis(200));
+    e.app.apply_scene("Pause").unwrap();
+    assert_eq!(e.plays.lock().unwrap().len(), 1, "un seul volet à la fois");
+    e.clock.advance(Duration::from_millis(400));
+    e.app.tick_transitions();
+    assert_eq!(on_air(&e).await.as_deref(), Some("Pause"));
+}
+
+#[tokio::test]
+async fn la_musique_part_a_la_coupe_et_non_a_la_demande() {
+    let e = env(Opts::default());
+    let mut dto = music_scene("Attente", "a.wav");
+    dto.transition = Some("tuiles".into());
+    e.app.save_scene(dto).unwrap();
+    e.app.apply_scene("Jeu").unwrap();
+    e.app.apply_scene("Attente").unwrap();
+    assert!(!e.app.get_levels().music_available, "demande : la musique n'est pas encore à l'antenne");
+    e.clock.advance(Duration::from_millis(570));
+    e.app.tick_transitions();
+    assert!(e.app.get_levels().music_available, "coupe : la musique est à l'antenne");
+}
+
+#[tokio::test]
+async fn la_transition_est_enregistree_relue_et_un_ancien_fichier_se_lit_sans_champ() {
+    let dir = temp_dir();
+    let e = env_in(dir.clone(), Opts::default());
+    with_transition(&e, "Jeu", Some("briques"));
+    let again = env_in(dir.clone(), Opts::default());
+    let scenes = again.app.list_scenes();
+    assert_eq!(scenes.iter().find(|s| s.name == "Jeu").unwrap().transition.as_deref(), Some("briques"));
+    assert_eq!(scenes.iter().find(|s| s.name == "Pause").unwrap().transition, None);
+    let json = std::fs::read_to_string(dir.join("scenes.json")).unwrap();
+    assert_eq!(json.matches("\"transition\"").count(), 1, "seule la scène réglée porte le champ");
+    // Un fichier sans le champ se lit sans migration ni erreur.
+    let text = r#"[{"id":"jeu","name":"Jeu","items":[]}]"#;
+    let dtos: Vec<SceneDto> = serde_json::from_str(text).unwrap();
+    assert_eq!(dtos[0].transition, None);
+    assert_eq!(dtos[0].clone().into_scene().unwrap().transition, None);
 }
