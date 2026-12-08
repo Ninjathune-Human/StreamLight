@@ -4,7 +4,7 @@
   --bg: #232528; --surface: #2e3136; --surface-2: #1a1b1d;
   --text: #eceef0; --text-2: #a9aeb5; --line: #383b40;
   --accent: #a98bff; --on-accent: #150d2b;
-  --danger: #ff4433; --on-danger: #1a0806; --focus: #a98bff;
+  --danger: #ff4433; --danger-texte: #ff4f3e; --on-danger: #1a0806; --focus: #a98bff;
   --ok: #45e08f; --warn: #ffc247;
   --toile: #121314; --toile-ligne: #383b40; --toile-texte: #eceef0; --selection: #a98bff;
   --sans: Archivo, "Segoe UI", system-ui, sans-serif;
@@ -159,7 +159,7 @@ h1, h2, p, dl, dd { margin: 0; }
 .bloc[data-type="countdown"] .bloc-texte { font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
 .scene-pied { display: flex; align-items: center; gap: 8px; min-inline-size: 0; font-size: .875rem; font-weight: 500; }
 .scene-btn[aria-pressed="true"] .scene-pied { font-weight: 650; }
-.scene-btn[aria-pressed="true"] .scene-nom { color: var(--text); } /* le rouge antenne sur ce fond fait 4,48:1, sous les 4,5:1 : nom en clair et gras */
+.scene-btn[aria-pressed="true"] .scene-nom { color: var(--danger-texte); } /* rouge antenne éclairci : 4,7:1 sur le châssis (le rouge antenne seul ne fait que 4,48:1) */
 .scene-btn[aria-pressed="true"] .scene-numero { background: var(--danger); color: var(--on-danger); }
 .scene-numero { min-inline-size: 20px; block-size: 20px; padding-inline: 4px; display: grid; place-items: center; border-radius: 5px; background: var(--surface); color: var(--text-2); font-size: .75rem; font-weight: 600; flex: none; }
 .scene-nom { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -2573,7 +2573,7 @@ test('scènes : chaque scène est une vignette 16:9 de 164 px avec son numéro e
   await expect(sceneBtn(page, 'Démarrage').locator('.bloc[data-type="text"]')).toHaveCount(2);
 });
 
-test('scènes : la scène choisie est en rouge (liseré, numéro), son nom en clair et gras, sans point, et elle seule', async ({ page }) => {
+test('scènes : la scène choisie est en rouge (liseré, pastille du numéro et nom en rouge un peu éclairci pour le texte), nom en gras, sans point, et elle seule', async ({ page }) => {
   await open(page);
   const ROUGE = 'rgb(255, 68, 51)';
   const ring = (nom: string) => sceneBtn(page, nom).locator('.vignette').evaluate((e) => getComputedStyle(e).boxShadow);
@@ -2584,7 +2584,7 @@ test('scènes : la scène choisie est en rouge (liseré, numéro), son nom en cl
   await expect(page.locator('#scenes .scene-btn[aria-pressed="true"]')).toHaveCount(1);
   expect(await ring('Démarrage')).toContain(ROUGE);
   expect(await numero('Démarrage')).toBe(ROUGE);
-  expect(await texte('Démarrage')).toBe('rgb(236, 238, 240)');
+  expect(await texte('Démarrage')).toBe('rgb(255, 79, 62)');
   expect(await poids('Démarrage')).toBeGreaterThan(await poids('Jeu'));
   for (const autre of ['Jeu', 'Pause']) {
     expect(await ring(autre)).not.toContain(ROUGE);
@@ -2596,21 +2596,21 @@ test('scènes : la scène choisie est en rouge (liseré, numéro), son nom en cl
   await sceneBtn(page, 'Jeu').click();
   await expect.poll(() => ring('Jeu')).toContain(ROUGE);
   expect(await numero('Jeu')).toBe(ROUGE);
-  expect(await texte('Jeu')).toBe('rgb(236, 238, 240)');
+  expect(await texte('Jeu')).toBe('rgb(255, 79, 62)');
   expect(await ring('Démarrage')).not.toContain(ROUGE);
   expect(await numero('Démarrage')).not.toBe(ROUGE);
   await direct(page).click();
   await expect(page.locator('#on-air')).toHaveAttribute('data-actif', 'true', { timeout: 5000 });
   await expect(sceneBtn(page, 'Jeu')).toHaveAttribute('data-antenne', 'true');
   expect(await ring('Jeu')).toContain(ROUGE);
-  expect(await texte('Jeu')).toBe('rgb(236, 238, 240)');
+  expect(await texte('Jeu')).toBe('rgb(255, 79, 62)');
   await expect(page.locator('#scenes .scene-point')).toHaveCount(0);
   await expect(page.locator('#scenes .scene-btn[aria-pressed="true"]')).toHaveCount(1);
   // Les tuiles ne bougent pas entre le repos et le direct (même place dans tous les modes).
   expect((await docBox(sceneBtn(page, 'Jeu'))).width).toBeCloseTo(164, 0);
 });
 
-test('scènes : le nom de la scène choisie reste lisible sur son fond (contraste 4,5:1 au moins)', async ({ page }) => {
+test('scènes : le nom rouge de la scène choisie reste lisible sur son fond (contraste 4,5:1 au moins)', async ({ page }) => {
   await open(page);
   const rapport = await sceneBtn(page, 'Démarrage').locator('.scene-nom').evaluate((e) => {
     const lum = (rgb: number[]) => {
@@ -2627,7 +2627,7 @@ test('scènes : le nom de la scène choisie reste lisible sur son fond (contrast
     const [hi, lo] = [lum(t), lum(fond)].sort((x, y) => y - x);
     return { texte: getComputedStyle(e).color, ratio: (hi + 0.05) / (lo + 0.05) };
   });
-  expect(rapport.ratio, `contraste de ${rapport.texte} (le rouge antenne ferait 4,48:1 sur ce fond : le nom reste en clair)`).toBeGreaterThanOrEqual(4.5);
+  expect(rapport.ratio, `contraste de ${rapport.texte} (teinte de texte dédiée : le rouge antenne seul ferait 4,48:1)`).toBeGreaterThanOrEqual(4.5);
 });
 
 test('scènes : l\'état violet (focus clavier) suit l\'arrondi de la vignette, sans la déformer ni la déplacer, et ne remplace pas le rouge', async ({ page }) => {
