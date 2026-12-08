@@ -165,10 +165,10 @@ fn les_formes_de_sortie_ont_les_noms_du_contrat() {
         serde_json::to_value(&stats).unwrap(),
         json!({"viewers": null, "uptimeSecs": 5, "engine": {"bitrateKbps":1,"droppedFrames":2,"fps":3.0,"cpuPct":4.0,"gpuPct":null}})
     );
-    let status = StatusDto { streaming: false, webcam_present: true, logged_in: false, current_scene: None, preview_detached: false, warning: None };
+    let status = StatusDto { streaming: false, webcam_present: true, logged_in: false, current_scene: None, preview_detached: false, output_format: "16:9".into(), warning: None };
     assert_eq!(
         serde_json::to_value(&status).unwrap(),
-        json!({"streaming": false, "webcamPresent": true, "loggedIn": false, "currentScene": null, "previewDetached": false})
+        json!({"streaming": false, "webcamPresent": true, "loggedIn": false, "currentScene": null, "previewDetached": false, "outputFormat": "16:9"})
     );
     assert_eq!(serde_json::to_value(LoginPollDto { state: LoginState::Pending }).unwrap(), json!({"state":"pending"}));
     assert_eq!(serde_json::to_value(LoginPollDto { state: LoginState::Denied }).unwrap(), json!({"state":"denied"}));
@@ -258,6 +258,12 @@ impl StreamEngine for RecEngine {
     }
     fn play_transition(&mut self, video: &std::path::Path) -> bool {
         self.inner.play_transition(video)
+    }
+    fn set_output_format(&mut self, format: studio_core::format::OutputFormat) -> Result<(), EngineError> {
+        self.inner.set_output_format(format)
+    }
+    fn output_format(&self) -> studio_core::format::OutputFormat {
+        self.inner.output_format()
     }
     fn native_preview_attach(&mut self, hwnd: isize, x: i32, y: i32, width: u32, height: u32) -> Result<(), EngineError> {
         self.inner.native_preview_attach(hwnd, x, y, width, height)
@@ -438,6 +444,7 @@ struct Env {
     chat: Arc<Mutex<studio_engine::ChatRecord>>,
     output: Arc<Mutex<Option<(u64, u64)>>>,
     plays: Arc<Mutex<Vec<PathBuf>>>,
+    format: Arc<Mutex<studio_core::format::OutputFormat>>,
     dir: PathBuf,
 }
 
@@ -496,6 +503,7 @@ fn env_in(dir: PathBuf, o: Opts) -> Env {
     let chat_rec = inner.chat_handle();
     let output = inner.output_frames_handle();
     let plays = inner.transition_plays_handle();
+    let format = inner.output_format_handle();
     let engine = RecEngine { inner, started: started.clone(), starts: starts.clone(), ticks: ticks.clone(), fail_start: o.fail_start };
     let chat = Arc::new(FakeChat { catalog: Mutex::new(Ok(HashMap::new())) });
     let mut deps = AppDeps::new(
@@ -512,7 +520,7 @@ fn env_in(dir: PathBuf, o: Opts) -> Env {
     deps.settings.chat_port = 0;
     deps.settings.builtin_theme_dirs = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../themes")];
     deps.settings.builtin_transition_dirs = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../transitions")];
-    Env { app: Arc::new(AppCore::new(deps)), twitch, store, clock, started, starts, ticks, texts, fonts, chat: chat_rec, output, plays, dir }
+    Env { app: Arc::new(AppCore::new(deps)), twitch, store, clock, started, starts, ticks, texts, fonts, chat: chat_rec, output, plays, format, dir }
 }
 
 fn scene_dto(name: &str) -> SceneDto {
@@ -2308,4 +2316,59 @@ async fn la_transition_est_enregistree_relue_et_un_ancien_fichier_se_lit_sans_ch
     let dtos: Vec<SceneDto> = serde_json::from_str(text).unwrap();
     assert_eq!(dtos[0].transition, None);
     assert_eq!(dtos[0].clone().into_scene().unwrap().transition, None);
+}
+
+// Format de la sortie vidéo : 4/3, 16/9 (défaut), 21/9
+
+#[tokio::test]
+async fn le_format_de_sortie_vaut_16_9_sans_reglage_ni_fichier() {
+    let e = env(Opts::default());
+    assert_eq!(e.app.get_status().await.output_format, "16:9");
+    assert_eq!(*e.format.lock().unwrap(), studio_core::format::OutputFormat::R16x9);
+    assert!(!e.dir.join("sortie.json").exists());
+}
+
+#[tokio::test]
+async fn le_format_de_sortie_est_applique_au_moteur_enregistre_puis_relu_au_lancement() {
+    use studio_core::format::OutputFormat;
+    let dir = temp_dir();
+    let e = env_in(dir.clone(), Opts::default());
+    e.app.set_output_format("21:9").unwrap();
+    assert_eq!(*e.format.lock().unwrap(), OutputFormat::R21x9);
+    assert_eq!(e.app.get_status().await.output_format, "21:9");
+    e.app.set_output_format("4:3").unwrap();
+    assert_eq!(e.app.get_status().await.output_format, "4:3");
+    // Un nouveau lancement retrouve le choix et le donne au moteur avant la première scène.
+    let again = env_in(dir.clone(), Opts::default());
+    assert_eq!(again.app.get_status().await.output_format, "4:3");
+    assert_eq!(*again.format.lock().unwrap(), OutputFormat::R4x3);
+    // Revenir à 16/9 efface le fichier : l'état est celui d'origine.
+    again.app.set_output_format("16:9").unwrap();
+    assert!(!dir.join("sortie.json").exists());
+}
+
+#[tokio::test]
+async fn un_fichier_de_format_illisible_vaut_16_9_sans_erreur() {
+    for contenu in ["pas du json", r#"{"format":"5:4"}"#, r#"{"format":16}"#, "[]"] {
+        let dir = temp_dir();
+        std::fs::write(dir.join("sortie.json"), contenu).unwrap();
+        let e = env_in(dir, Opts::default());
+        assert_eq!(e.app.get_status().await.output_format, "16:9", "{contenu}");
+    }
+}
+
+#[tokio::test]
+async fn le_format_de_sortie_est_refuse_en_direct_et_pour_un_identifiant_inconnu() {
+    let e = env(Opts::default());
+    for mauvais in ["", "16/9", "5:4", "21:9 "] {
+        assert!(e.app.set_output_format(mauvais).is_err(), "{mauvais:?}");
+    }
+    e.app.apply_initial_scene();
+    e.app.start_stream().await.unwrap();
+    let err = e.app.set_output_format("21:9").unwrap_err();
+    assert_eq!(err.code, "en_direct");
+    assert_eq!(e.app.get_status().await.output_format, "16:9");
+    assert_eq!(*e.format.lock().unwrap(), studio_core::format::OutputFormat::R16x9);
+    e.app.stop_stream();
+    e.app.set_output_format("21:9").unwrap();
 }

@@ -38,9 +38,7 @@ use crate::preview::{item_scale, SizeLog};
 use crate::select::{pick_monitor, pick_webcam_preferred, Device};
 use crate::{clamp_volume, to_canvas_rect, AudioChannel, EngineError, EngineStats, StreamConfig, StreamEngine};
 
-/// Taille du canevas de sortie.
-const CANVAS_W: u32 = 1920;
-const CANVAS_H: u32 = 1080;
+/// Images par seconde de la sortie (la taille du canevas dépend du format choisi : `ObsEngine::canvas`).
 const CANVAS_FPS: u32 = 60;
 /// Canal de sortie libobs qui porte la scène active.
 const SCENE_CHANNEL: u32 = 0;
@@ -181,6 +179,8 @@ pub struct ObsEngine {
     /// Volet des transitions : UNE source vidéo (alpha) pour toutes les scènes, ajoutée en dernier donc au-dessus de
     /// tout, tchat compris ; relancée par `play_transition`, elle s'efface seule à la fin de la vidéo.
     transition_src: RefCell<Option<ObsSourceRef>>,
+    /// Taille du canevas de sortie : celle du format choisi (16/9 au départ), changée par `set_output_format`.
+    canvas: (u32, u32),
     chat_file: Option<std::path::PathBuf>,
     /// Piscine de sources GIF partagées (`MAX_EMOTE_SLOTS`), fichier posé sur chacune, et emotes demandées.
     chat_emote_srcs: RefCell<Vec<ObsSourceRef>>,
@@ -206,16 +206,22 @@ impl Drop for ObsEngine {
 }
 
 impl ObsEngine {
-    /// Démarre libobs (une seule instance par processus).
-    pub fn new() -> Result<Self, EngineError> {
-        let video = ObsVideoInfoBuilder::new()
-            .base_width(CANVAS_W)
-            .base_height(CANVAS_H)
-            .output_width(CANVAS_W)
-            .output_height(CANVAS_H)
+    /// Réglages vidéo de libobs pour une taille de canevas (base et sortie identiques, pas de mise à l'échelle).
+    fn video_info(canvas: (u32, u32)) -> libobs_wrapper::data::video::ObsVideoInfo {
+        ObsVideoInfoBuilder::new()
+            .base_width(canvas.0)
+            .base_height(canvas.1)
+            .output_width(canvas.0)
+            .output_height(canvas.1)
             .fps_num(CANVAS_FPS)
             .fps_den(1)
-            .build();
+            .build()
+    }
+
+    /// Démarre libobs (une seule instance par processus).
+    pub fn new() -> Result<Self, EngineError> {
+        let canvas = studio_core::format::OutputFormat::default().size();
+        let video = Self::video_info(canvas);
         // Journal : un fichier tournant dans %APPDATA%\obs-leger\logs, sans secret (voir `diag`).
         let log_dir = diag::default_dir();
         let log_path = log_dir.as_deref().and_then(|d| diag::init(d).ok());
@@ -274,6 +280,7 @@ impl ObsEngine {
             chat_layer: crate::chat_layer::ChatLayer::new(),
             chat_src: RefCell::new(None),
             transition_src: RefCell::new(None),
+            canvas,
             chat_file: None,
             chat_emote_srcs: RefCell::new(Vec::new()),
             chat_emote_files: vec![None; crate::chat_layer::MAX_EMOTE_SLOTS],
@@ -348,7 +355,7 @@ impl ObsEngine {
 
     /// Comme `place`, avec le mode de cadrage voulu (`Stretch` : l'image remplit la boîte, sans conserver ses proportions).
     fn place_bounded(&self, item: &SourceItem, t: &studio_core::scene::Transform, mirror: bool, bounds: ObsBoundsType) -> Result<(), EngineError> {
-        let (x, y, w, h) = to_canvas_rect(*t, CANVAS_W, CANVAS_H);
+        let (x, y, w, h) = to_canvas_rect(*t, self.canvas.0, self.canvas.1);
         let info = ObsTransformInfoBuilder::new()
             .set_pos(Vec2::new(x, y))
             .set_scale({
@@ -357,8 +364,10 @@ impl ObsEngine {
             })
             .set_bounds(Vec2::new(w, h))
             .set_bounds_type(bounds)
+            // « Couvrir » (ScaleOuter) : ce qui dépasse de la boîte est rogné, l'image reste centrée.
+            .set_crop_to_bounds(bounds == ObsBoundsType::ScaleOuter)
             .set_alignment(ObsAlignment::LEFT | ObsAlignment::TOP)
-            .build(CANVAS_W, CANVAS_H);
+            .build(self.canvas.0, self.canvas.1);
         item.set_transform_info(&info).map_err(backend)
     }
 
@@ -421,7 +430,7 @@ impl ObsEngine {
                 item
             }
         };
-        self.place_bounded(&item, &studio_core::scene::Transform::FULL, false, ObsBoundsType::Stretch)?;
+        self.place_bounded(&item, &studio_core::scene::Transform::FULL, false, ObsBoundsType::ScaleOuter)?;
         slot.transition = Some(item);
         Ok(())
     }
@@ -472,7 +481,7 @@ impl ObsEngine {
                         .set_bounds(Vec2::new(p.width, p.height))
                         .set_bounds_type(ObsBoundsType::ScaleInner)
                         .set_alignment(ObsAlignment::LEFT | ObsAlignment::TOP)
-                        .build(CANVAS_W, CANVAS_H);
+                        .build(self.canvas.0, self.canvas.1);
                     if let Err(e) = item.set_transform_info(&info) {
                         diag::warn(&format!("tchat : placement de l'emote {i} impossible : {e}"));
                     }
@@ -521,11 +530,11 @@ impl ObsEngine {
     /// taille réelle, visible ou non).
     fn place_chat(&self, item: &SourceItem, frame: &crate::chat_layer::ChatFrame) {
         let info = ObsTransformInfoBuilder::new()
-            .set_pos(Vec2::new((frame.rect.x * CANVAS_W as f32).round(), (frame.rect.y * CANVAS_H as f32).round()))
+            .set_pos(Vec2::new((frame.rect.x * self.canvas.0 as f32).round(), (frame.rect.y * self.canvas.1 as f32).round()))
             .set_scale(Vec2::new(1.0, 1.0))
             .set_bounds_type(ObsBoundsType::None)
             .set_alignment(ObsAlignment::LEFT | ObsAlignment::TOP)
-            .build(CANVAS_W, CANVAS_H);
+            .build(self.canvas.0, self.canvas.1);
         if let Err(e) = item.set_transform_info(&info) {
             diag::warn(&format!("tchat : placement impossible : {e}"));
         }
@@ -542,7 +551,7 @@ impl ObsEngine {
                 self.place_chat(item, &frame);
             }
             // Les emotes suivent le panneau du même décalage, glissement compris.
-            let placed = crate::chat_layer::place_emotes(&frame, &self.chat_emotes, (CANVAS_W, CANVAS_H));
+            let placed = crate::chat_layer::place_emotes(&frame, &self.chat_emotes, self.canvas);
             self.place_chat_emotes(&slot.chat_emotes, &placed);
         }
         frame.moving
@@ -709,7 +718,7 @@ impl ObsEngine {
                 Ok(())
             }
             ItemKind::Text(text) => {
-                let size = crate::text::font_size_for_transform(it.transform, CANVAS_H);
+                let size = crate::text::font_size_for_transform(it.transform, self.canvas.1);
                 let settings = Self::text_settings(slot.scene.runtime(), text, size)?;
                 let item = self
                     .add_source(&mut slot.scene, SRC_TEXT, name, Some(settings))
@@ -719,7 +728,7 @@ impl ObsEngine {
             ItemKind::Background { theme, clip } => self.add_background(slot, key, name, it, theme, clip),
             ItemKind::Music { file } => self.add_music(slot, key, name, file),
             ItemKind::Countdown(c) => {
-                let size = crate::text::font_size_for_transform(it.transform, CANVAS_H);
+                let size = crate::text::font_size_for_transform(it.transform, self.canvas.1);
                 let settings = Self::text_settings(slot.scene.runtime(), &c.display(self.countdown_start, SystemTime::now()), size)?;
                 let item = self
                     .add_source(&mut slot.scene, SRC_TEXT, name, Some(settings))
@@ -799,10 +808,9 @@ impl ObsEngine {
         let found = self.themes.iter().find(|t| t.id == theme).and_then(|t| t.clips.get(clip));
         let is_image = found.is_some_and(|c| c.is_image());
         let video = found.map(|c| c.video.clone()).filter(|p| p.is_file());
-        let mut stretch = false;
         let item = match video {
             Some(path) if is_image => {
-                // Fond personnel en image : `image_source` (réglages comme ceux du tchat), étirée sur tout le cadre.
+                // Fond personnel en image : `image_source` (réglages comme ceux du tchat), qui couvre tout le cadre.
                 let mut settings = self.context.data().map_err(backend)?;
                 settings
                     .bulk_update()
@@ -812,7 +820,6 @@ impl ObsEngine {
                     .apply()
                     .map_err(backend)?;
                 diag::info(&format!("scène « {key} » : fond image « {theme} / {clip} » ({})", path.display()));
-                stretch = true;
                 self.add_source(&mut slot.scene, SRC_IMAGE, name, Some(settings)).map_err(backend)?
             }
             Some(path) => {
@@ -838,14 +845,14 @@ impl ObsEngine {
                 settings
                     .bulk_update()
                     .set_int("color", 0xFF2A_1810)
-                    .set_int("width", i64::from(CANVAS_W))
-                    .set_int("height", i64::from(CANVAS_H))
+                    .set_int("width", i64::from(self.canvas.0))
+                    .set_int("height", i64::from(self.canvas.1))
                     .apply()
                     .map_err(backend)?;
                 self.add_source(&mut slot.scene, SRC_COLOR, name, Some(settings)).map_err(backend)?
             }
         };
-        self.place_bounded(&item, &it.transform, false, if stretch { ObsBoundsType::Stretch } else { ObsBoundsType::ScaleInner })
+        self.place_bounded(&item, &it.transform, false, ObsBoundsType::ScaleOuter)
     }
 
     /// Choisit la caméra : la première caméra physique (Elgato Facecam d'abord), une caméra
@@ -1143,6 +1150,37 @@ impl StreamEngine for ObsEngine {
                 false
             }
         }
+    }
+
+    /// Reconfigure la vidéo de libobs (`ObsContext::reset_video`, à chaud : même module graphique, aucune sortie
+    /// active), puis invalide toutes les scènes et reconstruit celle à l'antenne dans la nouvelle taille.
+    fn set_output_format(&mut self, format: studio_core::format::OutputFormat) -> Result<(), EngineError> {
+        if self.output.is_some() {
+            return Err(EngineError::AlreadyStreaming);
+        }
+        let canvas = format.size();
+        if canvas == self.canvas {
+            return Ok(());
+        }
+        diag::info(&format!("format de sortie : {} ({}x{})", format.id(), canvas.0, canvas.1));
+        self.context.reset_video(Self::video_info(canvas)).map_err(|e| {
+            diag::error(&format!("format de sortie : la vidéo de libobs refuse {}x{} : {e}", canvas.0, canvas.1));
+            backend(e)
+        })?;
+        self.canvas = canvas;
+        // Les tailles en pixels de chaque scène (boîtes, texte, tchat) dépendent du canevas : tout est reconstruit.
+        let current_def = self.current.as_ref().and_then(|k| self.slots.get(k)).and_then(|s| s.def.clone());
+        for slot in self.slots.values_mut() {
+            slot.def = None;
+        }
+        match current_def {
+            Some(def) => self.apply_scene(&def),
+            None => Ok(()),
+        }
+    }
+
+    fn output_format(&self) -> studio_core::format::OutputFormat {
+        studio_core::format::OutputFormat::ALL.into_iter().find(|f| f.size() == self.canvas).unwrap_or_default()
     }
 
     fn set_webcam_device(&mut self, name: Option<String>) -> Result<(), EngineError> {

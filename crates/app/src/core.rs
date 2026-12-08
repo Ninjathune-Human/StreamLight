@@ -220,6 +220,9 @@ pub struct AppCore {
     webcam_path: PathBuf,
     /// Réglages audio (micro choisi) à côté de webcam.json.
     audio_path: PathBuf,
+    /// Format de la sortie vidéo (`sortie.json`, absent pour 16/9) et format courant.
+    format_path: PathBuf,
+    output_format: Mutex<studio_core::format::OutputFormat>,
     /// Dossier des musiques de l'utilisateur (`musiques`, à côté des scènes).
     music_dir: PathBuf,
     mic_pref: Mutex<Option<String>>,
@@ -316,6 +319,11 @@ fn scrub(msg: &str, secret: Option<&str>) -> String {
 /// Choix de caméra enregistré (`{"name": "..."}`) ; tout fichier absent ou illisible vaut « automatique ».
 fn read_webcam_choice(path: &std::path::Path) -> Option<String> {
     read_saved_name(path, "name")
+}
+
+/// Format de la sortie vidéo enregistré (`sortie.json`) ; absent ou illisible : 16/9, sans erreur.
+fn read_output_format(path: &std::path::Path) -> studio_core::format::OutputFormat {
+    read_saved_name(path, "format").and_then(|id| studio_core::format::OutputFormat::from_id(&id)).unwrap_or_default()
 }
 
 /// Nom enregistré sous `key` dans un petit fichier JSON ; absent, illisible ou démesuré : `None`.
@@ -456,6 +464,8 @@ impl AppCore {
         let webcam_path = deps.scenes_path.with_file_name("webcam.json");
         let webcam_pref = read_webcam_choice(&webcam_path);
         let audio_path = deps.scenes_path.with_file_name("audio.json");
+        let format_path = deps.scenes_path.with_file_name("sortie.json");
+        let output_format = read_output_format(&format_path);
         let mic_pref = read_saved_name(&audio_path, "microphone");
         let window_path = deps.scenes_path.with_file_name("preview_window.json");
         let window_geometry = std::fs::read_to_string(&window_path)
@@ -512,9 +522,15 @@ impl AppCore {
             let catalog = studio_twitch::ImageCatalog::default();
             crate::chat_gifs::GifCache::new(gif_fetcher, Arc::new(move |id: &str| catalog.emote_animated_url(id)), overlay_dir.join("gif"))
         };
-        let overlay = Arc::new(crate::chat_overlay::ChatOverlay::new(overlay_cache, overlay_dir, (1920, 1080)).with_gifs(Arc::new(gifs)));
+        let overlay = Arc::new(crate::chat_overlay::ChatOverlay::new(overlay_cache, overlay_dir, output_format.size()).with_gifs(Arc::new(gifs)));
         overlay.set_layer(chat_layer.shown, chat_layer.rect());
         let mut engine = deps.engine;
+        // Le format enregistré est donné au moteur avant la première scène (16/9 : rien à faire).
+        if output_format != studio_core::format::OutputFormat::default() {
+            if let Err(e) = engine.set_output_format(output_format) {
+                studio_engine::diag::warn(&format!("format de sortie {} refusé par le moteur : {e}", output_format.id()));
+            }
+        }
         engine.set_chat_layer(chat_layer.shown, chat_layer.rect());
         engine.set_theme_catalog(themes.clone());
         let music_dir = deps.scenes_path.with_file_name("musiques");
@@ -561,6 +577,8 @@ impl AppCore {
             shortcuts,
             webcam_path,
             audio_path,
+            format_path,
+            output_format: Mutex::new(output_format),
             music_dir,
             mic_pref: Mutex::new(mic_pref),
             window_path,
@@ -1397,6 +1415,34 @@ impl AppCore {
         saved.map_err(|_| CommandError::new("enregistrement", "Le choix de la caméra n'a pas pu être enregistré sur le disque."))
     }
 
+    /// Commande `set_output_format { format }` : « 4:3 », « 16:9 » ou « 21:9 ». Refusée pendant un direct. Le moteur
+    /// reconfigure sa vidéo et reconstruit la scène à l'antenne, le panneau du tchat est redessiné à la nouvelle
+    /// taille, le choix est enregistré (16/9, le défaut, efface le fichier).
+    pub fn set_output_format(&self, id: &str) -> Result<(), CommandError> {
+        let Some(format) = studio_core::format::OutputFormat::from_id(id) else {
+            return Err(CommandError::new("configuration_invalide", "Format de sortie inconnu : choisissez 4:3, 16:9 ou 21:9."));
+        };
+        if self.is_streaming() {
+            return Err(CommandError::new("en_direct", "Arrêtez le direct avant de changer le format de l'image."));
+        }
+        if format == *lock(&self.output_format) {
+            return Ok(());
+        }
+        lock(&self.engine).set_output_format(format).map_err(|e| engine_error(&e, None))?;
+        *lock(&self.output_format) = format;
+        self.overlay.set_canvas(format.size());
+        self.overlay_wake.notify_one();
+        let saved = if format == studio_core::format::OutputFormat::default() {
+            match std::fs::remove_file(&self.format_path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            }
+        } else {
+            std::fs::write(&self.format_path, serde_json::json!({ "format": format.id() }).to_string())
+        };
+        saved.map_err(|_| CommandError::new("enregistrement", "Le format de l'image n'a pas pu être enregistré sur le disque."))
+    }
+
     /// Commande `get_stats` : lit le cache des spectateurs, sans aucun appel réseau.
     pub fn get_stats(&self) -> StatsDto {
         let engine = lock(&self.engine).stats();
@@ -1458,6 +1504,7 @@ impl AppCore {
             logged_in,
             current_scene: book.current.clone(),
             preview_detached: self.preview_detached(),
+            output_format: lock(&self.output_format).id().to_string(),
             warning: {
                 // Fichiers de scènes, puis sources qui ne produiront rien (caméra, micro, écran).
                 let parts: Vec<String> = book.warning.iter().cloned().chain(issues).collect();

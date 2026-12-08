@@ -109,6 +109,7 @@ h1, h2, p, dl, dd { margin: 0; }
 .btn-direct[data-etat="arme"] { box-shadow: 0 0 0 3px color-mix(in oklab, var(--danger), transparent 65%); }
 
 /* État Twitch et fenêtre de connexion */
+:root { --ratio: 16 / 9; --ratio-n: 1.7777778; }
 .ancre { position: relative; display: flex; align-items: center; justify-content: flex-end; min-block-size: 44px; }
 .ancre-twitch { justify-self: end; }
 .ancre-reglages { justify-self: end; }
@@ -120,7 +121,7 @@ h1, h2, p, dl, dd { margin: 0; }
   background: var(--surface); color: var(--text); border-radius: 12px;
   box-shadow: 0 0 0 1px var(--line), 0 16px 40px rgba(0, 0, 0, .22);
 }
-.popover-droite { inset-inline-start: auto; inset-inline-end: 0; inline-size: min(22rem, calc(100vw - 24px)); padding: 20px; gap: 6px; }
+.popover-droite { inset-inline-start: auto; inset-inline-end: 0; inline-size: min(22rem, calc(100vw - 24px)); padding: 16px 20px; gap: 6px; }
 .legende { font-size: .875rem; color: var(--text-2); }
 .lien { display: inline-flex; align-items: center; min-block-size: 44px; font: 500 1.25rem/1.2 var(--sans); color: var(--text); text-underline-offset: 4px; overflow-wrap: anywhere; }
 .code { font: 500 2rem/1.2 var(--sans); letter-spacing: .12em; font-variant-numeric: tabular-nums; user-select: all; -webkit-user-select: all; }
@@ -129,7 +130,7 @@ h1, h2, p, dl, dd { margin: 0; }
 .scenes { flex: none; display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 8px 20px 16px; }
 @media (max-width: 959.98px) { .scenes { padding-inline: var(--gouttiere); } }
 .scenes::-webkit-scrollbar { display: none; }
-/* Vignette de scène : image 16:9 à angles de 8 px, numéro de raccourci et nom */
+/* Vignette de scène : image au format de la sortie (--ratio, posé par le script ; 16 / 9 par défaut) à angles de 8 px, numéro de raccourci et nom */
 .scene-btn {
   position: relative; flex: 0 0 164px; inline-size: 164px; display: flex; flex-direction: column; gap: 9px; padding: 0; border: 0; border-radius: 8px;
   background: none; color: var(--text-2); font: inherit; text-align: start; cursor: pointer;
@@ -137,7 +138,7 @@ h1, h2, p, dl, dd { margin: 0; }
 }
 .scene-btn:active { scale: .97; }
 @media (hover: hover) { .scene-btn:hover { translate: 0 -3px; } }
-.vignette { position: relative; display: block; aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); transition: box-shadow .2s; }
+.vignette { position: relative; display: block; aspect-ratio: var(--ratio); border-radius: 8px; overflow: hidden; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); transition: box-shadow .2s; }
 /* Scène choisie : liseré rouge antenne sur la vignette (le numéro et le nom suivent plus bas) */
 .scene-btn[aria-pressed="true"] .vignette { box-shadow: 0 0 0 2px var(--danger); }
 /* État violet : le liseré suit l'arrondi de la vignette (rayon 8 px + 2 px de recul), pas la tuile entière */
@@ -168,12 +169,12 @@ h1, h2, p, dl, dd { margin: 0; }
 /* Avertissement : encoche au coin, hors flux, sans effet sur la boîte du bouton */
 .avert { position: absolute; inset-block-start: 6px; inset-inline-end: 6px; inline-size: 10px; block-size: 10px; background: var(--warn); clip-path: polygon(50% 0, 100% 100%, 0 100%); pointer-events: none; }
 
-/* Aperçu : cadre 16:9, éléments placés en pourcentages */
+/* Aperçu : cadre au format de la sortie, éléments placés en pourcentages */
 /* Le Plan garde la place de ses poignées (transparente) ; le Résultat n'a aucune marge. */
 .scene-zone { position: relative; padding: calc(var(--poignee) / 2 + 6px); }
 @media (max-width: 640px) { .scene-zone { padding: calc(var(--poignee) + 6px); margin-inline: calc(var(--gouttiere) * -1); } }
 .cadre {
-  position: relative; aspect-ratio: 16 / 9; inline-size: 100%; margin-inline: auto;
+  position: relative; aspect-ratio: var(--ratio); inline-size: 100%; margin-inline: auto;
   background: var(--toile); box-shadow: 0 0 0 1px var(--toile-ligne);
   -webkit-user-select: none; user-select: none;
 }
@@ -184,9 +185,9 @@ h1, h2, p, dl, dd { margin: 0; }
   #vue-plan { container-type: size; --plan-reserve: 280px; }
   .scene-zone { flex: none; container-type: inline-size; display: grid; justify-content: center; align-content: start; }
   .moniteur-zone { flex: 1; min-block-size: 0; container-type: size; }
-  #cadre { inline-size: min(100cqw, max(12rem, calc((100cqh - var(--plan-reserve)) * 16 / 9))); }
-  /* Le plus grand rectangle 16/9 qui tient dans la zone libre, centré ; la ligne d'état a sa largeur et reste alignée dessus. */
-  .moniteur, .flux { inline-size: min(100cqw, calc((100cqh - var(--bandeau-h) - var(--flux-h)) * 16 / 9)); }
+  #cadre { inline-size: min(100cqw, max(12rem, calc((100cqh - var(--plan-reserve)) * var(--ratio-n)))); }
+  /* Le plus grand rectangle au format de l'image qui tient dans la zone libre, centré ; la ligne d'état a sa largeur et reste alignée dessus. */
+  .moniteur, .flux { inline-size: min(100cqw, calc((100cqh - var(--bandeau-h) - var(--flux-h)) * var(--ratio-n))); }
   .moniteur-zone > .flux { align-self: center; }
 }
 .item {
@@ -442,6 +443,7 @@ h1, h2, p, dl, dd { margin: 0; }
 /* Paramètres : choix de la caméra et du micro, dans le panneau de la barre du haut : ils s'ouvrent vers le bas, encoche en haut */
 .ancre-reglage { justify-content: flex-end; min-inline-size: 0; max-inline-size: 100%; }
 .reglages-liste dd { min-inline-size: 0; }
+.reglages-liste > div { padding-block: 8px; }
 #camera-bouton, #micro-bouton { max-inline-size: 100%; min-inline-size: 44px; }
 #camera-nom, #micro-nom { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-inline-size: 0; max-inline-size: 12rem; }
 #camera-menu, #micro-menu { inline-size: max-content; max-inline-size: min(19rem, calc(100vw - 48px)); inset-inline-start: auto; inset-inline-end: 0; }
@@ -547,6 +549,13 @@ h1, h2, p, dl, dd { margin: 0; }
   content: ""; position: absolute; inset-block-end: -6px; inset-inline-start: 22px; inline-size: 12px; block-size: 6px;
   background: var(--surface); clip-path: polygon(0 0, 100% 0, 50% 100%); pointer-events: none;
 }
+#format-menu { inset-block-start: auto; inset-block-end: calc(100% + 8px); inline-size: max-content; min-inline-size: max-content; }
+#format-menu::before {
+  content: ""; position: absolute; inset-block-end: -6px; inset-inline-start: 22px; inline-size: 12px; block-size: 6px;
+  background: var(--surface); clip-path: polygon(0 0, 100% 0, 50% 100%); pointer-events: none;
+}
+#format-nom { display: inline-block; min-inline-size: 4.5ch; text-align: center; font-variant-numeric: tabular-nums; }
+#format-bouton[aria-disabled="true"] { opacity: .5; cursor: default; }
 #musique-nom { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-inline-size: 12rem; display: inline-block; vertical-align: bottom; }
 .vignette-musique { position: absolute; inset-inline-start: 6px; inset-block-end: 6px; inline-size: 22px; block-size: 22px; display: grid; place-items: center; border-radius: 6px; background: rgba(12, 13, 14, .72); pointer-events: none; }
 .vignette-musique > svg { inline-size: 16px; block-size: 16px; fill: none; stroke-linecap: round; stroke-linejoin: round; }

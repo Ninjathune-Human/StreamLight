@@ -354,6 +354,11 @@ impl AppHost {
         Ok(self.core()?.list_webcams())
     }
 
+    /// Commande `set_output_format`.
+    pub fn set_output_format(&self, format: &str) -> Result<(), CommandError> {
+        self.core()?.set_output_format(format)
+    }
+
     /// Commande `set_webcam`.
     pub fn set_webcam(&self, name: Option<String>) -> Result<(), CommandError> {
         self.core()?.set_webcam(name)

@@ -29,6 +29,7 @@ pub struct FakeEngine {
     music_on_air: bool,
     music_dir: Option<std::path::PathBuf>,
     transition_plays: Arc<Mutex<Vec<std::path::PathBuf>>>,
+    format: Arc<Mutex<studio_core::format::OutputFormat>>,
     camera: crate::camera::CameraDevice,
     shared: crate::camera::SharedCamera,
     /// Comptes à rebours de la scène à l'antenne, leur instant de départ et le texte affiché au dernier tick.
@@ -72,7 +73,7 @@ const FAKE_STATS: EngineStats = EngineStats {
 impl FakeEngine {
     /// Moteur avec webcam disponible.
     pub fn new() -> Self {
-        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, native_rect: None, mic_choice: None, muted: [false; 3], music_volume: 1.0, music_on_air: false, music_dir: None, transition_plays: Arc::new(Mutex::new(Vec::new())), camera: Default::default(), shared: Default::default(), countdowns: Vec::new(), countdown_start: None, texts: Arc::default(), fonts: Arc::default(), chat_layer: ChatLayer::new(), chat: Arc::default(), chat_emotes: Vec::new(), output_frames: Arc::default() }
+        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, native_rect: None, mic_choice: None, muted: [false; 3], music_volume: 1.0, music_on_air: false, music_dir: None, transition_plays: Arc::new(Mutex::new(Vec::new())), format: Arc::default(), camera: Default::default(), shared: Default::default(), countdowns: Vec::new(), countdown_start: None, texts: Arc::default(), fonts: Arc::default(), chat_layer: ChatLayer::new(), chat: Arc::default(), chat_emotes: Vec::new(), output_frames: Arc::default() }
     }
 
     /// Moteur dont la scène à l'antenne signale ces problèmes de sources.
@@ -136,6 +137,11 @@ impl FakeEngine {
     }
 
     /// Volets de transition lancés (fichiers vidéo, dans l'ordre) : tests.
+    /// Format de sortie reçu par le moteur (partagé pour que les tests le lisent après coup).
+    pub fn output_format_handle(&self) -> Arc<Mutex<studio_core::format::OutputFormat>> {
+        self.format.clone()
+    }
+
     pub fn transition_plays_handle(&self) -> Arc<Mutex<Vec<std::path::PathBuf>>> {
         self.transition_plays.clone()
     }
@@ -197,7 +203,7 @@ impl StreamEngine for FakeEngine {
 
     fn tick_chat(&mut self, now: std::time::Instant) -> bool {
         let frame = self.chat_layer.frame(now);
-        let placed = crate::chat_layer::place_emotes(&frame, &self.chat_emotes, (1920, 1080));
+        let placed = crate::chat_layer::place_emotes(&frame, &self.chat_emotes, self.format.lock().unwrap().size());
         {
             let mut rec = self.chat.lock().unwrap_or_else(|e| e.into_inner());
             rec.frames.push(frame);
@@ -229,11 +235,12 @@ impl StreamEngine for FakeEngine {
             .collect();
         let start = self.countdown_start;
         let now = std::time::SystemTime::now();
+        let canvas_h = self.format.lock().unwrap().size().1;
         *self.fonts.lock().unwrap() = s
             .items
             .iter()
             .filter_map(|i| {
-                let size = font_size_for_transform(i.transform, 1080);
+                let size = font_size_for_transform(i.transform, canvas_h);
                 match &i.kind {
                     ItemKind::Text(t) => Some(crate::AppliedText { text: t.clone(), face: TEXT_FACE.to_string(), size, countdown: false }),
                     ItemKind::Countdown(c) => Some(crate::AppliedText { text: c.display(start, now), face: TEXT_FACE.to_string(), size, countdown: true }),
@@ -326,6 +333,18 @@ impl StreamEngine for FakeEngine {
     fn play_transition(&mut self, video: &std::path::Path) -> bool {
         self.transition_plays.lock().unwrap().push(video.to_path_buf());
         true
+    }
+
+    fn set_output_format(&mut self, format: studio_core::format::OutputFormat) -> Result<(), EngineError> {
+        if self.streaming {
+            return Err(EngineError::AlreadyStreaming);
+        }
+        *self.format.lock().unwrap() = format;
+        Ok(())
+    }
+
+    fn output_format(&self) -> studio_core::format::OutputFormat {
+        *self.format.lock().unwrap()
     }
 
     fn set_music_dir(&mut self, dir: std::path::PathBuf) {

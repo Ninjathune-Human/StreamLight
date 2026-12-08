@@ -115,6 +115,8 @@ export interface Status {
   currentScene: string | null;
   /** Aperçu natif sorti dans sa propre fenêtre (faux : il est dans le cadre « Résultat »). */
   previewDetached: boolean;
+  /** Format de l'image diffusée : « 4:3 », « 16:9 » (défaut) ou « 21:9 ». */
+  outputFormat: string;
   /** Avertissement français à montrer (fichier de scènes rétabli, moteur simulé) ; absent s'il n'y en a pas. */
   warning?: string;
 }
@@ -241,6 +243,8 @@ export interface Api {
   setResultFrame(frame: ResultFrame): Promise<void>;
   /** Commande `list_webcams` -> Webcams */
   listWebcams(): Promise<Webcams>;
+  /** Commande `set_output_format { format }` : « 4:3 », « 16:9 » ou « 21:9 » ; refusée pendant un direct. */
+  setOutputFormat(format: string): Promise<void>;
   /** Commande `set_webcam { name }` : choisit la caméra pour toutes les scènes (`null` : automatique, caméra physique d'abord). */
   setWebcam(name: string | null): Promise<void>;
   /** Commande `list_microphones` -> Microphones */
@@ -346,6 +350,7 @@ export function tauriApi(tauri: TauriGlobal): Api {
     updateConfig: (clientId, channelLogin) => call('update_config', { clientId, channelLogin }),
     setResultFrame: (f) => call('set_result_frame', { x: f.x, y: f.y, width: f.width, height: f.height, visible: f.visible }),
     listWebcams: () => call('list_webcams'),
+    setOutputFormat: (format) => call('set_output_format', { format }),
     setWebcam: (name) => call('set_webcam', { name }),
     listMicrophones: () => call('list_microphones'),
     setMicrophone: (name) => call('set_microphone', { name }),
@@ -566,6 +571,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   let webcam = o.webcamPresent;
   let previewWindowError: string | null = null;
   let previewDetached = false;
+  let outputFormat = '16:9';
   let micChoice: string | null = null;
   let pauseMute = false;
   const mockThemes: ThemeInfo[] = clone(MOCK_THEMES);
@@ -740,6 +746,11 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       log('list_webcams');
       return { devices: ['Elgato Facecam', 'Facecam corrigée (Caméra virtuelle Windows)'], selected: webcamChoice };
     },
+    async setOutputFormat(format) {
+      log('set_output_format', { format });
+      if (streaming) throw new ApiError("Arrêtez le direct avant de changer le format de l'image.", 'en_direct');
+      outputFormat = format;
+    },
     async setWebcam(name) {
       log('set_webcam', { name });
       webcamChoice = name;
@@ -810,7 +821,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
         statusFailures -= 1;
         throw new Error('État indisponible');
       }
-      return { streaming, webcamPresent: webcam, loggedIn, currentScene: current, previewDetached, ...(o.warning ? { warning: o.warning } : {}) };
+      return { streaming, webcamPresent: webcam, loggedIn, currentScene: current, previewDetached, outputFormat, ...(o.warning ? { warning: o.warning } : {}) };
     },
     async loginStart() {
       log('login_start');

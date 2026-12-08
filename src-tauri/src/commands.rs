@@ -165,6 +165,11 @@ async fn list_webcams(host: State<'_, Arc<AppHost>>) -> Result<WebcamsDto, Comma
 }
 
 #[tauri::command]
+async fn set_output_format(host: State<'_, Arc<AppHost>>, format: String) -> Result<(), CommandError> {
+    host.inner().set_output_format(&format)
+}
+
+#[tauri::command]
 async fn set_webcam(host: State<'_, Arc<AppHost>>, name: Option<String>) -> Result<(), CommandError> {
     host.inner().set_webcam(name)
 }
@@ -481,6 +486,7 @@ pub fn handlers<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
         update_config,
         set_result_frame,
         list_webcams,
+        set_output_format,
         set_webcam,
         open_preview_window,
         close_preview_window,

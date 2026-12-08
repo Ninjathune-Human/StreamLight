@@ -316,6 +316,8 @@ pub struct StatusDto {
     pub current_scene: Option<String>,
     /// Aperçu natif dans sa fenêtre détachée (faux : dans le cadre « Résultat »).
     pub preview_detached: bool,
+    /// Format de l'image diffusée : « 4:3 », « 16:9 » ou « 21:9 ».
+    pub output_format: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
 }

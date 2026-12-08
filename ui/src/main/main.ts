@@ -66,7 +66,7 @@ function main(): void {
   }
   const api: Api = found;
   let state: State = initialState();
-  let status: Status = { streaming: false, webcamPresent: true, loggedIn: true, currentScene: null, previewDetached: false };
+  let status: Status = { streaming: false, webcamPresent: true, loggedIn: true, currentScene: null, previewDetached: false, outputFormat: '16:9' };
   let statusKnown = false;
   // Tchat à l'antenne : état commun à toutes les scènes (boîte dans le Plan, rang dans les calques).
   let chat: ChatLayer = { ...DEFAULT_CHAT_LAYER };
@@ -261,6 +261,12 @@ function main(): void {
   const DRAG_OUT_PX = 8;
   /** Côté de l'icône du raccourci (celui du plus grand format d'icône Windows). */
   const ICON_PX = 256;
+  /** Tailles de l'image diffusée par format (la hauteur reste 1080) ; ratio = largeur / hauteur. */
+  const FORMAT_SIZES: Record<string, { w: number; h: number; ratio: number }> = {
+    '4:3': { w: 1440, h: 1080, ratio: 1440 / 1080 },
+    '16:9': { w: 1920, h: 1080, ratio: 1920 / 1080 },
+    '21:9': { w: 2560, h: 1080, ratio: 2560 / 1080 },
+  };
   const ICON_BLOC: Record<string, string> = {
     screen: 'rgba(59, 130, 246, 0.75)',
     webcam: 'rgba(34, 197, 94, 0.75)',
@@ -280,7 +286,7 @@ function main(): void {
     g.fillStyle = '#14161c';
     g.fillRect(0, 0, ICON_PX, ICON_PX);
     // L'image 16/9 de la scène, centrée dans le carré.
-    const fh = Math.round((ICON_PX * 9) / 16);
+    const fh = Math.round(ICON_PX / (FORMAT_SIZES[status.outputFormat] ?? FORMAT_SIZES['16:9']!).ratio);
     const fy = Math.round((ICON_PX - fh) / 2);
     const v = vignetteDe(scene);
     const poster = v.affiche ? posterOf(v.affiche.theme, v.affiche.clip) : null;
@@ -1139,6 +1145,48 @@ function main(): void {
     }
   }
 
+  // Format de l'image diffusée (4:3, 16:9, 21:9) : une ligne de Paramètres, inactive pendant un direct.
+  const formatBouton = $('format-bouton');
+  const formatMenu = $('format-menu');
+  const formatRaison = $('format-raison');
+  const format: Menu = { button: formatBouton, panel: formatMenu, onOpen: () => fillFormats() };
+  /** Pose le rapport du cadre (Plan, vignettes, Résultat) et l'état de la ligne ; appelée à chaque état reçu. */
+  function renderFormat(): void {
+    const f = FORMAT_SIZES[status.outputFormat] ?? FORMAT_SIZES['16:9']!;
+    const root = document.documentElement.style;
+    root.setProperty('--ratio', `${f.w} / ${f.h}`);
+    root.setProperty('--ratio-n', String(f.ratio));
+    $('format-nom').textContent = status.outputFormat;
+    formatBouton.setAttribute('aria-disabled', String(status.streaming));
+    formatRaison.hidden = !status.streaming;
+    if (status.streaming) closeMenu(format);
+  }
+  function fillFormats(): void {
+    formatMenu.replaceChildren(...Object.keys(FORMAT_SIZES).map((id) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn';
+      b.dataset.variant = 'discret';
+      b.dataset.format = id;
+      b.setAttribute('role', 'option');
+      b.setAttribute('aria-selected', String(id === status.outputFormat));
+      b.append(el('span', '', id));
+      b.addEventListener('click', () => {
+        closeMenu(format, true);
+        api.setOutputFormat(id).then(() => {
+          status = { ...status, outputFormat: id };
+          renderFormat();
+          return refreshStatus();
+        }).catch((e: unknown) => showError(e));
+      });
+      return b;
+    }));
+  }
+  formatBouton.addEventListener('click', () => {
+    if (status.streaming) return;
+    toggle(format);
+  });
+
   // Choix de la caméra (global, enregistré par le backend) : uniquement dans le panneau de la webcam.
   const cameraBouton = $('camera-bouton');
   const cameraMenu = $('camera-menu');
@@ -1845,6 +1893,7 @@ function main(): void {
 
   // Menu du compte (connecté) : la seule entrée est la modification de l'identifiant.
   menus.push(camera);
+  menus.push(format);
   const twitchMenu: Menu = { button: twitchEtat, panel: $('twitch-menu') };
   menus.push(twitchMenu);
   twitchEtat.addEventListener('click', () => toggle(twitchMenu));
@@ -1886,6 +1935,7 @@ function main(): void {
       if (it?.kind.type === 'Webcam') paintContent(e, it);
     }
     renderDirect();
+    renderFormat();
     renderMode();
   }
 

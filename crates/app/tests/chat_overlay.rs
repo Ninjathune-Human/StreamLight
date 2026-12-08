@@ -228,3 +228,19 @@ async fn changer_de_mode_relance_un_rendu_et_l_ordre_d_application_ne_laisse_jam
     }
     let _ = e.tick_chat(Instant::now());
 }
+
+#[tokio::test]
+async fn le_panneau_suit_la_largeur_de_chaque_format_et_garde_la_hauteur() {
+    let (o, _d) = overlay("formats");
+    o.set_layer(true, studio_core::scene::Transform { x: 0.02, y: 0.52, w: 0.25, h: 0.44 });
+    o.push(msg("1", "a", "bonjour"));
+    let mut t = Instant::now();
+    let (_, w, h) = render(&o, t).await.expect("rendu 16/9");
+    assert_eq!((w, h), (480, 475));
+    for (canvas, attendu) in [((1440, 1080), (360, 475)), ((2560, 1080), (640, 475)), ((1920, 1080), (480, 475))] {
+        o.set_canvas(canvas);
+        t += Duration::from_secs(5);
+        let (_, w, h) = render(&o, t).await.expect("redessiné au changement de format");
+        assert_eq!((w, h), attendu, "{canvas:?}");
+    }
+}

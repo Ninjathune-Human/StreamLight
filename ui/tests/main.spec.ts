@@ -3919,7 +3919,7 @@ test('glisser : la ligne « Ouvrir le dossier des raccourcis » est toujours au 
     return menu.locator('dl > div > dt').allTextContents();
   };
   const sansMaj = await rangees('');
-  expect(sansMaj).toEqual(['Caméra', 'Micro', 'Pause', 'Mise à jour', 'Stream Deck']);
+  expect(sansMaj).toEqual(['Caméra', 'Micro', 'Format', 'Pause', 'Mise à jour', 'Stream Deck']);
   expect(await rangees('?maj=disponible')).toEqual(sansMaj);
   const bouton = page.getByRole('button', { name: 'Ouvrir le dossier des raccourcis' });
   await expect(bouton).toBeVisible();
@@ -4166,4 +4166,89 @@ test('transition : une scène peut avoir Tuiles et une autre Briques, sans touch
   await expect(ligneTransition(page).locator('.calque-detail')).toHaveText('Tuiles');
   await expect(page.locator('#cadre .item')).toHaveCount(avant);
   await expect(ligneMusique(page).locator('.calque-detail')).not.toHaveText('Tuiles');
+});
+
+// Format de la sortie vidéo : 4/3, 16/9 (défaut), 21/9
+const FORMATS: Array<[string, number]> = [['4:3', 1440 / 1080], ['16:9', 1920 / 1080], ['21:9', 2560 / 1080]];
+
+async function choisirFormat(page: Page, id: string): Promise<void> {
+  if (!(await page.locator('#reglages-panneau').isVisible())) await page.locator('#reglages-bouton').click();
+  await page.locator('#format-bouton').click();
+  await page.locator(`#format-menu [data-format="${id}"]`).click();
+  await page.keyboard.press('Escape');
+}
+
+test('format : la ligne Format de Paramètres propose 4:3, 16:9, 21:9 avec encoche, 16:9 coché au départ, et le choix part au backend', async ({ page }) => {
+  await open(page);
+  await page.locator('#reglages-bouton').click();
+  const bouton = page.locator('#format-bouton');
+  await expect(page.locator('#reglages-panneau #format-bouton')).toHaveCount(1);
+  await expect(bouton).toContainText('16:9');
+  expect((await hit(bouton)).height).toBeGreaterThanOrEqual(44);
+  await bouton.click();
+  const menu = page.locator('#format-menu');
+  await insideViewport(page, menu, 'menu du format');
+  await expect(menu.locator('[role="option"]')).toHaveText(['4:3', '16:9', '21:9']);
+  await expect(menu.locator('[data-format="16:9"]')).toHaveAttribute('aria-selected', 'true');
+  expect(await menu.evaluate((e) => getComputedStyle(e, '::before').clipPath)).toContain('polygon');
+  for (const f of await menu.locator('.btn').all()) expect((await hit(f)).height).toBeGreaterThanOrEqual(44);
+  await menu.locator('[data-format="21:9"]').click();
+  expect((await calls(page, 'set_output_format')).at(-1)!.args).toEqual({ format: '21:9' });
+  await expect(bouton).toContainText('21:9');
+  await bouton.click();
+  await expect(menu.locator('[data-format="21:9"]')).toHaveAttribute('aria-selected', 'true');
+});
+
+test('format : le Plan, les vignettes et le cadre du Résultat prennent le rapport de chaque format, sans débordement', async ({ page }) => {
+  await open(page);
+  for (const [id, ratio] of FORMATS) {
+    await choisirFormat(page, id);
+    for (const [nom, l] of [['Plan', page.locator('#cadre')], ['vignette', page.locator('#scenes .vignette').first()], ['Résultat', page.locator('#resultat-cadre')]] as const) {
+      await expect(l, `${id} : ${nom}`).toBeVisible();
+      const b = await docBox(l);
+      expect(b.width / b.height, `${id} : rapport du ${nom}`).toBeCloseTo(ratio, 1);
+    }
+    const defile = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
+    expect(defile, `${id} : pas de défilement horizontal`).toBe(false);
+  }
+});
+
+test('format : la ligne reste à sa place quel que soit le format, et le changement garde la mise en page des scènes', async ({ page }) => {
+  await open(page);
+  await page.locator('#reglages-bouton').click();
+  const avant = await docBox(page.locator('#format-bouton'));
+  const blocs = await page.locator('#cadre .item').evaluateAll((els) => els.map((e) => (e as HTMLElement).style.cssText));
+  await page.keyboard.press('Escape');
+  for (const [id] of FORMATS) {
+    await choisirFormat(page, id);
+    await page.locator('#reglages-bouton').click();
+    const b = await docBox(page.locator('#format-bouton'));
+    expect(Math.abs(b.x - avant.x) + Math.abs(b.y - avant.y), `${id} : même place`).toBeLessThanOrEqual(2);
+    await page.keyboard.press('Escape');
+    // Les positions sont des fractions du cadre : elles ne changent pas avec le format.
+    expect(await page.locator('#cadre .item').evaluateAll((els) => els.map((e) => (e as HTMLElement).style.cssText))).toEqual(blocs);
+  }
+});
+
+test('format : pendant un direct la ligne est visible mais inactive et dit pourquoi, sans appel au backend', async ({ page }) => {
+  await open(page);
+  await direct(page).click();
+  await expect(direct(page)).toHaveText('Arrêter le direct');
+  await page.locator('#reglages-bouton').click();
+  const bouton = page.locator('#format-bouton');
+  await expect(bouton).toBeVisible();
+  await expect(bouton).toHaveAttribute('aria-disabled', 'true');
+  await expect(page.locator('#format-raison')).toBeVisible();
+  await expect(page.locator('#format-raison')).toContainText('direct');
+  await bouton.click({ force: true });
+  await expect(page.locator('#format-menu')).toBeHidden();
+  expect(await calls(page, 'set_output_format')).toHaveLength(0);
+  // Le direct arrêté, la ligne redevient active et la raison disparaît.
+  await page.keyboard.press('Escape');
+  await direct(page).click();
+  await direct(page).click();
+  await expect(direct(page)).toHaveText('Démarrer le direct');
+  await page.locator('#reglages-bouton').click();
+  await expect(bouton).not.toHaveAttribute('aria-disabled', 'true');
+  await expect(page.locator('#format-raison')).toBeHidden();
 });

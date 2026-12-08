@@ -188,6 +188,15 @@ fn list_webcams_et_set_webcam_prennent_name_en_camel_case() {
 }
 
 #[test]
+fn set_output_format_prend_format_et_le_statut_le_rend_en_camel_case() {
+    let (_app, w) = window(true);
+    invoke(&w, "set_output_format", json!({ "format": "21:9" })).unwrap();
+    assert_eq!(invoke(&w, "get_status", json!({})).unwrap()["outputFormat"], json!("21:9"));
+    assert!(invoke(&w, "set_output_format", json!({ "format": "5:4" })).is_err());
+    invoke(&w, "set_output_format", json!({ "format": "16:9" })).unwrap();
+}
+
+#[test]
 fn close_preview_window_sans_fenetre_ne_fait_rien() {
     let (_app, w) = window(true);
     invoke(&w, "close_preview_window", json!({})).unwrap();

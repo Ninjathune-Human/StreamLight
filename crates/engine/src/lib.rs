@@ -154,6 +154,15 @@ pub trait StreamEngine {
     fn set_webcam_device(&mut self, _name: Option<String>) -> Result<(), EngineError> {
         Ok(())
     }
+    /// Format de l'image diffusée (4/3, 16/9, 21/9) : reconfigure la vidéo du moteur et reconstruit les scènes.
+    /// Refusé pendant un direct. Le format de départ est 16/9.
+    fn set_output_format(&mut self, _format: studio_core::format::OutputFormat) -> Result<(), EngineError> {
+        Ok(())
+    }
+    /// Format actuel de l'image diffusée.
+    fn output_format(&self) -> studio_core::format::OutputFormat {
+        studio_core::format::OutputFormat::default()
+    }
     /// Affiche la sortie du programme directement depuis le GPU dans une fenêtre enfant de `hwnd`,
     /// au rectangle (x, y, largeur, hauteur) en pixels physiques, relatif à la zone cliente de `hwnd`.
     /// Une seconde demande remplace la première. Aucun effet sur le direct.

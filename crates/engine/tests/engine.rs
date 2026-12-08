@@ -306,3 +306,37 @@ fn l_affichage_natif_suit_le_rectangle_demande_et_peut_etre_masque() {
     e.native_preview_place(1, 1, 2, 2, true).unwrap();
     assert_eq!(e.native_placement(), None);
 }
+
+#[test]
+fn les_fractions_se_convertissent_en_pixels_pour_les_trois_formats() {
+    use studio_core::format::OutputFormat;
+    let t = Transform { x: 0.25, y: 0.5, w: 0.5, h: 0.5 };
+    for (f, attendu) in [
+        (OutputFormat::R4x3, (360.0, 540.0, 720.0, 540.0)),
+        (OutputFormat::R16x9, (480.0, 540.0, 960.0, 540.0)),
+        (OutputFormat::R21x9, (640.0, 540.0, 1280.0, 540.0)),
+    ] {
+        let (w, h) = f.size();
+        assert_eq!(to_canvas_rect(t, w, h), attendu, "{}", f.id());
+        assert_eq!(to_canvas_rect(Transform::FULL, w, h), (0.0, 0.0, w as f32, h as f32));
+    }
+}
+
+#[test]
+fn le_moteur_simule_change_de_format_hors_direct_et_le_refuse_en_direct() {
+    use studio_core::format::OutputFormat;
+    let mut e = FakeEngine::new();
+    assert_eq!(e.output_format(), OutputFormat::R16x9);
+    e.set_output_format(OutputFormat::R21x9).unwrap();
+    assert_eq!(e.output_format(), OutputFormat::R21x9);
+    // Les scènes se reconstruisent sans erreur dans le nouveau format.
+    for s in default_scenes() {
+        e.apply_scene(&s).unwrap();
+    }
+    e.start_stream(valid_config()).unwrap();
+    assert!(e.set_output_format(OutputFormat::R4x3).is_err());
+    assert_eq!(e.output_format(), OutputFormat::R21x9, "refusé : rien ne change");
+    e.stop_stream();
+    e.set_output_format(OutputFormat::R4x3).unwrap();
+    assert_eq!(e.output_format(), OutputFormat::R4x3);
+}

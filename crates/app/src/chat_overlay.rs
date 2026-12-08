@@ -71,7 +71,7 @@ pub struct ChatOverlay {
     cache: Arc<ImageCache>,
     gifs: Option<Arc<GifCache>>,
     dir: PathBuf,
-    canvas: (u32, u32),
+    canvas: Mutex<(u32, u32)>,
     renderer: Mutex<ChatRenderer>,
     state: Mutex<State>,
 }
@@ -82,7 +82,7 @@ impl ChatOverlay {
             cache,
             gifs: None,
             dir,
-            canvas,
+            canvas: Mutex::new(canvas),
             renderer: Mutex::new(ChatRenderer::new()),
             state: Mutex::new(State {
                 mode: ChatMode::Animated,
@@ -95,6 +95,12 @@ impl ChatOverlay {
                 next_b: false,
             }),
         }
+    }
+
+    /// Nouvelle taille du canevas (changement de format de sortie) : le panneau est redessiné à la bonne taille.
+    pub fn set_canvas(&self, canvas: (u32, u32)) {
+        *lock(&self.canvas) = canvas;
+        lock(&self.state).dirty = true;
     }
 
     /// Active les emotes animées : sans cache de GIF, tout reste peint (mode économe de fait).
@@ -170,7 +176,7 @@ impl ChatOverlay {
     /// sa taille en pixels change ; un simple déplacement ne redessine rien.
     pub fn set_layer(&self, shown: bool, rect: Transform) {
         let mut s = lock(&self.state);
-        let size = Self::pixels(self.canvas, rect);
+        let size = Self::pixels(*lock(&self.canvas), rect);
         if (shown && !s.shown) || (shown && s.last_size != Some(size)) {
             s.dirty = true;
         }
@@ -196,7 +202,7 @@ impl ChatOverlay {
             if s.last_render.is_some_and(|t| now.saturating_duration_since(t) < gap) {
                 return;
             }
-            (s.messages.iter().cloned().collect::<Vec<_>>(), Self::pixels(self.canvas, s.rect), s.next_b, s.mode)
+            (s.messages.iter().cloned().collect::<Vec<_>>(), Self::pixels(*lock(&self.canvas), s.rect), s.next_b, s.mode)
         };
         let images = self.cache.prepare(&messages).await;
         // Mode animé : les GIF des emotes qui en ont un, téléchargés une fois ; sans GIF, l'emote reste peinte.
@@ -218,7 +224,7 @@ impl ChatOverlay {
         let request = RenderRequest {
             width: size.0,
             height: size.1,
-            canvas_height: self.canvas.1,
+            canvas_height: lock(&self.canvas).1,
             messages: &messages,
             images: &images,
         };
