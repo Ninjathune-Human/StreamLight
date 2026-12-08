@@ -278,9 +278,7 @@ function main(): void {
       const pictos = el('span', 'scene-pictos');
       pictos.setAttribute('aria-hidden', 'true');
       pied.append(pictos);
-      const temoin = el('span', 'scene-temoin');
-      temoin.setAttribute('aria-hidden', 'true');
-      b.append(temoin, vig, pied);
+      b.append(vig, pied);
       paintPictos(b, s);
       b.addEventListener('click', () => chooseScene(s.name));
       b.addEventListener('pointerdown', (ev) => {

@@ -1,5 +1,5 @@
 // Fenêtre principale (tâche 11b) : l'API est simulée par `mockApi` (window.__mock), page servie en statique.
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Locator, type Page } from '@playwright/test';
@@ -2562,11 +2562,10 @@ test('scènes : chaque scène est un moniteur (témoin, image au rapport de la s
     const box = await docBox(b);
     expect(Math.abs(box.width - premier.width), 'même largeur').toBeLessThanOrEqual(0.5);
     expect(Math.abs(box.height - premier.height), 'même hauteur').toBeLessThanOrEqual(0.5);
-    const t = await docBox(b.locator('.scene-temoin'));
     const v = await docBox(b.locator('.vignette'));
     const num = await docBox(b.locator('.scene-numero'));
-    expect(t.height, 'témoin de 4 px').toBeCloseTo(4, 0);
-    expect(v.y, 'image sous le témoin').toBeGreaterThanOrEqual(t.y + t.height - 0.5);
+    expect(v.y, "l'image commence au bord du moniteur (pas de témoin)").toBeCloseTo(box.y, 0);
+    expect(v.x).toBeCloseTo(box.x, 0);
     expect(Math.abs(v.width / v.height - 16 / 9)).toBeLessThan(0.03);
     expect(num.width, 'touche de 22 px').toBeCloseTo(22, 0);
     expect(num.height).toBeCloseTo(22, 0);
@@ -2604,11 +2603,10 @@ test('scènes : chaque scène est un moniteur (témoin, image au rapport de la s
   expect(await sceneBtn(page, 'Démarrage').locator('.vignette').evaluate((e) => getComputedStyle(e).backgroundImage)).toBe('none');
 });
 
-test('scènes : la scène choisie est en rouge (liseré de 2 px, témoin, touche à chiffre blanc, nom éclairci en gras, pictogrammes), elle seule, sans changement de boîte', async ({ page }) => {
+test('scènes : la scène choisie est en rouge (contour de 2 px, halo, touche à chiffre blanc, nom éclairci en gras, pictogrammes), elle seule, sans changement de boîte', async ({ page }) => {
   await open(page);
   const ROUGE = 'rgb(255, 68, 51)';
-  const lis = (nom: string) => sceneBtn(page, nom).evaluate((e) => getComputedStyle(e, '::after').boxShadow);
-  const temoin = (nom: string) => sceneBtn(page, nom).locator('.scene-temoin').evaluate((e) => getComputedStyle(e).backgroundColor);
+  const lis = (nom: string) => sceneBtn(page, nom).evaluate((e) => { const c = getComputedStyle(e, '::after'); return `${c.borderTopColor} ${c.borderTopWidth} ${c.borderLeftWidth} ${c.borderRightWidth} ${c.borderBottomWidth}`; });
   const touche = (nom: string) => sceneBtn(page, nom).locator('.scene-numero').evaluate((e) => ({ fond: getComputedStyle(e).backgroundColor, texte: getComputedStyle(e).color }));
   const texte = (nom: string) => sceneBtn(page, nom).locator('.scene-nom').evaluate((e) => getComputedStyle(e).color);
   const poids = (nom: string) => sceneBtn(page, nom).locator('.scene-nom').evaluate((e) => Number(getComputedStyle(e).fontWeight));
@@ -2618,8 +2616,8 @@ test('scènes : la scène choisie est en rouge (liseré de 2 px, témoin, touche
   const boites = async () => Promise.all(SCENES.map(async (n) => { const b = await docBox(sceneBtn(page, n)); return [b.width, b.height]; }));
   const avant = await boites();
   expect(await lis('Démarrage')).toContain(ROUGE);
-  expect(await lis('Démarrage')).toMatch(/ 0px 0px 0px 2px/);
-  expect(await temoin('Démarrage')).toBe(ROUGE);
+  expect(await lis('Démarrage')).toBe(`${ROUGE} 2px 2px 2px 2px`);
+  expect(await sceneBtn(page, 'Démarrage').evaluate((e) => getComputedStyle(e).boxShadow)).toContain('rgba(255, 68, 51, 0.35)');
   expect(await touche('Démarrage')).toEqual({ fond: ROUGE, texte: 'rgb(255, 255, 255)' });
   expect(await texte('Démarrage')).toBe('rgb(255, 79, 62)');
   expect(await poids('Démarrage')).toBeGreaterThan(await poids('Jeu'));
@@ -2627,7 +2625,7 @@ test('scènes : la scène choisie est en rouge (liseré de 2 px, témoin, touche
   expect(await sceneBtn(page, 'Démarrage').locator('.scene-pictos').evaluate((e) => getComputedStyle(e).color)).toBe('rgb(255, 79, 62)');
   for (const autre of ['Jeu', 'Pause']) {
     expect(await lis(autre)).not.toContain(ROUGE);
-    expect(await temoin(autre)).not.toBe(ROUGE);
+    expect(await sceneBtn(page, autre).evaluate((e) => getComputedStyle(e).boxShadow)).toBe('none');
     expect((await touche(autre)).fond).not.toBe(ROUGE);
     expect(await texte(autre)).not.toBe(ROUGE);
   }
@@ -2635,11 +2633,9 @@ test('scènes : la scène choisie est en rouge (liseré de 2 px, témoin, touche
   await expect(page.locator('#scenes .scene-point')).toHaveCount(0);
   await sceneBtn(page, 'Jeu').click();
   await expect.poll(() => lis('Jeu')).toContain(ROUGE);
-  expect(await temoin('Jeu')).toBe(ROUGE);
   expect((await touche('Jeu')).fond).toBe(ROUGE);
   expect(await texte('Jeu')).toBe('rgb(255, 79, 62)');
   expect(await lis('Démarrage')).not.toContain(ROUGE);
-  expect(await temoin('Démarrage')).not.toBe(ROUGE);
   await direct(page).click();
   await expect(page.locator('#on-air')).toHaveAttribute('data-actif', 'true', { timeout: 5000 });
   await expect(sceneBtn(page, 'Jeu')).toHaveAttribute('data-antenne', 'true');
@@ -2677,24 +2673,25 @@ test("scènes : l'état violet (focus clavier et survol) suit l'arrondi du monit
   await sceneBtn(page, 'Jeu').focus();
   await expect(sceneBtn(page, 'Jeu')).toBeFocused();
   const etat = await sceneBtn(page, 'Jeu').evaluate((e) => {
-    const c = getComputedStyle(e);
-    return { rayon: c.borderTopLeftRadius, trait: c.outlineStyle, couleur: c.outlineColor, largeur: c.outlineWidth };
+    const c = getComputedStyle(e), a = getComputedStyle(e, '::after');
+    return { rayon: c.borderTopLeftRadius, rayonTrace: a.borderTopLeftRadius, couleur: a.borderTopColor, largeur: a.borderTopWidth, outline: c.outlineStyle };
   });
-  expect(etat.trait).toBe('solid');
   expect(etat.couleur).toBe('rgb(169, 139, 255)');
-  expect(parseFloat(etat.largeur)).toBeGreaterThanOrEqual(2);
+  expect(etat.largeur).toBe('2px');
   expect(etat.rayon).toBe('8px');
+  expect(etat.rayonTrace).toBe('8px');
+  expect(etat.outline, 'un seul tracé, pas de contour en plus').toBe('none');
   const focus = await docBox(sceneBtn(page, 'Jeu'));
   for (const k of ['x', 'y', 'width', 'height'] as const) expect(focus[k], `moniteur ${k}`).toBeCloseTo(repos[k], 1);
   await sceneBtn(page, 'Démarrage').focus();
-  const both = await sceneBtn(page, 'Démarrage').evaluate((e) => ({ ombre: getComputedStyle(e, '::after').boxShadow, trait: getComputedStyle(e).outlineColor }));
+  const both = await sceneBtn(page, 'Démarrage').evaluate((e) => ({ ombre: getComputedStyle(e, '::after').borderTopColor, trait: getComputedStyle(e).outlineColor }));
   expect(both.ombre).toContain('rgb(255, 68, 51)');
   expect(both.trait).toBe('rgb(169, 139, 255)');
   await sceneBtn(page, 'Démarrage').evaluate((e) => (e as HTMLElement).blur());
   expect(await sceneBtn(page, 'Démarrage').evaluate((e) => getComputedStyle(e).outlineStyle)).toBe('none');
   if (!(await page.evaluate(() => matchMedia('(hover: hover)').matches))) return; // pas de survol au doigt
   await sceneBtn(page, 'Pause').hover();
-  const survol = await sceneBtn(page, 'Pause').evaluate((e) => ({ ombre: getComputedStyle(e, '::after').boxShadow, img: getComputedStyle(e.querySelector('.vignette-affiche')!).opacity }));
+  const survol = await sceneBtn(page, 'Pause').evaluate((e) => ({ ombre: getComputedStyle(e, '::after').borderTopColor, img: getComputedStyle(e.querySelector('.vignette-affiche')!).opacity }));
   expect(survol.ombre).toContain('rgb(169, 139, 255)');
   expect(Number(survol.img)).toBe(1);
   const apres = await docBox(sceneBtn(page, 'Pause'));
@@ -2822,10 +2819,9 @@ test('scènes : la vignette est une miniature fidèle du Plan : textes réels, p
   }
   // Filet intérieur de 1 px sur toutes les vignettes.
   for (const nom of ['Démarrage', 'Jeu', 'Jeu + Webcam', 'Webcam', 'Pause', 'Fin']) {
-    const filet = await sceneBtn(page, nom).evaluate((e) => getComputedStyle(e, '::after').boxShadow);
-    expect(filet, nom).toContain('inset');
-    expect(filet, nom).toMatch(nom === 'Démarrage' ? / 2px/ : / 1px/);
-    expect(Math.abs((await docBox(sceneBtn(page, nom).locator('.vignette'))).width - ((await docBox(sceneBtn(page, nom))).width - 2))).toBeLessThanOrEqual(0.5);
+    const filet = await sceneBtn(page, nom).evaluate((e) => { const c = getComputedStyle(e, '::after'); return [c.borderTopWidth, c.borderRightWidth, c.borderBottomWidth, c.borderLeftWidth, c.borderTopStyle]; });
+    expect(filet, nom).toEqual(nom === 'Démarrage' ? ['2px', '2px', '2px', '2px', 'solid'] : ['1px', '1px', '1px', '1px', 'solid']);
+    expect(Math.abs((await docBox(sceneBtn(page, nom).locator('.vignette'))).width - ((await docBox(sceneBtn(page, nom))).width))).toBeLessThanOrEqual(0.5);
   }
   // Le Fond garde son affiche, non assombrie.
   const affiche = sceneBtn(page, 'Démarrage').locator('img.vignette-affiche');
@@ -4455,4 +4451,154 @@ test('image webcam : le panneau reste dans la fenêtre sans défilement horizont
   await selectItem(page, 'screen');
   await expect(page.locator('#image-panneau')).toBeHidden();
   await expect(page.locator('#image-bouton')).toBeHidden();
+});
+
+
+// ---------------------------------------------------------------------------
+// Contour des moniteurs de scène : un seul tracé, régulier sur les quatre côtés et aux quatre coins, à toutes les échelles
+
+interface Masque { w: number; h: number; ep: { g: number; d: number; h: number; b: number }; sym: { horizontale: number; verticale: number } }
+
+/**
+ * Mesure, dans une capture PNG, le contour du moniteur : couverture de chaque pixel (0 à 1) entre la couleur du fond
+ * et celle du contour ; épaisseur = somme des couvertures le long de la médiane de chaque côté (les pixels adoucis par
+ * un bord qui tombe entre deux pixels d'écran comptent pour leur part) ; symétrie par miroir, à un pixel près.
+ */
+async function mesurerContour(page: Page, png: Buffer, mode: 'rouge' | 'gris', bande: number): Promise<Masque> {
+  return page.evaluate(async ({ b64, mode, bande }) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${b64}`;
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = img.width;
+    c.height = img.height;
+    const g = c.getContext('2d')!;
+    g.drawImage(img, 0, 0);
+    const d = g.getImageData(0, 0, c.width, c.height).data;
+    const w = c.width, h = c.height;
+    const couv = (x: number, y: number) => {
+      const i = (y * w + x) * 4;
+      const v = mode === 'rouge' ? (d[i]! - d[i + 1]!) / 187 : (d[i + 1]! - 44) / 15;
+      return Math.min(1, Math.max(0, v));
+    };
+    const somme = (x: number, y: number, dx: number, dy: number) => {
+      let n = 0;
+      for (let k = 0; k < bande; k += 1) {
+        const xx = x + dx * k, yy = y + dy * k;
+        if (xx < 0 || yy < 0 || xx >= w || yy >= h) break;
+        const v = couv(xx, yy);
+        if (v > 0.25) n += v;
+      }
+      return n;
+    };
+    const dansBande = (x: number, y: number) => x < bande || y < bande || x >= w - bande || y >= h - bande;
+    const voisin = (x: number, y: number) => {
+      for (let dy = -1; dy <= 1; dy += 1) for (let dx = -1; dx <= 1; dx += 1) {
+        const xx = x + dx, yy = y + dy;
+        if (xx >= 0 && yy >= 0 && xx < w && yy < h && couv(xx, yy) > 0.25) return true;
+      }
+      return false;
+    };
+    let horizontale = 0, verticale = 0;
+    for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) {
+      if (!dansBande(x, y) || couv(x, y) <= 0.5) continue;
+      if (!voisin(w - 1 - x, y)) horizontale += 1;
+      if (!voisin(x, h - 1 - y)) verticale += 1;
+    }
+    const r = (v: number) => Math.round(v * 100) / 100;
+    return { w, h, ep: { g: r(somme(0, Math.floor(h / 2), 1, 0)), d: r(somme(w - 1, Math.floor(h / 2), -1, 0)), h: r(somme(Math.floor(w / 2), 0, 0, 1)), b: r(somme(Math.floor(w / 2), h - 1, 0, -1)) }, sym: { horizontale, verticale } };
+  }, { b64: png.toString('base64'), mode, bande });
+}
+
+for (const dsf of [1, 1.25, 1.5, 2]) {
+  test.describe(`contour des moniteurs à l'échelle ${dsf}`, () => {
+    test.use({ deviceScaleFactor: dsf });
+    test(`contour : même épaisseur sur les quatre côtés, quatre coins identiques, au repos et sur la scène choisie, échelle ${dsf}`, async ({ page }, info) => {
+      test.skip(info.project.name !== 'main-desktop', 'mesure faite au bureau');
+      await open(page);
+      await page.mouse.move(2, 2);
+      // La capture déborde du moniteur de 4 px CSS : la fenêtre de mesure couvre cette marge et le contour.
+      const bande = Math.ceil(7 * dsf);
+      const capturer = async (nom: string) => {
+        const b = await docBox(sceneBtn(page, nom));
+        return page.screenshot({ clip: { x: b.x - 4, y: b.y - 4, width: b.width + 8, height: b.height + 8 }, scale: 'device' });
+      };
+      // Scène choisie : rouge antenne 2 px.
+      const choisie = await capturer('Démarrage');
+      const r = await mesurerContour(page, choisie, 'rouge', bande);
+      const e = r.ep;
+      const tous = [e.g, e.d, e.h, e.b];
+      const exact = dsf === 1 || dsf === 2;
+      expect(Math.max(...tous) - Math.min(...tous), `épaisseurs ${JSON.stringify(e)}`).toBeLessThanOrEqual(exact ? 0 : 1);
+      // Épaisseur de 2 px CSS, à un pixel d'écran près aux échelles fractionnaires.
+      for (const v of tous) expect(Math.abs(v - 2 * dsf), `épaisseur choisie ${JSON.stringify(e)}`).toBeLessThanOrEqual(exact ? 0.01 : 1);
+      expect(r.sym.horizontale, 'coins gauche et droit identiques').toBeLessThanOrEqual(dsf === 1 || dsf === 2 ? 0 : 6);
+      expect(r.sym.verticale, 'coins haut et bas identiques').toBeLessThanOrEqual(dsf === 1 || dsf === 2 ? 0 : 6);
+      // Au repos : filet gris de 1 px (le moniteur « Jeu » a un fond sombre uni).
+      const repos = await capturer('Jeu');
+      const f = await mesurerContour(page, repos, 'gris', Math.ceil(5.5 * dsf));
+      const t = [f.ep.g, f.ep.d, f.ep.h, f.ep.b];
+      expect(Math.max(...t) - Math.min(...t), `épaisseurs au repos ${JSON.stringify(f.ep)}`).toBeLessThanOrEqual(exact ? 0 : 1);
+      for (const v of t) expect(Math.abs(v - dsf), `épaisseur au repos ${JSON.stringify(f.ep)}`).toBeLessThanOrEqual(exact ? 0.01 : 1);
+      expect(f.sym.horizontale).toBeLessThanOrEqual(dsf === 1 || dsf === 2 ? 0 : 6);
+      expect(f.sym.verticale).toBeLessThanOrEqual(dsf === 1 || dsf === 2 ? 0 : 6);
+      console.log(`CONTOUR dsf=${dsf} choisie=${JSON.stringify(e)} sym=${JSON.stringify(r.sym)} repos=${JSON.stringify(f.ep)} sym=${JSON.stringify(f.sym)}`);
+    });
+
+    test(`contour : halo rouge complet sur les quatre côtés de la première et de la dernière scène choisie, échelle ${dsf}`, async ({ page }, info) => {
+      test.skip(info.project.name !== 'main-desktop', 'mesure faite au bureau');
+      await open(page);
+      for (const nom of ['Démarrage', 'Fin']) {
+        await sceneBtn(page, nom).click();
+        await expect(sceneBtn(page, nom)).toHaveAttribute('aria-pressed', 'true');
+        await sceneBtn(page, nom).scrollIntoViewIfNeeded();
+        await page.mouse.move(2, 2);
+        await page.waitForTimeout(150);
+        const b = await docBox(sceneBtn(page, nom));
+        const marge = 14;
+        const clip = { x: b.x - marge, y: b.y - marge, width: b.width + 2 * marge, height: b.height + 2 * marge };
+        const png = await page.screenshot({ clip, scale: 'device' });
+        const cotes = await page.evaluate(async ({ b64, marge, dsf }) => {
+          const img = new Image();
+          img.src = `data:image/png;base64,${b64}`;
+          await img.decode();
+          const c = document.createElement('canvas');
+          c.width = img.width;
+          c.height = img.height;
+          const g = c.getContext('2d')!;
+          g.drawImage(img, 0, 0);
+          const px = (x: number, y: number) => g.getImageData(Math.round(x), Math.round(y), 1, 1).data;
+          const w = img.width, h = img.height, m = marge * dsf, d = 6 * dsf;
+          const pts: Record<string, number[]> = {
+            haut: [w / 2, m - d - 1], bas: [w / 2, h - m + d], gauche: [m - d - 1, h / 2], droite: [w - m + d, h / 2],
+          };
+          const out: Record<string, number> = {};
+          for (const [k, [x, y]] of Object.entries(pts)) { const p = px(x!, y!); out[k] = p[0]! - p[1]!; }
+          return out;
+        }, { b64: png.toString('base64'), marge, dsf });
+        for (const [cote, delta] of Object.entries(cotes)) expect(delta, `halo ${cote} de ${nom} (rouge moins vert)`).toBeGreaterThanOrEqual(4);
+      }
+    });
+  });
+}
+
+test('contour : captures de la bande et agrandissement du coin haut gauche du moniteur choisi', async ({ page }, info) => {
+  test.skip(info.project.name !== 'main-desktop', 'captures faites au bureau');
+  await open(page);
+  await page.mouse.move(2, 2);
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  const png = await sceneBtn(page, 'Démarrage').screenshot({ scale: 'device' });
+  const dataUrl = await page.evaluate(async (b64) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${b64}`;
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = 16 * 8;
+    c.height = 16 * 8;
+    const g = c.getContext('2d')!;
+    g.imageSmoothingEnabled = false;
+    g.drawImage(img, 0, 0, 16, 16, 0, 0, 128, 128);
+    return c.toDataURL('image/png');
+  }, png.toString('base64'));
+  writeFileSync(`${shots}/bande-scenes-coin.png`, Buffer.from(dataUrl.split(',')[1]!, 'base64'));
 });

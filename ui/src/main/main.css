@@ -129,7 +129,7 @@ h1, h2, p, dl, dd { margin: 0; }
 /* Barre de scènes : ne dépend jamais du mode. « Mur de contrôle » : chaque scène est un moniteur (témoin, image, socle).
    Largeur = place libre partagée entre les scènes, bornée à 176 - 226 px ; en dessous du minimum, défilement à l'horizontale avec accroche. */
 .scenes {
-  flex: none; display: flex; gap: 12px; overflow-x: auto; scrollbar-width: none; padding: 8px 20px 16px;
+  flex: none; display: flex; gap: 12px; overflow-x: auto; scrollbar-width: none; padding: 16px 20px 16px; margin-block-start: -8px;
   container-type: inline-size; scroll-snap-type: x proximity; scroll-padding-inline: 20px; --n: 6;
   --moniteur-w: clamp(168px, calc((100cqw - (var(--n) - 1) * 12px) / var(--n)), 226px);
 }
@@ -140,18 +140,20 @@ h1, h2, p, dl, dd { margin: 0; }
   overflow: hidden; background: var(--surface-2); color: var(--text-2); font: inherit; text-align: start; cursor: pointer; scroll-snap-align: start;
   touch-action: manipulation; -webkit-tap-highlight-color: transparent;
 }
-/* Liseré : un seul tracé au rayon du moniteur, par-dessus l'image (repos : filet ; choisie : rouge antenne ; survol : violet) */
-.scene-btn::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--line); pointer-events: none; }
-.scene-btn[aria-pressed="true"]::after { box-shadow: inset 0 0 0 2px var(--danger); }
+/* Contour : un seul tracé, une vraie bordure sur ::after (largeur calée sur les pixels de l'écran), par-dessus l'image et le socle,
+   rayon extérieur 8 px, intérieur concentrique (6 px pour 2 px, 7 px pour 1 px). Repos : filet 1 px ; choisie : rouge antenne 2 px ; survol et focus : violet 2 px. */
+.scene-btn::after { content: ""; position: absolute; inset: 0; border-radius: inherit; border: 1px solid var(--line); pointer-events: none; }
+.scene-btn[aria-pressed="true"]::after { border: 2px solid var(--danger); }
+/* Halo discret de la scène choisie (hors direct comme à l'antenne), plus marqué à l'antenne */
+.scene-btn[aria-pressed="true"] { box-shadow: 0 0 12px rgba(255, 68, 51, .35); }
 .scene-btn[data-antenne="true"] { box-shadow: 0 0 14px rgba(255, 68, 51, .5); }
-@media (hover: hover) { .scene-btn[aria-pressed="false"]:hover::after { box-shadow: inset 0 0 0 2px var(--focus); } }
-/* État violet au clavier : le trait suit l'arrondi du moniteur et laisse le rouge de la scène choisie dessous */
-.scene-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.scene-btn[aria-pressed="false"]:focus-visible::after { box-shadow: inset 0 0 0 2px var(--focus); }
-.scene-temoin { display: block; block-size: 4px; background: var(--line); flex: none; }
-.scene-btn[aria-pressed="true"] .scene-temoin { background: var(--danger); }
+@media (hover: hover) { .scene-btn[aria-pressed="false"]:hover::after { border: 2px solid var(--focus); } }
+/* Focus clavier : le contour passe au violet sur une autre scène ; sur la scène choisie le rouge reste et un trait violet l'entoure */
+.scene-btn[aria-pressed="false"]:focus-visible { outline: none; }
+.scene-btn[aria-pressed="false"]:focus-visible::after { border: 2px solid var(--focus); }
+.scene-btn[aria-pressed="true"]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 /* Image au format de la sortie (--ratio, posé par le script ; 16 / 9 par défaut) */
-.vignette { position: relative; display: block; flex: none; aspect-ratio: var(--ratio); margin-inline: 1px; overflow: hidden; background: var(--surface-2); }
+.vignette { position: relative; display: block; flex: none; aspect-ratio: var(--ratio); overflow: hidden; background: var(--surface-2); }
 .vignette-trame { background-color: #1c1e21; background-image: radial-gradient(#34383d 1px, transparent 1.2px); background-size: 12px 12px; background-position: 5px 5px; }
 .vignette-affiche { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: cover; pointer-events: none; opacity: .72; image-rendering: pixelated; }
 .scene-btn[aria-pressed="true"] .vignette-affiche { opacity: 1; }
