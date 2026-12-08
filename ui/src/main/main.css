@@ -126,46 +126,60 @@ h1, h2, p, dl, dd { margin: 0; }
 .lien { display: inline-flex; align-items: center; min-block-size: 44px; font: 500 1.25rem/1.2 var(--sans); color: var(--text); text-underline-offset: 4px; overflow-wrap: anywhere; }
 .code { font: 500 2rem/1.2 var(--sans); letter-spacing: .12em; font-variant-numeric: tabular-nums; user-select: all; -webkit-user-select: all; }
 
-/* Barre de scènes : ne dépend jamais du mode */
-.scenes { flex: none; display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 8px 20px 16px; }
-@media (max-width: 959.98px) { .scenes { padding-inline: var(--gouttiere); } }
-.scenes::-webkit-scrollbar { display: none; }
-/* Vignette de scène : image au format de la sortie (--ratio, posé par le script ; 16 / 9 par défaut) à angles de 8 px, numéro de raccourci et nom */
-.scene-btn {
-  position: relative; flex: 0 0 164px; inline-size: 164px; display: flex; flex-direction: column; gap: 9px; padding: 0; border: 0; border-radius: 8px;
-  background: none; color: var(--text-2); font: inherit; text-align: start; cursor: pointer;
-  touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: color .15s, translate .15s, scale .1s;
+/* Barre de scènes : ne dépend jamais du mode. « Mur de contrôle » : chaque scène est un moniteur (témoin, image, socle).
+   Largeur = place libre partagée entre les scènes, bornée à 176 - 226 px ; en dessous du minimum, défilement à l'horizontale avec accroche. */
+.scenes {
+  flex: none; display: flex; gap: 12px; overflow-x: auto; scrollbar-width: none; padding: 8px 20px 16px;
+  container-type: inline-size; scroll-snap-type: x proximity; scroll-padding-inline: 20px; --n: 6;
+  --moniteur-w: clamp(168px, calc((100cqw - (var(--n) - 1) * 12px) / var(--n)), 226px);
 }
-.scene-btn:active { scale: .97; }
-@media (hover: hover) { .scene-btn:hover { translate: 0 -3px; } }
-.vignette { position: relative; display: block; aspect-ratio: var(--ratio); border-radius: 8px; overflow: hidden; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); transition: box-shadow .2s; }
-/* Scène choisie : liseré rouge antenne sur la vignette (le numéro et le nom suivent plus bas) */
-.scene-btn[aria-pressed="true"] .vignette { box-shadow: 0 0 0 2px var(--danger); }
-/* État violet : le liseré suit l'arrondi de la vignette (rayon 8 px + 2 px de recul), pas la tuile entière */
-.scene-btn:focus-visible { outline: none; }
-.scene-btn:focus-visible .vignette { outline: 2px solid var(--focus); outline-offset: 2px; }
-.scene-btn[data-antenne="true"] .vignette { box-shadow: 0 0 0 2px var(--danger), 0 0 14px rgba(255, 68, 51, .5); }
-.vignette-affiche { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: cover; pointer-events: none; }
-.vignette::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08); pointer-events: none; }
+@media (max-width: 959.98px) { .scenes { padding-inline: var(--gouttiere); scroll-padding-inline: var(--gouttiere); } }
+.scenes::-webkit-scrollbar { display: none; }
+.scene-btn {
+  position: relative; flex: 0 0 var(--moniteur-w); inline-size: var(--moniteur-w); display: flex; flex-direction: column; padding: 0; border: 0; border-radius: 8px;
+  overflow: hidden; background: var(--surface-2); color: var(--text-2); font: inherit; text-align: start; cursor: pointer; scroll-snap-align: start;
+  touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+}
+/* Liseré : un seul tracé au rayon du moniteur, par-dessus l'image (repos : filet ; choisie : rouge antenne ; survol : violet) */
+.scene-btn::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--line); pointer-events: none; }
+.scene-btn[aria-pressed="true"]::after { box-shadow: inset 0 0 0 2px var(--danger); }
+.scene-btn[data-antenne="true"] { box-shadow: 0 0 14px rgba(255, 68, 51, .5); }
+@media (hover: hover) { .scene-btn[aria-pressed="false"]:hover::after { box-shadow: inset 0 0 0 2px var(--focus); } }
+/* État violet au clavier : le trait suit l'arrondi du moniteur et laisse le rouge de la scène choisie dessous */
+.scene-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.scene-btn[aria-pressed="false"]:focus-visible::after { box-shadow: inset 0 0 0 2px var(--focus); }
+.scene-temoin { display: block; block-size: 4px; background: var(--line); flex: none; }
+.scene-btn[aria-pressed="true"] .scene-temoin { background: var(--danger); }
+/* Image au format de la sortie (--ratio, posé par le script ; 16 / 9 par défaut) */
+.vignette { position: relative; display: block; flex: none; aspect-ratio: var(--ratio); margin-inline: 1px; overflow: hidden; background: var(--surface-2); }
+.vignette-trame { background-color: #1c1e21; background-image: radial-gradient(#34383d 1px, transparent 1.2px); background-size: 12px 12px; background-position: 5px 5px; }
+.vignette-affiche { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: cover; pointer-events: none; opacity: .72; image-rendering: pixelated; }
+.scene-btn[aria-pressed="true"] .vignette-affiche { opacity: 1; }
+@media (hover: hover) { .scene-btn:hover .vignette-affiche { opacity: 1; } }
+.scene-btn:focus-visible .vignette-affiche { opacity: 1; }
 /* Blocs : miniature fidèle du Plan. Texte et compte à rebours à la taille de leur boîte (unités de conteneur, comme dans le Plan), coupés s'ils débordent. */
-.bloc { position: absolute; border-radius: var(--bloc-r, 3px); pointer-events: none; container-type: size; display: grid; place-items: center; overflow: hidden; }
+.bloc { position: absolute; border-radius: 3px; pointer-events: none; container-type: size; display: grid; place-items: center; overflow: hidden; }
 .bloc > svg { inline-size: 64%; block-size: 64%; fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .bloc > svg > * { fill: none; stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
-.bloc[data-type="screen"] { background: #2e3136; }
+.bloc[data-type="screen"] { background: rgba(46, 49, 54, .72); box-shadow: inset 0 0 0 1px #5b6169; }
 .bloc[data-type="screen"] > svg > * { stroke: #8a9199; }
-.bloc[data-type="webcam"] { background: rgba(169, 139, 255, .22); box-shadow: inset 0 0 0 1.5px #a98bff; }
+.bloc[data-type="webcam"] { background: rgba(169, 139, 255, .16); box-shadow: inset 0 0 0 1px #a98bff; }
 .bloc[data-type="webcam"] > svg > * { stroke: #a98bff; }
 /* Bloc plein cadre : ni liseré ni rayon propres, seule la vignette dessine le contour et l'arrondi */
 .bloc[data-plein="true"] { border-radius: 0; box-shadow: none; }
 .bloc-texte { display: block; inline-size: 100%; text-align: center; color: #fff; font: 600 clamp(2px, 62cqh, 18cqw)/1 var(--sans); white-space: nowrap; overflow: hidden; }
 .bloc[data-type="text"] .bloc-texte { font-size: clamp(2px, 42cqh, 9cqw); line-height: 1.1; }
 .bloc[data-type="countdown"] .bloc-texte { font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
-.scene-pied { display: flex; align-items: center; gap: 8px; min-inline-size: 0; font-size: .875rem; font-weight: 500; }
-.scene-btn[aria-pressed="true"] .scene-pied { font-weight: 650; }
-.scene-btn[aria-pressed="true"] .scene-nom { color: var(--danger-texte); } /* rouge antenne éclairci : 4,7:1 sur le châssis (le rouge antenne seul ne fait que 4,48:1) */
-.scene-btn[aria-pressed="true"] .scene-numero { background: var(--danger); color: var(--on-danger); }
-.scene-numero { min-inline-size: 20px; block-size: 20px; padding-inline: 4px; display: grid; place-items: center; border-radius: 5px; background: var(--surface); color: var(--text-2); font-size: .75rem; font-weight: 600; flex: none; }
-.scene-nom { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Socle : touche carrée, nom, pictogrammes du contenu */
+.scene-pied { display: flex; align-items: center; gap: 9px; min-inline-size: 0; padding: 8px 10px 9px; font-size: .875rem; font-weight: 600; }
+.scene-btn[aria-pressed="true"] .scene-pied { font-weight: 700; }
+.scene-btn[aria-pressed="true"] .scene-nom { color: var(--danger-texte); } /* rouge antenne éclairci : 4,7:1 sur le puits (le rouge antenne seul ne fait que 4,48:1) */
+.scene-btn[aria-pressed="true"] .scene-numero { background: var(--danger); color: #fff; }
+.scene-btn[aria-pressed="true"] .scene-pictos { color: var(--danger-texte); }
+.scene-numero { inline-size: 22px; block-size: 22px; display: grid; place-items: center; border-radius: 5px; background: var(--surface); color: var(--text-2); font-size: .75rem; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; flex: none; box-shadow: inset 0 -2px 0 rgba(0, 0, 0, .28); }
+.scene-nom { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.2; }
+.scene-pictos { display: flex; gap: 6px; flex: none; color: #7d848c; }
+.scene-pictos > svg { inline-size: 14px; block-size: 14px; fill: none; stroke: currentColor; stroke-width: 1.8px; stroke-linecap: round; stroke-linejoin: round; }
 /* Avertissement : encoche au coin, hors flux, sans effet sur la boîte du bouton */
 .avert { position: absolute; inset-block-start: 6px; inset-inline-end: 6px; inline-size: 10px; block-size: 10px; background: var(--warn); clip-path: polygon(50% 0, 100% 100%, 0 100%); pointer-events: none; }
 

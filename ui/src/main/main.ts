@@ -187,6 +187,8 @@ function main(): void {
     const v = vignetteDe(scene);
     vig.replaceChildren();
     const poster = v.affiche ? posterOf(v.affiche.theme, v.affiche.clip) : null;
+    // Sans affiche : dessin « plan » sur trame de points.
+    vig.classList.toggle('vignette-trame', poster === null);
     if (poster !== null) {
       const img = el('img', 'vignette-affiche');
       img.alt = '';
@@ -201,11 +203,10 @@ function main(): void {
       e.style.setProperty('top', pct(bl.y));
       e.style.setProperty('width', pct(bl.w));
       e.style.setProperty('height', pct(bl.h));
-      // Un bloc qui touche les quatre bords n'a ni contour ni rayon propres (la vignette le rogne) ; un autre garde
-      // son contour, d'un rayon concentrique à celui de la vignette (8 px moins sa marge au bord le plus proche).
+      // Un bloc qui touche les quatre bords n'a ni contour ni rayon propres (le moniteur le rogne) ; un autre garde
+      // son contour, au rayon de 3 px de la maquette.
       const marge = Math.min(bl.x, bl.y, 1 - bl.x - bl.w, 1 - bl.y - bl.h);
       if (marge <= 0.005) e.dataset.plein = 'true';
-      else e.style.setProperty('--bloc-r', `${Math.max(1, 8 - marge * 164).toFixed(1)}px`);
       if (bl.texte !== undefined) e.append(el('span', 'bloc-texte', bl.texte));
       else if (bl.type === 'screen') e.append(pictogramme(MONITEUR));
       else if (bl.type === 'webcam') e.append(pictogramme(PERSONNE));
@@ -222,12 +223,43 @@ function main(): void {
   /** Après une modification du Plan, la vignette de la scène concernée est redessinée. */
   function repaintVignette(scene: Scene): void {
     for (const b of scenesNav.querySelectorAll<HTMLButtonElement>('.scene-btn')) {
-      if (b.dataset.scene === scene.name) paintVignette(b.querySelector<HTMLElement>('.vignette')!, scene);
+      if (b.dataset.scene === scene.name) {
+        paintVignette(b.querySelector<HTMLElement>('.vignette')!, scene);
+        paintPictos(b, scene);
+      }
+    }
+  }
+
+  const CHRONO: Forme[] = [
+    ['circle', { cx: '12', cy: '14', r: '7.5' }],
+    ['path', { d: 'M12 10v4.2l2.6 1.6M9.5 3h5' }],
+  ];
+  const TCHAT: Forme[] = [['path', { d: 'M3.5 5h17v11.5H10.5L6 20.5v-4H3.5z' }]];
+  /** Pictogrammes du socle : ce que contient la scène (musique, compte à rebours) et le tchat tant qu'il est affiché. */
+  function paintPictos(b: HTMLElement, scene: Scene): void {
+    const box = b.querySelector<HTMLElement>('.scene-pictos');
+    if (!box) return;
+    const liste: Array<[string, Forme[]]> = [];
+    if (scene.items.some((i) => i.kind.type === 'Music')) liste.push(['musique', NOTE]);
+    if (scene.items.some((i) => i.kind.type === 'Countdown')) liste.push(['chrono', CHRONO]);
+    if (chat.shown) liste.push(['tchat', TCHAT]);
+    box.replaceChildren(...liste.map(([nom, formes]) => {
+      const svg = pictogramme(formes);
+      svg.dataset.picto = nom;
+      return svg;
+    }));
+  }
+  /** Rafraîchit les pictogrammes de toutes les scènes (le tchat est commun). */
+  function syncPictos(): void {
+    for (const b of scenesNav.querySelectorAll<HTMLButtonElement>('.scene-btn')) {
+      const scene = state.scenes.find((sc) => sc.name === b.dataset.scene);
+      if (scene) paintPictos(b, scene);
     }
   }
 
   function buildSceneBar(): void {
     scenesNav.replaceChildren();
+    scenesNav.style.setProperty('--n', String(state.scenes.length));
     for (const [i, s] of state.scenes.entries()) {
       const b = el('button', 'scene-btn');
       b.type = 'button';
@@ -243,7 +275,13 @@ function main(): void {
         pied.append(num);
       }
       pied.append(el('span', 'scene-nom', s.name));
-      b.append(vig, pied);
+      const pictos = el('span', 'scene-pictos');
+      pictos.setAttribute('aria-hidden', 'true');
+      pied.append(pictos);
+      const temoin = el('span', 'scene-temoin');
+      temoin.setAttribute('aria-hidden', 'true');
+      b.append(temoin, vig, pied);
+      paintPictos(b, s);
       b.addEventListener('click', () => chooseScene(s.name));
       b.addEventListener('pointerdown', (ev) => {
         // Souris et stylet seulement : au doigt, la bande défile.
@@ -884,6 +922,7 @@ function main(): void {
   function paintChatButton(): void {
     (tchatBascule.querySelector('span') as HTMLElement).textContent = chat.shown ? 'Masquer le tchat' : 'Afficher le tchat';
     tchatBascule.setAttribute('aria-pressed', String(chat.shown));
+    syncPictos();
   }
 
   /** Boîte schématique du tchat : présente dans le Plan de chaque scène tant que le tchat est affiché, toujours au-dessus. */
