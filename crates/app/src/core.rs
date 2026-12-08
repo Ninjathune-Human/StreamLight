@@ -784,6 +784,14 @@ impl AppCore {
     /// (une même scène ré-appliquée sans changement de durée ne repart pas).
     /// Appelée avec le verrou du moteur pris ; en cas d'échec l'état précédent est conservé.
     fn put_on_air(&self, engine: &mut dyn StreamEngine, scene: &Scene) -> Result<(), CommandError> {
+        // Les calques masqués restent dans la scène mais ne sont pas mis à l'antenne.
+        let shown;
+        let scene = if scene.items.iter().all(|i| i.visible) {
+            scene
+        } else {
+            shown = Scene { items: scene.items.iter().filter(|i| i.visible).cloned().collect(), ..scene.clone() };
+            &shown
+        };
         let now = self.now();
         let live = matches!(*lock(&self.phase), Phase::Live(_));
         let key = countdown_key(scene);
@@ -1047,6 +1055,40 @@ impl AppCore {
             let mut engine = lock(&self.engine);
             self.put_on_air(&mut **engine, &scene)?;
         }
+        Ok(())
+    }
+
+    /// Commande `delete_scene { name }` : supprime une scène (et son raccourci). Refusée s'il n'en reste qu'une. Si
+    /// elle est à l'antenne, la scène voisine (la suivante, à défaut la précédente) est affichée d'abord ; en cas
+    /// d'échec rien n'est supprimé.
+    pub fn delete_scene(&self, name: &str) -> Result<(), CommandError> {
+        let (index, count, current, neighbour) = {
+            let book = lock(&self.book);
+            let index = book.scenes.iter().position(|s| s.name == name).ok_or_else(|| CommandError::new("scene_inconnue", "Cette scène n'existe pas."))?;
+            let n = book.scenes.len();
+            let neighbour = book.scenes.get(index + 1).or_else(|| index.checked_sub(1).and_then(|i| book.scenes.get(i))).map(|s| s.name.clone());
+            (index, n, book.current.clone(), neighbour)
+        };
+        if count <= 1 {
+            return Err(CommandError::new("derniere_scene", "La dernière scène ne peut pas être supprimée."));
+        }
+        if current.as_deref() == Some(name) {
+            if let Some(n) = neighbour {
+                self.apply_scene_now(&n)?;
+            }
+        }
+        let list = {
+            let mut book = lock(&self.book);
+            let mut list = book.scenes.clone();
+            if list.get(index).map(|s| s.name.as_str()) != Some(name) {
+                return Err(CommandError::new("scene_inconnue", "Cette scène n'existe pas."));
+            }
+            list.remove(index);
+            self.scene_file.save(&list)?;
+            book.scenes = list.clone();
+            list
+        };
+        sync_shortcuts(&self.shortcuts, &list);
         Ok(())
     }
 

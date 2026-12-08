@@ -7,7 +7,7 @@ import { safeSvgDataUrl } from './qr';
 import { sceneDeTouche, vignetteDe } from './vignette';
 import { avancerVu, dbDe, etatVuInitial, type EtatVu } from './vumetre';
 import { bornerSplit, ecrireSplit, lireSplit } from './split';
-import { currentScene, initialState, reduce, MAX_TEXT, type Action, type State } from './scenes';
+import { currentScene, initialState, reduce, MAX_SCENE_NAME, MAX_TEXT, type Action, type State } from './scenes';
 
 const STATUS_POLL_MS = 2000;
 const STATS_POLL_MS = 1000;
@@ -240,8 +240,8 @@ function main(): void {
     const box = b.querySelector<HTMLElement>('.scene-pictos');
     if (!box) return;
     const liste: Array<[string, Forme[]]> = [];
-    if (scene.items.some((i) => i.kind.type === 'Music')) liste.push(['musique', NOTE]);
-    if (scene.items.some((i) => i.kind.type === 'Countdown')) liste.push(['chrono', CHRONO]);
+    if (scene.items.some((i) => i.visible !== false && i.kind.type === 'Music')) liste.push(['musique', NOTE]);
+    if (scene.items.some((i) => i.visible !== false && i.kind.type === 'Countdown')) liste.push(['chrono', CHRONO]);
     if (chat.shown) liste.push(['tchat', TCHAT]);
     box.replaceChildren(...liste.map(([nom, formes]) => {
       const svg = pictogramme(formes);
@@ -598,7 +598,9 @@ function main(): void {
   function renderCalques(): void {
     const actif = document.activeElement;
     const focus = actif instanceof HTMLElement && calquesListe.contains(actif) ? Number(actif.closest<HTMLElement>('li')?.dataset.index ?? -1) : -1;
+    const focusInterrupteur = actif instanceof HTMLElement && actif.classList.contains('calque-interrupteur');
     const items = currentScene(state)?.items ?? [];
+    renderFiche();
     calquesListe.replaceChildren();
     if (chat.shown) {
       // Le tchat est toujours au-dessus, dans toutes les scènes : rang fixe, sans Supprimer.
@@ -625,6 +627,10 @@ function main(): void {
       } else if (!musicRowActive()) selectMusicRow();
     });
     mli.append(mb, el('span', 'calque-detail', mi >= 0 ? detailDe(items[mi]!) : 'Aucune'));
+    if (mi >= 0) {
+      mli.append(interrupteur(mi, items[mi]!));
+      if (items[mi]!.visible === false) mli.dataset.masque = 'true';
+    }
     calquesListe.append(mli);
     // Puis la ligne « Transition » : celle de la scène, jouée quand on y arrive (toujours là, même place dans toutes les scènes).
     const tli = el('li', 'calque calque-transition');
@@ -647,12 +653,169 @@ function main(): void {
       b.addEventListener('click', () => {
         if (state.selected !== i) select(i);
       });
-      li.append(b, el('span', 'calque-detail', detailDe(it)));
+      li.append(b, el('span', 'calque-detail', detailDe(it)), interrupteur(i, it));
+      if (it.visible === false) li.dataset.masque = 'true';
       calquesListe.append(li);
     }
     syncCalques();
-    if (focus >= 0) calquesListe.querySelector<HTMLElement>(`li[data-index="${focus}"] .calque-bouton`)?.focus();
+    if (focus >= 0) calquesListe.querySelector<HTMLElement>(`li[data-index="${focus}"] ${focusInterrupteur ? '.calque-interrupteur' : '.calque-bouton'}`)?.focus();
   }
+
+  /** Interrupteur afficher / masquer d'un calque : enregistré avec la scène, sans changer la sélection. */
+  function interrupteur(i: number, it: SceneItem): HTMLButtonElement {
+    const on = it.visible !== false;
+    const b = el('button', 'calque-interrupteur');
+    b.type = 'button';
+    b.setAttribute('role', 'switch');
+    b.setAttribute('aria-checked', String(on));
+    b.setAttribute('aria-label', `Afficher « ${it.kind.type === 'Text' ? it.kind.text : itemLabel(it)} »`);
+    b.append(el('span', 'interrupteur-piste'));
+    b.addEventListener('click', () => {
+      abortDrag();
+      flushText();
+      dispatch({ type: 'setVisible', index: i, visible: !on });
+      renderItems();
+      persist();
+    });
+    return b;
+  }
+
+  // ---------------------------------------------------------------- fiche de scène : en-tête (renommer, dupliquer, supprimer)
+
+  const ficheNom = $('fiche-nom');
+  const ficheChamp = $<HTMLInputElement>('fiche-champ');
+  const ficheRenommer = $('fiche-renommer');
+  const ficheTouche = document.querySelector<HTMLElement>('#fiche-entete .fiche-touche')!;
+  let renommage = false;
+
+  function renderFiche(): void {
+    const i = state.scenes.findIndex((s) => s.name === state.current);
+    ficheTouche.textContent = i >= 0 && i < 9 ? String(i + 1) : '';
+    if (!renommage) ficheNom.textContent = state.current;
+  }
+
+  function startRename(): void {
+    if (renommage || state.current === '') return;
+    closeMenu(sceneMenu);
+    renommage = true;
+    ficheNom.hidden = true;
+    ficheRenommer.hidden = true;
+    ficheChamp.hidden = false;
+    ficheChamp.value = state.current;
+    ficheChamp.focus();
+    ficheChamp.select();
+  }
+  function endRename(commit: boolean): void {
+    if (!renommage) return;
+    renommage = false;
+    const ancien = state.current;
+    const nom = ficheChamp.value.trim();
+    ficheChamp.hidden = true;
+    ficheNom.hidden = false;
+    ficheRenommer.hidden = false;
+    if (commit && nom !== ancien) {
+      if (nom === '' || nom.length > MAX_SCENE_NAME) showError(new Error(nom === '' ? 'Le nom de la scène ne peut pas être vide.' : `Le nom de la scène dépasse ${MAX_SCENE_NAME} caractères.`));
+      else if (state.scenes.some((s) => s.name === nom)) showError(new Error(`Une scène s'appelle déjà « ${nom} ».`));
+      else {
+        flushText();
+        dispatch({ type: 'renameScene', name: nom });
+        if (status.currentScene === ancien) status = { ...status, currentScene: nom };
+        if (musicRow === ancien) musicRow = nom;
+        if (transitionRow === ancien) transitionRow = nom;
+        buildSceneBar();
+        renderCalques();
+        persist();
+      }
+    }
+    renderFiche();
+    ficheRenommer.focus();
+  }
+  ficheRenommer.addEventListener('click', startRename);
+  ficheChamp.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') {
+      ev.preventDefault();
+      endRename(true);
+    } else if (ev.key === 'Escape') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      endRename(false);
+    }
+  });
+  ficheChamp.addEventListener('blur', () => endRename(true));
+
+  /** Nom libre pour une copie : « X (copie) », puis « X (copie 2) »… */
+  function nomDeCopie(base: string): string {
+    const pris = new Set(state.scenes.map((s) => s.name));
+    for (let n = 1; ; n += 1) {
+      const nom = `${base} (${n === 1 ? 'copie' : `copie ${n}`})`.slice(0, MAX_SCENE_NAME);
+      if (!pris.has(nom)) return nom;
+    }
+  }
+  /** Recharge les scènes du backend (identifiants compris) et redessine la bande et le Plan. */
+  async function reloadScenes(): Promise<void> {
+    const list = await api.listScenes();
+    state = reduce(state, { type: 'load', scenes: list });
+    buildSceneBar();
+    renderItems();
+    renderTools(true);
+    renderMode();
+  }
+  async function dupliquerScene(): Promise<void> {
+    closeMenu(sceneMenu);
+    flushText();
+    const scene = currentScene(state);
+    if (!scene) return;
+    const copie = JSON.parse(JSON.stringify(scene)) as Scene;
+    delete copie.id;
+    copie.name = nomDeCopie(scene.name);
+    try {
+      await saving;
+      await api.saveScene(copie);
+      await reloadScenes();
+      chooseScene(copie.name);
+    } catch (e) {
+      showError(e);
+    }
+  }
+  async function supprimerScene(): Promise<void> {
+    closeMenu(sceneMenu);
+    flushText();
+    const i = state.scenes.findIndex((s) => s.name === state.current);
+    if (i < 0 || state.scenes.length <= 1) return;
+    const nom = state.current;
+    const voisine = (state.scenes[i + 1] ?? state.scenes[i - 1])!.name;
+    abortDrag();
+    try {
+      await saving;
+      await command(() => api.deleteScene(nom));
+      musicRow = null;
+      transitionRow = null;
+      state = reduce(state, { type: 'selectScene', name: voisine });
+      status = { ...status, currentScene: voisine };
+      await reloadScenes();
+    } catch (e) {
+      showError(e);
+    }
+  }
+  const supprimerArme = new ArmedConfirm(() => paintSceneMenu());
+  const sceneMenu: Menu = { button: $('fiche-menu-bouton'), panel: $('fiche-menu'), onOpen: () => paintSceneMenu(), onClose: () => supprimerArme.disarm() };
+  function paintSceneMenu(): void {
+    const seule = state.scenes.length <= 1;
+    const sup = $<HTMLButtonElement>('fiche-supprimer');
+    sup.disabled = seule;
+    sup.querySelector('span')!.textContent = supprimerArme.armed ? 'Confirmer la suppression' : 'Supprimer la scène';
+    sup.dataset.etat = supprimerArme.armed ? 'arme' : 'repos';
+    $('fiche-note').hidden = !seule;
+  }
+  sceneMenu.button.addEventListener('click', () => toggle(sceneMenu));
+  $('fiche-dupliquer').addEventListener('click', () => void dupliquerScene());
+  $('fiche-supprimer').addEventListener('click', () => {
+    if (!supprimerArme.armed) supprimerArme.arm();
+    else if (supprimerArme.ready) {
+      supprimerArme.disarm();
+      void supprimerScene();
+    }
+  });
 
   /** Rang sélectionné : suit la sélection du Plan sans recréer la liste (le focus clavier reste en place). */
   function syncCalques(): void {
@@ -675,6 +838,7 @@ function main(): void {
       e.dataset.index = String(i);
       e.tabIndex = 0;
       e.setAttribute('role', 'button');
+      if (it.visible === false) e.dataset.masque = 'true';
       e.append(el('div', 'item-contenu'));
       setGeometry(e, it.transform);
       paintContent(e, it);
@@ -1652,6 +1816,7 @@ function main(): void {
 
   const ajouter: Menu = { button: $('ajouter-bouton'), panel: $('ajouter-menu') };
   menus.push(ajouter);
+  menus.push(sceneMenu);
   ajouter.button.addEventListener('click', () => {
     toggle(ajouter);
   });
@@ -1663,6 +1828,20 @@ function main(): void {
     renderMode();
     persist();
   };
+  // Écran et Webcam : un de chaque au plus par scène, l'entrée est grisée quand la scène en a déjà un.
+  ajouter.onOpen = () => {
+    const items = currentScene(state)?.items ?? [];
+    $<HTMLButtonElement>('ajouter-ecran').disabled = items.some((it) => it.kind.type === 'Screen');
+    $<HTMLButtonElement>('ajouter-webcam').disabled = items.some((it) => it.kind.type === 'Webcam');
+  };
+  $('ajouter-ecran').addEventListener('click', () => {
+    dispatch({ type: 'addScreen' });
+    afterAdd();
+  });
+  $('ajouter-webcam').addEventListener('click', () => {
+    dispatch({ type: 'addWebcam' });
+    afterAdd();
+  });
   $('ajouter-texte').addEventListener('click', () => {
     dispatch({ type: 'addText' });
     afterAdd();

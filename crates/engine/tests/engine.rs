@@ -58,7 +58,7 @@ fn scene_avec_element_webcam_construit_a_la_main() {
         transition: None,
         id: String::new(),
         name: "Perso".into(),
-        items: vec![SceneItem { kind: ItemKind::Webcam, transform: Transform::FULL, mirror: false }],
+        items: vec![SceneItem { kind: ItemKind::Webcam, transform: Transform::FULL, mirror: false, visible: true }],
     };
     assert_eq!(e.apply_scene(&s), Err(EngineError::WebcamMissing));
 }

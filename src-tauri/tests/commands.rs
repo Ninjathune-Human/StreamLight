@@ -284,3 +284,14 @@ fn raccourcis_scene_shortcut_set_scene_icon_open_shortcuts_folder_et_take_scene_
         assert_eq!(opened.unwrap_err()["code"], json!("dossier_raccourcis"));
     }
 }
+
+#[test]
+fn delete_scene_prend_le_nom_de_la_scene_et_refuse_une_inconnue() {
+    let (_app, w) = window(true);
+    let scenes = invoke(&w, "list_scenes", json!({})).unwrap();
+    let n = scenes.as_array().unwrap().len();
+    let last = scenes[n - 1]["name"].as_str().unwrap().to_string();
+    assert_eq!(invoke(&w, "delete_scene", json!({ "name": last })).unwrap(), Value::Null);
+    assert_eq!(invoke(&w, "list_scenes", json!({})).unwrap().as_array().unwrap().len(), n - 1);
+    assert!(invoke(&w, "delete_scene", json!({ "name": "Inconnue" })).is_err());
+}

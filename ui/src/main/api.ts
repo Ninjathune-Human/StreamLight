@@ -80,6 +80,8 @@ export interface SceneItem {
   transform: Transform;
   /** Webcam en miroir (retournée horizontalement) ; absent ou faux : image normale. */
   mirror?: boolean;
+  /** Calque affiché à l'antenne ; absent ou vrai : affiché, faux : masqué (reste dans la scène). */
+  visible?: boolean;
 }
 
 export interface Scene {
@@ -224,6 +226,8 @@ export interface Api {
   applyScene(name: string): Promise<void>;
   /** Commande `save_scene { scene }` : enregistre la scène modifiée (et la ré-applique si elle est active). */
   saveScene(scene: Scene): Promise<void>;
+  /** Commande `delete_scene { name }` : supprime la scène (refusée s'il n'en reste qu'une) ; si elle est à l'antenne, la voisine passe d'abord. */
+  deleteScene(name: string): Promise<void>;
   /** Commande `get_volume { channel }` -> 0..1 */
   getVolume(channel: Channel): Promise<number>;
   /** Commande `set_volume { channel, v }` avec v dans 0..1 */
@@ -347,6 +351,7 @@ export function tauriApi(tauri: TauriGlobal): Api {
     listScenes: () => call('list_scenes'),
     applyScene: (name) => call('apply_scene', { name }),
     saveScene: (scene) => call('save_scene', { scene }),
+    deleteScene: (name) => call('delete_scene', { name }),
     getVolume: (channel) => call('get_volume', { channel }),
     setVolume: (channel, v) => call('set_volume', { channel, v }),
     startStream: () => call('start_stream'),
@@ -500,6 +505,8 @@ export interface MockApi extends Api {
   requestClose(): void;
   /** Simule l'arrivée d'une adresse `streamlight://scene/<id>` (touche du Stream Deck), comme le backend la reçoit. */
   receiveSceneUrl(url: string): void;
+  /** Pour les tests : les scènes telles que le faux backend les garde. */
+  scenes(): Scene[];
 }
 
 /** Drapeau de construction (esbuild define) : vrai pour `dev:main` et les tests, faux pour la production. */
@@ -698,6 +705,9 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     onSceneRequest(handler) {
       sceneHandler = handler;
     },
+    scenes() {
+      return clone(scenes);
+    },
     receiveSceneUrl(url) {
       // Même règle que le backend (crates/app/src/shortcuts.rs) : seule `scene/<identifiant>` est acceptée.
       const m = /^streamlight:\/\/scene\/([a-z0-9-]{1,40})\/?$/i.exec(url.trim());
@@ -799,7 +809,24 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     },
     async saveScene(scene) {
       log('save_scene', { scene });
-      scenes = scenes.map((s) => (s.name === scene.name ? clone(scene) : s));
+      // Comme le backend : la scène se retrouve par son identifiant (un renommage la garde), à défaut par son nom ; une scène neuve reçoit le sien.
+      const i = scenes.findIndex((s) => (scene.id ? s.id === scene.id : s.name === scene.name));
+      if (i >= 0) {
+        const ancien = scenes[i]!.name;
+        scenes = scenes.map((s, k) => (k === i ? { ...clone(scene), id: s.id } : s));
+        if (current === ancien) current = scene.name;
+      } else {
+        if (scenes.length >= 100) throw new Error('Il ne peut pas y avoir plus de 100 scènes.');
+        scenes = [...scenes, { ...clone(scene), id: `scene-${scenes.length + 1}-${Math.floor(Math.random() * 1e6)}` }];
+      }
+    },
+    async deleteScene(name) {
+      log('delete_scene', { name });
+      const i = scenes.findIndex((s) => s.name === name);
+      if (i < 0) throw Object.assign(new Error('Cette scène n\'existe pas.'), { code: 'scene_inconnue' });
+      if (scenes.length <= 1) throw Object.assign(new Error('La dernière scène ne peut pas être supprimée.'), { code: 'derniere_scene' });
+      if (current === name) current = (scenes[i + 1] ?? scenes[i - 1])!.name;
+      scenes = scenes.filter((_, k) => k !== i);
     },
     async getVolume(channel) {
       log('get_volume', { channel });

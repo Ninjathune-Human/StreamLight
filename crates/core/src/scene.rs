@@ -44,6 +44,8 @@ pub struct SceneItem {
     pub transform: Transform,
     /// Image retournée horizontalement (miroir) ; ne concerne que la webcam, désactivé par défaut.
     pub mirror: bool,
+    /// Calque affiché à l'antenne ; `false` : il reste dans la scène mais n'est pas mis à l'antenne (interrupteur de la fiche).
+    pub visible: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -65,7 +67,7 @@ impl Scene {
 }
 
 fn item(kind: ItemKind, transform: Transform) -> SceneItem {
-    SceneItem { kind, transform, mirror: false }
+    SceneItem { kind, transform, mirror: false, visible: true }
 }
 
 fn scene(name: &str, items: Vec<SceneItem>) -> Scene {

@@ -22,6 +22,10 @@ export type Action =
   | { type: 'setTransition'; transition: string | null }
   | { type: 'setText'; index: number; text: string }
   | { type: 'setMirror'; index: number; mirror: boolean }
+  | { type: 'setVisible'; index: number; visible: boolean }
+  | { type: 'addScreen' }
+  | { type: 'addWebcam' }
+  | { type: 'renameScene'; name: string }
   | { type: 'setCountdown'; index: number; durationSecs: number }
   | { type: 'setTheme'; index: number; theme: string }
   | { type: 'deleteItem'; index: number };
@@ -29,6 +33,8 @@ export type Action =
 export const MAX_TEXT = 200;
 export const DEFAULT_TEXT = 'Texte';
 const TEXT_FRAME: Transform = { x: 0.1, y: 0.4, w: 0.8, h: 0.2 };
+export const MAX_SCENE_NAME = 100;
+const WEBCAM_FRAME: Transform = { x: 0.72, y: 0.7, w: 0.26, h: 0.26 };
 const COUNTDOWN_FRAME: Transform = { x: 0.25, y: 0.4, w: 0.5, h: 0.2 };
 
 export const initialState = (): State => ({ scenes: [], current: '', selected: null });
@@ -82,6 +88,30 @@ export function reduce(s: State, a: Action): State {
         transform: clampTransform(COUNTDOWN_FRAME),
       };
       return withItems(s, [...items, item], items.length);
+    }
+    case 'addScreen': {
+      // Un seul Écran par scène : il couvre le cadre.
+      if (!scene || items.some((it) => it.kind.type === 'Screen')) return s;
+      return withItems(s, [...items, { kind: { type: 'Screen' }, transform: { x: 0, y: 0, w: 1, h: 1 } }], items.length);
+    }
+    case 'addWebcam': {
+      // Une seule Webcam par scène : en médaillon, comme dans « Jeu + Webcam ».
+      if (!scene || items.some((it) => it.kind.type === 'Webcam')) return s;
+      return withItems(s, [...items, { kind: { type: 'Webcam' }, transform: clampTransform(WEBCAM_FRAME) }], items.length);
+    }
+    case 'renameScene': {
+      const name = a.name.trim();
+      if (!scene || name === '' || name.length > MAX_SCENE_NAME || name === scene.name || s.scenes.some((x) => x.name === name)) return s;
+      return { ...s, current: name, scenes: s.scenes.map((x) => (x.name === s.current ? { ...x, name } : x)) };
+    }
+    case 'setVisible': {
+      if (!valid(a.index)) return s;
+      const next = items.map((it, i) => {
+        if (i !== a.index) return it;
+        const { visible: _ancien, ...reste } = it;
+        return a.visible ? reste : { ...reste, visible: false };
+      });
+      return withItems(s, next, s.selected);
     }
     case 'addMusic': {
       // Une seule musique par scène ; son transform est ignoré par le moteur.

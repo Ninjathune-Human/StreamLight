@@ -31,6 +31,11 @@ async fn save_scene(host: State<'_, Arc<AppHost>>, scene: SceneDto) -> Result<()
 }
 
 #[tauri::command]
+async fn delete_scene(host: State<'_, Arc<AppHost>>, name: String) -> Result<(), CommandError> {
+    host.core()?.delete_scene(&name)
+}
+
+#[tauri::command]
 async fn get_volume(host: State<'_, Arc<AppHost>>, channel: ChannelDto) -> Result<f32, CommandError> {
     Ok(host.core()?.get_volume(channel))
 }
@@ -476,6 +481,7 @@ pub fn handlers<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
         list_scenes,
         apply_scene,
         save_scene,
+        delete_scene,
         get_volume,
         set_volume,
         start_stream,

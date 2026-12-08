@@ -101,6 +101,8 @@
             <div class="ancre">
               <button id="ajouter-bouton" class="btn" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="ajouter-menu"><span>Ajouter</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
               <div id="ajouter-menu" class="popover" hidden>
+                <button id="ajouter-ecran" class="btn" data-variant="discret" type="button"><span>Écran</span></button>
+                <button id="ajouter-webcam" class="btn" data-variant="discret" type="button"><span>Webcam</span></button>
                 <button id="ajouter-texte" class="btn" data-variant="discret" type="button"><span>Texte</span></button>
                 <button id="ajouter-chrono" class="btn" data-variant="discret" type="button"><span>Compte à rebours</span></button>
               </div>
@@ -110,6 +112,20 @@
             <div id="cadre" class="cadre" role="group" aria-label="Plan de la scène"></div>
           </div>
           <div class="calques-zone">
+            <div id="fiche-entete" class="fiche-entete">
+              <span class="fiche-touche" aria-hidden="true"></span>
+              <span id="fiche-nom" class="fiche-nom"></span>
+              <input id="fiche-champ" class="champ" type="text" autocomplete="off" spellcheck="false" maxlength="100" aria-label="Nom de la scène" hidden>
+              <button id="fiche-renommer" class="btn fiche-icone" data-variant="discret" type="button" aria-label="Renommer la scène"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4L16.500 4.500a2 2 0 0 1 3 3L8 19z M14.500 6.500l3 3"/></svg></button>
+              <div class="ancre">
+                <button id="fiche-menu-bouton" class="btn fiche-icone" data-variant="discret" type="button" aria-label="Options de la scène" aria-expanded="false" aria-controls="fiche-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.500" cy="12" r="1.200"/><circle cx="12" cy="12" r="1.200"/><circle cx="18.500" cy="12" r="1.200"/></svg><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+                <div id="fiche-menu" class="popover" role="group" aria-label="Options de la scène" hidden>
+                  <button id="fiche-dupliquer" class="btn" data-variant="discret" type="button"><span>Dupliquer la scène</span></button>
+                  <button id="fiche-supprimer" class="btn" data-variant="discret" type="button"><span>Supprimer la scène</span></button>
+                  <p id="fiche-note" class="menu-note" hidden>La dernière scène ne peut pas être supprimée.</p>
+                </div>
+              </div>
+            </div>
             <h3 id="calques-titre" class="rubrique">Calques</h3>
             <ul id="calques" class="calques" aria-labelledby="calques-titre"></ul>
           </div>

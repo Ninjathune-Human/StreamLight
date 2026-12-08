@@ -92,6 +92,17 @@ pub struct SceneItemDto {
     /// Miroir de la webcam ; absent des anciens fichiers (donc désactivé) et omis tant qu'il est désactivé.
     #[serde(default, skip_serializing_if = "is_false")]
     pub mirror: bool,
+    /// Calque affiché à l'antenne ; absent des anciens fichiers (donc affiché) et omis tant qu'il est affiché.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub visible: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn is_true(v: &bool) -> bool {
+    *v
 }
 
 fn is_false(v: &bool) -> bool {
@@ -141,6 +152,7 @@ impl From<&Scene> for SceneDto {
                     },
                     transform: TransformDto::from(&i.transform),
                     mirror: i.mirror,
+                    visible: i.visible,
                 })
                 .collect(),
         }
@@ -219,7 +231,7 @@ impl SceneDto {
             let transform = if matches!(kind, ItemKind::Music { .. }) { Transform::FULL } else { transform };
             // Le miroir n'a de sens que pour une webcam : ailleurs il est ignoré.
             let mirror = it.mirror && kind == ItemKind::Webcam;
-            items.push(SceneItem { kind, transform, mirror });
+            items.push(SceneItem { kind, transform, mirror, visible: it.visible });
         }
         // L'identifiant n'est jamais fabriqué ici : un identifiant mal formé est écarté, il est (re)attribué plus loin.
         let id = if studio_core::scene::is_valid_scene_id(&self.id) { self.id } else { String::new() };

@@ -64,7 +64,7 @@ fn la_migration_ajoute_pause_et_fonds_sans_rien_toucher_d_autre() {
         transition: None,
         id: String::new(),
         name: name.into(),
-        items: vec![SceneItem { kind, transform: Transform::FULL, mirror: false }],
+        items: vec![SceneItem { kind, transform: Transform::FULL, mirror: false, visible: true }],
     };
     let mut scenes = vec![
         plain("Démarrage", ItemKind::Text("Mon titre".into())),

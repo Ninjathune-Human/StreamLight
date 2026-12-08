@@ -1961,7 +1961,7 @@ test('menu Ajouter : encoche, panneau entièrement dans la fenêtre, deux entré
   expect(await menu.evaluate((e) => parseFloat(getComputedStyle(e, '::before').top))).toBeLessThan(0);
   // Entrées entièrement visibles (texte non coupé) et cliquables.
   const entrees = menu.locator('.btn:visible');
-  await expect(entrees).toHaveCount(2);
+  await expect(entrees).toHaveCount(4); // Écran, Webcam, Texte, Compte à rebours
   for (const e of await entrees.all()) {
     await insideViewport(page, e, 'entrée du menu');
     const fits = await e.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
@@ -2938,9 +2938,9 @@ test('calques : un rang par élément, le plus haut de l\'empilement en premier,
   await sceneBtn(page, 'Jeu + Webcam').click();
   const l2 = await page.locator('#calques > li:not(.calque-musique):not(.calque-transition)').evaluateAll((els) => els.map((e) => [e.querySelector('.calque-bouton')!.textContent, e.querySelector('.calque-detail')!.textContent]));
   expect(l2).toEqual([['Webcam', 'Webcam'], ['Écran', 'Écran']]);
-  // Aucun oeil de calque : un seul bouton par rang, celui qui sélectionne.
-  await expect(page.locator('#calques button')).toHaveCount(4);
-  await expect(page.locator('#calques [aria-label*="fficher"], #calques [aria-label*="asquer"]')).toHaveCount(0);
+  // Deux boutons par rang : celui qui sélectionne et l'interrupteur afficher / masquer.
+  await expect(page.locator('#calques button')).toHaveCount(6);
+  await expect(page.locator('#calques .calque-interrupteur')).toHaveCount(2);
 });
 
 test('calques : cliquer un rang sélectionne l\'élément du Plan et inversement, Échap désélectionne', async ({ page }) => {
@@ -3066,7 +3066,7 @@ test('Plan : Calques juste sous le cadre, puis le réglage ; le vide va en bas d
   const calques = await docBox(page.locator('#calques'));
   const bloc = await docBox(page.locator('.calques-zone'));
   expect(calques.y - (zone.y + zone.height)).toBeGreaterThanOrEqual(0);
-  expect(calques.y - (zone.y + zone.height)).toBeLessThan(24);
+  expect(calques.y - (zone.y + zone.height)).toBeLessThan(24 + 56); // l'en-tête de la fiche (44 px) est entre le cadre et la liste
   expect(bloc.y - (zone.y + zone.height)).toBeLessThan(12.5);
   // Le réglage de l'élément suit la liste, sans vide entre les deux.
   const outils = await docBox(page.locator('.outils'));
@@ -3093,7 +3093,7 @@ test('Plan : avec douze éléments c\'est la liste des calques qui défile, pas 
   expect(outils.y + outils.height).toBeLessThanOrEqual(vue.y + vue.height + 1);
   const zone = await docBox(page.locator('#scene-zone'));
   const calques = await docBox(liste);
-  expect(calques.y - (zone.y + zone.height)).toBeLessThan(24);
+  expect(calques.y - (zone.y + zone.height)).toBeLessThan(24 + 56); // l'en-tête de la fiche (44 px) est entre le cadre et la liste
 });
 
 test('mixeur : les boutons Actif et Coupé ne portent que leur libellé (la colonne de 70 px ne loge pas une icône en plus)', async ({ page }) => {
@@ -4601,4 +4601,242 @@ test('contour : captures de la bande et agrandissement du coin haut gauche du mo
     return c.toDataURL('image/png');
   }, png.toString('base64'));
   writeFileSync(`${shots}/bande-scenes-coin.png`, Buffer.from(dataUrl.split(',')[1]!, 'base64'));
+});
+
+// ---------------------------------------------------------------------------
+// Fiche de scène (tranche 1) : en-tête (renommer, dupliquer, supprimer), interrupteur de chaque calque, Écran et Webcam ajoutables
+
+const entete = (page: Page) => page.locator('#fiche-entete');
+const ouvrirMenuScene = async (page: Page) => {
+  await page.locator('#fiche-menu-bouton').click();
+  await expect(page.locator('#fiche-menu')).toBeVisible();
+};
+
+test('fiche de scène : l\'en-tête porte la touche, le nom, un crayon et un menu à encoche, à la même place dans les six scènes @paysage', async ({ page }) => {
+  await open(page);
+  const titre = page.locator('#calques-titre');
+  let repere: { dx: number; dy: number; w: number } | null = null;
+  for (const [i, nom] of SCENES.entries()) {
+    await sceneBtn(page, nom).click();
+    await expect(page.locator('#fiche-nom')).toHaveText(nom);
+    await expect(entete(page).locator('.fiche-touche')).toHaveText(String(i + 1));
+    const e = await docBox(entete(page));
+    const t = await docBox(titre);
+    const cur = { dx: Math.round(e.x - t.x), dy: Math.round(e.y - t.y), w: Math.round(e.width) };
+    repere ??= cur;
+    expect(cur, `même place pour ${nom}`).toEqual(repere);
+    for (const id of ['#fiche-renommer', '#fiche-menu-bouton']) {
+      const h = await hit(page.locator(id));
+      expect(h.width, id).toBeGreaterThanOrEqual(43.9);
+      expect(h.height, id).toBeGreaterThanOrEqual(43.9);
+    }
+    await expect(page.locator('#fiche-renommer')).toHaveAccessibleName('Renommer la scène');
+    await expect(page.locator('#fiche-menu-bouton')).toHaveAccessibleName('Options de la scène');
+    expect(await page.locator('#fiche-menu-bouton .encoche').count()).toBe(1);
+  }
+  const vp = page.viewportSize()!;
+  const e = await docBox(entete(page));
+  expect(e.x + e.width).toBeLessThanOrEqual(vp.width);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test('fiche de scène : renommer sur place garde l\'identifiant, la scène à l\'antenne et son rang ; Échap annule ; un nom pris est refusé', async ({ page }) => {
+  await open(page);
+  await sceneBtn(page, 'Jeu').click();
+  const id = (await page.evaluate(() => (window as unknown as { __mock: { scenes: () => { id: string; name: string }[] } }).__mock.scenes().find((s) => s.name === 'Jeu')!.id));
+  await page.locator('#fiche-renommer').click();
+  const champ = page.locator('#fiche-champ');
+  await expect(champ).toBeFocused();
+  await expect(champ).toHaveValue('Jeu');
+  await page.keyboard.press('Escape');
+  await expect(champ).toBeHidden();
+  await expect(page.locator('#fiche-nom')).toHaveText('Jeu');
+  expect(await calls(page, 'save_scene')).toHaveLength(0);
+  // Un nom déjà pris : refusé, le nom reste, un message.
+  await page.locator('#fiche-renommer').click();
+  await champ.fill('Pause');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#alerte')).toBeVisible();
+  await expect(page.locator('#fiche-nom')).toHaveText('Jeu');
+  expect(await calls(page, 'save_scene')).toHaveLength(0);
+  // Un nouveau nom : enregistré avec le même identifiant, même rang, toujours choisie.
+  await page.locator('#fiche-renommer').click();
+  await champ.fill('  Course  ');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#fiche-nom')).toHaveText('Course');
+  const saved = (await calls(page, 'save_scene')).at(-1)!.args.scene as { id: string; name: string };
+  expect(saved.name).toBe('Course');
+  expect(saved.id).toBe(id);
+  expect(await sceneNames(page)).toEqual(['Démarrage', 'Course', 'Jeu + Webcam', 'Webcam', 'Pause', 'Fin']);
+  await expect(sceneBtn(page, 'Course')).toHaveAttribute('aria-pressed', 'true');
+  await expect(sceneBtn(page, 'Course').locator('.scene-nom')).toHaveText('Course');
+  // Un nom vide : refusé.
+  await page.locator('#fiche-renommer').click();
+  await champ.fill('   ');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#fiche-nom')).toHaveText('Course');
+});
+
+test('fiche de scène : dupliquer crée une scène au même contenu, à la fin, sans identifiant (le backend en donne un), et l\'affiche', async ({ page }) => {
+  await open(page);
+  await sceneBtn(page, 'Pause').click();
+  await ouvrirMenuScene(page);
+  await page.locator('#fiche-dupliquer').click();
+  await expect(page.locator('#scenes .scene-btn')).toHaveCount(7);
+  expect((await sceneNames(page)).at(-1)).toBe('Pause (copie)');
+  await expect(sceneBtn(page, 'Pause (copie)')).toHaveAttribute('aria-pressed', 'true');
+  const saved = (await calls(page, 'save_scene')).at(-1)!.args.scene as { id?: string; name: string; items: unknown[] };
+  expect(saved.name).toBe('Pause (copie)');
+  expect(saved.id ?? '').toBe('');
+  const pause = await page.evaluate(() => (window as unknown as { __mock: { scenes: () => { name: string; items: unknown[] }[] } }).__mock.scenes().find((s) => s.name === 'Pause')!.items);
+  expect(saved.items).toEqual(pause);
+  // La même scène dupliquée une deuxième fois : nom suivant.
+  await sceneBtn(page, 'Pause').click();
+  await ouvrirMenuScene(page);
+  await page.locator('#fiche-dupliquer').click();
+  await expect(page.locator('#scenes .scene-btn')).toHaveCount(8);
+  expect((await sceneNames(page)).at(-1)).toBe('Pause (copie 2)');
+  // Le menu se referme, la vignette de la copie existe.
+  await expect(page.locator('#fiche-menu')).toBeHidden();
+  expect(await sceneBtn(page, 'Pause (copie 2)').locator('.vignette .bloc').count()).toBeGreaterThan(0);
+});
+
+test('fiche de scène : supprimer demande une confirmation armée, affiche la voisine d\'abord, et la dernière scène ne se supprime pas', async ({ page }) => {
+  await open(page);
+  await sceneBtn(page, 'Jeu').click();
+  await ouvrirMenuScene(page);
+  const sup = page.locator('#fiche-supprimer');
+  await expect(sup).toBeVisible();
+  expect((await hit(sup)).height).toBeGreaterThanOrEqual(43.9);
+  await sup.click();
+  // Armé : le libellé change, un clic aussitôt ne supprime rien.
+  await expect(sup).toContainText('Confirmer');
+  await sup.click();
+  expect(await calls(page, 'delete_scene')).toHaveLength(0);
+  await page.waitForTimeout(700);
+  await sup.click();
+  await expect.poll(async () => (await calls(page, 'delete_scene')).length).toBe(1);
+  expect((await calls(page, 'delete_scene'))[0]!.args).toEqual({ name: 'Jeu' });
+  expect(await sceneNames(page)).toEqual(['Démarrage', 'Jeu + Webcam', 'Webcam', 'Pause', 'Fin']);
+  await expect(sceneBtn(page, 'Jeu + Webcam')).toHaveAttribute('aria-pressed', 'true');
+  // Échap désarme sans supprimer.
+  await ouvrirMenuScene(page);
+  await sup.click();
+  await expect(sup).toContainText('Confirmer');
+  await page.keyboard.press('Escape');
+  await ouvrirMenuScene(page);
+  await expect(sup).not.toContainText('Confirmer');
+  await page.keyboard.press('Escape');
+  expect(await calls(page, 'delete_scene')).toHaveLength(1);
+  // Jusqu'à la dernière : la suppression est refusée (action grisée, dite).
+  for (const n of ['Démarrage', 'Webcam', 'Pause', 'Fin']) {
+    await sceneBtn(page, n).click();
+    await ouvrirMenuScene(page);
+    await sup.click();
+    await page.waitForTimeout(700);
+    await sup.click();
+    await expect(sceneBtn(page, n)).toHaveCount(0);
+  }
+  await expect(page.locator('#scenes .scene-btn')).toHaveCount(1);
+  await ouvrirMenuScene(page);
+  await expect(sup).toBeDisabled();
+  await expect(page.locator('#fiche-menu')).toContainText('dernière scène');
+});
+
+test('fiche de scène : chaque calque a un interrupteur afficher / masquer, enregistré avec la scène, qui n\'enlève rien et ne change pas la sélection', async ({ page }) => {
+  await open(page, '?scene=Pause');
+  const lignes = page.locator('#calques > li.calque[data-index]:not(.calque-musique)');
+  const n = await lignes.count();
+  expect(n).toBeGreaterThanOrEqual(4);
+  for (let i = 0; i < n; i++) {
+    const sw = lignes.nth(i).locator('.calque-interrupteur');
+    await expect(sw).toHaveAttribute('role', 'switch');
+    await expect(sw).toHaveAttribute('aria-checked', 'true');
+    expect((await hit(sw)).width).toBeGreaterThanOrEqual(43.9);
+    expect((await hit(sw)).height).toBeGreaterThanOrEqual(43.9);
+  }
+  // Ni le tchat, ni la transition n'en ont.
+  await expect(page.locator('#calques > li.calque-transition .calque-interrupteur')).toHaveCount(0);
+  const premier = lignes.first();
+  const indice = Number(await premier.getAttribute('data-index'));
+  const avant = (await lastSavedOrScene(page)).items.length;
+  const textes = page.locator('#cadre .item');
+  const nItems = await textes.count();
+  await premier.locator('.calque-interrupteur').click();
+  await expect(premier.locator('.calque-interrupteur')).toHaveAttribute('aria-checked', 'false');
+  await expect(premier).toHaveAttribute('data-masque', 'true');
+  await expect(page.locator(`#cadre .item[data-index="${indice}"]`)).toHaveAttribute('data-masque', 'true');
+  expect(await textes.count()).toBe(nItems);
+  const saved = await lastSaved(page) as unknown as { items: { visible?: boolean }[] };
+  expect(saved.items).toHaveLength(avant);
+  expect(saved.items[indice]!.visible).toBe(false);
+  expect(saved.items.filter((_, k) => k !== indice).every((i) => i.visible === undefined)).toBe(true);
+  // La sélection n'a pas changé (aucun rang n'est devenu courant par ce clic).
+  await expect(page.locator('#calques > li[aria-current="true"]')).toHaveCount(0);
+  // Réafficher : le champ disparaît du fichier.
+  await premier.locator('.calque-interrupteur').click();
+  await expect(premier.locator('.calque-interrupteur')).toHaveAttribute('aria-checked', 'true');
+  await expect(premier).not.toHaveAttribute('data-masque', 'true');
+  expect(((await lastSaved(page)) as unknown as { items: { visible?: boolean }[] }).items[indice]!.visible).toBeUndefined();
+});
+
+async function lastSavedOrScene(page: Page) {
+  return page.evaluate(() => {
+    const m = (window as unknown as { __mock: { scenes: () => { name: string; items: unknown[] }[] } }).__mock;
+    return m.scenes().find((s) => s.name === 'Pause')!;
+  });
+}
+
+test('fiche de scène : un calque masqué disparaît de la vignette et de ses pictogrammes ; le fond masqué laisse la trame', async ({ page }) => {
+  await open(page, '?scene=Pause');
+  const vig = sceneBtn(page, 'Pause');
+  expect(await vig.locator('.bloc[data-type="countdown"]').count()).toBe(1);
+  await expect(vig.locator('[data-picto="chrono"]')).toHaveCount(1);
+  const chrono = page.locator('#calques > li.calque[data-index]', { hasText: '5 min' });
+  await chrono.locator('.calque-interrupteur').click();
+  await expect(vig.locator('.bloc[data-type="countdown"]')).toHaveCount(0);
+  await expect(vig.locator('[data-picto="chrono"]')).toHaveCount(0);
+  const fond = page.locator('#calques > li.calque[data-index]', { hasText: 'Fond' });
+  await fond.locator('.calque-interrupteur').click();
+  await expect(vig.locator('img.vignette-affiche')).toHaveCount(0);
+  await expect(vig.locator('.vignette')).toHaveClass(/vignette-trame/);
+});
+
+test('fiche de scène : Écran et Webcam s\'ajoutent à toute scène, une seule fois chacun', async ({ page }) => {
+  await open(page, '?scene=Pause');
+  await page.getByRole('button', { name: 'Ajouter' }).click();
+  await expect(page.locator('#ajouter-ecran')).toBeEnabled();
+  await expect(page.locator('#ajouter-webcam')).toBeEnabled();
+  await page.locator('#ajouter-ecran').click();
+  let saved = await lastSaved(page);
+  expect(saved.items.at(-1)!.kind.type).toBe('Screen');
+  await page.getByRole('button', { name: 'Ajouter' }).click();
+  await expect(page.locator('#ajouter-ecran')).toBeDisabled();
+  await page.locator('#ajouter-webcam').click();
+  saved = await lastSaved(page);
+  expect(saved.items.at(-1)!.kind.type).toBe('Webcam');
+  expect(saved.items.at(-1)!.transform.w).toBeLessThan(1);
+  await page.getByRole('button', { name: 'Ajouter' }).click();
+  await expect(page.locator('#ajouter-webcam')).toBeDisabled();
+  await page.keyboard.press('Escape');
+  // La scène Jeu a déjà un Écran : l'entrée est grisée, Webcam possible.
+  await sceneBtn(page, 'Jeu').click();
+  await page.getByRole('button', { name: 'Ajouter' }).click();
+  await expect(page.locator('#ajouter-ecran')).toBeDisabled();
+  await expect(page.locator('#ajouter-webcam')).toBeEnabled();
+});
+
+test('fiche de scène : captures de l\'en-tête, des interrupteurs et du menu (PC, iPad portrait et paysage, iPhone)', async ({ page }) => {
+  await open(page, '?scene=Pause');
+  for (const [nom, w, h] of [['pc', 1440, 900], ['ipad-portrait', 820, 1180], ['ipad-paysage', 1180, 820], ['iphone', 390, 844]] as const) {
+    await page.setViewportSize({ width: w, height: h });
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    const zone = page.locator('.calques-zone');
+    await zone.screenshot({ path: `${shots}/fiche-scene-repliee-${nom}.png` });
+    await page.locator('#fiche-menu-bouton').click();
+    await expect(page.locator('#fiche-menu')).toBeVisible();
+    await page.screenshot({ path: `${shots}/fiche-scene-menu-${nom}.png` });
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#fiche-menu')).toBeHidden();
+  }
 });

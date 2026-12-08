@@ -182,6 +182,30 @@ h1, h2, p, dl, dd { margin: 0; }
 .scene-nom { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.2; }
 .scene-pictos { display: flex; gap: 6px; flex: none; color: #7d848c; }
 .scene-pictos > svg { inline-size: 14px; block-size: 14px; fill: none; stroke: currentColor; stroke-width: 1.8px; stroke-linecap: round; stroke-linejoin: round; }
+/* Fiche de scène : en-tête (touche, nom, crayon, menu) et interrupteur de chaque calque */
+.fiche-entete { flex: none; display: flex; align-items: center; gap: 6px; min-block-size: 44px; margin-block-end: 2px; }
+.fiche-touche { inline-size: 22px; block-size: 22px; display: grid; place-items: center; border-radius: 5px; background: var(--surface); color: var(--text-2); font-size: .75rem; font-weight: 700; font-variant-numeric: tabular-nums; flex: none; box-shadow: inset 0 -2px 0 rgba(0, 0, 0, .28); margin-inline-end: 4px; }
+.fiche-touche:empty { display: none; }
+.fiche-nom { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1rem; font-weight: 650; }
+.fiche-entete .champ { flex: 1; min-inline-size: 0; }
+.fiche-icone > svg:not(.encoche) { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.fiche-icone circle { fill: currentColor; stroke: none; }
+.fiche-icone { inline-size: var(--btn-h); padding: 0; justify-content: center; flex: none; }
+#fiche-menu-bouton { inline-size: auto; padding-inline: 10px 6px; gap: 2px; }
+#fiche-menu { inset-inline-start: auto; inset-inline-end: 0; min-inline-size: max-content; }
+#fiche-menu::before { content: ""; position: absolute; inset-block-start: -6px; inset-inline-end: 22px; inline-size: 12px; block-size: 6px; background: var(--surface); clip-path: polygon(50% 0, 100% 100%, 0 100%); pointer-events: none; }
+#fiche-menu .btn[data-variant="discret"] { justify-content: flex-start; }
+#fiche-supprimer { --btn-fg: var(--danger-texte); }
+#fiche-supprimer:disabled { opacity: .45; cursor: not-allowed; }
+.calque-interrupteur { position: relative; flex: none; inline-size: 48px; block-size: 44px; margin-block: -1px; padding: 0; border: 0; background: transparent; cursor: pointer; display: grid; place-items: center; border-radius: 8px; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+.calque-interrupteur:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.interrupteur-piste { position: relative; inline-size: 34px; block-size: 20px; border-radius: 10px; background: var(--line); transition: background-color .15s; }
+.interrupteur-piste::after { content: ""; position: absolute; inset-block-start: 2px; inset-inline-start: 2px; inline-size: 16px; block-size: 16px; border-radius: 50%; background: var(--text-2); transition: translate .15s, background-color .15s; }
+.calque-interrupteur[aria-checked="true"] .interrupteur-piste { background: var(--selection); }
+.calque-interrupteur[aria-checked="true"] .interrupteur-piste::after { translate: 14px 0; background: #fff; }
+.calque[data-masque="true"] .calque-bouton, .calque[data-masque="true"] .calque-detail { opacity: .5; }
+.item[data-masque="true"] { opacity: .35; }
+@media (prefers-reduced-motion: reduce) { .interrupteur-piste, .interrupteur-piste::after { transition: none; } }
 /* Avertissement : encoche au coin, hors flux, sans effet sur la boîte du bouton */
 .avert { position: absolute; inset-block-start: 6px; inset-inline-end: 6px; inline-size: 10px; block-size: 10px; background: var(--warn); clip-path: polygon(50% 0, 100% 100%, 0 100%); pointer-events: none; }
 

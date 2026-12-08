@@ -56,7 +56,7 @@ fn dto_with(kind: ItemKindDto, t: [f64; 4]) -> SceneDto {
     SceneDto {
         id: String::new(),
         name: "S".into(),
-        items: vec![SceneItemDto { kind, transform: TransformDto { x: t[0], y: t[1], w: t[2], h: t[3] }, mirror: false }],
+        items: vec![SceneItemDto { kind, transform: TransformDto { x: t[0], y: t[1], w: t[2], h: t[3] }, mirror: false, visible: true }],
         transition: None,
     }
 }
@@ -111,7 +111,7 @@ fn un_ancien_fichier_a_echeance_absolue_reste_lisible_avec_cinq_minutes() {
 
 #[test]
 fn validation_des_noms_du_texte_et_du_nombre_d_elements() {
-    let item = || SceneItemDto { kind: ItemKindDto::Screen, transform: TransformDto { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, mirror: false };
+    let item = || SceneItemDto { kind: ItemKindDto::Screen, transform: TransformDto { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, mirror: false, visible: true };
     let named = |n: &str| SceneDto { id: String::new(), name: n.into(), items: vec![], transition: None };
     assert!(named("").into_scene().is_err());
     assert!(named("   ").into_scene().is_err());
@@ -532,7 +532,7 @@ fn scene_dto(name: &str) -> SceneDto {
     SceneDto {
         id: String::new(),
         name: name.into(),
-        items: vec![SceneItemDto { kind: ItemKindDto::Screen, transform: TransformDto { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, mirror: false }],
+        items: vec![SceneItemDto { kind: ItemKindDto::Screen, transform: TransformDto { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, mirror: false, visible: true }],
         transition: None,
     }
 }
@@ -714,7 +714,7 @@ async fn save_scene_remplace_persiste_et_reapplique_si_active() {
     let e = env(Opts::default());
     e.app.apply_scene("Jeu").unwrap();
     let mut s = scene_dto("Jeu");
-    s.items.push(SceneItemDto { kind: ItemKindDto::Text { text: "Salut".into() }, transform: TransformDto { x: 0.1, y: 0.1, w: 0.5, h: 0.2 }, mirror: false });
+    s.items.push(SceneItemDto { kind: ItemKindDto::Text { text: "Salut".into() }, transform: TransformDto { x: 0.1, y: 0.1, w: 0.5, h: 0.2 }, mirror: false, visible: true });
     e.app.save_scene(s.clone()).unwrap();
     let got = e.app.list_scenes().into_iter().find(|x| x.name == "Jeu").unwrap();
     // L'interface n'envoie pas d'identifiant : la scène garde celui qu'elle avait.
@@ -740,13 +740,13 @@ async fn save_scene_refuse_les_scenes_invalides_sans_rien_changer() {
     let long_text = SceneDto {
         id: String::new(),
         name: "Texte".into(),
-        items: vec![SceneItemDto { kind: ItemKindDto::Text { text: "a".repeat(501) }, transform: TransformDto { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, mirror: false }],
+        items: vec![SceneItemDto { kind: ItemKindDto::Text { text: "a".repeat(501) }, transform: TransformDto { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, mirror: false, visible: true }],
         transition: None,
     };
     let nan = SceneDto {
         id: String::new(),
         name: "Nan".into(),
-        items: vec![SceneItemDto { kind: ItemKindDto::Screen, transform: TransformDto { x: f64::NAN, y: 0.0, w: 1.0, h: 1.0 }, mirror: false }],
+        items: vec![SceneItemDto { kind: ItemKindDto::Screen, transform: TransformDto { x: f64::NAN, y: 0.0, w: 1.0, h: 1.0 }, mirror: false, visible: true }],
         transition: None,
     };
     for bad in [scene_dto(""), scene_dto("   "), too_many, long_text, nan] {
@@ -763,7 +763,7 @@ async fn save_scene_reapplique_et_signale_la_webcam_absente() {
     let e = env(Opts { webcam: false, ..Opts::default() });
     e.app.apply_scene("Jeu").unwrap();
     let mut s = scene_dto("Jeu");
-    s.items.push(SceneItemDto { kind: ItemKindDto::Webcam, transform: TransformDto { x: 0.7, y: 0.7, w: 0.2, h: 0.2 }, mirror: false });
+    s.items.push(SceneItemDto { kind: ItemKindDto::Webcam, transform: TransformDto { x: 0.7, y: 0.7, w: 0.2, h: 0.2 }, mirror: false, visible: true });
     let err = e.app.save_scene(s).unwrap_err();
     assert_eq!(err.code, "webcam_absente");
     // La scène est enregistrée ; la scène à l'antenne ne change pas.
@@ -1841,7 +1841,7 @@ fn music_scene(name: &str, file: &str) -> SceneDto {
     SceneDto {
         id: String::new(),
         name: name.into(),
-        items: vec![SceneItemDto { kind: ItemKindDto::Music { file: file.into() }, transform: TransformDto { x: 0.3, y: 0.3, w: 0.2, h: 0.2 }, mirror: true }],
+        items: vec![SceneItemDto { kind: ItemKindDto::Music { file: file.into() }, transform: TransformDto { x: 0.3, y: 0.3, w: 0.2, h: 0.2 }, mirror: true, visible: true }],
         transition: None,
     }
 }
@@ -2448,4 +2448,129 @@ async fn l_image_de_la_webcam_se_regle_aussi_pendant_un_direct() {
     e.app.set_webcam_image(0, 0, 40).unwrap();
     assert_eq!(*e.images.lock().unwrap().last().unwrap(), image(0, 0, 40));
     assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 1, "le direct n'est pas touché");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Fiche de scène : visibilité des calques, renommer, dupliquer, supprimer, ordre, ajouts
+
+fn texte(t: &str, visible: bool) -> SceneItemDto {
+    SceneItemDto { kind: ItemKindDto::Text { text: t.into() }, transform: TransformDto { x: 0.1, y: 0.1, w: 0.5, h: 0.2 }, mirror: false, visible }
+}
+
+fn urls_de(dir: &std::path::Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(dir.join("raccourcis")).unwrap().filter_map(|x| x.ok()).map(|x| x.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".url")).collect();
+    v.sort();
+    v
+}
+
+#[tokio::test]
+async fn un_calque_masque_reste_dans_la_scene_mais_n_est_pas_mis_a_l_antenne() {
+    let dir = temp_dir();
+    let e = env_in(dir.clone(), Opts::default());
+    let mut s = scene_dto("Annonce");
+    s.items = vec![texte("Visible", true), texte("Caché", false)];
+    e.app.save_scene(s).unwrap();
+    e.app.apply_scene("Annonce").unwrap();
+    let on_air: Vec<String> = e.fonts.lock().unwrap().iter().map(|f| f.text.clone()).collect();
+    assert_eq!(on_air, ["Visible"], "le calque masqué n'est pas mis à l'antenne");
+    // Enregistré : relu avec son état, et seul le masqué porte le champ.
+    let saved = e.app.list_scenes().into_iter().find(|s| s.name == "Annonce").unwrap();
+    assert_eq!(saved.items.iter().map(|i| i.visible).collect::<Vec<_>>(), [true, false]);
+    let json = std::fs::read_to_string(dir.join("scenes.json")).unwrap();
+    assert_eq!(json.matches("\"visible\"").count(), 1, "{json}");
+    drop(e);
+    let again = env_in(dir.clone(), Opts::default());
+    let relu = again.app.list_scenes().into_iter().find(|s| s.name == "Annonce").unwrap();
+    assert_eq!(relu.items.iter().map(|i| i.visible).collect::<Vec<_>>(), [true, false]);
+    // Réafficher en direct : la scène à l'antenne est remise à jour avec le calque.
+    again.app.apply_scene("Annonce").unwrap();
+    let mut s = relu;
+    s.items[1].visible = true;
+    again.app.save_scene(s).unwrap();
+    let on_air: Vec<String> = again.fonts.lock().unwrap().iter().map(|f| f.text.clone()).collect();
+    assert_eq!(on_air, ["Visible", "Caché"]);
+}
+
+#[tokio::test]
+async fn un_ancien_fichier_sans_champ_visible_affiche_tous_ses_calques() {
+    let dir = temp_dir();
+    let old = r#"{"version":2,"scenes":[{"id":"jeu","name":"Jeu","items":[{"kind":{"type":"Screen"},"transform":{"x":0,"y":0,"w":1,"h":1}}]}]}"#;
+    std::fs::write(dir.join("scenes.json"), old).unwrap();
+    let e = env_in(dir, Opts::default());
+    assert!(e.app.list_scenes()[0].items.iter().all(|i| i.visible));
+}
+
+#[tokio::test]
+async fn l_ordre_des_calques_et_l_ajout_d_ecran_et_de_webcam_sont_enregistres() {
+    let e = env(Opts::default());
+    let mut s = e.app.list_scenes().into_iter().find(|s| s.name == "Pause").unwrap();
+    let avant: Vec<ItemKindDto> = s.items.iter().map(|i| i.kind.clone()).collect();
+    s.items.reverse();
+    // Écran et Webcam s'ajoutent dans une scène qui n'en a pas.
+    s.items.push(SceneItemDto { kind: ItemKindDto::Screen, transform: TransformDto { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, mirror: false, visible: true });
+    s.items.push(SceneItemDto { kind: ItemKindDto::Webcam, transform: TransformDto { x: 0.7, y: 0.7, w: 0.2, h: 0.2 }, mirror: false, visible: true });
+    e.app.save_scene(s).unwrap();
+    let relu = e.app.list_scenes().into_iter().find(|s| s.name == "Pause").unwrap();
+    let kinds: Vec<ItemKindDto> = relu.items.iter().map(|i| i.kind.clone()).collect();
+    let mut attendu: Vec<ItemKindDto> = avant.into_iter().rev().collect();
+    attendu.push(ItemKindDto::Screen);
+    attendu.push(ItemKindDto::Webcam);
+    assert_eq!(kinds, attendu);
+}
+
+#[tokio::test]
+async fn dupliquer_une_scene_cree_un_nouvel_identifiant_et_un_raccourci_au_meme_contenu() {
+    let e = env(Opts::default());
+    let mut copie = e.app.list_scenes().into_iter().find(|s| s.name == "Pause").unwrap();
+    let ancien = copie.id.clone();
+    copie.id = String::new();
+    copie.name = "Pause (copie)".into();
+    e.app.save_scene(copie).unwrap();
+    let scenes = e.app.list_scenes();
+    let pause = scenes.iter().find(|s| s.name == "Pause").unwrap();
+    let nouvelle = scenes.iter().find(|s| s.name == "Pause (copie)").unwrap();
+    assert_ne!(nouvelle.id, ancien);
+    assert!(studio_core::scene::is_valid_scene_id(&nouvelle.id));
+    assert_eq!(nouvelle.items, pause.items);
+    assert_eq!(nouvelle.transition, pause.transition);
+    assert_eq!(scenes.len(), 7);
+    assert_eq!(pause.id, "pause", "l'original garde son identifiant");
+    assert!(urls_de(&e.dir).contains(&"Pause (copie).url".to_string()));
+}
+
+#[tokio::test]
+async fn supprimer_une_scene_retire_son_raccourci_et_refuse_la_derniere_et_les_inconnues() {
+    let e = env(Opts::default());
+    e.app.shortcuts_folder().unwrap();
+    assert!(urls_de(&e.dir).contains(&"Fin.url".to_string()));
+    e.app.delete_scene("Fin").unwrap();
+    let names: Vec<String> = e.app.list_scenes().into_iter().map(|s| s.name).collect();
+    assert_eq!(names, ["Démarrage", "Jeu", "Jeu + Webcam", "Webcam", "Pause"]);
+    assert!(!urls_de(&e.dir).contains(&"Fin.url".to_string()), "le raccourci de la scène supprimée est retiré");
+    assert_eq!(e.app.delete_scene("Inconnue").unwrap_err().code, "scene_inconnue");
+    // Relu après redémarrage.
+    let dir = e.dir.clone();
+    drop(e);
+    let again = env_in(dir, Opts::default());
+    assert_eq!(again.app.list_scenes().len(), 5);
+    // La dernière scène ne se supprime pas.
+    for n in ["Démarrage", "Jeu", "Jeu + Webcam", "Webcam"] {
+        again.app.delete_scene(n).unwrap();
+    }
+    assert_eq!(again.app.delete_scene("Pause").unwrap_err().code, "derniere_scene");
+    assert_eq!(again.app.list_scenes().len(), 1);
+}
+
+#[tokio::test]
+async fn supprimer_la_scene_a_l_antenne_affiche_d_abord_sa_voisine() {
+    let e = env(Opts::default());
+    e.app.apply_scene("Jeu").unwrap();
+    e.app.delete_scene("Jeu").unwrap();
+    assert!(e.app.list_scenes().iter().all(|s| s.name != "Jeu"));
+    let now = e.app.get_status().await.current_scene.unwrap();
+    assert_eq!(now, "Jeu + Webcam", "la suivante prend sa place à l'antenne");
+    // Dernière de la liste : la précédente.
+    e.app.apply_scene("Fin").unwrap();
+    e.app.delete_scene("Fin").unwrap();
+    assert_eq!(e.app.get_status().await.current_scene.as_deref(), Some("Pause"));
 }

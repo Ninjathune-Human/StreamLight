@@ -33,6 +33,8 @@ export function vignetteDe(scene: Scene): Vignette {
   const blocs: BlocVignette[] = [];
   let musique = false;
   for (const it of scene.items) {
+    // Un calque masqué n'est pas à l'antenne : ni bloc, ni affiche, ni musique dans la vignette.
+    if (it.visible === false) continue;
     if (it.kind.type === 'Music') {
       musique = true;
       continue;
