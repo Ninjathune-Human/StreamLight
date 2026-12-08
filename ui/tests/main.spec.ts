@@ -306,7 +306,7 @@ test('les boutons de scène gardent exactement leur place au repos, en édition 
   expect(await sceneBoxes(page)).toEqual(idle);
 
   // Ouvrir les menus ne déplace rien non plus.
-  await page.getByRole('button', { name: 'Ajouter' }).click();
+  await page.locator('#transition-bouton').click();
   await page.getByRole('button', { name: 'Paramètres' }).click();
   expect(await sceneBoxes(page)).toEqual(idle);
   expect(await docBox(direct(page))).toEqual(startBox);
@@ -514,9 +514,7 @@ test('toucher un espace vide de l\'aperçu : le Fond plein cadre est sélectionn
 test('ajouter un texte dans la scène courante, le sélectionner, l\'enregistrer', async ({ page }) => {
   await open(page);
   await sceneBtn(page, 'Jeu').click();
-  await page.getByRole('button', { name: 'Ajouter' }).click();
-  await page.locator('#ajouter-menu').getByRole('button', { name: 'Texte' }).click();
-  await expect(page.getByRole('button', { name: 'Ajouter' })).toHaveAttribute('aria-expanded', 'false');
+  await page.locator('#ajouter-texte').click();
   await expect(page.locator('#cadre .item')).toHaveCount(2);
   const txt = item(page, 'text');
   await expect(txt).toHaveText('Texte');
@@ -534,8 +532,7 @@ test('ajouter un texte dans la scène courante, le sélectionner, l\'enregistrer
 test('ajouter un compte à rebours : 5 minutes par défaut', async ({ page }) => {
   await open(page);
   await sceneBtn(page, 'Jeu').click();
-  await page.getByRole('button', { name: 'Ajouter' }).click();
-  await page.locator('#ajouter-menu').getByRole('button', { name: 'Compte à rebours' }).click();
+  await page.locator('#ajouter-chrono').click();
   const cd = item(page, 'countdown');
   await expect(cd).toHaveText(/^0[45]:\d\d$/);
   const saved = await lastSaved(page);
@@ -576,7 +573,7 @@ test('éditer un texte : saisie immédiate dans l\'aperçu, enregistrée à la v
   expect((await lastSaved(page)).items.find((i) => i.kind.type === 'Text')!.kind).toEqual({ type: 'Text', text: 'À bientôt' });
 });
 
-test('supprimer : bouton de la barre d\'outils, touches Suppr et Retour arrière', async ({ page }) => {
+test('supprimer : bouton de la ligne dépliée, touches Suppr et Retour arrière', async ({ page }) => {
   await open(page);
   await sceneBtn(page, 'Démarrage').click();
   await expect(page.locator('#cadre .item')).toHaveCount(4);
@@ -594,8 +591,7 @@ test('supprimer : bouton de la barre d\'outils, touches Suppr et Retour arrière
   await selectItem(page, 'background');
   await page.keyboard.press('Delete');
   await expect(page.locator('#cadre .item')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Ajouter' }).click();
-  await page.locator('#ajouter-menu').getByRole('button', { name: 'Texte' }).click();
+  await page.locator('#ajouter-texte').click();
   await expect(item(page, 'text')).toBeVisible();
   await page.locator('#cadre').focus();
   await item(page, 'text').focus();
@@ -1047,9 +1043,10 @@ test('chaque cible interactive fait au moins 44 px dans tous les états @paysage
   await sceneBtn(page, 'Fin').click();
   await selectItem(page, 'text');
   await audit44(page, 'texte sélectionné');
-  await page.getByRole('button', { name: 'Ajouter' }).click();
-  await audit44(page, 'menu ajouter');
+  await page.locator('#transition-bouton').click();
+  await audit44(page, 'menu de pastille');
   await page.keyboard.press('Escape');
+  await audit44(page, 'ligne dépliée et barre d\'ajout');
   await page.getByRole('button', { name: 'Paramètres' }).click();
   await audit44(page, 'paramètres');
   await page.getByRole('button', { name: 'Se connecter à Twitch' }).click();
@@ -1061,7 +1058,7 @@ test('chaque cible interactive fait au moins 44 px dans tous les états @paysage
 
 test('menus : un seul menu ouvert à la fois ; la touche Échap ferme et rend le focus', async ({ page }) => {
   await open(page, '?login=0');
-  const ajouter = page.getByRole('button', { name: 'Ajouter' });
+  const ajouter = page.locator('#transition-bouton');
   const connexion = page.getByRole('button', { name: 'Se connecter à Twitch' });
   await ajouter.click();
   await connexion.click();
@@ -1135,9 +1132,9 @@ test('captures pour le critique de design @paysage', async ({ page }, info) => {
   await sceneBtn(page, 'Jeu + Webcam').click();
   await selectItem(page, 'webcam');
   await snap('edition');
-  await page.getByRole('button', { name: 'Ajouter' }).click();
-  await settled(page.getByRole('button', { name: 'Ajouter' }));
-  await snap('menu-ajouter');
+  await page.locator('#transition-bouton').click();
+  await settled(page.locator('#transition-bouton'));
+  await snap('menu-pastille');
   await page.keyboard.press('Escape');
   await direct(page).click();
   await expect(direct(page)).toHaveText('Arrêter le direct');
@@ -1932,14 +1929,14 @@ async function insideViewport(page: Page, l: Locator, label: string): Promise<vo
   expect(b.y + b.height, `${label} : bord bas`).toBeLessThanOrEqual(vp.height);
 }
 
-test('menu Ajouter : encoche, panneau entièrement dans la fenêtre, deux entrées cliquables, curseurs libres', async ({ page }) => {
+test('menu de pastille : encoche, panneau entièrement dans la fenêtre, entrées cliquables, curseurs libres', async ({ page }) => {
   await open(page);
-  const bouton = page.getByRole('button', { name: 'Ajouter' });
+  const bouton = page.locator('#transition-bouton');
   await bouton.click();
-  const menu = page.locator('#ajouter-menu');
+  const menu = page.locator('#transition-menu');
   await expect(menu).toBeVisible();
   await settled(bouton);
-  await insideViewport(page, menu, 'menu Ajouter');
+  await insideViewport(page, menu, 'menu de la transition');
   // Encoche : triangle porté par le panneau, ancré au bouton.
   const notch = await menu.evaluate((e) => {
     const b = getComputedStyle(e, '::before');
@@ -1949,30 +1946,32 @@ test('menu Ajouter : encoche, panneau entièrement dans la fenêtre, deux entré
   expect(notch.clip).toContain('polygon');
   expect(notch.w).toBeGreaterThan(0);
   expect(notch.h).toBeGreaterThan(0);
-  // Le bouton est dans l'en-tête du Plan : le panneau s'ouvre sous lui, encoche vers le haut, et ne recouvre ni le Résultat ni la console.
+  // Le panneau s'ouvre sous le bouton (sur lui s'il manque de place), encoche vers le bouton, et ne recouvre ni le Résultat ni la console.
   const m = await docBox(menu);
   const bb = await docBox(bouton);
-  expect(m.y).toBeGreaterThanOrEqual(bb.y + bb.height);
+  const sens = await menu.getAttribute('data-sens');
+  if (sens === 'bas') expect(m.y).toBeGreaterThanOrEqual(bb.y + bb.height);
+  else expect(m.y + m.height).toBeLessThanOrEqual(bb.y);
   for (const autre of ['#resultat-cadre', '#vol-mic']) {
     const o = await docBox(page.locator(autre));
     const overlap = m.x < o.x + o.width && o.x < m.x + m.width && m.y < o.y + o.height && o.y < m.y + m.height;
     expect(overlap, `le panneau recouvre ${autre}`).toBe(false);
   }
-  expect(await menu.evaluate((e) => parseFloat(getComputedStyle(e, '::before').top))).toBeLessThan(0);
+  const pos = await menu.evaluate((e) => ({ top: parseFloat(getComputedStyle(e, '::before').top), bottom: parseFloat(getComputedStyle(e, '::before').bottom) }));
+  if (sens === 'bas') expect(pos.top).toBeLessThan(0);
+  else expect(pos.bottom).toBeLessThan(0);
   // Entrées entièrement visibles (texte non coupé) et cliquables.
   const entrees = menu.locator('.btn:visible');
-  await expect(entrees).toHaveCount(4); // Écran, Webcam, Texte, Compte à rebours
+  await expect(entrees).toHaveCount(3); // Aucune, Tuiles, Briques
   for (const e of await entrees.all()) {
     await insideViewport(page, e, 'entrée du menu');
     const fits = await e.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
     expect(fits, 'texte coupé').toBe(true);
-    const bx = await box(e);
     expect((await hit(e)).height).toBeGreaterThanOrEqual(44);
   }
-  // Capture avec le menu ouvert, avant d'ajouter quoi que ce soit : un second compte à rebours se poserait
-  // exactement sur le premier et donnerait des chiffres superposés (ce n'est pas un double rendu).
+  // Capture avec le menu ouvert, avant d'ajouter quoi que ce soit.
   mkdirSync(shots, { recursive: true });
-  await page.screenshot({ path: `${shots}/${test.info().project.name}-menu-ajouter-encoche.png` });
+  await page.screenshot({ path: `${shots}/${test.info().project.name}-menu-pastille-encoche.png` });
   await page.locator('#ajouter-chrono').click();
   await expect(page.locator('#cadre .item[data-kind="countdown"]')).toHaveCount(2);
 });
@@ -2069,34 +2068,34 @@ test('poignées iPhone : petit élément, quatre coins seuls à égale distance,
   expect(hit).toBe('webcam');
 });
 
-test('en-tête du Plan et rangée nom, Supprimer : une seule ligne à 390 px, sans débordement', async ({ page }) => {
+test('ligne dépliée : le réglage et Supprimer tiennent dans la ligne à 390 px, sans débordement', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page);
   await sceneBtn(page, 'Jeu + Webcam').click();
   await selectItem(page, 'webcam');
-  // Ajouter est dans l'en-tête du Plan, au-dessus du cadre ; le nom et Supprimer tiennent sur une ligne sous le cadre.
-  const ajouter = await docBox(page.getByRole('button', { name: 'Ajouter' }));
-  const cadre = await docBox(page.locator('#cadre'));
-  expect(ajouter.y + ajouter.height).toBeLessThanOrEqual(cadre.y + 1);
+  // Le Plan n'a plus de menu Ajouter dans son en-tête ; Miroir, Image et Supprimer sont dans la ligne dépliée, sous son nom.
+  await expect(page.locator('#vue-plan .vue-entete button')).toHaveCount(0);
+  const ligne = page.locator('#calques > li[data-ouvert="true"]');
+  const l = await docBox(ligne);
+  const nom = await docBox(ligne.locator('.calque-ligne'));
   const supprimer = await docBox(page.locator('#outil-supprimer'));
-  const nom = await docBox(page.locator('#outil-label'));
+  const miroir = await docBox(page.locator('#outil-miroir'));
   const cy = (b: Box) => b.y + b.height / 2;
-  expect(cy(supprimer)).toBeGreaterThan(cadre.y + cadre.height);
-  expect(Math.abs(cy(nom) - cy(supprimer))).toBeLessThanOrEqual(2);
-  expect(nom.x + nom.width).toBeLessThanOrEqual(supprimer.x + 1);
+  expect(supprimer.y).toBeGreaterThanOrEqual(nom.y + nom.height - 1);
+  expect(Math.abs(cy(miroir) - cy(supprimer))).toBeLessThanOrEqual(2);
+  expect(supprimer.x + supprimer.width).toBeLessThanOrEqual(l.x + l.width);
   expect(supprimer.x + supprimer.width).toBeLessThanOrEqual(390);
   const ov = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(ov).toBeLessThanOrEqual(0);
-  // Un élément texte ajoute son champ : la rangée tient toujours sur une ligne.
-  await page.getByRole('button', { name: 'Ajouter' }).click();
+  // Un élément texte ajoute son champ : tout reste dans la ligne et dans la fenêtre.
   await page.locator('#ajouter-texte').click();
   const champ = await docBox(page.locator('#outil-champ'));
   const supprimer2 = await docBox(page.locator('#outil-supprimer'));
-  expect(Math.abs(cy(champ) - cy(supprimer2))).toBeLessThanOrEqual(2);
   expect(champ.width).toBeGreaterThan(40);
   const ov2 = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(ov2).toBeLessThanOrEqual(0);
   expect(supprimer2.x + supprimer2.width).toBeLessThanOrEqual(390);
+  expect(champ.x + champ.width).toBeLessThanOrEqual(390);
   mkdirSync(shots, { recursive: true });
   await page.screenshot({ path: `${shots}/iphone-rangee-outils.png` });
 });
@@ -2141,23 +2140,24 @@ test('le compte à rebours n\'est dessiné qu\'une fois dans l\'aperçu', async 
   expect(nodes2).toBe(1);
 });
 
-test('menu Ajouter sur iPhone : dans la fenêtre, sous le bouton, sans déborder', async ({ page }) => {
+test('menu de pastille sur iPhone : dans la fenêtre, collé à son bouton, sans déborder', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page);
-  const bouton = page.getByRole('button', { name: 'Ajouter' });
+  const bouton = page.locator('#transition-bouton');
   await bouton.evaluate((e) => e.scrollIntoView({ block: 'start' }));
   await bouton.click();
-  const menu = page.locator('#ajouter-menu');
+  const menu = page.locator('#transition-menu');
   await expect(menu).toBeVisible();
   await settled(bouton);
-  await insideViewport(page, menu, 'menu Ajouter iPhone');
+  await insideViewport(page, menu, 'menu de la transition iPhone');
   const m = await docBox(menu);
   const bb = await docBox(bouton);
-  expect(m.y).toBeGreaterThanOrEqual(bb.y + bb.height);
+  if ((await menu.getAttribute('data-sens')) === 'bas') expect(m.y).toBeGreaterThanOrEqual(bb.y + bb.height);
+  else expect(m.y + m.height).toBeLessThanOrEqual(bb.y);
   const ov = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(ov).toBeLessThanOrEqual(0);
   mkdirSync(shots, { recursive: true });
-  await page.screenshot({ path: `${shots}/iphone-menu-ajouter.png` });
+  await page.screenshot({ path: `${shots}/iphone-menu-pastille.png` });
 });
 
 test('ON AIR, durée et état du flux : mesures du moteur indisponibles : images par seconde, processeur et carte graphique absents, jamais un faux 0', async ({ page }) => {
@@ -2704,16 +2704,15 @@ test('scènes : les pictogrammes du socle disent le contenu (compte à rebours, 
   expect(await pictos('Démarrage')).toEqual(['chrono']);
   expect(await pictos('Jeu')).toEqual([]);
   await sceneBtn(page, 'Jeu').click();
-  await page.getByRole('button', { name: 'Ajouter' }).click();
   await page.locator('#ajouter-chrono').click();
   await expect.poll(() => pictos('Jeu')).toEqual(['chrono']);
   await page.locator('#outil-supprimer').click();
   await expect.poll(() => pictos('Jeu')).toEqual([]);
-  await page.locator('#tchat-bascule').click();
+  await bascule(page).click();
   for (const n of SCENES) expect((await pictos(n)).at(-1)).toBe('tchat');
-  await page.locator('#tchat-bascule').click();
+  await bascule(page).click();
   for (const n of SCENES) expect(await pictos(n)).not.toContain('tchat');
-  await page.locator('#tchat-bascule').click();
+  await bascule(page).click();
   const p = await sceneBtn(page, 'Démarrage').locator('.scene-pictos svg').first().evaluate((e) => ({ w: e.getBoundingClientRect().width, h: e.getBoundingClientRect().height }));
   expect(p).toEqual({ w: 14, h: 14 });
   const entier = await sceneBtn(page, 'Démarrage').locator('.scene-pictos').evaluate((e) => e.scrollWidth <= e.clientWidth + 0.5 && getComputedStyle(e).flexShrink === '0');
@@ -2915,7 +2914,6 @@ test('scènes : la vignette de la scène choisie suit les modifications du Plan'
   await open(page);
   await sceneBtn(page, 'Jeu').click();
   await expect(sceneBtn(page, 'Jeu').locator('.bloc')).toHaveCount(1);
-  await page.getByRole('button', { name: 'Ajouter' }).click();
   await page.locator('#ajouter-chrono').click();
   await expect(sceneBtn(page, 'Jeu').locator('.bloc')).toHaveCount(2);
   await expect(sceneBtn(page, 'Jeu').locator('.bloc[data-type="countdown"]')).toHaveCount(1);
@@ -2926,21 +2924,22 @@ test('scènes : la vignette de la scène choisie suit les modifications du Plan'
 // ---------------------------------------------------------------------------
 // Calques et réglage de l'élément (reprise Régie, lot R1)
 
-const rang = (page: Page, i: number) => page.locator('#calques > li:not(.calque-musique):not(.calque-transition)').nth(i);
+const rang = (page: Page, i: number) => page.locator('#calques > li:not(.calque-tchat):not(.calque-musique):not(.calque-transition)').nth(i);
 
-test('calques : un rang par élément, le plus haut de l\'empilement en premier, avec son libellé et son détail', async ({ page }) => {
+test('calques : un rang par élément, le plus haut de l\'empilement en premier, avec son icône, son libellé et sa pastille', async ({ page }) => {
   await open(page);
-  const rangs = page.locator('#calques > li:not(.calque-musique):not(.calque-transition)');
+  const rangs = page.locator('#calques > li:not(.calque-tchat):not(.calque-musique):not(.calque-transition)');
   await expect(rangs).toHaveCount(4);
-  const lignes = await rangs.evaluateAll((els) => els.map((e) => [e.querySelector('.calque-bouton')!.textContent, e.querySelector('.calque-detail')!.textContent]));
-  expect(lignes).toEqual([['Bienvenue', 'Texte'], ['Compte à rebours', '5 min'], ['Le direct commence bientôt', 'Texte'], ['Fond', 'Nocturne']]);
+  const lignes = await rangs.evaluateAll((els) => els.map((e) => [e.querySelector('.calque-bouton')!.textContent, e.querySelector('.calque-detail')?.textContent ?? null]));
+  expect(lignes).toEqual([['Bienvenue', null], ['Compte à rebours', '5 min'], ['Le direct commence bientôt', null], ['Fond', 'Nocturne']]);
   await expect(rang(page, 0).locator('.calque-bouton')).toHaveAccessibleName('Texte : Bienvenue');
+  await expect(rangs.locator('.calque-icone svg')).toHaveCount(4);
   await sceneBtn(page, 'Jeu + Webcam').click();
-  const l2 = await page.locator('#calques > li:not(.calque-musique):not(.calque-transition)').evaluateAll((els) => els.map((e) => [e.querySelector('.calque-bouton')!.textContent, e.querySelector('.calque-detail')!.textContent]));
-  expect(l2).toEqual([['Webcam', 'Webcam'], ['Écran', 'Écran']]);
-  // Deux boutons par rang : celui qui sélectionne et l'interrupteur afficher / masquer.
-  await expect(page.locator('#calques button')).toHaveCount(6);
-  await expect(page.locator('#calques .calque-interrupteur')).toHaveCount(2);
+  const l2 = await page.locator('#calques > li:not(.calque-tchat):not(.calque-musique):not(.calque-transition)').evaluateAll((els) => els.map((e) => [e.querySelector('.calque-bouton')!.textContent, e.querySelector('.calque-detail')?.textContent ?? null]));
+  expect(l2).toEqual([['Webcam', null], ['Écran', null]]);
+  // Les lignes de calque : le nom (qui déplie) et l'interrupteur afficher / masquer ; les fixes ont aussi leur pastille.
+  await expect(page.locator('#calques > li:not(.calque-tchat):not(.calque-musique):not(.calque-transition) button')).toHaveCount(4);
+  await expect(page.locator('#calques .calque-interrupteur')).toHaveCount(4); // Tchat, Musique, Webcam, Écran
 });
 
 test('calques : cliquer un rang sélectionne l\'élément du Plan et inversement, Échap désélectionne', async ({ page }) => {
@@ -2955,7 +2954,7 @@ test('calques : cliquer un rang sélectionne l\'élément du Plan et inversement
   await page.keyboard.press('Escape');
   await selectItem(page, 'text');
   await expect(page.locator('#calques > li[aria-current="true"]')).toHaveCount(1);
-  await expect(page.locator('#calques > li[aria-current="true"] .calque-detail')).toHaveText('Texte');
+  await expect(page.locator('#calques > li[aria-current="true"] .calque-nom')).toHaveText(/Le direct commence/);
   // Échap désélectionne partout.
   await page.keyboard.press('Escape');
   await expect(page.locator('#calques > li[aria-current="true"]')).toHaveCount(0);
@@ -2976,31 +2975,30 @@ test('calques : le clavier sélectionne un rang (Entrée) et Suppr supprime l\'�
   await expect(page.locator('#cadre .item[data-selected="true"]')).toHaveCount(1);
   await page.keyboard.press('Delete');
   await expect(page.locator('#cadre .item')).toHaveCount(3);
-  await expect(page.locator('#calques > li:not(.calque-musique):not(.calque-transition)')).toHaveCount(3);
+  await expect(page.locator('#calques > li:not(.calque-tchat):not(.calque-musique):not(.calque-transition)')).toHaveCount(3);
   expect((await lastSaved(page)).items).toHaveLength(3);
 });
 
-test('calques : le réglage de l\'élément est sous la liste, au même endroit quel que soit l\'élément', async ({ page }) => {
+test('calques : le réglage de l\'élément est dans sa ligne dépliée, sous son nom, quel que soit l\'élément', async ({ page }) => {
   await open(page);
-  const liste = await docBox(page.locator('#calques'));
-  const places: number[] = [];
   for (const i of [0, 1, 2, 3]) {
     await rang(page, i).locator('.calque-bouton').click();
+    const ligne = await docBox(rang(page, i).locator('.calque-ligne'));
     const r = await docBox(page.locator('#outils-actif'));
-    expect(r.y).toBeGreaterThanOrEqual(liste.y + liste.height - 1);
-    places.push(Math.round(r.y));
+    expect(r.y).toBeGreaterThanOrEqual(ligne.y + ligne.height - 1);
+    expect(await rang(page, i).locator('#outils-actif').count()).toBe(1);
   }
-  expect(new Set(places).size).toBe(1);
   // Le texte se règle là : champ, puis le rang suit la saisie.
   await rang(page, 0).locator('.calque-bouton').click();
   await page.locator('#outil-champ').fill('Salut');
   await expect(rang(page, 0).locator('.calque-bouton')).toHaveText('Salut');
-  // Un compte à rebours : les minutes se règlent sous la liste et le détail suit.
+  await expect(page.locator('#outil-champ')).toBeFocused();
+  // Un compte à rebours : les minutes se règlent dans la ligne et la pastille suit.
   await rang(page, 1).locator('.calque-bouton').click();
   await page.locator('#outil-champ').fill('12');
   await page.locator('#outil-champ').press('Enter');
   await expect(rang(page, 1).locator('.calque-detail')).toHaveText('12 min');
-  // Le Fond : un menu Thème.
+  // Le Fond : un menu Thème (la pastille de la ligne).
   await rang(page, 3).locator('.calque-bouton').click();
   await expect(page.locator('#theme-bouton')).toBeVisible();
   // Webcam : Miroir.
@@ -3013,7 +3011,7 @@ test('calques : rang de 42 px à la souris et 44 px au toucher, zone de clic de 
   await open(page);
   const attendu = info.project.name === 'main-desktop' ? 42 : 44;
   for (const li of await page.locator('#calques > li').all()) {
-    const b = await docBox(li);
+    const b = await docBox(li.locator('.calque-ligne'));
     expect(b.height).toBe(attendu);
     expect((await hit(li.locator('.calque-bouton'))).height).toBeGreaterThanOrEqual(43.9);
   }
@@ -3059,7 +3057,7 @@ test('Plan : étiquettes en casse normale, Archivo 500, 12 px, sans interlettrag
   }
 });
 
-test('Plan : Calques juste sous le cadre, puis le réglage ; le vide va en bas de la colonne', async ({ page }) => {
+test('Plan : Calques juste sous le cadre, puis la barre d\'ajout ; le vide va en bas de la colonne', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page);
   const zone = await docBox(page.locator('#scene-zone'));
@@ -3068,12 +3066,12 @@ test('Plan : Calques juste sous le cadre, puis le réglage ; le vide va en bas d
   expect(calques.y - (zone.y + zone.height)).toBeGreaterThanOrEqual(0);
   expect(calques.y - (zone.y + zone.height)).toBeLessThan(24 + 56); // l'en-tête de la fiche (44 px) est entre le cadre et la liste
   expect(bloc.y - (zone.y + zone.height)).toBeLessThan(12.5);
-  // Le réglage de l'élément suit la liste, sans vide entre les deux.
-  const outils = await docBox(page.locator('.outils'));
-  expect(outils.y - (calques.y + calques.height)).toBeLessThan(40);
+  // La barre d'ajout suit la liste, sans vide entre les deux.
+  const ajout = await docBox(page.locator('#ajouter'));
+  expect(ajout.y - (calques.y + calques.height)).toBeLessThan(40);
   // Rien ne déborde de la colonne, la page ne défile pas.
   const vue = await docBox(page.locator('#vue-plan'));
-  expect(outils.y + outils.height).toBeLessThanOrEqual(vue.y + vue.height + 1);
+  expect(ajout.y + ajout.height).toBeLessThanOrEqual(vue.y + vue.height + 1);
   expect(await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)).toBeLessThanOrEqual(0);
 });
 
@@ -3081,16 +3079,15 @@ test('Plan : avec douze éléments c\'est la liste des calques qui défile, pas 
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page);
   for (let i = 0; i < 8; i += 1) {
-    await page.locator('#ajouter-bouton').click();
     await page.locator('#ajouter-texte').click();
   }
-  await expect(page.locator('#calques .calque:not(.calque-musique):not(.calque-transition)')).toHaveCount(12);
+  await expect(page.locator('#calques .calque:not(.calque-tchat):not(.calque-musique):not(.calque-transition)')).toHaveCount(12);
   expect(await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)).toBeLessThanOrEqual(0);
   const liste = page.locator('#calques');
   expect(await liste.evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true);
   const vue = await docBox(page.locator('#vue-plan'));
-  const outils = await docBox(page.locator('.outils'));
-  expect(outils.y + outils.height).toBeLessThanOrEqual(vue.y + vue.height + 1);
+  const ajout = await docBox(page.locator('#ajouter'));
+  expect(ajout.y + ajout.height).toBeLessThanOrEqual(vue.y + vue.height + 1);
   const zone = await docBox(page.locator('#scene-zone'));
   const calques = await docBox(liste);
   expect(calques.y - (zone.y + zone.height)).toBeLessThan(24 + 56); // l'en-tête de la fiche (44 px) est entre le cadre et la liste
@@ -3114,10 +3111,11 @@ test('structure : iPad portrait, ordre vertical Résultat, Scènes, Mixeur, Plan
 });
 
 for (const [w, h] of [[1440, 900], [820, 1180], [390, 844]] as const) {
-  test(`structure : à ${w} px, Ajouter est dans l'en-tête du Plan et Démarrer le direct reste à droite de la barre du haut`, async ({ page }) => {
+  test(`structure : à ${w} px, l'ajout est en bas de la fiche du Plan et Démarrer le direct reste à droite de la barre du haut`, async ({ page }) => {
     await page.setViewportSize({ width: w, height: h });
     await open(page);
-    await expect(page.locator('#vue-plan .vue-entete #ajouter-bouton')).toHaveCount(1);
+    await expect(page.locator('#vue-plan .calques-zone #ajouter')).toHaveCount(1);
+    await expect(page.locator('#vue-plan .vue-entete .btn')).toHaveCount(0);
     const d = await box(page.locator('#direct'));
     const barre = await box(page.locator('.entete'));
     expect(d.x + d.width).toBeGreaterThan(barre.x + barre.width - 40);
@@ -3272,12 +3270,14 @@ test('le Fond est plein cadre, au plus bas, sans poignée ni déplacement ; son 
 
 test('menu Thème du Fond : encoche, une ligne par thème avec affiche, un clic choisit et enregistre', async ({ page }) => {
   await open(page);
-  await expect(page.locator('#theme-ancre')).toBeHidden();
-  await page.mouse.click(...(await (async () => { const f = await box(frame(page)); return [f.x + 6, f.y + f.height - 6] as [number, number]; })()));
+  // La pastille du thème est sur la ligne Fond, dépliée ou non ; une scène sans Fond n'en a pas.
+  await sceneBtn(page, 'Jeu').click();
+  await expect(page.locator('#theme-bouton')).toHaveCount(1);
+  await expect(page.locator('#theme-bouton')).toBeHidden();
+  await sceneBtn(page, 'Démarrage').click();
   const bouton = page.locator('#theme-bouton');
   await expect(bouton).toBeVisible();
   await expect(page.locator('#outil-champ')).toBeHidden();
-  await expect(page.locator('#outil-label')).toHaveText('Fond');
   await expect(bouton).toContainText('Nocturne');
   await bouton.click();
   const menu = page.locator('#theme-menu');
@@ -3506,7 +3506,7 @@ test('habillage : Archivo, sombre seul, bouton de 36 px à la souris et 44 px au
   expect(body.fond).toBe('rgb(35, 37, 40)');
   expect(body.schema).toBe('dark');
   for (const f of body.familles) expect(f).not.toMatch(/Fraunces|Inter/);
-  const h = (await box(page.locator('#ajouter-bouton'))).height;
+  const h = (await box(page.locator('#ajouter-texte'))).height;
   expect(h).toBe(info.project.name === 'main-desktop' ? 36 : 44);
 });
 
@@ -3514,7 +3514,6 @@ test('habillage : Archivo, sombre seul, bouton de 36 px à la souris et 44 px au
 // Musique des scènes d'attente
 
 async function ajouterMusique(page: Page, indice: number): Promise<void> {
-  await ligneMusique(page).locator('.calque-bouton').click();
   await page.locator('#musique-bouton').click();
   await page.locator('#musique-menu [data-fichier]').nth(indice).click();
 }
@@ -3526,10 +3525,8 @@ test('musique : la ligne Musique des calques ouvre le choix du fichier du dossie
   await open(page);
   const avant = await page.locator('#cadre .item').count();
   await expect(ligneMusique(page).locator('.calque-detail')).toHaveText('Aucune');
-  await ligneMusique(page).locator('.calque-bouton').click();
-  await expect(page.locator('#outils-actif')).toBeVisible();
-  await expect(page.locator('#outil-label')).toHaveText('Musique');
-  await expect(page.locator('#outil-supprimer')).toBeHidden();
+  // La pastille de la ligne porte le fichier : rien ne se déplie pour le choisir.
+  await expect(page.locator('#outils-actif')).toBeHidden();
   await expect(page.locator('#musique-nom')).toHaveText('Aucune');
   await page.locator('#musique-bouton').click();
   const menu = page.locator('#musique-menu');
@@ -3544,9 +3541,12 @@ test('musique : la ligne Musique des calques ouvre le choix du fichier du dossie
   await expect(page.locator('#cadre .item')).toHaveCount(avant);
   await expect(page.locator('#cadre .item[data-kind="music"]')).toHaveCount(0);
   await expect(ligneMusique(page).locator('.calque-detail')).toHaveText('Ambiance.ogg');
-  await expect(ligneMusique(page)).toHaveAttribute('aria-current', 'true');
+  await expect(ligneMusique(page)).not.toHaveAttribute('aria-current', 'true');
   await expect(page.locator('#musique-bouton')).toContainText('Ambiance.ogg');
-  await expect(page.locator('#outil-supprimer')).toBeVisible();
+  // Le nom de la ligne la déplie : Supprimer y est.
+  await ligneMusique(page).locator('.calque-bouton').click();
+  await expect(ligneMusique(page)).toHaveAttribute('aria-current', 'true');
+  await expect(ligneMusique(page).locator('#outil-supprimer')).toBeVisible();
 });
 
 test('musique : le réglage est un menu du fichier avec encoche, le choix est enregistré ; Supprimer retire la musique', async ({ page }) => {
@@ -3577,6 +3577,7 @@ test('musique : le réglage est un menu du fichier avec encoche, le choix est en
   const saved = await lastSaved(page);
   expect(saved.items.filter((i) => i.kind.type === 'Music').map((i) => i.kind)).toEqual([{ type: 'Music', file: 'Générique de fin.wav' }]);
   // Supprimer : la musique disparaît de la scène et des Calques.
+  await ligneMusique(page).locator('.calque-bouton').click();
   await page.locator('#outil-supprimer').click();
   await expect(page.locator('#calques > li .calque-detail', { hasText: 'Générique de fin.wav' })).toHaveCount(0);
   expect((await lastSaved(page)).items.some((i) => i.kind.type === 'Music')).toBe(false);
@@ -3584,7 +3585,6 @@ test('musique : le réglage est un menu du fichier avec encoche, le choix est en
 
 test('musique : dossier vide, un message et le bouton qui ouvre le dossier ; le bouton existe aussi quand il y a des fichiers', async ({ page }) => {
   await open(page, '?musiques=aucune');
-  await ligneMusique(page).locator('.calque-bouton').click();
   await page.locator('#musique-bouton').click();
   const menu = page.locator('#musique-menu');
   await expect(menu.locator('[data-fichier]')).toHaveCount(0);
@@ -3596,11 +3596,9 @@ test('musique : dossier vide, un message et le bouton qui ouvre le dossier ; le 
   expect(await calls(page, 'open_music_folder')).toHaveLength(1);
 });
 
-test('musique : le menu Ajouter n\'a plus d\'entrée Musique ; « Aucune » retire la musique et garde la ligne, à la même place sur toutes les scènes', async ({ page }) => {
+test('musique : la barre d\'ajout n\'a pas d\'entrée Musique ; « Aucune » retire la musique et garde la ligne, à la même place sur toutes les scènes', async ({ page }) => {
   await open(page);
-  await page.getByRole('button', { name: 'Ajouter' }).click();
-  await expect(page.locator('#ajouter-menu').getByRole('button', { name: 'Musique' })).toHaveCount(0);
-  await page.keyboard.press('Escape');
+  await expect(page.locator('#ajouter').getByRole('button', { name: 'Musique' })).toHaveCount(0);
   const places: number[] = [];
   for (const nom of SCENES) {
     await sceneBtn(page, nom).click();
@@ -3645,6 +3643,7 @@ test('musique : la vignette de la scène montre une petite note de musique au tr
     expect(t.stroke).not.toBe('none');
   }
   await expect(sceneBtn(page, 'Jeu').locator('.vignette-musique')).toHaveCount(0);
+  await ligneMusique(page).locator('.calque-bouton').click();
   await page.locator('#outil-supprimer').click();
   await expect(vig.locator('.vignette-musique')).toHaveCount(0);
 });
@@ -3694,6 +3693,7 @@ test('musique : la tranche Musique n\'apparaît que si une scène contient une m
   await page.locator('#console').screenshot({ path: `${shots}/${test.info().project.name}-mixeur-trois-tranches.png` });
   await audit44(page, 'mixeur à trois tranches');
   // Supprimer la seule musique : la tranche disparaît.
+  await ligneMusique(page).locator('.calque-bouton').click();
   await page.locator('#outil-supprimer').click();
   await expect(tranche).toBeHidden();
 });
@@ -3748,36 +3748,35 @@ test('musique : un scenes.json existant sans musique ne montre aucune tranche ni
 // ---------------------------------------------------------------------------
 // Tchat à l'antenne (bouton, boîte commune dans le Plan, rang dans les calques)
 
-const bascule = (page: Page) => page.locator('#tchat-bascule');
+const bascule = (page: Page) => page.locator('#calques > li.calque-tchat .calque-interrupteur');
 const boite = (page: Page) => page.locator('#cadre .tchat-boite');
 const rangTchat = (page: Page) => page.locator('#calques > li.calque-tchat');
 const chatCalls = (page: Page) => calls(page, 'set_chat_layer');
 type Layer = { shown: boolean; x: number; y: number; w: number; h: number };
 
-test('tchat : le bouton est à gauche de Détacher, de largeur fixe, et bascule Afficher / Masquer', async ({ page }) => {
+test('tchat : l\'interrupteur de la ligne Tchat bascule Afficher / Masquer, sans bouton dans le Résultat', async ({ page }) => {
   await open(page);
-  await expect(bascule(page)).toHaveText('Afficher le tchat');
-  await expect(bascule(page)).toHaveAttribute('aria-pressed', 'false');
-  const gauche = await docBox(bascule(page));
-  const detacher = await docBox(page.locator('#resultat-detacher'));
-  expect(gauche.x + gauche.width).toBeLessThanOrEqual(detacher.x);
-  expect(Math.abs(gauche.y - detacher.y)).toBeLessThan(4);
-  const largeurMasque = gauche.width;
+  await expect(bascule(page)).toHaveAttribute('role', 'switch');
+  await expect(bascule(page)).toHaveAttribute('aria-checked', 'false');
+  await expect(bascule(page)).toHaveAccessibleName('Afficher le tchat');
+  await expect(page.locator('#resultat-detacher')).toBeVisible();
+  await expect(page.locator('#vue-resultat .vue-actions button')).toHaveCount(1);
+  const largeurMasque = (await docBox(bascule(page))).width;
   await bascule(page).click();
-  await expect(bascule(page)).toHaveText('Masquer le tchat');
-  await expect(bascule(page)).toHaveAttribute('aria-pressed', 'true');
+  await expect(bascule(page)).toHaveAttribute('aria-checked', 'true');
   expect((await docBox(bascule(page))).width).toBe(largeurMasque);
   expect(((await chatCalls(page)).at(-1)!.args as { layer: Layer }).layer).toMatchObject({ shown: true, x: 0.02, y: 0.52, w: 0.26, h: 0.44 });
   await bascule(page).click();
-  await expect(bascule(page)).toHaveText('Afficher le tchat');
+  await expect(bascule(page)).toHaveAttribute('aria-checked', 'false');
   expect(((await chatCalls(page)).at(-1)!.args as { layer: Layer }).layer.shown).toBe(false);
   expect((await hit(bascule(page))).height).toBeGreaterThanOrEqual(43.9);
 });
 
-test('tchat : masqué, rien dans le Plan ni dans les calques ; affiché, la boîte et le rang « Tchat » apparaissent', async ({ page }) => {
+test('tchat : masqué, rien dans le Plan et la ligne Tchat est là, éteinte ; affiché, la boîte apparaît', async ({ page }) => {
   await open(page);
   await expect(boite(page)).toHaveCount(0);
-  await expect(rangTchat(page)).toHaveCount(0);
+  await expect(rangTchat(page)).toHaveCount(1);
+  await expect(bascule(page)).toHaveAttribute('aria-checked', 'false');
   await bascule(page).click();
   await expect(boite(page)).toBeVisible();
   const g = await boite(page).evaluate((e) => [e.style.left, e.style.top, e.style.width, e.style.height]);
@@ -3799,7 +3798,7 @@ test('tchat : masqué, rien dans le Plan ni dans les calques ; affiché, la boî
 
 test('tchat : affiché au démarrage quand l\'état enregistré le dit, et même géométrie dans chaque scène', async ({ page }) => {
   await open(page, '?tchat=1');
-  await expect(bascule(page)).toHaveAttribute('aria-pressed', 'true');
+  await expect(bascule(page)).toHaveAttribute('aria-checked', 'true');
   await expect(boite(page)).toBeVisible();
   const avant = await boite(page).evaluate((e) => e.getAttribute('style'));
   await sceneBtn(page, 'Jeu').click();
@@ -3856,9 +3855,9 @@ test('tchat : le rang se sélectionne, aucun Supprimer, et Suppr ne retire pas l
   await rangTchat(page).locator('.calque-bouton').click();
   await expect(rangTchat(page)).toHaveAttribute('aria-current', 'true');
   await expect(boite(page)).toHaveAttribute('data-selected', 'true');
+  // Le tchat n'a ni réglage ni Supprimer : sa ligne ne se déplie pas.
   await expect(page.locator('#outil-supprimer')).toBeHidden();
-  await expect(page.locator('#outils-actif')).toBeVisible();
-  await expect(page.locator('#outil-label')).toHaveText('Tchat');
+  await expect(page.locator('#outils-actif')).toBeHidden();
   const avant = (await calls(page, 'save_scene')).length;
   await page.keyboard.press('Delete');
   await expect(boite(page)).toBeVisible();
@@ -3871,12 +3870,13 @@ test('tchat : le rang se sélectionne, aucun Supprimer, et Suppr ne retire pas l
   await expect(page.locator('#cadre .item[data-selected="true"]')).toHaveCount(0);
 });
 
-test('tchat : masquer le tchat retire la boîte et le rang, même sélectionnés', async ({ page }) => {
+test('tchat : masquer le tchat retire la boîte et désélectionne la ligne, qui reste là', async ({ page }) => {
   await open(page, '?tchat=1');
   await rangTchat(page).locator('.calque-bouton').click();
   await bascule(page).click();
   await expect(boite(page)).toHaveCount(0);
-  await expect(rangTchat(page)).toHaveCount(0);
+  await expect(rangTchat(page)).toHaveCount(1);
+  await expect(rangTchat(page)).not.toHaveAttribute('aria-current', 'true');
   await expect(page.locator('#outil-supprimer')).toBeHidden();
 });
 
@@ -4039,7 +4039,7 @@ test('mixeur : les boutons Actif / Coupé ont la géométrie des boutons, la mê
   await open(page);
   await ajouterMusique(page, 0);
   await expect(page.locator('#tranche-musique')).toBeVisible();
-  const ref = await page.locator('#ajouter-bouton').evaluate((e) => {
+  const ref = await page.locator('#ajouter-texte').evaluate((e) => {
     const c = getComputedStyle(e);
     return { famille: c.fontFamily, taille: c.fontSize, graisse: c.fontWeight, etirement: c.fontStretch, variation: c.fontVariationSettings };
   });
@@ -4193,12 +4193,9 @@ test('transition : la ligne Transition est toujours là, juste sous Musique, au 
   expect((await hit(ligneTransition(page).locator('.calque-bouton'))).height).toBeGreaterThanOrEqual(44);
 });
 
-test('transition : la ligne ouvre Aucune, Tuiles, Briques dans la rangée d\'outils ; le choix est enregistré avec la scène et relu', async ({ page }) => {
+test('transition : la pastille de la ligne propose Aucune, Tuiles, Briques ; le choix est enregistré avec la scène et relu', async ({ page }) => {
   await open(page);
-  await ligneTransition(page).locator('.calque-bouton').click();
-  await expect(page.locator('#outils-actif')).toBeVisible();
-  await expect(page.locator('#outil-label')).toHaveText('Transition');
-  await expect(page.locator('#outil-supprimer')).toBeHidden();
+  await expect(page.locator('#outils-actif')).toBeHidden();
   await expect(page.locator('#transition-nom')).toHaveText('Aucune');
   await page.locator('#transition-bouton').click();
   const menu = page.locator('#transition-menu');
@@ -4210,7 +4207,7 @@ test('transition : la ligne ouvre Aucune, Tuiles, Briques dans la rangée d\'out
   expect(saved.name).toBe('Démarrage');
   expect(saved.transition).toBe('briques');
   await expect(ligneTransition(page).locator('.calque-detail')).toHaveText('Briques');
-  await expect(ligneTransition(page)).toHaveAttribute('aria-current', 'true');
+  await expect(ligneTransition(page)).not.toHaveAttribute('aria-current', 'true');
   await expect(page.locator('#transition-bouton')).toContainText('Briques');
   // Relue : une autre scène garde la sienne (Aucune), et en revenant on retrouve Briques.
   await sceneBtn(page, 'Jeu').click();
@@ -4218,7 +4215,6 @@ test('transition : la ligne ouvre Aucune, Tuiles, Briques dans la rangée d\'out
   await sceneBtn(page, 'Démarrage').click();
   await expect(ligneTransition(page).locator('.calque-detail')).toHaveText('Briques');
   // « Aucune » retire le champ du fichier enregistré.
-  await ligneTransition(page).locator('.calque-bouton').click();
   await page.locator('#transition-bouton').click();
   await page.locator('#transition-menu [data-transition=""]').click();
   const sans = await lastSaved(page);
@@ -4229,11 +4225,9 @@ test('transition : la ligne ouvre Aucune, Tuiles, Briques dans la rangée d\'out
 test('transition : une scène peut avoir Tuiles et une autre Briques, sans toucher à la musique ni aux éléments', async ({ page }) => {
   await open(page);
   const avant = await page.locator('#cadre .item').count();
-  await ligneTransition(page).locator('.calque-bouton').click();
   await page.locator('#transition-bouton').click();
   await page.locator('#transition-menu [data-transition="tuiles"]').click();
   await sceneBtn(page, 'Jeu').click();
-  await ligneTransition(page).locator('.calque-bouton').click();
   await page.locator('#transition-bouton').click();
   await page.locator('#transition-menu [data-transition="briques"]').click();
   const saved = await lastSaved(page);
@@ -4362,8 +4356,8 @@ test('image webcam : le bouton Image est à côté de Miroir, seulement pour un 
   const b2 = await docBox(bouton);
   const m2 = await docBox(page.locator('#outil-miroir'));
   expect(Math.abs((b2.x - m2.x) - (b.x - m.x)) + Math.abs((b2.y - m2.y) - (b.y - m.y))).toBeLessThanOrEqual(2);
-  // Ni sur un autre calque, ni sur la ligne Musique.
-  await ligneMusique(page).locator('.calque-bouton').click();
+  // Ni sans sélection (la ligne est repliée), ni sur un autre calque.
+  await page.keyboard.press('Escape');
   await expect(bouton).toBeHidden();
 });
 
@@ -4804,24 +4798,19 @@ test('fiche de scène : un calque masqué disparaît de la vignette et de ses pi
 
 test('fiche de scène : Écran et Webcam s\'ajoutent à toute scène, une seule fois chacun', async ({ page }) => {
   await open(page, '?scene=Pause');
-  await page.getByRole('button', { name: 'Ajouter' }).click();
   await expect(page.locator('#ajouter-ecran')).toBeEnabled();
   await expect(page.locator('#ajouter-webcam')).toBeEnabled();
   await page.locator('#ajouter-ecran').click();
   let saved = await lastSaved(page);
   expect(saved.items.at(-1)!.kind.type).toBe('Screen');
-  await page.getByRole('button', { name: 'Ajouter' }).click();
   await expect(page.locator('#ajouter-ecran')).toBeDisabled();
   await page.locator('#ajouter-webcam').click();
   saved = await lastSaved(page);
   expect(saved.items.at(-1)!.kind.type).toBe('Webcam');
   expect(saved.items.at(-1)!.transform.w).toBeLessThan(1);
-  await page.getByRole('button', { name: 'Ajouter' }).click();
   await expect(page.locator('#ajouter-webcam')).toBeDisabled();
-  await page.keyboard.press('Escape');
-  // La scène Jeu a déjà un Écran : l'entrée est grisée, Webcam possible.
+  // La scène Jeu a déjà un Écran : la pastille est grisée, Webcam possible.
   await sceneBtn(page, 'Jeu').click();
-  await page.getByRole('button', { name: 'Ajouter' }).click();
   await expect(page.locator('#ajouter-ecran')).toBeDisabled();
   await expect(page.locator('#ajouter-webcam')).toBeEnabled();
 });
@@ -4838,5 +4827,315 @@ test('fiche de scène : captures de l\'en-tête, des interrupteurs et du menu (P
     await page.screenshot({ path: `${shots}/fiche-scene-menu-${nom}.png` });
     await page.keyboard.press('Escape');
     await expect(page.locator('#fiche-menu')).toBeHidden();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Fiche de scène (tranche 2a) : lignes qui se déplient sur place, pastilles, ajout en bas, tchat et musique en interrupteur
+
+const lignes = (page: Page) => page.locator('#calques > li');
+const ligneDe = (page: Page, nom: string | RegExp) => page.locator('#calques > li', { has: page.locator('.calque-bouton', { hasText: nom }) });
+const ajoutBarre = (page: Page) => page.locator('#ajouter');
+
+test('fiche dépliable : plus de rangée d\'outils, de menu Ajouter dans l\'en-tête ni de bouton Tchat dans le Résultat', async ({ page }) => {
+  await open(page);
+  await expect(page.locator('.outils')).toHaveCount(0);
+  await expect(page.locator('#outils-aide')).toHaveCount(0);
+  await expect(page.locator('#ajouter-bouton')).toHaveCount(0);
+  await expect(page.locator('#ajouter-menu')).toHaveCount(0);
+  await expect(page.locator('#tchat-bascule')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Afficher le tchat|Masquer le tchat/ })).toHaveCount(0);
+});
+
+test('fiche dépliable : Tchat, Musique et Transition sont les trois premières lignes, au même rang, à la même place et à la même hauteur dans les six scènes @paysage', async ({ page }, info) => {
+  await open(page);
+  const hauteur = info.project.name === 'main-desktop' ? 42 : 44;
+  let repere: number[] | null = null;
+  for (const nom of SCENES) {
+    await sceneBtn(page, nom).click();
+    await expect(page.locator('#fiche-nom')).toHaveText(nom);
+    await expect(lignes(page).nth(0)).toHaveClass(/calque-tchat/);
+    await expect(lignes(page).nth(1)).toHaveClass(/calque-musique/);
+    await expect(lignes(page).nth(2)).toHaveClass(/calque-transition/);
+    const titre = await docBox(page.locator('#fiche-entete'));
+    const ys: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      const b = await docBox(lignes(page).nth(i));
+      ys.push(Math.round(b.y - titre.y));
+      expect(b.height, `${nom} : ligne ${i}`).toBe(hauteur);
+    }
+    repere ??= ys;
+    expect(ys, `${nom} : mêmes places`).toEqual(repere);
+    // Chaque ligne a son icône, son nom, et une place d'interrupteur (vide pour la transition).
+    for (let i = 0; i < 3; i++) await expect(lignes(page).nth(i).locator('.calque-icone svg')).toHaveCount(1);
+    await expect(lignes(page).nth(0).locator('.calque-interrupteur')).toHaveCount(1);
+    await expect(lignes(page).nth(1).locator('.calque-interrupteur')).toHaveCount(1);
+    await expect(lignes(page).nth(2).locator('.calque-interrupteur')).toHaveCount(0);
+  }
+});
+
+test('fiche dépliable : une seule ligne dépliée à la fois, avec un chevron qui tourne, dans les deux sens avec la sélection du Plan', async ({ page }) => {
+  await open(page);
+  const bouton = (nom: string) => ligneDe(page, nom).locator('.calque-bouton');
+  await expect(page.locator('#calques > li[data-ouvert="true"]')).toHaveCount(0);
+  await expect(bouton('Compte à rebours')).toHaveAttribute('aria-expanded', 'false');
+  const hauteurRepliee = (await docBox(ligneDe(page, 'Compte à rebours').locator('.calque-ligne'))).height;
+  await bouton('Compte à rebours').click();
+  await expect(bouton('Compte à rebours')).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('#cadre .item[data-kind="countdown"]')).toHaveAttribute('data-selected', 'true');
+  await expect(page.locator('#calques > li[data-ouvert="true"]')).toHaveCount(1);
+  // Le chevron a tourné et la ligne garde sa hauteur ; le liseré d'accent entoure la ligne dépliée.
+  await settled(ligneDe(page, 'Compte à rebours'));
+  expect(await bouton('Compte à rebours').locator('.encoche').evaluate((e) => getComputedStyle(e).rotate)).toBe('180deg');
+  expect((await docBox(ligneDe(page, 'Compte à rebours').locator('.calque-ligne'))).height).toBe(hauteurRepliee);
+  await expect(ligneDe(page, 'Compte à rebours')).toHaveCSS('box-shadow', /rgba\(169, 139, 255, 0\.5\) 0px 0px 0px 1px inset/);
+  // Les réglages sont dans la ligne dépliée, sous son nom.
+  const l = ligneDe(page, 'Compte à rebours');
+  await expect(l.locator('#outil-champ')).toBeVisible();
+  await expect(l.locator('#outil-supprimer')).toBeVisible();
+  const nom = await docBox(l.locator('.calque-ligne'));
+  const champ = await docBox(l.locator('#outil-champ'));
+  expect(champ.y).toBeGreaterThanOrEqual(nom.y + nom.height - 1);
+  // Choisir une autre ligne replie la première : une seule à la fois.
+  await bouton('Fond').click();
+  await expect(page.locator('#calques > li[data-ouvert="true"]')).toHaveCount(1);
+  await expect(bouton('Compte à rebours')).toHaveAttribute('aria-expanded', 'false');
+  await expect(ligneDe(page, 'Fond').locator('#outil-supprimer')).toBeVisible();
+  await expect(page.locator('#outil-champ')).toBeHidden();
+  // Du Plan vers la liste.
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#calques > li[data-ouvert="true"]')).toHaveCount(0);
+  await selectItem(page, 'countdown');
+  await expect(ligneDe(page, 'Compte à rebours')).toHaveAttribute('data-ouvert', 'true');
+  await expect(bouton('Compte à rebours')).toHaveAttribute('aria-expanded', 'true');
+  // Un second appui sur la ligne dépliée la replie et désélectionne.
+  await bouton('Compte à rebours').click();
+  await expect(page.locator('#calques > li[data-ouvert="true"]')).toHaveCount(0);
+  await expect(page.locator('#cadre .item[data-selected="true"]')).toHaveCount(0);
+  // Le panneau n'est jamais dupliqué.
+  await expect(page.locator('#outils-actif')).toHaveCount(1);
+  await expect(page.locator('#outil-champ')).toHaveCount(1);
+});
+
+test('fiche dépliable : chaque type de calque déplie ses propres réglages, sans doublon', async ({ page }) => {
+  await open(page);
+  const ouvre = async (nom: string | RegExp) => {
+    await ligneDe(page, nom).locator('.calque-bouton').click();
+    return ligneDe(page, nom);
+  };
+  // Texte : le champ et Supprimer.
+  let l = await ouvre('Bienvenue');
+  await expect(l.locator('#outil-champ')).toBeVisible();
+  await expect(l.locator('#outil-champ')).toHaveValue('Bienvenue');
+  await expect(l.locator('#outil-supprimer')).toBeVisible();
+  await expect(l.locator('#outil-miroir')).toBeHidden();
+  await expect(l.locator('#image-bouton')).toBeHidden();
+  // Compte à rebours : les minutes.
+  l = await ouvre('Compte à rebours');
+  await expect(l.locator('#outil-champ')).toHaveValue('5');
+  await expect(page.locator('#outil-label')).toHaveText('Durée en minutes');
+  // Fond : Supprimer seulement (le thème est dans la pastille).
+  l = await ouvre('Fond');
+  await expect(l.locator('#outil-champ')).toBeHidden();
+  await expect(l.locator('#outil-supprimer')).toBeVisible();
+  // Webcam : Miroir, Image (avec son panneau à trois curseurs) et Supprimer.
+  await sceneBtn(page, 'Jeu + Webcam').click();
+  l = await ouvre('Webcam');
+  await expect(l.locator('#outil-miroir')).toBeVisible();
+  await expect(l.locator('#image-bouton')).toBeVisible();
+  await expect(l.locator('#outil-supprimer')).toBeVisible();
+  await l.locator('#image-bouton').click();
+  await expect(page.locator('#image-panneau')).toBeVisible();
+  await expect(page.locator('#image-panneau input[type="range"]')).toHaveCount(3);
+  // Le panneau flottant est entièrement visible dans la fenêtre, collé à son bouton.
+  const vp = page.viewportSize()!;
+  const p = await docBox(page.locator('#image-panneau'));
+  const b = await docBox(l.locator('#image-bouton'));
+  expect(p.x).toBeGreaterThanOrEqual(0);
+  expect(p.x + p.width).toBeLessThanOrEqual(vp.width);
+  expect(Math.abs((p.y + p.height) - b.y) < 16 || Math.abs(p.y - (b.y + b.height)) < 16).toBe(true);
+  await page.keyboard.press('Escape');
+  // Écran : Supprimer seulement.
+  await sceneBtn(page, 'Jeu').click();
+  l = await ouvre('Écran');
+  await expect(l.locator('#outil-supprimer')).toBeVisible();
+  await expect(l.locator('#outil-champ')).toBeHidden();
+});
+
+test('fiche dépliable : les pastilles Musique, Transition, Thème du fond et durée se règlent sans déplier la ligne', async ({ page }) => {
+  await open(page);
+  // Transition : Aucune, Tuiles, Briques.
+  await page.locator('#transition-bouton').click();
+  await expect(page.locator('#transition-menu')).toBeVisible();
+  await page.locator('#transition-menu [data-transition="briques"]').click();
+  await expect(ligneDe(page, /^Transition$/).locator('.calque-detail')).toHaveText('Briques');
+  expect((await lastSaved(page)).transition).toBe('briques');
+  // Musique : un fichier du dossier.
+  await page.locator('#musique-bouton').click();
+  await page.locator('#musique-menu [data-fichier]').first().click();
+  await expect(ligneDe(page, /^Musique$/).locator('.calque-detail')).not.toHaveText('Aucune');
+  expect((await lastSaved(page)).items.some((i) => i.kind.type === 'Music')).toBe(true);
+  // Thème du fond.
+  await page.locator('#theme-bouton').click();
+  await expect(page.locator('#theme-menu')).toBeVisible();
+  await page.locator('#theme-menu [data-theme]').nth(1).click();
+  await expect(ligneDe(page, 'Fond').locator('.calque-detail')).not.toHaveText('Nocturne');
+  // Durée du compte à rebours.
+  await ligneDe(page, 'Compte à rebours').locator('.pastille-duree').click();
+  await page.locator('.duree-menu [data-minutes="10"]').click();
+  await expect(ligneDe(page, 'Compte à rebours').locator('.calque-detail')).toHaveText('10 min');
+  const saved = await lastSaved(page);
+  expect(saved.items.find((i) => i.kind.type === 'Countdown')!.kind.durationSecs).toBe(600);
+  // Aucune ligne n'a été dépliée pour autant.
+  await expect(page.locator('#calques > li[data-ouvert="true"]')).toHaveCount(0);
+  await expect(page.locator('#calques > li[aria-current="true"]')).toHaveCount(0);
+  // Chaque pastille porte une encoche et une zone de 44 px.
+  for (const id of ['#transition-bouton', '#musique-bouton', '#theme-bouton']) {
+    await expect(page.locator(`${id} > .encoche`)).toHaveCount(1);
+    expect((await hit(page.locator(id))).height).toBeGreaterThanOrEqual(43.9);
+  }
+});
+
+test('fiche dépliable : un menu de pastille reste dans la fenêtre, avec son encoche, et se ferme avec Échap, sans rien désélectionner', async ({ page }) => {
+  await open(page);
+  const vp = page.viewportSize()!;
+  for (const [bouton, menu] of [['#transition-bouton', '#transition-menu'], ['#musique-bouton', '#musique-menu'], ['#theme-bouton', '#theme-menu']] as const) {
+    await page.locator(bouton).click();
+    await expect(page.locator(menu)).toBeVisible();
+    const p = await docBox(page.locator(menu));
+    expect(p.x, menu).toBeGreaterThanOrEqual(0);
+    expect(p.x + p.width, menu).toBeLessThanOrEqual(vp.width);
+    expect(p.y, menu).toBeGreaterThanOrEqual(0);
+    expect(p.y + p.height, menu).toBeLessThanOrEqual(await page.evaluate(() => document.documentElement.scrollHeight));
+    await expect(page.locator(menu)).toHaveAttribute('data-sens', /bas|haut/);
+    await page.keyboard.press('Escape');
+    await expect(page.locator(menu)).toBeHidden();
+  }
+});
+
+test('fiche dépliable : la ligne Tchat porte l\'interrupteur du tchat (plus de bouton dans le Résultat) et reste à sa place', async ({ page }) => {
+  await open(page);
+  const tchat = lignes(page).nth(0);
+  await expect(tchat.locator('.calque-detail')).toHaveText('toutes les scènes');
+  const sw = tchat.locator('.calque-interrupteur');
+  await expect(sw).toHaveAttribute('aria-checked', 'false');
+  const avant = await docBox(tchat);
+  await sw.click();
+  await expect(sw).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('#cadre .tchat-boite')).toHaveCount(1);
+  expect((await chatCalls(page)).at(-1)!.args.layer.shown).toBe(true);
+  expect(await docBox(tchat)).toEqual(avant);
+  await expect(sceneBtn(page, 'Jeu').locator('[data-picto="tchat"]')).toHaveCount(1);
+  // Cliquer le nom sélectionne la boîte du Plan, et inversement.
+  await tchat.locator('.calque-bouton').click();
+  await expect(page.locator('#cadre .tchat-boite')).toHaveAttribute('data-selected', 'true');
+  await expect(tchat).toHaveAttribute('aria-current', 'true');
+  await sw.click();
+  await expect(sw).toHaveAttribute('aria-checked', 'false');
+  await expect(page.locator('#cadre .tchat-boite')).toHaveCount(0);
+  await expect(tchat).not.toHaveAttribute('aria-current', 'true');
+  expect((await chatCalls(page)).at(-1)!.args.layer.shown).toBe(false);
+});
+
+test('fiche dépliable : la ligne Musique a toujours son interrupteur, inactif tant qu\'il n\'y a pas de fichier', async ({ page }) => {
+  await open(page);
+  const sw = ligneDe(page, /^Musique$/).locator('.calque-interrupteur');
+  await expect(sw).toHaveAttribute('aria-disabled', 'true');
+  await expect(sw).toHaveAttribute('aria-checked', 'false');
+  await sw.click({ force: true });
+  expect((await calls(page, 'save_scene')).length).toBe(0);
+  await page.locator('#musique-bouton').click();
+  await page.locator('#musique-menu [data-fichier]').first().click();
+  await expect(sw).not.toHaveAttribute('aria-disabled', 'true');
+  await expect(sw).toHaveAttribute('aria-checked', 'true');
+  await sw.click();
+  await expect(sw).toHaveAttribute('aria-checked', 'false');
+  const saved = await lastSaved(page) as unknown as { items: { kind: { type: string }; visible?: boolean }[] };
+  expect(saved.items.find((i) => i.kind.type === 'Music')!.visible).toBe(false);
+});
+
+test('fiche dépliable : l\'ajout est en bas de la liste, en pastilles ; Fond n\'y figure que si la scène n\'en a pas ; le calque ajouté se déplie', async ({ page }) => {
+  await open(page, '?scene=Pause');
+  const bas = await docBox(ajoutBarre(page));
+  const liste = await docBox(page.locator('#calques'));
+  expect(bas.y).toBeGreaterThanOrEqual(liste.y + liste.height - 1);
+  const noms = ajoutBarre(page).locator('button:visible');
+  // La scène Pause a déjà son Fond : il ne s'y offre pas.
+  await expect(noms).toHaveText(['Écran', 'Webcam', 'Texte', 'Compte à rebours']);
+  for (const b of await ajoutBarre(page).locator('button:visible').all()) expect((await hit(b)).height).toBeGreaterThanOrEqual(43.9);
+  // Texte : le calque est ajouté, sélectionné et déplié, avec son champ.
+  const avant = (await lastSaved(page).catch(() => null))?.items.length ?? (await lastSavedOrScene(page)).items.length;
+  await page.locator('#ajouter-texte').click();
+  const saved = await lastSaved(page);
+  expect(saved.items).toHaveLength(avant + 1);
+  expect(saved.items.at(-1)!.kind.type).toBe('Text');
+  await expect(page.locator('#calques > li[data-ouvert="true"] #outil-champ')).toBeVisible();
+  // Écran, Webcam : une fois chacun (la pastille est grisée ensuite).
+  await page.locator('#ajouter-ecran').click();
+  await expect(page.locator('#ajouter-ecran')).toBeDisabled();
+  await page.locator('#ajouter-webcam').click();
+  await expect(page.locator('#ajouter-webcam')).toBeDisabled();
+  // Compte à rebours.
+  await page.locator('#ajouter-chrono').click();
+  expect((await lastSaved(page)).items.at(-1)!.kind.type).toBe('Countdown');
+  // Fond : la scène Pause en a un ; supprimé, il se propose, et se rajoute en bas de l'empilement.
+  await expect(page.locator('#ajouter-fond')).toBeHidden();
+  await ligneDe(page, 'Fond').locator('.calque-bouton').click();
+  await ligneDe(page, 'Fond').locator('#outil-supprimer').click();
+  await expect(page.locator('#ajouter-fond')).toBeVisible();
+  await page.locator('#ajouter-fond').click();
+  const refait = await lastSaved(page);
+  expect(refait.items[0]!.kind.type).toBe('Background');
+  await expect(page.locator('#ajouter-fond')).toBeHidden();
+  // La scène Jeu n'a pas de fond : la pastille y est.
+  await sceneBtn(page, 'Jeu').click();
+  await expect(page.locator('#ajouter-fond')).toBeVisible();
+});
+
+test('fiche dépliable : la barre d\'ajout garde la même hauteur avec ou sans Fond', async ({ page }) => {
+  await open(page);
+  const hauteurs = new Set<number>();
+  for (const nom of SCENES) {
+    await sceneBtn(page, nom).click();
+    hauteurs.add(Math.round((await docBox(ajoutBarre(page))).height));
+  }
+  expect(hauteurs.size).toBe(1);
+});
+
+test('fiche dépliable : aucun débordement à la largeur minimale, ligne dépliée et menu ouvert', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  await sceneBtn(page, 'Jeu + Webcam').click();
+  await ligneDe(page, 'Webcam').locator('.calque-bouton').click();
+  await ligneDe(page, 'Webcam').locator('#image-bouton').click();
+  await expect(page.locator('#image-panneau')).toBeVisible();
+  const p = await docBox(page.locator('#image-panneau'));
+  expect(p.x).toBeGreaterThanOrEqual(0);
+  expect(p.x + p.width).toBeLessThanOrEqual(390);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.keyboard.press('Escape');
+  for (const l of await lignes(page).all()) {
+    const b = await docBox(l);
+    expect(b.x + b.width).toBeLessThanOrEqual(390);
+  }
+});
+
+test('fiche dépliable : captures de la fiche dépliée (PC, iPad portrait et paysage, iPhone)', async ({ page }) => {
+  await open(page);
+  for (const [nom, w, h] of [['pc', 1440, 900], ['ipad-portrait', 820, 1180], ['ipad-paysage', 1180, 820], ['iphone', 390, 844]] as const) {
+    await page.setViewportSize({ width: w, height: h });
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    await sceneBtn(page, 'Jeu + Webcam').click();
+    await ligneDe(page, 'Webcam').locator('.calque-bouton').click();
+    await ligneDe(page, 'Webcam').locator('#image-bouton').click();
+    await expect(page.locator('#image-panneau')).toBeVisible();
+    await settled(page.locator('.calques-zone'));
+    await page.screenshot({ path: `${shots}/fiche-scene-depliee-image-${nom}.png` });
+    await page.keyboard.press('Escape');
+    await sceneBtn(page, 'Pause').click();
+    await ligneDe(page, 'Compte à rebours').locator('.calque-bouton').click();
+    await settled(page.locator('.calques-zone'));
+    await page.locator('.calques-zone').screenshot({ path: `${shots}/fiche-scene-depliee-${nom}.png` });
+    await page.keyboard.press('Escape');
   }
 });

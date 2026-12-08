@@ -98,15 +98,6 @@
         <section id="vue-plan" class="vue" aria-labelledby="plan-titre">
           <div class="vue-entete">
             <h2 id="plan-titre" class="rubrique">Plan</h2>
-            <div class="ancre">
-              <button id="ajouter-bouton" class="btn" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="ajouter-menu"><span>Ajouter</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
-              <div id="ajouter-menu" class="popover" hidden>
-                <button id="ajouter-ecran" class="btn" data-variant="discret" type="button"><span>Écran</span></button>
-                <button id="ajouter-webcam" class="btn" data-variant="discret" type="button"><span>Webcam</span></button>
-                <button id="ajouter-texte" class="btn" data-variant="discret" type="button"><span>Texte</span></button>
-                <button id="ajouter-chrono" class="btn" data-variant="discret" type="button"><span>Compte à rebours</span></button>
-              </div>
-            </div>
           </div>
           <div id="scene-zone" class="scene-zone">
             <div id="cadre" class="cadre" role="group" aria-label="Plan de la scène"></div>
@@ -128,31 +119,41 @@
             </div>
             <h3 id="calques-titre" class="rubrique">Calques</h3>
             <ul id="calques" class="calques" aria-labelledby="calques-titre"></ul>
+            <div id="ajouter" class="ajouter" role="group" aria-label="Ajouter un calque">
+              <button id="ajouter-ecran" class="btn" data-variant="secondaire" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Écran</span></button>
+              <button id="ajouter-webcam" class="btn" data-variant="secondaire" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Webcam</span></button>
+              <button id="ajouter-texte" class="btn" data-variant="secondaire" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Texte</span></button>
+              <button id="ajouter-chrono" class="btn" data-variant="secondaire" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Compte à rebours</span></button>
+              <button id="ajouter-fond" class="btn" data-variant="secondaire" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Fond</span></button>
+            </div>
           </div>
-          <div class="outils">
-            <p id="outils-aide" class="aide">Choisissez un calque ou touchez un élément pour le déplacer ou le modifier.</p>
+          <!-- Réserve : les réglages d'un calque et les pastilles vivent ici tant qu'aucune ligne ne les accueille ; renderCalques et syncCalques les posent dans leur ligne. -->
+          <div id="reserve" class="reserve" hidden>
             <div id="outils-actif" class="outils-actif" hidden>
               <label id="outil-label" class="outil-label" for="outil-champ"></label>
               <input id="outil-champ" class="champ" type="text" autocomplete="off" spellcheck="false" maxlength="200">
               <button id="outil-miroir" class="btn" data-variant="discret" type="button" aria-pressed="false" hidden><span>Miroir</span></button>
               <div id="image-ancre" class="ancre" hidden>
                 <button id="image-bouton" class="btn" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="image-panneau"><span>Image</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
-                <div id="image-panneau" class="popover" role="group" aria-label="Image de la webcam" hidden></div>
-              </div>
-              <div id="theme-ancre" class="ancre" hidden>
-                <button id="theme-bouton" class="btn" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="theme-menu"><span>Thème : <span id="theme-nom">Nocturne</span></span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
-                <div id="theme-menu" class="popover" role="listbox" aria-label="Choix du thème" hidden></div>
-              </div>
-              <div id="musique-ancre" class="ancre" hidden>
-                <button id="musique-bouton" class="btn" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="musique-menu"><span>Fichier : <span id="musique-nom"></span></span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
-                <div id="musique-menu" class="popover" role="listbox" aria-label="Choix du fichier de musique" hidden></div>
-              </div>
-              <div id="transition-ancre" class="ancre" hidden>
-                <button id="transition-bouton" class="btn" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="transition-menu"><span>Transition : <span id="transition-nom">Aucune</span></span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
-                <div id="transition-menu" class="popover" role="listbox" aria-label="Choix de la transition" hidden></div>
               </div>
               <button id="outil-supprimer" class="btn" data-variant="discret" type="button"><span>Supprimer</span></button>
             </div>
+            <div id="theme-ancre" class="ancre ancre-pastille">
+              <button id="theme-bouton" class="btn pastille-bouton" data-variant="secondaire" type="button" aria-label="Thème du fond" aria-expanded="false" aria-controls="theme-menu"><span id="theme-nom" class="calque-detail">Nocturne</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+            </div>
+            <div id="musique-ancre" class="ancre ancre-pastille">
+              <button id="musique-bouton" class="btn pastille-bouton" data-variant="secondaire" type="button" aria-label="Fichier de la musique" aria-expanded="false" aria-controls="musique-menu"><span id="musique-nom" class="calque-detail">Aucune</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+            </div>
+            <div id="transition-ancre" class="ancre ancre-pastille">
+              <button id="transition-bouton" class="btn pastille-bouton" data-variant="secondaire" type="button" aria-label="Transition de la scène" aria-expanded="false" aria-controls="transition-menu"><span id="transition-nom" class="calque-detail">Aucune</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+            </div>
+          </div>
+          <!-- Menus des pastilles : hors de la liste (qui défile), placés sous ou sur leur bouton à l'ouverture. -->
+          <div id="couche-menus" class="couche-menus">
+            <div id="image-panneau" class="popover" role="group" aria-label="Image de la webcam" hidden></div>
+            <div id="theme-menu" class="popover" role="listbox" aria-label="Choix du thème" hidden></div>
+            <div id="musique-menu" class="popover" role="listbox" aria-label="Choix du fichier de musique" hidden></div>
+            <div id="transition-menu" class="popover" role="listbox" aria-label="Choix de la transition" hidden></div>
           </div>
         </section>
         <button id="separateur" class="separateur" type="button" aria-label="Redimensionner le plan et le résultat. Double-clic : parts égales"><span aria-hidden="true"></span></button>
@@ -160,7 +161,6 @@
           <div class="vue-entete">
             <h2 id="resultat-titre" class="rubrique">Résultat</h2>
             <div class="vue-actions">
-              <button id="tchat-bascule" class="btn" data-variant="discret" type="button" aria-pressed="false"><span>Afficher le tchat</span></button>
               <button id="resultat-detacher" class="btn" data-variant="discret" type="button"><span>Détacher</span></button>
             </div>
           </div>

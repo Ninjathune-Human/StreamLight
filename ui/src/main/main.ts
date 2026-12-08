@@ -71,18 +71,12 @@ function main(): void {
   // Tchat à l'antenne : état commun à toutes les scènes (boîte dans le Plan, rang dans les calques).
   let chat: ChatLayer = { ...DEFAULT_CHAT_LAYER };
   let chatSelected = false;
-  /** Nom de la scène dont la ligne « Musique » (sans fichier : « Aucune ») est sélectionnée dans les calques. */
-  let musicRow: string | null = null;
-  /** Ligne « Transition » sélectionnée (nom de la scène où elle l'a été) : propre à l'interface, comme la ligne Musique vide. */
-  let transitionRow: string | null = null;
-  const transitionRowActive = (): boolean => transitionRow !== null && transitionRow === currentScene(state)?.name && state.selected === null && !chatSelected;
   const TRANSITIONS: { id: string | null; name: string }[] = [
     { id: null, name: 'Aucune' },
     { id: 'tuiles', name: 'Tuiles' },
     { id: 'briques', name: 'Briques' },
   ];
   const transitionNom = (id: string | undefined): string => TRANSITIONS.find((t) => t.id === (id ?? null))?.name ?? 'Aucune';
-  const musicRowActive = (): boolean => musicRow !== null && musicRow === currentScene(state)?.name && state.selected === null && !chatSelected;
 
   const app = $('app');
   const scenesNav = $('scenes');
@@ -169,6 +163,18 @@ function main(): void {
     ['path', { d: 'M9 18V5l11-2v13' }],
     ['circle', { cx: '6.5', cy: '18', r: '2.5' }],
     ['circle', { cx: '17.5', cy: '16', r: '2.5' }],
+  ];
+  const TEXTE: Forme[] = [['path', { d: 'M5 6.5V5h14v1.5M12 5v14M9 19h6' }]];
+  const FOND: Forme[] = [
+    ['rect', { x: '3', y: '4.5', width: '18', height: '15', rx: '2' }],
+    ['circle', { cx: '8.5', cy: '9.5', r: '1.6' }],
+    ['path', { d: 'M3.5 17l5-4.5 4 3.5 3-2.5 5 4' }],
+  ];
+  const TRANSITION: Forme[] = [
+    ['rect', { x: '4', y: '4', width: '7', height: '7', rx: '1.2' }],
+    ['rect', { x: '13', y: '4', width: '7', height: '7', rx: '1.2' }],
+    ['rect', { x: '4', y: '13', width: '7', height: '7', rx: '1.2' }],
+    ['rect', { x: '13', y: '13', width: '7', height: '7', rx: '1.2' }],
   ];
   function pictogramme(formes: Forme[]): SVGSVGElement {
     const svg = document.createElementNS(NS_SVG, 'svg');
@@ -470,8 +476,6 @@ function main(): void {
     if (name === state.current && backendHasScene) return;
     abortDrag();
     flushText();
-    musicRow = null;
-    transitionRow = null;
     scenePicked = true;
     sceneChoice += 1;
     const choice = sceneChoice;
@@ -578,106 +582,302 @@ function main(): void {
     }
   }
 
-  // Calques : une liste sous le Plan, le plus haut de l'empilement en premier ; cliquer un rang sélectionne l'élément.
+  // Calques : la fiche de la scène. Tchat, Musique et Transition d'abord (toujours là, au même rang), puis un rang par calque,
+  // le plus haut de l'empilement en premier. Choisir un rang le déplie sur place et sélectionne l'élément du Plan, et inversement.
   const calquesListe = $('calques');
+  const reserve = $('reserve');
+  const coucheMenus = $('couche-menus');
 
-  function detailDe(it: SceneItem): string {
+  function iconeDe(it: SceneItem): Forme[] {
     switch (it.kind.type) {
-      case 'Screen': return 'Écran';
-      case 'Webcam': return 'Webcam';
-      case 'Text': return 'Texte';
-      case 'Countdown': return `${minutesFromSeconds(it.kind.durationSecs)} min`;
-      case 'Background': {
-        const theme = it.kind.theme;
-        return themes.find((t) => t.id === theme)?.name ?? theme;
-      }
-      case 'Music': return it.kind.file;
+      case 'Screen': return MONITEUR;
+      case 'Webcam': return PERSONNE;
+      case 'Text': return TEXTE;
+      case 'Countdown': return CHRONO;
+      case 'Background': return FOND;
+      case 'Music': return NOTE;
     }
   }
 
+  const CHEVRON = (): SVGSVGElement => {
+    const svg = document.createElementNS(NS_SVG, 'svg');
+    svg.setAttribute('class', 'encoche');
+    svg.setAttribute('viewBox', '0 0 20 20');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS(NS_SVG, 'path');
+    path.setAttribute('d', 'M5 8l5 5 5-5');
+    svg.append(path);
+    return svg;
+  };
+
+  interface LigneSpec {
+    /** Classe(s) du rang et clé stable pour retrouver le focus après un nouveau dessin. */
+    classe: string;
+    cle: string;
+    icone: Forme[];
+    nom: string;
+    libelle: string;
+    /** Le rang se déplie (le calque a des réglages) ; sinon il ne fait que se surligner. */
+    depliable: boolean;
+    /** Le nom est un bouton qui choisit le rang ; sinon c'est une simple étiquette (la pastille porte l'action). */
+    bouton: boolean;
+    onChoisir?: () => void;
+    index?: number;
+    detail?: string;
+    pastille?: HTMLElement;
+    /** `null` : une place vide, pour que les rangs sans interrupteur gardent la même largeur. */
+    interrupteur: HTMLElement | null;
+    masque?: boolean;
+  }
+
+  function ligne(spec: LigneSpec): HTMLLIElement {
+    const li = el('li', `calque ${spec.classe}`);
+    li.dataset.cle = spec.cle;
+    if (spec.index !== undefined) li.dataset.index = String(spec.index);
+    li.dataset.depliable = String(spec.depliable);
+    li.dataset.ouvert = 'false';
+    if (spec.masque) li.dataset.masque = 'true';
+    const rang = el('div', 'calque-ligne');
+    const icone = el('span', 'calque-icone');
+    icone.append(pictogramme(spec.icone));
+    let nom: HTMLElement;
+    if (spec.bouton) {
+      const b = el('button', 'calque-bouton');
+      b.type = 'button';
+      b.setAttribute('aria-label', spec.libelle);
+      if (spec.depliable) b.setAttribute('aria-expanded', 'false');
+      b.append(el('span', 'calque-nom', spec.nom));
+      if (spec.depliable) b.append(CHEVRON());
+      b.addEventListener('click', () => spec.onChoisir?.());
+      nom = b;
+    } else {
+      nom = el('span', 'calque-bouton calque-etiquette');
+      nom.append(el('span', 'calque-nom', spec.nom));
+    }
+    rang.append(icone, nom);
+    if (spec.detail !== undefined) rang.append(el('span', 'calque-detail', spec.detail));
+    if (spec.pastille) rang.append(spec.pastille);
+    rang.append(spec.interrupteur ?? el('span', 'calque-interrupteur-vide'));
+    li.append(rang);
+    if (spec.depliable) {
+      const panneau = el('div', 'calque-panneau');
+      panneau.hidden = true;
+      li.append(panneau);
+    }
+    return li;
+  }
+
+  /** Texte du rang d'un calque. */
+  function nomDe(it: SceneItem): string {
+    return it.kind.type === 'Text' ? (it.kind.text.trim() === '' ? 'Texte vide' : it.kind.text) : itemLabel(it);
+  }
+
+  /** Durées proposées par la pastille d'un compte à rebours (la durée courante y figure toujours). */
+  const DUREES_MINUTES = [1, 2, 3, 5, 10, 15, 20, 30];
+  const dureeMenus: Menu[] = [];
+
+  function pastilleDuree(i: number, it: SceneItem & { kind: { type: 'Countdown'; durationSecs: number } }): HTMLElement {
+    const minutes = minutesFromSeconds(it.kind.durationSecs);
+    const ancre = el('div', 'ancre ancre-pastille');
+    const b = el('button', 'btn pastille-bouton pastille-duree');
+    b.type = 'button';
+    b.dataset.variant = 'secondaire';
+    b.setAttribute('aria-label', `Durée du compte à rebours : ${minutes} min`);
+    b.setAttribute('aria-expanded', 'false');
+    b.append(el('span', 'calque-detail', `${minutes} min`), CHEVRON());
+    ancre.append(b);
+    const panneau = el('div', 'popover duree-menu');
+    panneau.setAttribute('role', 'listbox');
+    panneau.setAttribute('aria-label', 'Choix de la durée');
+    panneau.hidden = true;
+    coucheMenus.append(panneau);
+    const m: Menu = { button: b, panel: panneau, flottant: true };
+    m.onOpen = () => {
+      const durees = DUREES_MINUTES.includes(minutes) ? DUREES_MINUTES : [...DUREES_MINUTES, minutes].sort((x, y) => x - y);
+      panneau.replaceChildren(...durees.map((d) => {
+        const o = el('button', 'btn');
+        o.type = 'button';
+        o.dataset.variant = 'discret';
+        o.dataset.minutes = String(d);
+        o.setAttribute('role', 'option');
+        o.setAttribute('aria-selected', String(d === minutes));
+        o.append(el('span', '', `${d} min`));
+        o.addEventListener('click', () => {
+          closeMenu(m);
+          dispatch({ type: 'setCountdown', index: i, durationSecs: secondsFromMinutes(d) });
+          const e = itemAt(i);
+          const now = currentScene(state)?.items[i];
+          if (e && now) paintContent(e, now);
+          renderCalques();
+          calquesListe.querySelector<HTMLElement>(`li[data-index="${i}"] .pastille-duree`)?.focus();
+          persist();
+        });
+        return o;
+      }));
+      placer(m);
+    };
+    b.addEventListener('click', () => toggle(m));
+    menus.push(m);
+    dureeMenus.push(m);
+    return ancre;
+  }
+
+  /** Cherche le calque de ce type dans la scène courante. */
+  const indexDe = (type: SceneItem['kind']['type']): number => (currentScene(state)?.items ?? []).findIndex((it) => it.kind.type === type);
+
   function renderCalques(): void {
+    // Le focus survit au nouveau dessin : on retient la ligne (sa clé) et la partie touchée.
     const actif = document.activeElement;
-    const focus = actif instanceof HTMLElement && calquesListe.contains(actif) ? Number(actif.closest<HTMLElement>('li')?.dataset.index ?? -1) : -1;
-    const focusInterrupteur = actif instanceof HTMLElement && actif.classList.contains('calque-interrupteur');
+    let focus: { cle: string; part: string; el: HTMLElement } | null = null;
+    if (actif instanceof HTMLElement && calquesListe.contains(actif) && !outilsActif.contains(actif)) {
+      const part = actif.classList.contains('calque-interrupteur') ? '.calque-interrupteur' : actif.classList.contains('pastille-bouton') ? '.pastille-bouton' : '.calque-bouton';
+      focus = { cle: actif.closest<HTMLElement>('li')?.dataset.cle ?? '', part, el: actif };
+    }
+    // Les pastilles et les réglages retournent à la réserve avant que la liste soit vidée, et les menus de durée sont renouvelés.
+    for (const m of dureeMenus.splice(0)) {
+      closeMenu(m);
+      m.panel.remove();
+      menus.splice(menus.indexOf(m), 1);
+    }
+    for (const a of [outilsActif, $('theme-ancre'), $('musique-ancre'), $('transition-ancre')]) if (a.parentElement !== reserve) reserve.append(a);
     const items = currentScene(state)?.items ?? [];
     renderFiche();
+    const defilement = calquesListe.scrollTop;
     calquesListe.replaceChildren();
-    if (chat.shown) {
-      // Le tchat est toujours au-dessus, dans toutes les scènes : rang fixe, sans Supprimer.
-      const li = el('li', 'calque calque-tchat');
-      const b = el('button', 'calque-bouton', 'Tchat');
-      b.type = 'button';
-      b.setAttribute('aria-label', 'Tchat : toutes les scènes');
-      b.addEventListener('click', () => {
-        if (!chatSelected) selectChat();
-      });
-      li.append(b, el('span', 'calque-detail', 'toutes les scènes'));
-      calquesListe.append(li);
-    }
-    // La ligne « Musique » est toujours là, juste sous le tchat : le fichier, ou « Aucune » (affaire d'interface seulement).
+    // Tchat : toujours là, commun à toutes les scènes ; son interrupteur l'affiche ou le masque à l'antenne.
+    calquesListe.append(ligne({
+      classe: 'calque-tchat',
+      cle: 'tchat',
+      icone: TCHAT,
+      nom: 'Tchat',
+      libelle: 'Tchat : toutes les scènes',
+      depliable: false,
+      bouton: true,
+      onChoisir: () => {
+        if (!chat.shown) return;
+        if (chatSelected) select(null);
+        else selectChat();
+      },
+      detail: 'toutes les scènes',
+      interrupteur: commutateur({ on: chat.shown, libelle: 'Afficher le tchat', onBascule: basculerTchat }),
+      masque: !chat.shown,
+    }));
+    // Musique : le fichier (ou « Aucune ») en pastille ; un interrupteur toujours là, inactif sans fichier.
     const mi = items.findIndex((it) => it.kind.type === 'Music');
-    const mli = el('li', mi >= 0 ? 'calque calque-musique' : 'calque calque-musique calque-musique-vide');
-    if (mi >= 0) mli.dataset.index = String(mi);
-    const mb = el('button', 'calque-bouton', 'Musique');
-    mb.type = 'button';
-    mb.setAttribute('aria-label', 'Musique');
-    mb.addEventListener('click', () => {
-      if (mi >= 0) {
-        if (state.selected !== mi) select(mi);
-      } else if (!musicRowActive()) selectMusicRow();
-    });
-    mli.append(mb, el('span', 'calque-detail', mi >= 0 ? detailDe(items[mi]!) : 'Aucune'));
-    if (mi >= 0) {
-      mli.append(interrupteur(mi, items[mi]!));
-      if (items[mi]!.visible === false) mli.dataset.masque = 'true';
-    }
-    calquesListe.append(mli);
-    // Puis la ligne « Transition » : celle de la scène, jouée quand on y arrive (toujours là, même place dans toutes les scènes).
-    const tli = el('li', 'calque calque-transition');
-    const tb = el('button', 'calque-bouton', 'Transition');
-    tb.type = 'button';
-    tb.setAttribute('aria-label', 'Transition');
-    tb.addEventListener('click', () => {
-      if (!transitionRowActive()) selectTransitionRow();
-    });
-    tli.append(tb, el('span', 'calque-detail', transitionNom(currentScene(state)?.transition)));
-    calquesListe.append(tli);
+    const fichier = mi >= 0 && items[mi]!.kind.type === 'Music' ? (items[mi]!.kind as { file: string }).file : 'Aucune';
+    $('musique-nom').textContent = fichier;
+    $('musique-bouton').setAttribute('aria-label', `Fichier de la musique : ${fichier}`);
+    calquesListe.append(ligne({
+      classe: mi >= 0 ? 'calque-musique' : 'calque-musique calque-musique-vide',
+      cle: 'musique',
+      icone: NOTE,
+      nom: 'Musique',
+      libelle: 'Musique',
+      depliable: mi >= 0,
+      bouton: mi >= 0,
+      onChoisir: () => {
+        if (mi >= 0) choisirLigne(mi);
+      },
+      index: mi >= 0 ? mi : undefined,
+      pastille: $('musique-ancre'),
+      interrupteur: mi >= 0 ? interrupteur(mi, items[mi]!) : commutateur({ on: false, libelle: 'Afficher « Musique »', inactif: true, onBascule: () => undefined }),
+      masque: mi >= 0 && items[mi]!.visible === false,
+    }));
+    // Transition : celle de la scène, jouée quand on y arrive ; même place dans toutes les scènes, pas d'interrupteur.
+    const trans = transitionNom(currentScene(state)?.transition);
+    $('transition-nom').textContent = trans;
+    $('transition-bouton').setAttribute('aria-label', `Transition de la scène : ${trans}`);
+    calquesListe.append(ligne({
+      classe: 'calque-transition',
+      cle: 'transition',
+      icone: TRANSITION,
+      nom: 'Transition',
+      libelle: 'Transition',
+      depliable: false,
+      bouton: false,
+      pastille: $('transition-ancre'),
+      interrupteur: null,
+    }));
     for (let i = items.length - 1; i >= 0; i -= 1) {
       const it = items[i]!;
       if (it.kind.type === 'Music') continue;
-      const li = el('li', 'calque');
-      li.dataset.index = String(i);
-      const b = el('button', 'calque-bouton', it.kind.type === 'Text' ? (it.kind.text.trim() === '' ? 'Texte vide' : it.kind.text) : itemLabel(it));
-      b.type = 'button';
-      b.setAttribute('aria-label', itemLabel(it));
-      b.addEventListener('click', () => {
-        if (state.selected !== i) select(i);
-      });
-      li.append(b, el('span', 'calque-detail', detailDe(it)), interrupteur(i, it));
-      if (it.visible === false) li.dataset.masque = 'true';
-      calquesListe.append(li);
+      let pastille: HTMLElement | undefined;
+      if (it.kind.type === 'Countdown') pastille = pastilleDuree(i, it as SceneItem & { kind: { type: 'Countdown'; durationSecs: number } });
+      else if (it.kind.type === 'Background') {
+        const theme = it.kind.theme;
+        const nomTheme = themes.find((t) => t.id === theme)?.name ?? theme;
+        $('theme-nom').textContent = nomTheme;
+        $('theme-bouton').setAttribute('aria-label', `Thème du fond : ${nomTheme}`);
+        pastille = $('theme-ancre');
+      }
+      calquesListe.append(ligne({
+        classe: `calque-item calque-${kindKey(it)}`,
+        cle: `i${i}`,
+        icone: iconeDe(it),
+        nom: nomDe(it),
+        libelle: itemLabel(it),
+        depliable: true,
+        bouton: true,
+        onChoisir: () => choisirLigne(i),
+        index: i,
+        pastille,
+        interrupteur: interrupteur(i, it),
+        masque: it.visible === false,
+      }));
     }
+    syncAjouter();
     syncCalques();
-    if (focus >= 0) calquesListe.querySelector<HTMLElement>(`li[data-index="${focus}"] ${focusInterrupteur ? '.calque-interrupteur' : '.calque-bouton'}`)?.focus();
+    // La liste garde sa position de défilement : redessiner n'est pas défiler.
+    calquesListe.scrollTop = defilement;
+    if (focus) {
+      const li = [...calquesListe.children].find((c) => (c as HTMLElement).dataset.cle === focus!.cle);
+      const cible = li?.querySelector<HTMLElement>(focus.part);
+      if (cible && document.activeElement !== cible) cible.focus({ preventScroll: true });
+    }
+  }
+
+  /** Choisir un rang le déplie ; choisir le rang déplié le replie. */
+  function choisirLigne(i: number): void {
+    if (state.selected === i) select(null);
+    else select(i);
+  }
+
+  interface CommutateurSpec {
+    on: boolean;
+    libelle: string;
+    inactif?: boolean;
+    onBascule: () => void;
+  }
+  /** Interrupteur de la fiche : même dessin et même place pour tous les rangs. */
+  function commutateur(spec: CommutateurSpec): HTMLButtonElement {
+    const b = el('button', 'calque-interrupteur');
+    b.type = 'button';
+    b.setAttribute('role', 'switch');
+    b.setAttribute('aria-checked', String(spec.on));
+    b.setAttribute('aria-label', spec.libelle);
+    if (spec.inactif) b.setAttribute('aria-disabled', 'true');
+    b.append(el('span', 'interrupteur-piste'));
+    b.addEventListener('click', () => {
+      if (spec.inactif) return;
+      spec.onBascule();
+    });
+    return b;
   }
 
   /** Interrupteur afficher / masquer d'un calque : enregistré avec la scène, sans changer la sélection. */
   function interrupteur(i: number, it: SceneItem): HTMLButtonElement {
     const on = it.visible !== false;
-    const b = el('button', 'calque-interrupteur');
-    b.type = 'button';
-    b.setAttribute('role', 'switch');
-    b.setAttribute('aria-checked', String(on));
-    b.setAttribute('aria-label', `Afficher « ${it.kind.type === 'Text' ? it.kind.text : itemLabel(it)} »`);
-    b.append(el('span', 'interrupteur-piste'));
-    b.addEventListener('click', () => {
-      abortDrag();
-      flushText();
-      dispatch({ type: 'setVisible', index: i, visible: !on });
-      renderItems();
-      persist();
+    return commutateur({
+      on,
+      libelle: `Afficher « ${it.kind.type === 'Text' ? it.kind.text : itemLabel(it)} »`,
+      onBascule: () => {
+        abortDrag();
+        flushText();
+        dispatch({ type: 'setVisible', index: i, visible: !on });
+        renderItems();
+        persist();
+      },
     });
-    return b;
   }
 
   // ---------------------------------------------------------------- fiche de scène : en-tête (renommer, dupliquer, supprimer)
@@ -720,8 +920,6 @@ function main(): void {
         flushText();
         dispatch({ type: 'renameScene', name: nom });
         if (status.currentScene === ancien) status = { ...status, currentScene: nom };
-        if (musicRow === ancien) musicRow = nom;
-        if (transitionRow === ancien) transitionRow = nom;
         buildSceneBar();
         renderCalques();
         persist();
@@ -788,8 +986,6 @@ function main(): void {
     try {
       await saving;
       await command(() => api.deleteScene(nom));
-      musicRow = null;
-      transitionRow = null;
       state = reduce(state, { type: 'selectScene', name: voisine });
       status = { ...status, currentScene: voisine };
       await reloadScenes();
@@ -817,14 +1013,46 @@ function main(): void {
     }
   });
 
-  /** Rang sélectionné : suit la sélection du Plan sans recréer la liste (le focus clavier reste en place). */
+  /** Rang sélectionné et déplié : suit la sélection du Plan sans recréer la liste (le focus clavier reste en place). */
   function syncCalques(): void {
+    let ouvert: HTMLElement | null = null;
     for (const li of calquesListe.querySelectorAll<HTMLElement>(':scope > li')) {
-      const sel = li.classList.contains('calque-tchat') ? chatSelected : li.classList.contains('calque-musique-vide') ? musicRowActive() : li.classList.contains('calque-transition') ? transitionRowActive() : Number(li.dataset.index) === state.selected;
+      const sel = li.classList.contains('calque-tchat') ? chatSelected : li.dataset.index !== undefined && Number(li.dataset.index) === state.selected;
       if (sel) li.setAttribute('aria-current', 'true');
       else li.removeAttribute('aria-current');
-      li.querySelector('.calque-bouton')!.setAttribute('aria-pressed', String(sel));
+      const bouton = li.querySelector<HTMLElement>('button.calque-bouton');
+      bouton?.setAttribute('aria-pressed', String(sel));
+      const ouvre = sel && li.dataset.depliable === 'true';
+      li.dataset.ouvert = String(ouvre);
+      if (bouton && li.dataset.depliable === 'true') bouton.setAttribute('aria-expanded', String(ouvre));
+      const panneau = li.querySelector<HTMLElement>(':scope > .calque-panneau');
+      if (panneau) panneau.hidden = !ouvre;
+      if (ouvre) ouvert = li;
     }
+    // Les réglages du calque vivent dans sa ligne dépliée, et nulle part ailleurs.
+    const hote = ouvert?.querySelector<HTMLElement>(':scope > .calque-panneau') ?? reserve;
+    if (outilsActif.parentElement !== hote) hote.append(outilsActif);
+    outilsActif.hidden = ouvert === null;
+    if (ouvert) faireVoir(ouvert);
+  }
+
+  /** Fait défiler la liste (elle seule) pour que le rang déplié soit entièrement visible. */
+  function faireVoir(li: HTMLElement): void {
+    const l = calquesListe.getBoundingClientRect();
+    const r = li.getBoundingClientRect();
+    if (r.bottom > l.bottom) calquesListe.scrollTop += Math.min(r.bottom - l.bottom, r.top - l.top);
+    else if (r.top < l.top) calquesListe.scrollTop -= l.top - r.top;
+  }
+
+  /** Barre d'ajout : Écran et Webcam une fois chacun par scène, Fond seulement quand la scène n'en a pas (sa place reste réservée). */
+  function syncAjouter(): void {
+    const items = currentScene(state)?.items ?? [];
+    $<HTMLButtonElement>('ajouter-ecran').disabled = items.some((it) => it.kind.type === 'Screen');
+    $<HTMLButtonElement>('ajouter-webcam').disabled = items.some((it) => it.kind.type === 'Webcam');
+    const fond = $<HTMLButtonElement>('ajouter-fond');
+    const present = items.some((it) => it.kind.type === 'Background');
+    fond.dataset.present = String(present);
+    fond.tabIndex = present ? -1 : 0;
   }
 
   function renderItems(): void {
@@ -871,37 +1099,9 @@ function main(): void {
     });
   }
 
-  /** Sélectionne la ligne « Musique » d'une scène qui n'en a pas : le choix du fichier s'ouvre dans la rangée d'outils. */
-  function selectMusicRow(): void {
-    flushText();
-    chatSelected = false;
-    dispatch({ type: 'selectItem', index: null });
-    transitionRow = null;
-    musicRow = currentScene(state)?.name ?? null;
-    syncChatSelection();
-    syncSelection();
-    renderTools(true);
-    renderMode();
-  }
-
-  /** Sélectionne la ligne « Transition » : son menu s'ouvre dans la rangée d'outils. */
-  function selectTransitionRow(): void {
-    flushText();
-    chatSelected = false;
-    musicRow = null;
-    dispatch({ type: 'selectItem', index: null });
-    transitionRow = currentScene(state)?.name ?? null;
-    syncChatSelection();
-    syncSelection();
-    renderTools(true);
-    renderMode();
-  }
-
   function select(index: number | null): void {
     flushText();
     chatSelected = false;
-    musicRow = null;
-    transitionRow = null;
     dispatch({ type: 'selectItem', index });
     syncChatSelection();
     syncSelection();
@@ -1077,13 +1277,11 @@ function main(): void {
 
   // ---------------------------------------------------------------- tchat à l'antenne
 
-  const tchatBascule = $('tchat-bascule');
   const chatRect = (): Rect => ({ x: chat.x, y: chat.y, w: chat.w, h: chat.h });
   const chatEl = (): HTMLElement | null => cadre.querySelector<HTMLElement>(':scope > .tchat-boite');
 
+  /** L'état du tchat se lit sur l'interrupteur de sa ligne (redessinée avec la liste) et sur les pictogrammes du socle. */
   function paintChatButton(): void {
-    (tchatBascule.querySelector('span') as HTMLElement).textContent = chat.shown ? 'Masquer le tchat' : 'Afficher le tchat';
-    tchatBascule.setAttribute('aria-pressed', String(chat.shown));
     syncPictos();
   }
 
@@ -1145,7 +1343,8 @@ function main(): void {
     }
   }
 
-  tchatBascule.addEventListener('click', () => {
+  /** Interrupteur de la ligne Tchat : affiche ou masque le tchat à l'antenne (état commun à toutes les scènes). */
+  function basculerTchat(): void {
     const previous = chat;
     chat = { ...chat, shown: !chat.shown };
     if (!chat.shown) chatSelected = false;
@@ -1155,7 +1354,7 @@ function main(): void {
     renderTools(true);
     renderMode();
     void saveChat(chat, previous);
-  });
+  }
 
   interface ChatDrag {
     id: number;
@@ -1262,19 +1461,12 @@ function main(): void {
 
   // ---------------------------------------------------------------- barre d'outils de l'élément
 
-  const outilsAide = $('outils-aide');
   const outilsActif = $('outils-actif');
   const outilLabel = $('outil-label');
   const outilChamp = $<HTMLInputElement>('outil-champ');
   const outilSupprimer = $('outil-supprimer');
   const outilMiroir = $('outil-miroir');
   const imageAncre = $('image-ancre');
-  const themeAncre = $('theme-ancre');
-  const themeNom = $('theme-nom');
-  const musiqueAncre = $('musique-ancre');
-  const musiqueNom = $('musique-nom');
-  const transitionAncre = $('transition-ancre');
-  const transitionNomEl = $('transition-nom');
 
   function selectedItem(): SceneItem | undefined {
     return state.selected === null ? undefined : currentScene(state)?.items[state.selected];
@@ -1286,60 +1478,14 @@ function main(): void {
     // Image : réglage de la caméra, proposé avec le calque Webcam seulement (même place que Miroir).
     imageAncre.hidden = it?.kind.type !== 'Webcam';
     if (imageAncre.hidden) closeMenu(imageMenu);
-    const vide = musicRowActive();
-    const trans = transitionRowActive();
-    outilsAide.hidden = !!it || chatSelected || vide || trans;
-    outilsActif.hidden = !it && !chatSelected && !vide && !trans;
-    outilSupprimer.hidden = chatSelected || vide || trans;
-    transitionAncre.hidden = !trans || !!it;
-    if (trans && !it) {
-      outilChamp.hidden = true;
-      outilMiroir.hidden = true;
-      themeAncre.hidden = true;
-      musiqueAncre.hidden = true;
-      closeMenu(transitionMenu);
-      transitionNomEl.textContent = transitionNom(currentScene(state)?.transition);
-      outilLabel.textContent = 'Transition';
-      return;
-    }
-    if (vide && !it) {
-      outilChamp.hidden = true;
-      outilMiroir.hidden = true;
-      themeAncre.hidden = true;
-      musiqueAncre.hidden = false;
-      closeMenu(musiqueMenu);
-      musiqueNom.textContent = 'Aucune';
-      outilLabel.textContent = 'Musique';
-      return;
-    }
-    if (chatSelected) {
-      // Le tchat n'a ni texte, ni miroir, ni menu, et ne se supprime pas : seul son nom est rappelé.
-      outilChamp.hidden = true;
-      outilMiroir.hidden = true;
-      themeAncre.hidden = true;
-      musiqueAncre.hidden = true;
-      outilLabel.textContent = 'Tchat';
-      return;
-    }
     if (!it) return;
     const k = it.kind;
     const editable = k.type === 'Text' || k.type === 'Countdown';
+    outilLabel.hidden = !editable;
     outilChamp.hidden = !editable;
     // Miroir : propre à l'élément Webcam de la scène (la source est partagée entre les scènes).
     outilMiroir.hidden = k.type !== 'Webcam';
     outilMiroir.setAttribute('aria-pressed', String(it.mirror === true));
-    // Fond : un menu « Thème » à la place du champ (même place dans tous les modes).
-    themeAncre.hidden = k.type !== 'Background';
-    if (k.type === 'Background') {
-      closeMenu(themeMenu);
-      themeNom.textContent = themes.find((t) => t.id === k.theme)?.name ?? k.theme;
-    }
-    // Musique : le menu du fichier remplace le champ (la musique n'a ni boîte, ni miroir).
-    musiqueAncre.hidden = k.type !== 'Music';
-    if (k.type === 'Music') {
-      closeMenu(musiqueMenu);
-      musiqueNom.textContent = k.file;
-    }
     outilLabel.textContent = k.type === 'Text' ? 'Texte' : k.type === 'Countdown' ? 'Durée en minutes' : k.type === 'Screen' ? 'Écran' : k.type === 'Background' ? 'Fond' : k.type === 'Music' ? 'Musique' : 'Webcam';
     if (k.type === 'Text') {
       outilChamp.inputMode = 'text';
@@ -1438,7 +1584,12 @@ function main(): void {
     const e = itemAt(state.selected);
     const now = selectedItem();
     if (e && now) paintContent(e, now);
-    renderCalques();
+    // Le rang suit la saisie sans être redessiné : le champ, qui est dans la ligne, garde le focus.
+    const li = calquesListe.querySelector<HTMLElement>(`:scope > li[data-index="${state.selected}"]`);
+    if (li && now) {
+      li.querySelector('.calque-nom')!.textContent = nomDe(now);
+      li.querySelector('.calque-interrupteur')?.setAttribute('aria-label', `Afficher « ${now.kind.type === 'Text' ? now.kind.text : itemLabel(now)} »`);
+    }
   });
 
   outilChamp.addEventListener('change', () => {
@@ -1504,6 +1655,8 @@ function main(): void {
     panel: HTMLElement;
     onOpen?: () => void;
     onClose?: () => void;
+    /** Menu d'une pastille de la fiche : posé par le script sous ou sur son bouton, hors de la liste qui défile. */
+    flottant?: boolean;
   }
   const menus: Menu[] = [];
   function isOpen(m: Menu): boolean {
@@ -1523,8 +1676,51 @@ function main(): void {
     for (const o of menus) if (o !== m && o.panel.classList.contains('popover') && !o.panel.contains(m.button)) closeMenu(o);
     m.button.setAttribute('aria-expanded', 'true');
     m.panel.hidden = false;
+    if (m.flottant) m.panel.dataset.flottant = 'true';
     m.onOpen?.();
+    if (m.flottant) placer(m);
   }
+  /** Pose le menu d'une pastille sous son bouton (sur lui s'il manque de place), aligné à droite et gardé dans la fenêtre ; l'encoche vise le bouton. */
+  function placer(m: Menu): void {
+    if (!m.flottant || m.panel.hidden) return;
+    const p = m.panel;
+    const zone = $('vue-plan').getBoundingClientRect();
+    const b = m.button.getBoundingClientRect();
+    p.style.left = '0px';
+    p.style.top = '0px';
+    const pw = p.offsetWidth;
+    const ph = p.offsetHeight;
+    const vw = document.documentElement.clientWidth;
+    const vh = window.innerHeight;
+    const bas = b.bottom + 8 + ph <= vh - 8 || b.top - 8 - ph < 8;
+    const y = bas ? b.bottom + 8 : b.top - 8 - ph;
+    const x = Math.max(8, Math.min(b.right - pw, vw - pw - 8));
+    p.style.left = `${x - zone.left}px`;
+    p.style.top = `${y - zone.top}px`;
+    p.dataset.sens = bas ? 'bas' : 'haut';
+    p.style.setProperty('--fleche', `${Math.max(12, Math.min(pw - 24, b.left + b.width / 2 - x - 6))}px`);
+  }
+  /** Le contenu d'un menu ouvert vient de changer (liste chargée) : on le replace. */
+  function replacer(m: Menu): void {
+    if (isOpen(m)) placer(m);
+  }
+  function fermerFlottants(): void {
+    for (const m of menus) if (m.flottant) closeMenu(m);
+  }
+  // Redimensionner la fenêtre déplace les boutons : les menus ouverts suivent.
+  window.addEventListener('resize', () => {
+    for (const m of menus) if (m.flottant && isOpen(m)) placer(m);
+  });
+  // Défiler la liste (ou la redimensionner) déplace les boutons : les menus ouverts les suivent, et se ferment quand leur bouton sort de la liste.
+  calquesListe.addEventListener('scroll', () => {
+    const l = calquesListe.getBoundingClientRect();
+    for (const m of menus) {
+      if (!m.flottant || !isOpen(m) || !calquesListe.contains(m.button)) continue;
+      const r = m.button.getBoundingClientRect();
+      if (r.bottom < l.top || r.top > l.bottom) closeMenu(m);
+      else placer(m);
+    }
+  });
   function toggle(m: Menu): void {
     if (isOpen(m)) closeMenu(m);
     else openMenu(m);
@@ -1552,7 +1748,7 @@ function main(): void {
   }, true);
 
   // Thème du fond sélectionné : une ligne par thème (affiche et nom), un clic.
-  const themeMenu: Menu = { button: $('theme-bouton'), panel: $('theme-menu'), onOpen: () => void fillThemes() };
+  const themeMenu: Menu = { button: $('theme-bouton'), panel: $('theme-menu'), onOpen: () => void fillThemes(), flottant: true };
   menus.push(themeMenu);
   themeMenu.button.addEventListener('click', () => toggle(themeMenu));
   async function fillThemes(): Promise<void> {
@@ -1562,7 +1758,8 @@ function main(): void {
     } catch (e) {
       showError(e);
     }
-    const it = selectedItem();
+    const fond = indexDe('Background');
+    const it = fond >= 0 ? currentScene(state)?.items[fond] : undefined;
     if (it?.kind.type !== 'Background') return;
     const { theme, clip } = it.kind;
     themeMenu.panel.replaceChildren(...themes.map((t) => {
@@ -1583,11 +1780,11 @@ function main(): void {
       b.append(el('span', '', t.name));
       b.addEventListener('click', () => {
         closeMenu(themeMenu, true);
-        const index = state.selected;
-        if (index === null) return;
+        const index = indexDe('Background');
+        if (index < 0) return;
         dispatch({ type: 'setTheme', index, theme: t.id });
         const e = itemAt(index);
-        const now = selectedItem();
+        const now = currentScene(state)?.items[index];
         if (e && now) paintContent(e, now);
         renderCalques();
         renderTools(false);
@@ -1595,6 +1792,7 @@ function main(): void {
       });
       return b;
     }), el('hr', 'filet'), importerLigne());
+    replacer(themeMenu);
   }
 
   // « Importer… » : dialogue natif, import (pack, vidéo ou image), puis le thème obtenu est appliqué au Fond sélectionné.
@@ -1616,11 +1814,11 @@ function main(): void {
           const imported = await api.importBackground(path);
           themes = await api.listThemes();
           closeMenu(themeMenu, true);
-          const index = state.selected;
-          if (index === null || selectedItem()?.kind.type !== 'Background') return;
+          const index = indexDe('Background');
+          if (index < 0) return;
           dispatch({ type: 'setTheme', index, theme: imported.id });
           const e = itemAt(index);
-          const now = selectedItem();
+          const now = currentScene(state)?.items[index];
           if (e && now) paintContent(e, now);
           renderCalques();
           renderTools(false);
@@ -1636,7 +1834,7 @@ function main(): void {
   }
 
   // Transition de la scène : trois choix fixes (Aucune, Tuiles, Briques), enregistrés avec la scène.
-  const transitionMenu: Menu = { button: $('transition-bouton'), panel: $('transition-menu'), onOpen: () => fillTransitionMenu() };
+  const transitionMenu: Menu = { button: $('transition-bouton'), panel: $('transition-menu'), onOpen: () => fillTransitionMenu(), flottant: true };
   menus.push(transitionMenu);
   transitionMenu.button.addEventListener('click', () => toggle(transitionMenu));
   function fillTransitionMenu(): void {
@@ -1653,15 +1851,14 @@ function main(): void {
         b.append(el('span', '', t.name));
         b.addEventListener('click', () => {
           closeMenu(transitionMenu, true);
-          if (!transitionRowActive()) return;
           dispatch({ type: 'setTransition', transition: t.id });
           renderCalques();
-          renderTools(true);
           persist();
         });
         return b;
       }),
     );
+    replacer(transitionMenu);
   }
 
   // Image de la webcam : trois curseurs (-100 à 100) envoyés au fil du geste, par la caméra choisie.
@@ -1670,7 +1867,7 @@ function main(): void {
     { cle: 'contrast', nom: 'Contraste' },
     { cle: 'warmth', nom: 'Balance des blancs' },
   ];
-  const imageMenu: Menu = { button: $('image-bouton'), panel: $('image-panneau'), onOpen: () => void fillImage() };
+  const imageMenu: Menu = { button: $('image-bouton'), panel: $('image-panneau'), onOpen: () => void fillImage(), flottant: true };
   menus.push(imageMenu);
   imageMenu.button.addEventListener('click', () => toggle(imageMenu));
   const imageValeurs: WebcamImage = { brightness: 0, contrast: 0, warmth: 0 };
@@ -1748,8 +1945,8 @@ function main(): void {
     }
   }
 
-  // Fichier de la musique sélectionnée : une ligne par fichier du dossier des musiques, un clic.
-  const musiqueMenu: Menu = { button: $('musique-bouton'), panel: $('musique-menu'), onOpen: () => void fillMusicMenu() };
+  // Fichier de la musique de la scène : une ligne par fichier du dossier des musiques, un clic (« Aucune » retire la musique).
+  const musiqueMenu: Menu = { button: $('musique-bouton'), panel: $('musique-menu'), onOpen: () => void fillMusicMenu(), flottant: true };
   menus.push(musiqueMenu);
   musiqueMenu.button.addEventListener('click', () => toggle(musiqueMenu));
   async function fillMusicMenu(): Promise<void> {
@@ -1760,9 +1957,8 @@ function main(): void {
       showError(e);
       return;
     }
-    const it = selectedItem();
+    const it = currentScene(state)?.items[indexDe('Music')];
     const existante = it?.kind.type === 'Music' ? it.kind.file : null;
-    if (existante === null && !musicRowActive()) return;
     // Le fichier choisi reste proposé même s'il a disparu du dossier : l'utilisateur voit ce qui est enregistré.
     const noms = existante !== null && !files.includes(existante) ? [existante, ...files] : files;
     const ligne = (nom: string | null): HTMLButtonElement => {
@@ -1777,22 +1973,22 @@ function main(): void {
       else b.dataset.aucune = 'true';
       b.addEventListener('click', () => {
         closeMenu(musiqueMenu, true);
-        const index = state.selected;
+        const index = indexDe('Music');
         if (nom === null) {
-          if (index === null || selectedItem()?.kind.type !== 'Music') return;
+          if (index < 0) return;
           abortDrag();
           dispatch({ type: 'deleteItem', index });
-          dispatch({ type: 'selectItem', index: null });
-          musicRow = currentScene(state)?.name ?? null;
           renderItems();
-        } else if (index !== null && selectedItem()?.kind.type === 'Music') {
+        } else if (index >= 0) {
           dispatch({ type: 'setMusic', index, file: nom });
           renderCalques();
-        } else if (musicRowActive()) {
+        } else {
+          // Ajout par la pastille : la ligne ne se déplie pas, la sélection reste où elle était.
+          const avant = state.selected;
           dispatch({ type: 'addMusic', file: nom });
-          musicRow = null;
+          dispatch({ type: 'selectItem', index: avant });
           renderItems();
-        } else return;
+        }
         renderTools(true);
         renderMode();
         persist();
@@ -1810,29 +2006,17 @@ function main(): void {
     });
     const vide = files.length === 0 ? [el('p', 'menu-note', 'Le dossier des musiques est vide. Déposez-y des fichiers wav, mp3, ogg, flac ou m4a, puis rouvrez cette liste.')] : [];
     musiqueMenu.panel.replaceChildren(ligne(null), ...noms.map((nom) => ligne(nom)), ...vide, dossier);
+    replacer(musiqueMenu);
   }
 
-  // Ajouter
+  // Ajouter : en bas de la liste des calques, en pastilles ; le calque ajouté est sélectionné, donc déplié.
 
-  const ajouter: Menu = { button: $('ajouter-bouton'), panel: $('ajouter-menu') };
-  menus.push(ajouter);
-  menus.push(sceneMenu);
-  ajouter.button.addEventListener('click', () => {
-    toggle(ajouter);
-  });
   const afterAdd = (): void => {
     abortDrag();
-    closeMenu(ajouter);
     renderItems();
     renderTools(true);
     renderMode();
     persist();
-  };
-  // Écran et Webcam : un de chaque au plus par scène, l'entrée est grisée quand la scène en a déjà un.
-  ajouter.onOpen = () => {
-    const items = currentScene(state)?.items ?? [];
-    $<HTMLButtonElement>('ajouter-ecran').disabled = items.some((it) => it.kind.type === 'Screen');
-    $<HTMLButtonElement>('ajouter-webcam').disabled = items.some((it) => it.kind.type === 'Webcam');
   };
   $('ajouter-ecran').addEventListener('click', () => {
     dispatch({ type: 'addScreen' });
@@ -1850,6 +2034,11 @@ function main(): void {
     dispatch({ type: 'addCountdown', durationSecs: secondsFromMinutes(DEFAULT_MINUTES) });
     afterAdd();
   });
+  $('ajouter-fond').addEventListener('click', () => {
+    dispatch({ type: 'addBackground' });
+    afterAdd();
+  });
+  menus.push(sceneMenu);
 
 
   // ---------------------------------------------------------------- durée et état du flux

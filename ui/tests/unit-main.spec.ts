@@ -213,6 +213,20 @@ test.describe('reducteur de scenes', () => {
     { name: 'B', items: [] },
   ];
   const loaded = (): State => reduce(initialState(), { type: 'load', scenes: base });
+  test('addBackground : un seul Fond par scène, tout en bas de l\'empilement, sélectionné', () => {
+    let s = loaded();
+    s = reduce(s, { type: 'addBackground' });
+    const items = currentScene(s)!.items;
+    expect(items).toHaveLength(2);
+    expect(items[0]!.kind).toEqual({ type: 'Background', theme: 'nocturne', clip: 'pause' });
+    expect(items[0]!.transform).toEqual({ x: 0, y: 0, w: 1, h: 1 });
+    expect(items[1]!.kind.type).toBe('Screen');
+    expect(s.selected).toBe(0);
+    // Déjà un Fond : sans effet.
+    expect(reduce(s, { type: 'addBackground' })).toBe(s);
+    // Les autres scènes ne bougent pas.
+    expect(s.scenes[1]).toBe(base[1]);
+  });
   test('charge et choisit la premiere scene', () => {
     const s = loaded();
     expect(s.current).toBe('A');

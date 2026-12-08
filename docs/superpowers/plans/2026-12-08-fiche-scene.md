@@ -6,4 +6,11 @@ Tranche 1 : gestion des scènes et des calques.
 1. Rust : champ facultatif `visible` d'un calque (relu sans migration, omis quand vrai, calque masqué non mis à l'antenne), commande `delete_scene` (dernière scène refusée, voisine affichée d'abord, raccourci retiré), renommer et dupliquer par `save_scene` (identifiant gardé, nouvel identifiant).
 2. Interface : en-tête de la fiche (touche, nom, crayon, menu Dupliquer et Supprimer avec confirmation armée), interrupteur afficher / masquer sur chaque calque, Écran et Webcam dans Ajouter.
 
-Tranche 2 (non faite) : lignes dépliables sur place avec chevron et pastilles, disparition de la rangée d'outils, réordonnancement par glisser et au clavier.
+Tranche 2, coupée en deux livraisons : 2a la fiche dépliable (ci-dessous), 2b le réordonnancement par glisser et au clavier.
+
+Tranche 2a : la fiche dépliable (interface seule).
+1. Réducteur : action `addBackground` (un seul Fond par scène, au plus bas de l'empilement).
+2. Lignes : Tchat, Musique, Transition toujours en tête (icône, nom, pastille, interrupteur ou place vide), puis un rang par calque (icône du type, nom, chevron, pastille, interrupteur) ; une seule ligne dépliée, synchronisée avec la sélection du Plan ; les réglages de l'ancienne rangée d'outils (champ, Miroir, Image, Supprimer) sont déplacés dans la ligne dépliée, les pastilles (musique, transition, thème, durée) dans leur ligne.
+3. Menus de pastille flottants (posés sous ou sur leur bouton, hors de la liste qui défile), barre d'ajout en bas de la liste, interrupteur Tchat dans sa ligne (le bouton du Résultat disparaît).
+4. Tests : 12 nouveaux (« fiche dépliable »), un test unitaire du réducteur, 38 tests existants réécrits sans perte de couverture.
+

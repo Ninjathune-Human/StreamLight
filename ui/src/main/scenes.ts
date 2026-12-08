@@ -25,6 +25,7 @@ export type Action =
   | { type: 'setVisible'; index: number; visible: boolean }
   | { type: 'addScreen' }
   | { type: 'addWebcam' }
+  | { type: 'addBackground' }
   | { type: 'renameScene'; name: string }
   | { type: 'setCountdown'; index: number; durationSecs: number }
   | { type: 'setTheme'; index: number; theme: string }
@@ -36,6 +37,8 @@ const TEXT_FRAME: Transform = { x: 0.1, y: 0.4, w: 0.8, h: 0.2 };
 export const MAX_SCENE_NAME = 100;
 const WEBCAM_FRAME: Transform = { x: 0.72, y: 0.7, w: 0.26, h: 0.26 };
 const COUNTDOWN_FRAME: Transform = { x: 0.25, y: 0.4, w: 0.5, h: 0.2 };
+/** Fond ajouté à une scène qui n'en a pas : le thème livré par défaut, boucle d'attente (plein cadre, au plus bas). */
+const DEFAULT_BACKGROUND = { theme: 'nocturne', clip: 'pause' };
 
 export const initialState = (): State => ({ scenes: [], current: '', selected: null });
 
@@ -98,6 +101,12 @@ export function reduce(s: State, a: Action): State {
       // Une seule Webcam par scène : en médaillon, comme dans « Jeu + Webcam ».
       if (!scene || items.some((it) => it.kind.type === 'Webcam')) return s;
       return withItems(s, [...items, { kind: { type: 'Webcam' }, transform: clampTransform(WEBCAM_FRAME) }], items.length);
+    }
+    case 'addBackground': {
+      // Un seul Fond par scène, toujours tout en bas de l'empilement.
+      if (!scene || items.some((it) => it.kind.type === 'Background')) return s;
+      const fond: SceneItem = { kind: { type: 'Background', ...DEFAULT_BACKGROUND }, transform: { x: 0, y: 0, w: 1, h: 1 } };
+      return withItems(s, [fond, ...items], 0);
     }
     case 'renameScene': {
       const name = a.name.trim();
