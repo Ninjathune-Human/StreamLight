@@ -10,7 +10,7 @@ Le passage d'une scène à l'autre n'est plus une coupe sèche : une animation c
 
 - But : la transition joue à chaque changement de scène, d'où qu'il vienne (clic sur une vignette, touches 1 à 9, raccourci du Stream Deck).
 - But : aucune image de l'ancienne scène après la coupe, aucune image de la nouvelle avant.
-- Hors périmètre : fondu enchaîné, transition différente par scène, son de transition, import de transitions par l'utilisateur. Le format ci-dessous doit pouvoir les accueillir plus tard.
+- Hors périmètre : fondu enchaîné, son de transition, import de transitions par l'utilisateur. Le format ci-dessous doit pouvoir les accueillir plus tard.
 
 ## Approches
 
@@ -34,7 +34,9 @@ Les deux transitions livrées (`tuiles`, `briques`) sont produites par `tools/tr
 
 ## Comportement
 
-- Réglage unique, dans le menu Paramètres : « Transition : Aucune / Tuiles / Briques », avec encoche, à place fixe. Valeur enregistrée dans la configuration. Défaut : Aucune (comportement actuel inchangé tant que l'utilisateur ne choisit rien).
+- **Une transition par scène** (demande de l'utilisateur du 2026-12-08 : « on pourra appeler une transition différente pour chaque scène »). Chaque scène porte sa transition : celle qui joue quand on **arrive** sur cette scène. Valeurs : Aucune, Tuiles, Briques. Défaut : Aucune (comportement actuel inchangé tant que l'utilisateur ne choisit rien).
+- Réglage dans la liste des calques de la scène : une ligne « Transition » toujours présente, à place fixe (juste sous la ligne « Musique »), avec à droite la valeur ; la sélectionner ouvre le choix dans la rangée d'outils, avec encoche. Pas de réglage dans le menu Paramètres : une fonction, un seul chemin. La future fiche de scène reprendra cette ligne telle quelle.
+- Enregistrement dans `scenes.json`, champ facultatif de la scène (identifiant de la transition) : un fichier existant se lit sans migration, une transition inconnue ou absente vaut Aucune.
 - Au changement de scène avec une transition choisie : le volet démarre ; à `cut_ms` la scène change (même commande qu'aujourd'hui) ; à la fin le volet disparaît.
 - Changement de scène demandé pendant une transition : la scène visée devient la dernière demandée ; un seul volet à la fois, pas de file d'attente.
 - Scène déjà à l'antenne : rien.
@@ -55,11 +57,12 @@ Rust, sous Linux, logique pure et moteur simulé :
 
 - lecture et validation de `transition.json` (schéma, identifiant, bornes de `cut_ms` dans la durée, noms de fichiers simples) ;
 - séquence : demande, volet visible, coupe à `cut_ms` (temps simulé), fin, volet masqué ;
+- transition par scène : celle de la scène d'arrivée est jouée, lecture d'un `scenes.json` sans le champ, identifiant inconnu ramené à Aucune ;
 - demandes rapprochées : dernière scène demandée retenue, un seul volet ;
 - transition « Aucune », fichier absent : coupe immédiate ;
 - musique et compte à rebours déclenchés à la coupe.
 
-Interface, Playwright (bureau et iPad) : le réglage dans Paramètres, à place fixe, enregistré et relu ; la vignette de la scène visée devient la scène sélectionnée à la coupe.
+Interface, Playwright (bureau et iPad) : la ligne « Transition » de chaque scène, à place fixe, enregistrée et relue, différente d'une scène à l'autre ; la transition jouée est celle de la scène d'arrivée ; la vignette de la scène visée devient la scène sélectionnée à la coupe.
 
 ## Vérification humaine
 
