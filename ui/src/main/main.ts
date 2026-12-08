@@ -71,6 +71,9 @@ function main(): void {
   // Tchat à l'antenne : état commun à toutes les scènes (boîte dans le Plan, rang dans les calques).
   let chat: ChatLayer = { ...DEFAULT_CHAT_LAYER };
   let chatSelected = false;
+  /** Nom de la scène dont la ligne « Musique » (sans fichier : « Aucune ») est sélectionnée dans les calques. */
+  let musicRow: string | null = null;
+  const musicRowActive = (): boolean => musicRow !== null && musicRow === currentScene(state)?.name && state.selected === null && !chatSelected;
 
   const app = $('app');
   const scenesNav = $('scenes');
@@ -189,6 +192,11 @@ function main(): void {
       e.style.setProperty('top', pct(bl.y));
       e.style.setProperty('width', pct(bl.w));
       e.style.setProperty('height', pct(bl.h));
+      // Un bloc qui touche les quatre bords n'a ni contour ni rayon propres (la vignette le rogne) ; un autre garde
+      // son contour, d'un rayon concentrique à celui de la vignette (8 px moins sa marge au bord le plus proche).
+      const marge = Math.min(bl.x, bl.y, 1 - bl.x - bl.w, 1 - bl.y - bl.h);
+      if (marge <= 0.005) e.dataset.plein = 'true';
+      else e.style.setProperty('--bloc-r', `${Math.max(1, 8 - marge * 164).toFixed(1)}px`);
       if (bl.texte !== undefined) e.append(el('span', 'bloc-texte', bl.texte));
       else if (bl.type === 'screen') e.append(pictogramme(MONITEUR));
       else if (bl.type === 'webcam') e.append(pictogramme(PERSONNE));
@@ -411,6 +419,7 @@ function main(): void {
     if (name === state.current && backendHasScene) return;
     abortDrag();
     flushText();
+    musicRow = null;
     scenePicked = true;
     sceneChoice += 1;
     const choice = sceneChoice;
@@ -551,8 +560,23 @@ function main(): void {
       li.append(b, el('span', 'calque-detail', 'toutes les scènes'));
       calquesListe.append(li);
     }
+    // La ligne « Musique » est toujours là, juste sous le tchat : le fichier, ou « Aucune » (affaire d'interface seulement).
+    const mi = items.findIndex((it) => it.kind.type === 'Music');
+    const mli = el('li', mi >= 0 ? 'calque calque-musique' : 'calque calque-musique calque-musique-vide');
+    if (mi >= 0) mli.dataset.index = String(mi);
+    const mb = el('button', 'calque-bouton', 'Musique');
+    mb.type = 'button';
+    mb.setAttribute('aria-label', 'Musique');
+    mb.addEventListener('click', () => {
+      if (mi >= 0) {
+        if (state.selected !== mi) select(mi);
+      } else if (!musicRowActive()) selectMusicRow();
+    });
+    mli.append(mb, el('span', 'calque-detail', mi >= 0 ? detailDe(items[mi]!) : 'Aucune'));
+    calquesListe.append(mli);
     for (let i = items.length - 1; i >= 0; i -= 1) {
       const it = items[i]!;
+      if (it.kind.type === 'Music') continue;
       const li = el('li', 'calque');
       li.dataset.index = String(i);
       const b = el('button', 'calque-bouton', it.kind.type === 'Text' ? (it.kind.text.trim() === '' ? 'Texte vide' : it.kind.text) : itemLabel(it));
@@ -571,7 +595,7 @@ function main(): void {
   /** Rang sélectionné : suit la sélection du Plan sans recréer la liste (le focus clavier reste en place). */
   function syncCalques(): void {
     for (const li of calquesListe.querySelectorAll<HTMLElement>(':scope > li')) {
-      const sel = li.classList.contains('calque-tchat') ? chatSelected : Number(li.dataset.index) === state.selected;
+      const sel = li.classList.contains('calque-tchat') ? chatSelected : li.classList.contains('calque-musique-vide') ? musicRowActive() : Number(li.dataset.index) === state.selected;
       if (sel) li.setAttribute('aria-current', 'true');
       else li.removeAttribute('aria-current');
       li.querySelector('.calque-bouton')!.setAttribute('aria-pressed', String(sel));
@@ -621,9 +645,22 @@ function main(): void {
     });
   }
 
+  /** Sélectionne la ligne « Musique » d'une scène qui n'en a pas : le choix du fichier s'ouvre dans la rangée d'outils. */
+  function selectMusicRow(): void {
+    flushText();
+    chatSelected = false;
+    dispatch({ type: 'selectItem', index: null });
+    musicRow = currentScene(state)?.name ?? null;
+    syncChatSelection();
+    syncSelection();
+    renderTools(true);
+    renderMode();
+  }
+
   function select(index: number | null): void {
     flushText();
     chatSelected = false;
+    musicRow = null;
     dispatch({ type: 'selectItem', index });
     syncChatSelection();
     syncSelection();
@@ -1001,9 +1038,20 @@ function main(): void {
   /** `refill` : recopie la valeur du champ (changement de sélection) ; sinon on ne touche pas à la saisie en cours. */
   function renderTools(refill: boolean): void {
     const it = selectedItem();
-    outilsAide.hidden = !!it || chatSelected;
-    outilsActif.hidden = !it && !chatSelected;
-    outilSupprimer.hidden = chatSelected;
+    const vide = musicRowActive();
+    outilsAide.hidden = !!it || chatSelected || vide;
+    outilsActif.hidden = !it && !chatSelected && !vide;
+    outilSupprimer.hidden = chatSelected || vide;
+    if (vide && !it) {
+      outilChamp.hidden = true;
+      outilMiroir.hidden = true;
+      themeAncre.hidden = true;
+      musiqueAncre.hidden = false;
+      closeMenu(musiqueMenu);
+      musiqueNom.textContent = 'Aucune';
+      outilLabel.textContent = 'Musique';
+      return;
+    }
     if (chatSelected) {
       // Le tchat n'a ni texte, ni miroir, ni menu, et ne se supprime pas : seul son nom est rappelé.
       outilChamp.hidden = true;
@@ -1298,38 +1346,62 @@ function main(): void {
       return;
     }
     const it = selectedItem();
-    if (it?.kind.type !== 'Music') return;
-    const courant = it.kind.file;
+    const existante = it?.kind.type === 'Music' ? it.kind.file : null;
+    if (existante === null && !musicRowActive()) return;
     // Le fichier choisi reste proposé même s'il a disparu du dossier : l'utilisateur voit ce qui est enregistré.
-    const noms = files.includes(courant) ? files : [courant, ...files];
-    musiqueMenu.panel.replaceChildren(...noms.map((nom) => {
+    const noms = existante !== null && !files.includes(existante) ? [existante, ...files] : files;
+    const ligne = (nom: string | null): HTMLButtonElement => {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'btn';
       b.dataset.variant = 'discret';
-      b.dataset.fichier = nom;
       b.setAttribute('role', 'option');
-      b.setAttribute('aria-selected', String(nom === courant));
-      b.append(el('span', '', nom));
+      b.setAttribute('aria-selected', String(nom === existante));
+      b.append(el('span', '', nom ?? 'Aucune'));
+      if (nom !== null) b.dataset.fichier = nom;
+      else b.dataset.aucune = 'true';
       b.addEventListener('click', () => {
         closeMenu(musiqueMenu, true);
         const index = state.selected;
-        if (index === null || selectedItem()?.kind.type !== 'Music') return;
-        dispatch({ type: 'setMusic', index, file: nom });
-        renderCalques();
-        renderTools(false);
+        if (nom === null) {
+          if (index === null || selectedItem()?.kind.type !== 'Music') return;
+          abortDrag();
+          dispatch({ type: 'deleteItem', index });
+          dispatch({ type: 'selectItem', index: null });
+          musicRow = currentScene(state)?.name ?? null;
+          renderItems();
+        } else if (index !== null && selectedItem()?.kind.type === 'Music') {
+          dispatch({ type: 'setMusic', index, file: nom });
+          renderCalques();
+        } else if (musicRowActive()) {
+          dispatch({ type: 'addMusic', file: nom });
+          musicRow = null;
+          renderItems();
+        } else return;
+        renderTools(true);
+        renderMode();
         persist();
       });
       return b;
-    }));
+    };
+    const dossier = document.createElement('button');
+    dossier.type = 'button';
+    dossier.className = 'btn';
+    dossier.dataset.variant = 'discret';
+    dossier.id = 'musique-dossier';
+    dossier.append(el('span', '', 'Ouvrir le dossier des musiques'));
+    dossier.addEventListener('click', () => {
+      api.openMusicFolder().catch((e: unknown) => showError(e));
+    });
+    const vide = files.length === 0 ? [el('p', 'menu-note', 'Le dossier des musiques est vide. Déposez-y des fichiers wav, mp3, ogg, flac ou m4a, puis rouvrez cette liste.')] : [];
+    musiqueMenu.panel.replaceChildren(ligne(null), ...noms.map((nom) => ligne(nom)), ...vide, dossier);
   }
 
   // Ajouter
 
-  const ajouter: Menu = { button: $('ajouter-bouton'), panel: $('ajouter-menu'), onClose: () => resetMusicChoice() };
+  const ajouter: Menu = { button: $('ajouter-bouton'), panel: $('ajouter-menu') };
   menus.push(ajouter);
   ajouter.button.addEventListener('click', () => {
-    if (!isOpen(ajouter)) syncAddMusicEntry();
     toggle(ajouter);
   });
   const afterAdd = (): void => {
@@ -1347,57 +1419,6 @@ function main(): void {
   $('ajouter-chrono').addEventListener('click', () => {
     dispatch({ type: 'addCountdown', durationSecs: secondsFromMinutes(DEFAULT_MINUTES) });
     afterAdd();
-  });
-
-  // Ajouter > Musique : la liste des fichiers s'ouvre dans le menu ; une scène n'a qu'une musique (entrée désactivée, avec son explication).
-  const ajouterMusique = $<HTMLButtonElement>('ajouter-musique');
-  const ajouterMusiqueInfo = $('ajouter-musique-info');
-  const musiqueChoix = $('musique-choix');
-  const musiqueListe = $('musique-liste');
-  const musiqueVide = $('musique-vide');
-  function resetMusicChoice(): void {
-    musiqueChoix.hidden = true;
-    ajouterMusique.setAttribute('aria-expanded', 'false');
-  }
-  function syncAddMusicEntry(): void {
-    const deja = currentScene(state)?.items.some((it) => it.kind.type === 'Music') === true;
-    ajouterMusique.disabled = deja;
-    ajouterMusiqueInfo.hidden = !deja;
-    resetMusicChoice();
-  }
-  ajouterMusique.addEventListener('click', () => {
-    if (ajouterMusique.disabled) return;
-    const ouvrir = musiqueChoix.hidden;
-    musiqueChoix.hidden = !ouvrir;
-    ajouterMusique.setAttribute('aria-expanded', String(ouvrir));
-    if (ouvrir) void fillAddMusic();
-  });
-  async function fillAddMusic(): Promise<void> {
-    let files: string[];
-    try {
-      files = await api.listMusic();
-    } catch (e) {
-      showError(e);
-      return;
-    }
-    musiqueVide.hidden = files.length > 0;
-    musiqueListe.hidden = files.length === 0;
-    musiqueListe.replaceChildren(...files.map((nom) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'btn';
-      b.dataset.variant = 'discret';
-      b.dataset.fichier = nom;
-      b.append(el('span', '', nom));
-      b.addEventListener('click', () => {
-        dispatch({ type: 'addMusic', file: nom });
-        afterAdd();
-      });
-      return b;
-    }));
-  }
-  $('musique-dossier').addEventListener('click', () => {
-    api.openMusicFolder().catch((e: unknown) => showError(e));
   });
 
 

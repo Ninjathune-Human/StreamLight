@@ -147,13 +147,15 @@ h1, h2, p, dl, dd { margin: 0; }
 .vignette-affiche { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: cover; pointer-events: none; }
 .vignette::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08); pointer-events: none; }
 /* Blocs : miniature fidèle du Plan. Texte et compte à rebours à la taille de leur boîte (unités de conteneur, comme dans le Plan), coupés s'ils débordent. */
-.bloc { position: absolute; border-radius: 3px; pointer-events: none; container-type: size; display: grid; place-items: center; overflow: hidden; }
+.bloc { position: absolute; border-radius: var(--bloc-r, 3px); pointer-events: none; container-type: size; display: grid; place-items: center; overflow: hidden; }
 .bloc > svg { inline-size: 64%; block-size: 64%; fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .bloc > svg > * { fill: none; stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
 .bloc[data-type="screen"] { background: #2e3136; }
 .bloc[data-type="screen"] > svg > * { stroke: #8a9199; }
 .bloc[data-type="webcam"] { background: rgba(169, 139, 255, .22); box-shadow: inset 0 0 0 1.5px #a98bff; }
 .bloc[data-type="webcam"] > svg > * { stroke: #a98bff; }
+/* Bloc plein cadre : ni liseré ni rayon propres, seule la vignette dessine le contour et l'arrondi */
+.bloc[data-plein="true"] { border-radius: 0; box-shadow: none; }
 .bloc-texte { display: block; inline-size: 100%; text-align: center; color: #fff; font: 600 clamp(2px, 62cqh, 18cqw)/1 var(--sans); white-space: nowrap; overflow: hidden; }
 .bloc[data-type="text"] .bloc-texte { font-size: clamp(2px, 42cqh, 9cqw); line-height: 1.1; }
 .bloc[data-type="countdown"] .bloc-texte { font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
@@ -183,7 +185,9 @@ h1, h2, p, dl, dd { margin: 0; }
   .scene-zone { flex: none; container-type: inline-size; display: grid; justify-content: center; align-content: start; }
   .moniteur-zone { flex: 1; min-block-size: 0; container-type: size; }
   #cadre { inline-size: min(100cqw, max(12rem, calc((100cqh - var(--plan-reserve)) * 16 / 9))); }
-  .moniteur { inline-size: min(100cqw, calc((100cqh - var(--bandeau-h) - var(--flux-h)) * 16 / 9)); }
+  /* Le plus grand rectangle 16/9 qui tient dans la zone libre, centré ; la ligne d'état a sa largeur et reste alignée dessus. */
+  .moniteur, .flux { inline-size: min(100cqw, calc((100cqh - var(--bandeau-h) - var(--flux-h)) * 16 / 9)); }
+  .moniteur-zone > .flux { align-self: center; }
 }
 .item {
   position: absolute; touch-action: none; cursor: grab; outline: 0;
@@ -464,7 +468,7 @@ h1, h2, p, dl, dd { margin: 0; }
 
 /* ON AIR : bandeau plat collé au-dessus de la vidéo Résultat, même largeur et même hauteur dans les deux états ; seules les couleurs changent.
    Le halo ne part que vers le haut : rien ne se dessine sur le rectangle de la vidéo native. */
-.moniteur-zone { display: flex; flex-direction: column; align-items: flex-start; gap: 0; }
+.moniteur-zone { display: flex; flex-direction: column; align-items: center; gap: 0; }
 @media (max-width: 959.98px) { .moniteur-zone { container-type: inline-size; } }
 .moniteur { display: grid; grid-template-columns: minmax(0, 1fr); min-inline-size: 0; }
 @media (max-width: 959.98px) { .moniteur { inline-size: 100%; } }
@@ -529,11 +533,9 @@ h1, h2, p, dl, dd { margin: 0; }
 .resultat-etat:empty { display: none; }
 
 /* Musique : liste des fichiers dans le menu Ajouter, menu du fichier dans le réglage, note au trait sur la vignette */
+.menu-note[hidden] { display: none; }
 .menu-note { margin: 0; padding: 4px 12px 8px; max-inline-size: 18rem; font-size: .8125rem; color: var(--text-2); }
-.musique-choix { display: grid; gap: 4px; padding-block-start: 4px; border-block-start: 1px solid var(--line); max-inline-size: 18rem; }
-.musique-choix[hidden], .menu-note[hidden] { display: none; }
-.musique-liste { display: grid; gap: 4px; max-block-size: 40dvh; overflow-y: auto; scrollbar-width: thin; }
-.musique-liste .btn span, #musique-menu .btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-inline-size: 0; }
+#musique-menu .btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-inline-size: 0; }
 #ajouter-musique:disabled { opacity: .5; cursor: default; }
 #musique-menu { inset-block-start: auto; inset-block-end: calc(100% + 8px); inline-size: max-content; min-inline-size: max-content; max-inline-size: min(22rem, calc(100vw - 24px)); }
 #musique-menu::before {

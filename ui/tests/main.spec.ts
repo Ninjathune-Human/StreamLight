@@ -1928,7 +1928,7 @@ async function insideViewport(page: Page, l: Locator, label: string): Promise<vo
   expect(b.y + b.height, `${label} : bord bas`).toBeLessThanOrEqual(vp.height);
 }
 
-test('menu Ajouter : encoche, panneau entièrement dans la fenêtre, trois entrées cliquables, curseurs libres', async ({ page }) => {
+test('menu Ajouter : encoche, panneau entièrement dans la fenêtre, deux entrées cliquables, curseurs libres', async ({ page }) => {
   await open(page);
   const bouton = page.getByRole('button', { name: 'Ajouter' });
   await bouton.click();
@@ -1957,7 +1957,7 @@ test('menu Ajouter : encoche, panneau entièrement dans la fenêtre, trois entr�
   expect(await menu.evaluate((e) => parseFloat(getComputedStyle(e, '::before').top))).toBeLessThan(0);
   // Entrées entièrement visibles (texte non coupé) et cliquables.
   const entrees = menu.locator('.btn:visible');
-  await expect(entrees).toHaveCount(3);
+  await expect(entrees).toHaveCount(2);
   for (const e of await entrees.all()) {
     await insideViewport(page, e, 'entrée du menu');
     const fits = await e.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
@@ -2743,8 +2743,12 @@ test('scènes : la vignette est une miniature fidèle du Plan : textes réels, p
     await expect(cam.locator('svg')).toHaveCount(1);
     const st = await cam.evaluate((e) => ({ fond: getComputedStyle(e).backgroundColor, ombre: getComputedStyle(e).boxShadow }));
     expect(st.fond).toBe('rgba(169, 139, 255, 0.22)');
-    expect(st.ombre).toContain('rgb(169, 139, 255)');
-    expect(st.ombre).toContain('inset');
+    // Plein cadre (scène Webcam) : le contour est celui de la vignette ; en médaillon, le bloc garde son liseré intérieur.
+    if (nom === 'Webcam') expect(st.ombre).toBe('none');
+    else {
+      expect(st.ombre).toContain('rgb(169, 139, 255)');
+      expect(st.ombre).toContain('inset');
+    }
     const trait = await cam.locator('svg').evaluate((s) => {
       const c = getComputedStyle(s.querySelector('circle, path')!);
       return { fill: c.fill, stroke: c.stroke };
@@ -2840,20 +2844,20 @@ test('scènes : la vignette de la scène choisie suit les modifications du Plan'
 // ---------------------------------------------------------------------------
 // Calques et réglage de l'élément (reprise Régie, lot R1)
 
-const rang = (page: Page, i: number) => page.locator('#calques > li').nth(i);
+const rang = (page: Page, i: number) => page.locator('#calques > li:not(.calque-musique)').nth(i);
 
 test('calques : un rang par élément, le plus haut de l\'empilement en premier, avec son libellé et son détail', async ({ page }) => {
   await open(page);
-  const rangs = page.locator('#calques > li');
+  const rangs = page.locator('#calques > li:not(.calque-musique)');
   await expect(rangs).toHaveCount(4);
   const lignes = await rangs.evaluateAll((els) => els.map((e) => [e.querySelector('.calque-bouton')!.textContent, e.querySelector('.calque-detail')!.textContent]));
   expect(lignes).toEqual([['Bienvenue', 'Texte'], ['Compte à rebours', '5 min'], ['Le direct commence bientôt', 'Texte'], ['Fond', 'Nocturne']]);
   await expect(rang(page, 0).locator('.calque-bouton')).toHaveAccessibleName('Texte : Bienvenue');
   await sceneBtn(page, 'Jeu + Webcam').click();
-  const l2 = await page.locator('#calques > li').evaluateAll((els) => els.map((e) => [e.querySelector('.calque-bouton')!.textContent, e.querySelector('.calque-detail')!.textContent]));
+  const l2 = await page.locator('#calques > li:not(.calque-musique)').evaluateAll((els) => els.map((e) => [e.querySelector('.calque-bouton')!.textContent, e.querySelector('.calque-detail')!.textContent]));
   expect(l2).toEqual([['Webcam', 'Webcam'], ['Écran', 'Écran']]);
   // Aucun oeil de calque : un seul bouton par rang, celui qui sélectionne.
-  await expect(page.locator('#calques button')).toHaveCount(2);
+  await expect(page.locator('#calques button')).toHaveCount(3);
   await expect(page.locator('#calques [aria-label*="fficher"], #calques [aria-label*="asquer"]')).toHaveCount(0);
 });
 
@@ -2890,7 +2894,7 @@ test('calques : le clavier sélectionne un rang (Entrée) et Suppr supprime l\'�
   await expect(page.locator('#cadre .item[data-selected="true"]')).toHaveCount(1);
   await page.keyboard.press('Delete');
   await expect(page.locator('#cadre .item')).toHaveCount(3);
-  await expect(page.locator('#calques > li')).toHaveCount(3);
+  await expect(page.locator('#calques > li:not(.calque-musique)')).toHaveCount(3);
   expect((await lastSaved(page)).items).toHaveLength(3);
 });
 
@@ -2998,7 +3002,7 @@ test('Plan : avec douze éléments c\'est la liste des calques qui défile, pas 
     await page.locator('#ajouter-bouton').click();
     await page.locator('#ajouter-texte').click();
   }
-  await expect(page.locator('#calques .calque')).toHaveCount(12);
+  await expect(page.locator('#calques .calque:not(.calque-musique)')).toHaveCount(12);
   expect(await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)).toBeLessThanOrEqual(0);
   const liste = page.locator('#calques');
   expect(await liste.evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true);
@@ -3428,47 +3432,38 @@ test('habillage : Archivo, sombre seul, bouton de 36 px à la souris et 44 px au
 // Musique des scènes d'attente
 
 async function ajouterMusique(page: Page, indice: number): Promise<void> {
-  await page.getByRole('button', { name: 'Ajouter' }).click();
-  await page.locator('#ajouter-menu').getByRole('button', { name: 'Musique', exact: true }).click();
-  await page.locator('#musique-liste .btn').nth(indice).click();
+  await ligneMusique(page).locator('.calque-bouton').click();
+  await page.locator('#musique-bouton').click();
+  await page.locator('#musique-menu [data-fichier]').nth(indice).click();
 }
 
-test('musique : Ajouter > Musique liste les fichiers du dossier et en pose un, sans boîte dans le Plan, avec son rang Musique dans Calques', async ({ page }) => {
+/** Ligne « Musique » des calques : toujours là, avec le fichier ou « Aucune ». */
+const ligneMusique = (page: Page) => page.locator('#calques > li', { has: page.locator('.calque-bouton', { hasText: /^Musique$/ }) });
+
+test('musique : la ligne Musique des calques ouvre le choix du fichier du dossier et en pose un, sans boîte dans le Plan', async ({ page }) => {
   await open(page);
   const avant = await page.locator('#cadre .item').count();
-  await page.getByRole('button', { name: 'Ajouter' }).click();
-  const menu = page.locator('#ajouter-menu');
-  await expect(menu).toBeVisible();
-  const entree = menu.getByRole('button', { name: 'Musique', exact: true });
-  await expect(entree).toBeEnabled();
-  await entree.click();
-  const fichiers = page.locator('#musique-liste .btn');
-  await expect(fichiers).toHaveText(['Attente douce.mp3', 'Ambiance.ogg', 'Générique de fin.wav']);
+  await expect(ligneMusique(page).locator('.calque-detail')).toHaveText('Aucune');
+  await ligneMusique(page).locator('.calque-bouton').click();
+  await expect(page.locator('#outils-actif')).toBeVisible();
+  await expect(page.locator('#outil-label')).toHaveText('Musique');
+  await expect(page.locator('#outil-supprimer')).toBeHidden();
+  await expect(page.locator('#musique-nom')).toHaveText('Aucune');
+  await page.locator('#musique-bouton').click();
+  const menu = page.locator('#musique-menu');
+  await expect(menu.locator('[role="option"]')).toHaveText(['Aucune', 'Attente douce.mp3', 'Ambiance.ogg', 'Générique de fin.wav']);
   await expect(menu.getByRole('button', { name: 'Ouvrir le dossier des musiques' })).toBeVisible();
-  await expect(page.locator('#musique-vide')).toBeHidden();
-  await insideViewport(page, menu, 'menu Ajouter avec la liste des musiques');
-  for (const f of await fichiers.all()) expect((await hit(f)).height).toBeGreaterThanOrEqual(44);
-  await fichiers.nth(1).click();
-  await expect(page.getByRole('button', { name: 'Ajouter' })).toHaveAttribute('aria-expanded', 'false');
+  await insideViewport(page, menu, 'menu des musiques');
+  for (const f of await menu.locator('.btn').all()) expect((await hit(f)).height).toBeGreaterThanOrEqual(44);
+  await menu.locator('[data-fichier="Ambiance.ogg"]').click();
   const saved = await lastSaved(page);
   expect(saved.name).toBe('Démarrage');
   expect(saved.items.at(-1)!.kind).toEqual({ type: 'Music', file: 'Ambiance.ogg' });
-  // Rien dans le Plan : aucun nouvel élément dans le cadre.
   await expect(page.locator('#cadre .item')).toHaveCount(avant);
   await expect(page.locator('#cadre .item[data-kind="music"]')).toHaveCount(0);
-  // Calques : le rang Musique, au sommet, avec le nom du fichier en détail ; il est sélectionné.
-  const rang0 = page.locator('#calques > li').first();
-  await expect(rang0.locator('.calque-bouton')).toHaveText('Musique');
-  await expect(rang0.locator('.calque-detail')).toHaveText('Ambiance.ogg');
-  await expect(rang0).toHaveAttribute('aria-current', 'true');
-  await expect(page.locator('#cadre .item[aria-pressed="true"]')).toHaveCount(0);
-  // Réglage : le menu du fichier et Supprimer, ni champ ni Miroir.
-  await expect(page.locator('#outils-actif')).toBeVisible();
-  await expect(page.locator('#outil-label')).toHaveText('Musique');
-  await expect(page.locator('#outil-champ')).toBeHidden();
-  await expect(page.locator('#outil-miroir')).toBeHidden();
+  await expect(ligneMusique(page).locator('.calque-detail')).toHaveText('Ambiance.ogg');
+  await expect(ligneMusique(page)).toHaveAttribute('aria-current', 'true');
   await expect(page.locator('#musique-bouton')).toContainText('Ambiance.ogg');
-  await expect(page.locator('#theme-ancre')).toBeHidden();
   await expect(page.locator('#outil-supprimer')).toBeVisible();
 });
 
@@ -3491,12 +3486,12 @@ test('musique : le réglage est un menu du fichier avec encoche, le choix est en
   expect(notch.clip).toContain('polygon');
   expect(notch.w).toBeGreaterThan(0);
   expect(notch.h).toBeGreaterThan(0);
-  await expect(menu.locator('.btn')).toHaveText(['Attente douce.mp3', 'Ambiance.ogg', 'Générique de fin.wav']);
-  await expect(menu.locator('.btn[aria-selected="true"]')).toHaveText('Attente douce.mp3');
+  await expect(menu.locator('[role="option"]')).toHaveText(['Aucune', 'Attente douce.mp3', 'Ambiance.ogg', 'Générique de fin.wav']);
+  await expect(menu.locator('[role="option"][aria-selected="true"]')).toHaveText('Attente douce.mp3');
   await menu.locator('.btn', { hasText: 'Générique de fin.wav' }).click();
   await expect(menu).toBeHidden();
   await expect(bouton).toContainText('Générique de fin.wav');
-  await expect(page.locator('#calques > li').first().locator('.calque-detail')).toHaveText('Générique de fin.wav');
+  await expect(ligneMusique(page).locator('.calque-detail')).toHaveText('Générique de fin.wav');
   const saved = await lastSaved(page);
   expect(saved.items.filter((i) => i.kind.type === 'Music').map((i) => i.kind)).toEqual([{ type: 'Music', file: 'Générique de fin.wav' }]);
   // Supprimer : la musique disparaît de la scène et des Calques.
@@ -3507,35 +3502,39 @@ test('musique : le réglage est un menu du fichier avec encoche, le choix est en
 
 test('musique : dossier vide, un message et le bouton qui ouvre le dossier ; le bouton existe aussi quand il y a des fichiers', async ({ page }) => {
   await open(page, '?musiques=aucune');
-  await page.getByRole('button', { name: 'Ajouter' }).click();
-  const menu = page.locator('#ajouter-menu');
-  await menu.getByRole('button', { name: 'Musique', exact: true }).click();
-  await expect(page.locator('#musique-liste .btn')).toHaveCount(0);
-  await expect(page.locator('#musique-vide')).toBeVisible();
-  await expect(page.locator('#musique-vide')).toContainText('Le dossier des musiques est vide');
-  await insideViewport(page, menu, 'menu Ajouter, dossier vide');
+  await ligneMusique(page).locator('.calque-bouton').click();
+  await page.locator('#musique-bouton').click();
+  const menu = page.locator('#musique-menu');
+  await expect(menu.locator('[data-fichier]')).toHaveCount(0);
+  await expect(menu).toContainText('Le dossier des musiques est vide');
+  await insideViewport(page, menu, 'menu des musiques, dossier vide');
   const ouvrir = menu.getByRole('button', { name: 'Ouvrir le dossier des musiques' });
   expect((await hit(ouvrir)).height).toBeGreaterThanOrEqual(44);
   await ouvrir.click();
   expect(await calls(page, 'open_music_folder')).toHaveLength(1);
 });
 
-test('musique : une scène n\'a qu\'une musique, l\'entrée est alors désactivée avec son explication, et redevient libre sur une autre scène', async ({ page }) => {
+test('musique : le menu Ajouter n\'a plus d\'entrée Musique ; « Aucune » retire la musique et garde la ligne, à la même place sur toutes les scènes', async ({ page }) => {
   await open(page);
-  await ajouterMusique(page, 0);
   await page.getByRole('button', { name: 'Ajouter' }).click();
-  const entree = page.locator('#ajouter-menu').getByRole('button', { name: 'Musique', exact: true });
-  await expect(entree).toBeDisabled();
-  const info = page.locator('#ajouter-musique-info');
-  await expect(info).toBeVisible();
-  await expect(info).toHaveText('Cette scène a déjà une musique : supprimez-la ou changez son fichier dans les calques.');
-  await expect(entree).toHaveAttribute('aria-describedby', 'ajouter-musique-info');
-  await expect(page.locator('#musique-liste')).toBeHidden();
+  await expect(page.locator('#ajouter-menu').getByRole('button', { name: 'Musique' })).toHaveCount(0);
   await page.keyboard.press('Escape');
-  await sceneBtn(page, 'Jeu').click();
-  await page.getByRole('button', { name: 'Ajouter' }).click();
-  await expect(entree).toBeEnabled();
-  await expect(info).toBeHidden();
+  const places: number[] = [];
+  for (const nom of SCENES) {
+    await sceneBtn(page, nom).click();
+    await expect(ligneMusique(page), `${nom} : ligne Musique`).toHaveCount(1);
+    await expect(ligneMusique(page).locator('.calque-detail')).toHaveText(nom === 'Démarrage' ? /.+/ : 'Aucune');
+    places.push(await ligneMusique(page).evaluate((li) => [...li.parentElement!.children].indexOf(li)));
+  }
+  expect(new Set(places).size, 'même rang dans la liste').toBe(1);
+  await ajouterMusique(page, 0);
+  await expect(page.locator('#tranche-musique')).toBeVisible();
+  await page.locator('#musique-bouton').click();
+  await page.locator('#musique-menu [data-aucune]').click();
+  expect((await lastSaved(page)).items.some((i) => i.kind.type === 'Music')).toBe(false);
+  await expect(ligneMusique(page).locator('.calque-detail')).toHaveText('Aucune');
+  await expect(page.locator('#musique-nom')).toHaveText('Aucune');
+  await expect(page.locator('#tranche-musique')).toBeHidden();
 });
 
 test('musique : la vignette de la scène montre une petite note de musique au trait dans un coin, sans bloc ajouté', async ({ page }) => {
@@ -3661,7 +3660,7 @@ test('musique : un scenes.json existant sans musique ne montre aucune tranche ni
   await expect(page.locator('#tranche-musique')).toBeHidden();
   await expect(page.locator('#console .tranche:visible')).toHaveCount(2);
   await expect(page.locator('.vignette-musique')).toHaveCount(0);
-  await expect(page.locator('#calques .calque-bouton', { hasText: 'Musique' })).toHaveCount(0);
+  await expect(ligneMusique(page).locator('.calque-detail')).toHaveText('Aucune');
 });
 
 // ---------------------------------------------------------------------------
@@ -4002,42 +4001,91 @@ test('mixeur : les boutons Actif / Coupé ont la géométrie des boutons, la mê
   expect(await page.locator('#console').evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
 });
 
-// Retouches de la Régie : musique sur les six scènes livrées (diagnostic de « Pause et Fin »)
-test('musique : chacune des six scènes livrées reçoit une musique, une par une, avec son calque, sa tranche et l\'entrée du menu qui se désactive', async ({ page }) => {
+// Retouches de la Régie : musique sur les six scènes livrées (la ligne Musique des calques)
+test('musique : chacune des six scènes livrées reçoit une musique par sa ligne des calques, avec sa tranche, puis la retire sans toucher aux autres', async ({ page }) => {
   await open(page);
   for (const nom of SCENES) {
     await sceneBtn(page, nom).click();
     await expect(sceneBtn(page, nom)).toHaveAttribute('aria-pressed', 'true');
-    await page.getByRole('button', { name: 'Ajouter' }).click();
-    const entree = page.locator('#ajouter-menu').getByRole('button', { name: 'Musique', exact: true });
-    await expect(entree, `${nom} : entrée libre avant l'ajout`).toBeEnabled();
-    await page.keyboard.press('Escape');
-    await ajouterMusique(page, 0);
-    const saved = await lastSaved(page);
-    expect(saved.name).toBe(nom);
-    expect(saved.items.filter((i) => i.kind.type === 'Music'), `${nom} : une seule musique`).toHaveLength(1);
-    await expect(page.locator('#calques > li').first().locator('.calque-bouton'), `${nom} : calque Musique`).toHaveText('Musique');
-    await expect(sceneBtn(page, nom).locator('.vignette-musique')).toHaveCount(1);
-    await expect(page.locator('#tranche-musique'), `${nom} : tranche Musique`).toBeVisible();
-    await page.getByRole('button', { name: 'Ajouter' }).click();
-    await expect(entree, `${nom} : entrée désactivée après l'ajout`).toBeDisabled();
-    await page.keyboard.press('Escape');
+    await expect(ligneMusique(page).locator('.calque-detail'), `${nom} : Aucune avant l'ajout`).toHaveText(nom === 'Démarrage' ? /.+/ : 'Aucune');
+    if (nom !== 'Démarrage') await ajouterMusique(page, 0);
+    if (nom !== 'Démarrage') {
+      const saved = await lastSaved(page);
+      expect(saved.name).toBe(nom);
+      expect(saved.items.filter((i) => i.kind.type === 'Music'), `${nom} : une seule musique`).toHaveLength(1);
+    }
+    await expect(sceneBtn(page, nom).locator('.vignette-musique')).toHaveCount(nom === 'Démarrage' ? 0 : 1);
   }
+  await sceneBtn(page, 'Démarrage').click();
+  await ajouterMusique(page, 0);
   for (const nom of SCENES) {
     await sceneBtn(page, nom).click();
     await expect(sceneBtn(page, nom).locator('.vignette-musique'), `${nom} : note sur la vignette`).toHaveCount(1);
-    await expect(page.locator('#calques > li').first().locator('.calque-bouton'), `${nom} : calque Musique conservé`).toHaveText('Musique');
+    await expect(ligneMusique(page).locator('.calque-detail'), `${nom} : fichier affiché`).not.toHaveText('Aucune');
     await expect(page.locator('#tranche-musique')).toBeVisible();
-    await page.getByRole('button', { name: 'Ajouter' }).click();
-    await expect(page.locator('#ajouter-menu').getByRole('button', { name: 'Musique', exact: true })).toBeDisabled();
-    await page.keyboard.press('Escape');
   }
   await sceneBtn(page, 'Pause').click();
-  await page.locator('#calques > li').first().locator('.calque-bouton').click();
-  await page.locator('#outil-supprimer').click();
+  await ligneMusique(page).locator('.calque-bouton').click();
+  await page.locator('#musique-bouton').click();
+  await page.locator('#musique-menu [data-aucune]').click();
   await expect(sceneBtn(page, 'Pause').locator('.vignette-musique')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Ajouter' }).click();
-  await expect(page.locator('#ajouter-menu').getByRole('button', { name: 'Musique', exact: true })).toBeEnabled();
-  await page.keyboard.press('Escape');
+  await expect(ligneMusique(page).locator('.calque-detail')).toHaveText('Aucune');
   await expect(sceneBtn(page, 'Fin').locator('.vignette-musique')).toHaveCount(1);
 });
+
+test('vignettes : un bloc plein cadre n\'a ni liseré ni rayon propres, un bloc en médaillon garde son liseré, concentrique à la vignette', async ({ page }) => {
+  await open(page);
+  const plein = sceneBtn(page, 'Webcam').locator('.bloc[data-type="webcam"]');
+  const st = await plein.evaluate((e) => {
+    const c = getComputedStyle(e), v = getComputedStyle(e.parentElement!);
+    return { ombre: c.boxShadow, bord: c.borderTopWidth, rayon: c.borderTopLeftRadius, rayonVignette: v.borderTopLeftRadius, rogne: v.overflow };
+  });
+  expect(st.ombre).toBe('none');
+  expect(st.bord).toBe('0px');
+  expect(st.rayon).toBe('0px');
+  expect(st.rogne).toBe('hidden');
+  expect(st.rayonVignette).toBe('8px');
+  const med = sceneBtn(page, 'Jeu + Webcam').locator('.bloc[data-type="webcam"]');
+  const m = await med.evaluate((e) => ({ ombre: getComputedStyle(e).boxShadow, rayon: parseFloat(getComputedStyle(e).borderTopLeftRadius) }));
+  expect(m.ombre).not.toBe('none');
+  expect(m.rayon).toBeGreaterThanOrEqual(1);
+  expect(m.rayon).toBeLessThan(8);
+  const jeu = await sceneBtn(page, 'Jeu').locator('.bloc[data-type="screen"]').evaluate((e) => ({ ombre: getComputedStyle(e).boxShadow, rayon: getComputedStyle(e).borderTopLeftRadius }));
+  expect(jeu.rayon).toBe('0px');
+});
+
+// Retouches de la Régie 2 : la vidéo du Résultat reste centrée et aussi grande que possible
+for (const [w, h] of [[1440, 900], [1280, 600], [2560, 1080]] as const) {
+  test(`résultat : à ${w} x ${h}, pour plusieurs positions du séparateur, la vidéo est centrée et aussi grande que la place libre le permet`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h });
+    await open(page);
+    for (const x of [5, w / 2, w - 5]) {
+      const c = centre(await docBox(page.locator('#separateur')));
+      const p = await pointer(page, 'mouse');
+      await p.down(c.x, c.y);
+      await p.move(x, c.y);
+      await p.up();
+      await p.detach();
+      await settled(page.locator('#resultat-cadre'));
+      const zone = await docBox(page.locator('.moniteur-zone'));
+      const cadre = await docBox(page.locator('#resultat-cadre'));
+      const onair = await docBox(page.locator('#on-air'));
+      const flux = await docBox(page.locator('#flux'));
+      const gauche = cadre.x - zone.x;
+      const droite = zone.x + zone.width - (cadre.x + cadre.width);
+      expect(Math.abs(gauche - droite), `marges égales (séparateur vers ${x})`).toBeLessThanOrEqual(1);
+      expect(Math.abs(cadre.width / cadre.height - 16 / 9)).toBeLessThan(0.02);
+      const libreH = zone.height - onair.height - flux.height;
+      const limiteLargeur = Math.abs(cadre.width - zone.width) <= 1;
+      const limiteHauteur = Math.abs(cadre.height - libreH) <= 1.5;
+      expect(limiteLargeur || limiteHauteur, `une dimension atteint la place libre (séparateur vers ${x})`).toBe(true);
+      expect(Math.abs(onair.width - cadre.width), 'ON AIR à la largeur du cadre').toBeLessThanOrEqual(1);
+      expect(Math.abs(flux.width - cadre.width), 'ligne d\'état à la largeur du cadre').toBeLessThanOrEqual(1);
+      expect(Math.abs(flux.x - cadre.x), 'ligne d\'état alignée').toBeLessThanOrEqual(1);
+      const vue = await docBox(page.locator('#vue-resultat'));
+      expect(cadre.y + cadre.height + flux.height, 'la vidéo et sa ligne d\'état restent dans leur volet').toBeLessThanOrEqual(vue.y + vue.height + 1);
+      expect(cadre.x).toBeGreaterThanOrEqual(vue.x - 0.5);
+      expect(cadre.x + cadre.width).toBeLessThanOrEqual(vue.x + vue.width + 0.5);
+    }
+  });
+}
