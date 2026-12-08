@@ -119,6 +119,10 @@
               <label id="outil-label" class="outil-label" for="outil-champ"></label>
               <input id="outil-champ" class="champ" type="text" autocomplete="off" spellcheck="false" maxlength="200">
               <button id="outil-miroir" class="btn" data-variant="discret" type="button" aria-pressed="false" hidden><span>Miroir</span></button>
+              <div id="image-ancre" class="ancre" hidden>
+                <button id="image-bouton" class="btn" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="image-panneau"><span>Image</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+                <div id="image-panneau" class="popover" role="group" aria-label="Image de la webcam" hidden></div>
+              </div>
               <div id="theme-ancre" class="ancre" hidden>
                 <button id="theme-bouton" class="btn" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="theme-menu"><span>Thème : <span id="theme-nom">Nocturne</span></span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
                 <div id="theme-menu" class="popover" role="listbox" aria-label="Choix du thème" hidden></div>

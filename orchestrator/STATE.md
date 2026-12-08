@@ -1,10 +1,10 @@
 # État
 
-Généré par orchestrator/run-checks.sh le 2026-12-08T09:36:06Z.
+Généré par orchestrator/run-checks.sh le 2026-12-08T10:39:33Z.
 
 ## Critères
 
-Résultat : 48 réussis sur 48.
+Résultat : 49 réussis sur 49.
 
 | Id | Description | État |
 |---|---|---|
@@ -56,6 +56,7 @@ Résultat : 48 réussis sur 48.
 | C46 | Retouches de la Régie, deuxième série : bloc plein cadre des vignettes sans liseré ni rayon propres (la vignette le rogne) et bloc en médaillon au rayon concentrique, ligne « Musique » toujours présente dans les calques de chaque scène (« Aucune » ou le fichier, même place, choix dans la rangée d'outils avec « Aucune » et « Ouvrir le dossier des musiques », entrée retirée du menu Ajouter, musique posée puis retirée sur les six scènes livrées), vidéo du Résultat centrée et aussi grande que possible dans son volet pour plusieurs positions du séparateur (bandeau ON AIR et ligne d'état à sa largeur, aucun débordement du volet) ; le rendu réel sous Windows et les échelles 125 % et 150 % ne se vérifient que sous Windows | réussi |
 | C47 | Transitions par scène (lot 2) : manifeste de transition (schéma 1, identifiant égal au dossier, coupe strictement entre 0 et la durée, fichiers simples et présents), catalogue trié qui ignore les invalides, séquenceur (la scène change à la coupe de 570 ms, fin à 1200 ms, demandes rapprochées : un seul volet et dernière scène gardée), scène sans champ ou sans transition connue ou déjà à l'antenne : coupe franche, musique et compte à rebours lancés à la coupe et non à la demande, champ facultatif relu sans migration d'un ancien fichier, ligne « Transition » toujours présente sous « Musique » au même rang dans les six scènes (Aucune, Tuiles, Briques, cible de 44 px, menu dans la fenêtre, choix enregistré avec la scène), transitions livrées dans l'installateur, vérifiées en intégration continue et déclenchant une publication | réussi |
 | C48 | Format de la sortie vidéo (lot 3) : trois formats à hauteur 1080 (4/3 en 1440, 16/9 en 1920 par défaut, 21/9 en 2560), identifiants refusés hors des trois, fractions converties en pixels pour chaque format, moteur simulé reconfiguré puis scènes reconstruites et changement refusé en direct, réglage enregistré dans sortie.json (16/9 efface le fichier, fichier absent ou illisible vaut 16/9), format donné au moteur au lancement, commande set_output_format refusée en direct et pour un identifiant inconnu, panneau du tchat redessiné à la largeur de chaque format, fond et volet qui couvrent le cadre (ScaleOuter), ligne Format de Paramètres (4:3, 16:9, 21:9 avec encoche, cible de 44 px, même place, inactive en direct avec sa raison) et Plan, vignettes et Résultat au rapport de chaque format sans débordement | réussi |
+| C49 | Image de la webcam (lot 4) : trois réglages entiers de -100 à 100 (luminosité, contraste, balance des blancs), bornés, neutres au départ, conversion en réglages du filtre color_filter (neutre : luminosité 0, contraste 0, multiplication 0x00FFFFFF, image inchangée), moteur simulé qui pose le filtre à la première valeur non neutre puis le met à jour, réglages enregistrés par caméra dans image-webcam.json (clé vide pour automatique, fichier absent ou illisible vaut neutre, relus au changement de caméra, appliqués au lancement, réglables pendant un direct), commande set_webcam_image, filtre color_filter dans le moteur OBS, obs-filters vérifié dans l'installation en intégration continue, bouton Image à côté de Miroir (calque Webcam seulement, même place dans toutes les scènes), panneau à encoche dans la fenêtre, trois curseurs de 44 px au clavier, double clic et Réinitialiser, réglage suivant la caméra choisie sans toucher la scène ; le rendu réel, le sens chaud et froid et le filtre sur la source partagée ne se vérifient que sous Windows | réussi |
 
 ## Tâches
 

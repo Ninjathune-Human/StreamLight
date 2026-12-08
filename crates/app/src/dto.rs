@@ -368,6 +368,23 @@ pub struct LevelsDto {
 pub struct WebcamsDto {
     pub devices: Vec<String>,
     pub selected: Option<String>,
+    /// Réglages d'image de la caméra choisie.
+    pub image: WebcamImageDto,
+}
+
+/// Luminosité, contraste et balance des blancs (froid -100 à chaud 100, 0 = neutre) d'une caméra.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebcamImageDto {
+    pub brightness: i32,
+    pub contrast: i32,
+    pub warmth: i32,
+}
+
+impl From<studio_core::webcam_image::WebcamImage> for WebcamImageDto {
+    fn from(i: studio_core::webcam_image::WebcamImage) -> Self {
+        Self { brightness: i.brightness, contrast: i.contrast, warmth: i.warmth }
+    }
 }
 
 /// `login_start` : aucun secret, seulement ce qui s'affiche à l'utilisateur.

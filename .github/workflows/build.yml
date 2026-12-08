@@ -260,6 +260,9 @@ jobs:
               if (-not (Test-Path (Join-Path $dossier $f))) { Write-Error "thème $id incomplet : $f absent de $dossier"; exit 1 }
             }
           }
+          # Le module obs-filters (filtre de correction des couleurs : image de la webcam) doit être installé.
+          if (-not (Get-ChildItem $exe.DirectoryName -Recurse -Filter obs-filters.dll -ErrorAction SilentlyContinue)) { Write-Error "obs-filters.dll absente de $($exe.DirectoryName)"; exit 1 }
+          if (-not (Test-Path (Join-Path $exe.DirectoryName "data\obs-plugins\obs-filters\color_correction_filter.effect"))) { Write-Error "color_correction_filter.effect absent de l'installation"; exit 1 }
           # Les transitions livrées aussi (dossier transitions\<id> : manifeste, vidéo, affiche).
           foreach ($id in 'tuiles','briques') {
             $dossier = Join-Path $exe.DirectoryName "transitions\$id"

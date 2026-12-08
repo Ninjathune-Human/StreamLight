@@ -7,3 +7,4 @@ pub mod scene;
 pub mod theme;
 pub mod format;
 pub mod transition;
+pub mod webcam_image;

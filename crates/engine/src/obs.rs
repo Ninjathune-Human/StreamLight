@@ -26,7 +26,7 @@ use libobs_wrapper::logger::ObsLogger;
 use libobs_wrapper::graphics::Vec2;
 use libobs_wrapper::scenes::{ObsSceneItemRef, ObsSceneRef, ObsTransformInfoBuilder, SceneItemTrait};
 use libobs_wrapper::signals::SignalReceiver;
-use libobs_wrapper::sources::{ObsFaderScale, ObsMediaSourceExt, ObsPeakMeterType, ObsSourceAudioExt, ObsSourceRef, ObsVolumeMeter, VolumeMeterFrame};
+use libobs_wrapper::sources::{ObsFaderScale, ObsFilterRef, ObsMediaSourceExt, ObsPeakMeterType, ObsSourceAudioExt, ObsSourceRef, ObsSourceTrait, ObsVolumeMeter, VolumeMeterFrame};
 use libobs_wrapper::utils::{ObsError, ObsPath, SourceInfo};
 use studio_core::countdown::Countdown;
 use studio_core::scene::{ItemKind, Scene, SceneItem};
@@ -179,6 +179,11 @@ pub struct ObsEngine {
     /// Volet des transitions : UNE source vidéo (alpha) pour toutes les scènes, ajoutée en dernier donc au-dessus de
     /// tout, tchat compris ; relancée par `play_transition`, elle s'efface seule à la fin de la vidéo.
     transition_src: RefCell<Option<ObsSourceRef>>,
+    /// Réglages d'image de la webcam de la caméra choisie, et le filtre « color_filter » posé sur la source webcam
+    /// partagée à la première valeur non neutre (pas de retrait public dans libobs-wrapper : il reste posé, aux valeurs
+    /// neutres, ce qui laisse l'image inchangée).
+    webcam_image: studio_core::webcam_image::WebcamImage,
+    webcam_filter: RefCell<Option<ObsFilterRef>>,
     /// Taille du canevas de sortie : celle du format choisi (16/9 au départ), changée par `set_output_format`.
     canvas: (u32, u32),
     chat_file: Option<std::path::PathBuf>,
@@ -202,6 +207,7 @@ impl Drop for ObsEngine {
         self.camera.borrow_mut().release();
         *self.webcam_src.borrow_mut() = None;
         *self.transition_src.borrow_mut() = None;
+        *self.webcam_filter.borrow_mut() = None;
     }
 }
 
@@ -280,6 +286,8 @@ impl ObsEngine {
             chat_layer: crate::chat_layer::ChatLayer::new(),
             chat_src: RefCell::new(None),
             transition_src: RefCell::new(None),
+            webcam_image: studio_core::webcam_image::WebcamImage::default(),
+            webcam_filter: RefCell::new(None),
             canvas,
             chat_file: None,
             chat_emote_srcs: RefCell::new(Vec::new()),
@@ -710,6 +718,9 @@ impl ObsEngine {
                         }
                         *self.webcam_issues.borrow_mut() = issues;
                         *self.webcam_src.borrow_mut() = Some(item.inner_source().clone());
+                        // Source neuve : l'ancien filtre (s'il y en avait un) était sur l'ancienne source.
+                        *self.webcam_filter.borrow_mut() = None;
+                        self.apply_webcam_image();
                         diag::info(&format!("scène « {key} » : caméra ouverte"));
                         item
                     }
@@ -853,6 +864,27 @@ impl ObsEngine {
             }
         };
         self.place_bounded(&item, &it.transform, false, ObsBoundsType::ScaleOuter)
+    }
+
+    /// Applique les réglages d'image à la source webcam partagée : filtre « color_filter » créé et posé à la première
+    /// valeur non neutre (tant que tout est neutre, rien n'est posé), mis à jour ensuite. Jamais bloquant.
+    fn apply_webcam_image(&self) {
+        let Some(src) = self.webcam_src.borrow().clone() else { return };
+        let existing = self.webcam_filter.borrow().clone();
+        let json = self.webcam_image.filter_json();
+        let result = match existing {
+            Some(f) => libobs_wrapper::data::ObsData::from_json(&json, src.runtime().clone()).and_then(|d| f.update_settings(d)),
+            None if self.webcam_image.is_neutral() => return,
+            None => libobs_wrapper::data::ObsData::from_json(&json, src.runtime().clone())
+                .and_then(|d| ObsFilterRef::new("color_filter", "image webcam", Some(d.into()), None, src.runtime().clone()))
+                .and_then(|f| src.apply_filter(&f).map(|()| f))
+                .map(|f| {
+                    *self.webcam_filter.borrow_mut() = Some(f);
+                }),
+        };
+        if let Err(e) = result {
+            diag::warn(&format!("webcam : réglage de l'image refusé par libobs : {e}"));
+        }
     }
 
     /// Choisit la caméra : la première caméra physique (Elgato Facecam d'abord), une caméra
@@ -1181,6 +1213,11 @@ impl StreamEngine for ObsEngine {
 
     fn output_format(&self) -> studio_core::format::OutputFormat {
         studio_core::format::OutputFormat::ALL.into_iter().find(|f| f.size() == self.canvas).unwrap_or_default()
+    }
+
+    fn set_webcam_image(&mut self, image: studio_core::webcam_image::WebcamImage) {
+        self.webcam_image = image.clamped();
+        self.apply_webcam_image();
     }
 
     fn set_webcam_device(&mut self, name: Option<String>) -> Result<(), EngineError> {

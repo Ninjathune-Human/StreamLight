@@ -1,4 +1,4 @@
-import { DEFAULT_CHAT_LAYER, errorCode, errorMessage, selectApi, toError, type Api, type Channel, type ChatLayer, type Config, type ResultFrame, type Scene, type SceneItem, type StatsSnapshot, type Status, type ThemeInfo, type UpdateInfo } from './api';
+import { DEFAULT_CHAT_LAYER, errorCode, errorMessage, selectApi, toError, type Api, type Channel, type ChatLayer, type Config, type WebcamImage, type ResultFrame, type Scene, type SceneItem, type StatsSnapshot, type Status, type ThemeInfo, type UpdateInfo } from './api';
 import { formatCountdown, formatDuration, minutesFromSeconds, parseMinutes, secondsFromMinutes, DEFAULT_MINUTES } from './clock';
 import { ArmedConfirm } from './confirm';
 import { HANDLES, SNAP_PX, moveRect, resizeRect, snapMove, snapResize, type Handle, type Rect } from './geometry';
@@ -1067,6 +1067,7 @@ function main(): void {
   const outilChamp = $<HTMLInputElement>('outil-champ');
   const outilSupprimer = $('outil-supprimer');
   const outilMiroir = $('outil-miroir');
+  const imageAncre = $('image-ancre');
   const themeAncre = $('theme-ancre');
   const themeNom = $('theme-nom');
   const musiqueAncre = $('musique-ancre');
@@ -1081,6 +1082,9 @@ function main(): void {
   /** `refill` : recopie la valeur du champ (changement de sélection) ; sinon on ne touche pas à la saisie en cours. */
   function renderTools(refill: boolean): void {
     const it = selectedItem();
+    // Image : réglage de la caméra, proposé avec le calque Webcam seulement (même place que Miroir).
+    imageAncre.hidden = it?.kind.type !== 'Webcam';
+    if (imageAncre.hidden) closeMenu(imageMenu);
     const vide = musicRowActive();
     const trans = transitionRowActive();
     outilsAide.hidden = !!it || chatSelected || vide || trans;
@@ -1457,6 +1461,90 @@ function main(): void {
         return b;
       }),
     );
+  }
+
+  // Image de la webcam : trois curseurs (-100 à 100) envoyés au fil du geste, par la caméra choisie.
+  const IMAGE_REGLAGES: Array<{ cle: keyof WebcamImage; nom: string }> = [
+    { cle: 'brightness', nom: 'Luminosité' },
+    { cle: 'contrast', nom: 'Contraste' },
+    { cle: 'warmth', nom: 'Balance des blancs' },
+  ];
+  const imageMenu: Menu = { button: $('image-bouton'), panel: $('image-panneau'), onOpen: () => void fillImage() };
+  menus.push(imageMenu);
+  imageMenu.button.addEventListener('click', () => toggle(imageMenu));
+  const imageValeurs: WebcamImage = { brightness: 0, contrast: 0, warmth: 0 };
+  const imageCurseurs = new Map<keyof WebcamImage, HTMLInputElement>();
+  let imageEnvoi: ReturnType<typeof setTimeout> | null = null;
+  let imageEnvoye = 0;
+  function envoyerImage(): void {
+    imageEnvoi = null;
+    imageEnvoye = Date.now();
+    api.setWebcamImage(imageValeurs.brightness, imageValeurs.contrast, imageValeurs.warmth).catch((e: unknown) => showError(e));
+  }
+  /** Envois limités en cadence (un par 50 ms au plus), le dernier valant toujours. */
+  function planifierImage(): void {
+    if (imageEnvoi !== null) return;
+    const attente = Math.max(0, 50 - (Date.now() - imageEnvoye));
+    imageEnvoi = setTimeout(envoyerImage, attente);
+  }
+  function poserImage(cle: keyof WebcamImage, v: number): void {
+    imageValeurs[cle] = v;
+    const c = imageCurseurs.get(cle);
+    if (c) {
+      c.value = String(v);
+      const sortie = imageMenu.panel.querySelector<HTMLElement>(`[data-cle="${cle}"]`);
+      if (sortie) sortie.textContent = String(v);
+    }
+  }
+  imageMenu.panel.append(...IMAGE_REGLAGES.map(({ cle, nom }) => {
+    const ligne = el('div', 'image-ligne');
+    const id = `image-${cle}`;
+    const label = el('label', '', nom);
+    label.htmlFor = id;
+    const sortie = el('output', '', '0');
+    sortie.dataset.valeur = nom;
+    sortie.dataset.cle = cle;
+    const c = document.createElement('input');
+    c.type = 'range';
+    c.id = id;
+    c.className = 'image-curseur';
+    c.min = '-100';
+    c.max = '100';
+    c.step = '1';
+    c.value = '0';
+    c.setAttribute('aria-label', nom);
+    c.addEventListener('input', () => {
+      poserImage(cle, Number(c.value));
+      planifierImage();
+    });
+    // Double clic ou double toucher : retour au neutre de ce curseur.
+    c.addEventListener('dblclick', () => {
+      poserImage(cle, 0);
+      planifierImage();
+    });
+    imageCurseurs.set(cle, c);
+    ligne.append(label, sortie, c);
+    return ligne;
+  }), (() => {
+    const b = el('button', 'btn', '');
+    b.id = 'image-reinit';
+    b.type = 'button';
+    b.dataset.variant = 'discret';
+    b.append(el('span', '', 'Réinitialiser'));
+    b.addEventListener('click', () => {
+      for (const { cle } of IMAGE_REGLAGES) poserImage(cle, 0);
+      planifierImage();
+    });
+    return b;
+  })());
+  /** À l'ouverture : les réglages de la caméra choisie, tels que le backend les a enregistrés. */
+  async function fillImage(): Promise<void> {
+    try {
+      const w = await api.listWebcams();
+      for (const { cle } of IMAGE_REGLAGES) poserImage(cle, w.image[cle]);
+    } catch (e) {
+      showError(e);
+    }
   }
 
   // Fichier de la musique sélectionnée : une ligne par fichier du dossier des musiques, un clic.

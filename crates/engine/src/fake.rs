@@ -30,6 +30,9 @@ pub struct FakeEngine {
     music_dir: Option<std::path::PathBuf>,
     transition_plays: Arc<Mutex<Vec<std::path::PathBuf>>>,
     format: Arc<Mutex<studio_core::format::OutputFormat>>,
+    /// Filtre d'image de la webcam : `None` tant qu'aucune valeur non neutre n'est venue, ensuite toujours posé.
+    webcam_filter: Arc<Mutex<Option<studio_core::webcam_image::WebcamImage>>>,
+    webcam_images: Arc<Mutex<Vec<studio_core::webcam_image::WebcamImage>>>,
     camera: crate::camera::CameraDevice,
     shared: crate::camera::SharedCamera,
     /// Comptes à rebours de la scène à l'antenne, leur instant de départ et le texte affiché au dernier tick.
@@ -73,7 +76,7 @@ const FAKE_STATS: EngineStats = EngineStats {
 impl FakeEngine {
     /// Moteur avec webcam disponible.
     pub fn new() -> Self {
-        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, native_rect: None, mic_choice: None, muted: [false; 3], music_volume: 1.0, music_on_air: false, music_dir: None, transition_plays: Arc::new(Mutex::new(Vec::new())), format: Arc::default(), camera: Default::default(), shared: Default::default(), countdowns: Vec::new(), countdown_start: None, texts: Arc::default(), fonts: Arc::default(), chat_layer: ChatLayer::new(), chat: Arc::default(), chat_emotes: Vec::new(), output_frames: Arc::default() }
+        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, native_rect: None, mic_choice: None, muted: [false; 3], music_volume: 1.0, music_on_air: false, music_dir: None, transition_plays: Arc::new(Mutex::new(Vec::new())), format: Arc::default(), webcam_filter: Arc::default(), webcam_images: Arc::default(), camera: Default::default(), shared: Default::default(), countdowns: Vec::new(), countdown_start: None, texts: Arc::default(), fonts: Arc::default(), chat_layer: ChatLayer::new(), chat: Arc::default(), chat_emotes: Vec::new(), output_frames: Arc::default() }
     }
 
     /// Moteur dont la scène à l'antenne signale ces problèmes de sources.
@@ -140,6 +143,15 @@ impl FakeEngine {
     /// Format de sortie reçu par le moteur (partagé pour que les tests le lisent après coup).
     pub fn output_format_handle(&self) -> Arc<Mutex<studio_core::format::OutputFormat>> {
         self.format.clone()
+    }
+
+    /// État du filtre d'image posé sur la webcam (voir le champ) et suite des réglages reçus.
+    pub fn webcam_filter_handle(&self) -> Arc<Mutex<Option<studio_core::webcam_image::WebcamImage>>> {
+        self.webcam_filter.clone()
+    }
+
+    pub fn webcam_images_handle(&self) -> Arc<Mutex<Vec<studio_core::webcam_image::WebcamImage>>> {
+        self.webcam_images.clone()
     }
 
     pub fn transition_plays_handle(&self) -> Arc<Mutex<Vec<std::path::PathBuf>>> {
@@ -333,6 +345,15 @@ impl StreamEngine for FakeEngine {
     fn play_transition(&mut self, video: &std::path::Path) -> bool {
         self.transition_plays.lock().unwrap().push(video.to_path_buf());
         true
+    }
+
+    fn set_webcam_image(&mut self, image: studio_core::webcam_image::WebcamImage) {
+        self.webcam_images.lock().unwrap().push(image);
+        let mut filter = self.webcam_filter.lock().unwrap();
+        // Comme le vrai moteur : pas de filtre tant que tout est neutre, puis il reste posé (valeurs neutres au retour).
+        if filter.is_some() || !image.is_neutral() {
+            *filter = Some(image);
+        }
     }
 
     fn set_output_format(&mut self, format: studio_core::format::OutputFormat) -> Result<(), EngineError> {

@@ -220,6 +220,9 @@ pub struct AppCore {
     webcam_path: PathBuf,
     /// Réglages audio (micro choisi) à côté de webcam.json.
     audio_path: PathBuf,
+    /// Réglages d'image de la webcam par caméra (`image-webcam.json`, absent quand tout est neutre).
+    image_path: PathBuf,
+    webcam_images: Mutex<std::collections::BTreeMap<String, studio_core::webcam_image::WebcamImage>>,
     /// Format de la sortie vidéo (`sortie.json`, absent pour 16/9) et format courant.
     format_path: PathBuf,
     output_format: Mutex<studio_core::format::OutputFormat>,
@@ -324,6 +327,28 @@ fn read_webcam_choice(path: &std::path::Path) -> Option<String> {
 /// Format de la sortie vidéo enregistré (`sortie.json`) ; absent ou illisible : 16/9, sans erreur.
 fn read_output_format(path: &std::path::Path) -> studio_core::format::OutputFormat {
     read_saved_name(path, "format").and_then(|id| studio_core::format::OutputFormat::from_id(&id)).unwrap_or_default()
+}
+
+/// Clé d'une caméra dans `image-webcam.json` : son nom, ou la chaîne vide pour le choix automatique.
+fn camera_key(name: &Option<String>) -> String {
+    name.clone().unwrap_or_default()
+}
+
+/// Réglages d'image enregistrés par caméra ; fichier absent ou illisible, entrée invalide : neutre, sans erreur.
+fn read_webcam_images(path: &std::path::Path) -> std::collections::BTreeMap<String, studio_core::webcam_image::WebcamImage> {
+    let mut out = std::collections::BTreeMap::new();
+    let Some(v) = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) else { return out };
+    let Some(cams) = v.get("cameras").and_then(serde_json::Value::as_object) else { return out };
+    for (key, e) in cams {
+        let get = |k: &str| e.get(k).and_then(serde_json::Value::as_i64);
+        let (Some(b), Some(c), Some(w)) = (get("brightness"), get("contrast"), get("warmth")) else { continue };
+        let clamp = |x: i64| x.clamp(-100, 100) as i32;
+        let img = studio_core::webcam_image::WebcamImage { brightness: clamp(b), contrast: clamp(c), warmth: clamp(w) };
+        if !img.is_neutral() {
+            out.insert(key.clone(), img);
+        }
+    }
+    out
 }
 
 /// Nom enregistré sous `key` dans un petit fichier JSON ; absent, illisible ou démesuré : `None`.
@@ -464,6 +489,8 @@ impl AppCore {
         let webcam_path = deps.scenes_path.with_file_name("webcam.json");
         let webcam_pref = read_webcam_choice(&webcam_path);
         let audio_path = deps.scenes_path.with_file_name("audio.json");
+        let image_path = deps.scenes_path.with_file_name("image-webcam.json");
+        let webcam_images = read_webcam_images(&image_path);
         let format_path = deps.scenes_path.with_file_name("sortie.json");
         let output_format = read_output_format(&format_path);
         let mic_pref = read_saved_name(&audio_path, "microphone");
@@ -577,6 +604,8 @@ impl AppCore {
             shortcuts,
             webcam_path,
             audio_path,
+            image_path,
+            webcam_images: Mutex::new(webcam_images),
             format_path,
             output_format: Mutex::new(output_format),
             music_dir,
@@ -930,6 +959,8 @@ impl AppCore {
     pub fn apply_initial_scene(&self) {
         // Le choix de caméra de l'utilisateur est transmis avant la première scène.
         let pref = lock(&self.webcam_pref).clone();
+        let image = self.webcam_image_of(&pref);
+        let _ = lock(&self.engine).set_webcam_image(image);
         let _ = lock(&self.engine).set_webcam_device(pref);
         let mic = lock(&self.mic_pref).clone();
         let _ = lock(&self.engine).set_microphone_device(mic);
@@ -1391,7 +1422,45 @@ impl AppCore {
     /// Commande `list_webcams` : caméras vues par libobs (dernière énumération) et choix enregistré.
     pub fn list_webcams(&self) -> WebcamsDto {
         let devices = lock(&self.engine).webcam_devices();
-        WebcamsDto { devices, selected: lock(&self.webcam_pref).clone() }
+        let selected = lock(&self.webcam_pref).clone();
+        let image = self.webcam_image_of(&selected).into();
+        WebcamsDto { devices, selected, image }
+    }
+
+    /// Réglages d'image enregistrés pour la caméra donnée (neutres si aucun).
+    fn webcam_image_of(&self, camera: &Option<String>) -> studio_core::webcam_image::WebcamImage {
+        lock(&self.webcam_images).get(&camera_key(camera)).copied().unwrap_or_default()
+    }
+
+    /// Commande `set_webcam_image { brightness, contrast, warmth }` : règle l'image de la caméra choisie (valeurs de
+    /// -100 à 100, ramenées dans les bornes), tout de suite, en direct comme hors direct, sans reconstruire de scène.
+    /// Enregistré par caméra ; tout à zéro efface l'entrée (et le fichier s'il ne reste rien).
+    pub fn set_webcam_image(&self, brightness: i32, contrast: i32, warmth: i32) -> Result<(), CommandError> {
+        let image = studio_core::webcam_image::WebcamImage { brightness, contrast, warmth }.clamped();
+        lock(&self.engine).set_webcam_image(image);
+        let key = camera_key(&lock(&self.webcam_pref));
+        let map = {
+            let mut map = lock(&self.webcam_images);
+            if image.is_neutral() {
+                map.remove(&key);
+            } else {
+                map.insert(key, image);
+            }
+            map.clone()
+        };
+        let saved = if map.is_empty() {
+            match std::fs::remove_file(&self.image_path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            }
+        } else {
+            let cams: serde_json::Map<String, serde_json::Value> = map
+                .iter()
+                .map(|(k, i)| (k.clone(), serde_json::json!({ "brightness": i.brightness, "contrast": i.contrast, "warmth": i.warmth })))
+                .collect();
+            std::fs::write(&self.image_path, serde_json::json!({ "cameras": cams }).to_string())
+        };
+        saved.map_err(|_| CommandError::new("enregistrement", "Les réglages d'image n'ont pas pu être enregistrés sur le disque."))
     }
 
     /// Commande `set_webcam { name }` : choisit la caméra (`None` : automatique, caméra physique d'abord),
@@ -1411,7 +1480,10 @@ impl AppCore {
                 _ => Ok(()),
             },
         };
-        *lock(&self.webcam_pref) = name;
+        *lock(&self.webcam_pref) = name.clone();
+        // Chaque caméra a ses réglages : ceux de la nouvelle sont donnés au moteur.
+        let image = self.webcam_image_of(&name);
+        lock(&self.engine).set_webcam_image(image);
         saved.map_err(|_| CommandError::new("enregistrement", "Le choix de la caméra n'a pas pu être enregistré sur le disque."))
     }
 

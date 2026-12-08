@@ -340,3 +340,22 @@ fn le_moteur_simule_change_de_format_hors_direct_et_le_refuse_en_direct() {
     e.set_output_format(OutputFormat::R4x3).unwrap();
     assert_eq!(e.output_format(), OutputFormat::R4x3);
 }
+
+#[test]
+fn le_moteur_simule_pose_le_filtre_a_la_premiere_valeur_non_neutre_puis_le_met_a_jour() {
+    use studio_core::webcam_image::WebcamImage;
+    let mut e = FakeEngine::new();
+    let filtre = e.webcam_filter_handle();
+    e.set_webcam_image(WebcamImage::default());
+    assert_eq!(*filtre.lock().unwrap(), None, "neutre : aucun filtre");
+    let un = WebcamImage { brightness: 20, contrast: 0, warmth: 0 };
+    e.set_webcam_image(un);
+    assert_eq!(*filtre.lock().unwrap(), Some(un));
+    let deux = WebcamImage { brightness: 20, contrast: -10, warmth: 30 };
+    e.set_webcam_image(deux);
+    assert_eq!(*filtre.lock().unwrap(), Some(deux));
+    // Retour au neutre : le filtre reste, aux valeurs neutres (libobs-wrapper n'a pas de retrait public).
+    e.set_webcam_image(WebcamImage::default());
+    assert_eq!(*filtre.lock().unwrap(), Some(WebcamImage::default()));
+    assert_eq!(e.webcam_images_handle().lock().unwrap().len(), 4);
+}

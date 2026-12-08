@@ -195,6 +195,15 @@ export interface Levels {
 export interface Webcams {
   devices: string[];
   selected: string | null;
+  /** Réglages d'image de la caméra choisie, chacun de -100 à 100 (0 : neutre). */
+  image: WebcamImage;
+}
+
+/** Luminosité, contraste et balance des blancs (froid -100, chaud 100) de la webcam. */
+export interface WebcamImage {
+  brightness: number;
+  contrast: number;
+  warmth: number;
 }
 
 /** Flux d'autorisation par code d'appareil de Twitch (aucun secret dans l'interface). */
@@ -243,6 +252,8 @@ export interface Api {
   setResultFrame(frame: ResultFrame): Promise<void>;
   /** Commande `list_webcams` -> Webcams */
   listWebcams(): Promise<Webcams>;
+  /** Commande `set_webcam_image { brightness, contrast, warmth }` : règle l'image de la caméra choisie, tout de suite. */
+  setWebcamImage(brightness: number, contrast: number, warmth: number): Promise<void>;
   /** Commande `set_output_format { format }` : « 4:3 », « 16:9 » ou « 21:9 » ; refusée pendant un direct. */
   setOutputFormat(format: string): Promise<void>;
   /** Commande `set_webcam { name }` : choisit la caméra pour toutes les scènes (`null` : automatique, caméra physique d'abord). */
@@ -351,6 +362,7 @@ export function tauriApi(tauri: TauriGlobal): Api {
     setResultFrame: (f) => call('set_result_frame', { x: f.x, y: f.y, width: f.width, height: f.height, visible: f.visible }),
     listWebcams: () => call('list_webcams'),
     setOutputFormat: (format) => call('set_output_format', { format }),
+    setWebcamImage: (brightness, contrast, warmth) => call('set_webcam_image', { brightness, contrast, warmth }),
     setWebcam: (name) => call('set_webcam', { name }),
     listMicrophones: () => call('list_microphones'),
     setMicrophone: (name) => call('set_microphone', { name }),
@@ -591,6 +603,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   let mockLevels = { available: true, mic: 0.5, desktop: 0.25, music: 0.4 };
   const musicFiles = o.musicFiles ?? ['Attente douce.mp3', 'Ambiance.ogg', 'Générique de fin.wav'];
   let webcamChoice: string | null = null;
+  const webcamImages = new Map<string, WebcamImage>();
   const calls: MockCall[] = [];
   let closeHandler: (() => void) | null = null;
   const log = (cmd: string, args?: unknown) => calls.push({ cmd, args: args === undefined ? null : clone(args) });
@@ -744,7 +757,11 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     },
     async listWebcams() {
       log('list_webcams');
-      return { devices: ['Elgato Facecam', 'Facecam corrigée (Caméra virtuelle Windows)'], selected: webcamChoice };
+      return { devices: ['Elgato Facecam', 'Facecam corrigée (Caméra virtuelle Windows)'], selected: webcamChoice, image: { ...(webcamImages.get(webcamChoice ?? '') ?? { brightness: 0, contrast: 0, warmth: 0 }) } };
+    },
+    async setWebcamImage(brightness, contrast, warmth) {
+      log('set_webcam_image', { brightness, contrast, warmth });
+      webcamImages.set(webcamChoice ?? '', { brightness, contrast, warmth });
     },
     async setOutputFormat(format) {
       log('set_output_format', { format });

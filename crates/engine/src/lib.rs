@@ -163,6 +163,9 @@ pub trait StreamEngine {
     fn output_format(&self) -> studio_core::format::OutputFormat {
         studio_core::format::OutputFormat::default()
     }
+    /// Réglages d'image de la webcam (luminosité, contraste, balance des blancs) de la caméra choisie : appliqués
+    /// à la source partagée sans reconstruire de scène, pendant un direct comme hors direct. Neutre : image inchangée.
+    fn set_webcam_image(&mut self, _image: studio_core::webcam_image::WebcamImage) {}
     /// Affiche la sortie du programme directement depuis le GPU dans une fenêtre enfant de `hwnd`,
     /// au rectangle (x, y, largeur, hauteur) en pixels physiques, relatif à la zone cliente de `hwnd`.
     /// Une seconde demande remplace la première. Aucun effet sur le direct.

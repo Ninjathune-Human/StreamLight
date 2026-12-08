@@ -4252,3 +4252,126 @@ test('format : pendant un direct la ligne est visible mais inactive et dit pourq
   await expect(bouton).not.toHaveAttribute('aria-disabled', 'true');
   await expect(page.locator('#format-raison')).toBeHidden();
 });
+
+// Image de la webcam : luminosité, contraste, balance des blancs (bouton « Image » à côté de « Miroir »)
+const curseur = (page: Page, nom: string) => page.locator('#image-panneau').getByRole('slider', { name: nom });
+const IMAGE_CURSEURS = ['Luminosité', 'Contraste', 'Balance des blancs'];
+
+async function ouvrirImage(page: Page): Promise<void> {
+  await page.locator('#image-bouton').click();
+  await expect(page.locator('#image-panneau')).toBeVisible();
+}
+
+const dernierReglage = async (page: Page) => (await calls(page, 'set_webcam_image')).at(-1)?.args;
+
+test('image webcam : le bouton Image est à côté de Miroir, seulement pour un calque Webcam, à la même place dans toutes les scènes', async ({ page }) => {
+  await open(page, '?scene=Jeu%20%2B%20Webcam');
+  const bouton = page.locator('#image-bouton');
+  await selectItem(page, 'screen');
+  await expect(bouton).toBeHidden();
+  await selectItem(page, 'webcam');
+  await expect(bouton).toBeVisible();
+  await expect(bouton).toContainText('Image');
+  await expect(bouton).toHaveAttribute('aria-expanded', 'false');
+  expect((await hit(bouton)).height).toBeGreaterThanOrEqual(43.9);
+  const m = await docBox(page.locator('#outil-miroir'));
+  const b = await docBox(bouton);
+  expect(Math.abs(b.y - m.y), 'même rangée que Miroir').toBeLessThan(2);
+  expect(b.x, 'à droite de Miroir').toBeGreaterThan(m.x + m.width - 1);
+  expect(await bouton.locator('.encoche').count()).toBe(1);
+  // Même place dans la scène « Webcam ».
+  await sceneBtn(page, 'Webcam').click();
+  await selectItem(page, 'webcam');
+  const b2 = await docBox(bouton);
+  const m2 = await docBox(page.locator('#outil-miroir'));
+  expect(Math.abs((b2.x - m2.x) - (b.x - m.x)) + Math.abs((b2.y - m2.y) - (b.y - m.y))).toBeLessThanOrEqual(2);
+  // Ni sur un autre calque, ni sur la ligne Musique.
+  await ligneMusique(page).locator('.calque-bouton').click();
+  await expect(bouton).toBeHidden();
+});
+
+test('image webcam : le panneau a une encoche, trois curseurs avec leur valeur, au clavier, double clic et Réinitialiser', async ({ page }) => {
+  await open(page, '?scene=Webcam');
+  await selectItem(page, 'webcam');
+  await ouvrirImage(page);
+  const panneau = page.locator('#image-panneau');
+  await insideViewport(page, panneau, 'panneau Image');
+  expect(await panneau.evaluate((e) => getComputedStyle(e, '::before').clipPath)).toContain('polygon');
+  await expect(page.locator('#image-bouton')).toHaveAttribute('aria-expanded', 'true');
+  for (const nom of IMAGE_CURSEURS) {
+    const c = curseur(page, nom);
+    await expect(c, nom).toBeVisible();
+    await expect(c).toHaveValue('0');
+    expect((await hit(c)).height, `${nom} : cible`).toBeGreaterThanOrEqual(43.9);
+    await expect(panneau.locator(`[data-valeur="${nom}"]`)).toHaveText('0');
+  }
+  // Clavier : une flèche, un pas ; l'effet part au backend avec les trois valeurs.
+  const lum = curseur(page, 'Luminosité');
+  await lum.focus();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await expect(panneau.locator('[data-valeur="Luminosité"]')).toHaveText('2');
+  await expect.poll(() => dernierReglage(page)).toEqual({ brightness: 2, contrast: 0, warmth: 0 });
+  const bal = curseur(page, 'Balance des blancs');
+  await bal.focus();
+  await page.keyboard.press('End');
+  await expect.poll(() => dernierReglage(page)).toEqual({ brightness: 2, contrast: 0, warmth: 100 });
+  await curseur(page, 'Contraste').focus();
+  await page.keyboard.press('Home');
+  await expect.poll(() => dernierReglage(page)).toEqual({ brightness: 2, contrast: -100, warmth: 100 });
+  // Double clic : retour au neutre de ce seul curseur.
+  await bal.dblclick();
+  await expect(bal).toHaveValue('0');
+  await expect.poll(() => dernierReglage(page)).toEqual({ brightness: 2, contrast: -100, warmth: 0 });
+  // Réinitialiser : tout à zéro.
+  const reinit = panneau.getByRole('button', { name: 'Réinitialiser' });
+  expect((await hit(reinit)).height).toBeGreaterThanOrEqual(43.9);
+  await reinit.click();
+  for (const nom of IMAGE_CURSEURS) await expect(curseur(page, nom)).toHaveValue('0');
+  await expect.poll(() => dernierReglage(page)).toEqual({ brightness: 0, contrast: 0, warmth: 0 });
+  await page.keyboard.press('Escape');
+  await expect(panneau).toBeHidden();
+});
+
+test('image webcam : le réglage suit la caméra choisie, se retrouve à la réouverture et ne touche ni la scène ni le miroir', async ({ page }) => {
+  await open(page, '?scene=Webcam');
+  await selectItem(page, 'webcam');
+  const sauvegardes = (await calls(page, 'save_scene')).length;
+  await ouvrirImage(page);
+  await curseur(page, 'Contraste').focus();
+  for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowRight');
+  await expect.poll(() => dernierReglage(page)).toEqual({ brightness: 0, contrast: 5, warmth: 0 });
+  await page.keyboard.press('Escape');
+  await ouvrirImage(page);
+  await expect(curseur(page, 'Contraste')).toHaveValue('5');
+  // Une autre caméra a ses propres réglages (neutres) ; revenir à la première les retrouve.
+  await page.keyboard.press('Escape');
+  await page.locator('#reglages-bouton').click();
+  await page.locator('#camera-bouton').click();
+  await page.locator('#camera-menu [data-camera="Elgato Facecam"]').click();
+  await page.keyboard.press('Escape');
+  await ouvrirImage(page);
+  await expect(curseur(page, 'Contraste')).toHaveValue('0');
+  await page.keyboard.press('Escape');
+  await page.locator('#reglages-bouton').click();
+  await page.locator('#camera-bouton').click();
+  await page.locator('#camera-menu [role="option"]').first().click();
+  await page.keyboard.press('Escape');
+  await ouvrirImage(page);
+  await expect(curseur(page, 'Contraste')).toHaveValue('5');
+  // Aucune scène réenregistrée par ces réglages.
+  expect((await calls(page, 'save_scene')).length).toBe(sauvegardes);
+});
+
+test('image webcam : le panneau reste dans la fenêtre sans défilement horizontal, sélection d\'un autre calque le ferme', async ({ page }) => {
+  await open(page, '?scene=Jeu%20%2B%20Webcam');
+  await selectItem(page, 'webcam');
+  await ouvrirImage(page);
+  await insideViewport(page, page.locator('#image-panneau'), 'panneau Image');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1)).toBe(false);
+  await page.keyboard.press('Escape');
+  await ouvrirImage(page);
+  await selectItem(page, 'screen');
+  await expect(page.locator('#image-panneau')).toBeHidden();
+  await expect(page.locator('#image-bouton')).toBeHidden();
+});
