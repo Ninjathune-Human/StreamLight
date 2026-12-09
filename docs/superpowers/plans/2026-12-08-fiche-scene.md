@@ -19,3 +19,5 @@ Tranche 2b : le réordonnancement (interface seule).
 1. Tests d'abord : réducteur `moveItem` (unitaire), ordre reçu par le moteur (Rust), et Playwright « réordonner » (souris, doigt, stylet, clavier, Échap, bornes, mouvement réduit, captures).
 2. Réducteur `moveItem` (Fond au plus bas, musique de côté, sélection suivie) ; poignée de six points sur chaque ligne d'empilement (place vide sur les autres) ; geste en Pointer Events avec capture sur la poignée.
 3. Monter et Descendre dans la ligne dépliée ; l'ordre est enregistré une fois, à la dépose.
+
+Retouche de la fiche (2026-12-09) : tests de mise en page mesurés d'abord (alignement des colonnes, hauteurs, pastilles, rangée d'actions, débordements, fondus), puis grille unique, pastilles, ligne dépliée au gabarit unique, Image repliable, menus bornés au volet, fondus de bord ; environ 30 tests existants réécrits sans perte de couverture.

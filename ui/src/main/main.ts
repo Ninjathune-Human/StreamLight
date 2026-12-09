@@ -1,5 +1,5 @@
 import { DEFAULT_CHAT_LAYER, errorCode, errorMessage, selectApi, toError, type Api, type Channel, type ChatLayer, type Config, type WebcamImage, type ResultFrame, type Scene, type SceneItem, type StatsSnapshot, type Status, type ThemeInfo, type UpdateInfo } from './api';
-import { formatCountdown, formatDuration, minutesFromSeconds, parseMinutes, secondsFromMinutes, DEFAULT_MINUTES } from './clock';
+import { formatCountdown, formatDuration, minutesFromSeconds, secondsFromMinutes, DEFAULT_MINUTES } from './clock';
 import { ArmedConfirm } from './confirm';
 import { HANDLES, SNAP_PX, moveRect, resizeRect, snapMove, snapResize, type Handle, type Rect } from './geometry';
 import { courbe, etatFlux, type EtatFlux, type Mesure } from './flux';
@@ -664,7 +664,6 @@ function main(): void {
       b.setAttribute('aria-label', spec.libelle);
       if (spec.depliable) b.setAttribute('aria-expanded', 'false');
       b.append(el('span', 'calque-nom', spec.nom));
-      if (spec.depliable) b.append(CHEVRON());
       b.addEventListener('click', () => spec.onChoisir?.());
       nom = b;
     } else {
@@ -680,6 +679,14 @@ function main(): void {
     rang.append(poignee, icone, nom);
     if (spec.detail !== undefined) rang.append(el('span', 'calque-detail', spec.detail));
     if (spec.pastille) rang.append(spec.pastille);
+    if (spec.depliable) {
+      // Le chevron a sa colonne : il suit le bouton du nom et réagit au même appui.
+      const chevron = el('span', 'calque-chevron');
+      chevron.setAttribute('aria-hidden', 'true');
+      chevron.append(CHEVRON());
+      chevron.addEventListener('click', () => spec.onChoisir?.());
+      rang.append(chevron);
+    }
     rang.append(spec.interrupteur ?? el('span', 'calque-interrupteur-vide'));
     li.append(rang);
     if (spec.depliable) {
@@ -749,6 +756,8 @@ function main(): void {
   const indexDe = (type: SceneItem['kind']['type']): number => (currentScene(state)?.items ?? []).findIndex((it) => it.kind.type === type);
 
   function renderCalques(): void {
+    // La position de défilement se lit avant que les réglages quittent leur ligne (la liste raccourcirait et la ramènerait en arrière).
+    const defilement = calquesListe.scrollTop;
     // Le focus survit au nouveau dessin : on retient la ligne (sa clé) et la partie touchée.
     const actif = document.activeElement;
     let focus: { cle: string; part: string; el: HTMLElement } | null = null;
@@ -765,7 +774,6 @@ function main(): void {
     for (const a of [outilsActif, $('theme-ancre'), $('musique-ancre'), $('transition-ancre')]) if (a.parentElement !== reserve) reserve.append(a);
     const items = currentScene(state)?.items ?? [];
     renderFiche();
-    const defilement = calquesListe.scrollTop;
     calquesListe.replaceChildren();
     // Tchat : toujours là, commun à toutes les scènes ; son interrupteur l'affiche ou le masque à l'antenne.
     calquesListe.append(ligne({
@@ -796,11 +804,8 @@ function main(): void {
       icone: NOTE,
       nom: 'Musique',
       libelle: 'Musique',
-      depliable: mi >= 0,
-      bouton: mi >= 0,
-      onChoisir: () => {
-        if (mi >= 0) choisirLigne(mi);
-      },
+      depliable: false,
+      bouton: false,
       index: mi >= 0 ? mi : undefined,
       pastille: $('musique-ancre'),
       interrupteur: mi >= 0 ? interrupteur(mi, items[mi]!) : commutateur({ on: false, libelle: 'Afficher « Musique »', inactif: true, onBascule: () => undefined }),
@@ -1060,13 +1065,26 @@ function main(): void {
     if (ouvert) faireVoir(ouvert);
   }
 
-  /** Fait défiler la liste (elle seule) pour que le rang déplié soit entièrement visible. */
+  /** Fait défiler la liste (elle seule, sans animation) pour que le rang déplié soit entièrement visible, hors des fondus de bord (scrollIntoView « nearest »). */
   function faireVoir(li: HTMLElement): void {
     const l = calquesListe.getBoundingClientRect();
     const r = li.getBoundingClientRect();
-    if (r.bottom > l.bottom) calquesListe.scrollTop += Math.min(r.bottom - l.bottom, r.top - l.top);
-    else if (r.top < l.top) calquesListe.scrollTop -= l.top - r.top;
+    const marge = 16;
+    if (r.bottom > l.bottom - marge) calquesListe.scrollTop += Math.min(r.bottom - (l.bottom - marge), r.top - l.top);
+    else if (r.top < l.top + marge) calquesListe.scrollTop -= l.top + marge - r.top;
+    majFondu();
   }
+
+  /** Fondus de bord de la liste : seulement du côté où du contenu est caché. */
+  function majFondu(): void {
+    const haut = calquesListe.scrollTop > 1;
+    const bas = calquesListe.scrollTop + calquesListe.clientHeight < calquesListe.scrollHeight - 1;
+    calquesListe.dataset.fonduHaut = String(haut);
+    calquesListe.dataset.fonduBas = String(bas);
+  }
+  calquesListe.addEventListener('scroll', majFondu, { passive: true });
+  new ResizeObserver(majFondu).observe(calquesListe);
+  new MutationObserver(majFondu).observe(calquesListe, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'data-ouvert'] });
 
   /** Barre d'ajout : Écran et Webcam une fois chacun par scène, Fond seulement quand la scène n'en a pas (sa place reste réservée). */
   function syncAjouter(): void {
@@ -1503,15 +1521,15 @@ function main(): void {
     const it = selectedItem();
     // Image : réglage de la caméra, proposé avec le calque Webcam seulement (même place que Miroir).
     imageAncre.hidden = it?.kind.type !== 'Webcam';
-    if (imageAncre.hidden) closeMenu(imageMenu);
+    if (imageAncre.hidden) ouvrirImage(false);
     if (!it) return;
     const k = it.kind;
-    const editable = k.type === 'Text' || k.type === 'Countdown';
+    const editable = k.type === 'Text';
     outilLabel.hidden = !editable;
     outilChamp.hidden = !editable;
     // Miroir : propre à l'élément Webcam de la scène (la source est partagée entre les scènes).
-    outilMiroir.hidden = k.type !== 'Webcam';
-    outilMiroir.setAttribute('aria-pressed', String(it.mirror === true));
+    $('reglage-miroir').hidden = k.type !== 'Webcam';
+    outilMiroir.setAttribute('aria-checked', String(it.mirror === true));
     // Monter / Descendre : toute ligne d'empilement, sauf le Fond ; éteints aux extrémités.
     const mobile = k.type !== 'Background' && k.type !== 'Music';
     outilMonter.hidden = !mobile;
@@ -1520,14 +1538,14 @@ function main(): void {
       (outilMonter as HTMLButtonElement).disabled = voisinPile(state.selected, true) === null;
       (outilDescendre as HTMLButtonElement).disabled = voisinPile(state.selected, false) === null;
     }
-    outilLabel.textContent = k.type === 'Text' ? 'Texte' : k.type === 'Countdown' ? 'Durée en minutes' : k.type === 'Screen' ? 'Écran' : k.type === 'Background' ? 'Fond' : k.type === 'Music' ? 'Musique' : 'Webcam';
+    outilLabel.textContent = 'Texte';
     if (k.type === 'Text') {
       outilChamp.inputMode = 'text';
       if (refill) outilChamp.value = k.text;
-    } else if (k.type === 'Countdown') {
-      outilChamp.inputMode = 'numeric';
-      if (refill) outilChamp.value = String(minutesFromSeconds(k.durationSecs));
     }
+    // Les réglages viennent d'apparaître : la ligne dépliée est ramenée entièrement dans la vue.
+    const ouvert = calquesListe.querySelector<HTMLElement>(':scope > li[data-ouvert="true"]');
+    if (ouvert) faireVoir(ouvert);
   }
 
   // Format de l'image diffusée (4:3, 16:9, 21:9) : une ligne de Paramètres, inactive pendant un direct.
@@ -1632,19 +1650,6 @@ function main(): void {
     if (index === null || !it) return;
     if (it.kind.type === 'Text') {
       textDirty = false;
-      persist();
-    } else if (it.kind.type === 'Countdown') {
-      const minutes = parseMinutes(outilChamp.value);
-      if (minutes === null) {
-        // Valeur refusée : on garde la durée enregistrée et on la réaffiche.
-        outilChamp.value = String(minutesFromSeconds(it.kind.durationSecs));
-        return;
-      }
-      dispatch({ type: 'setCountdown', index, durationSecs: secondsFromMinutes(minutes) });
-      const e = itemAt(index);
-      const now = selectedItem();
-      if (e && now) paintContent(e, now);
-      renderCalques();
       persist();
     }
   });
@@ -1880,18 +1885,33 @@ function main(): void {
     const p = m.panel;
     const zone = $('vue-plan').getBoundingClientRect();
     const b = m.button.getBoundingClientRect();
+    // Le menu reste dans le volet Plan (jamais sur la bande des scènes, le séparateur ou le Résultat) et dans la fenêtre.
+    const gauche = Math.max(zone.left, 0) + 8;
+    const droite = Math.min(zone.right, document.documentElement.clientWidth) - 8;
+    const haut = Math.max(zone.top, 0) + 8;
+    const bas = Math.min(zone.bottom, window.innerHeight) - 8;
     p.style.left = '0px';
     p.style.top = '0px';
+    p.style.maxInlineSize = `${droite - gauche}px`;
+    p.style.maxBlockSize = '';
+    p.style.overflowY = '';
     const pw = p.offsetWidth;
-    const ph = p.offsetHeight;
-    const vw = document.documentElement.clientWidth;
-    const vh = window.innerHeight;
-    const bas = b.bottom + 8 + ph <= vh - 8 || b.top - 8 - ph < 8;
-    const y = bas ? b.bottom + 8 : b.top - 8 - ph;
-    const x = Math.max(8, Math.min(b.right - pw, vw - pw - 8));
+    let ph = p.offsetHeight;
+    const placeBas = bas - (b.bottom + 8);
+    const placeHaut = b.top - 8 - haut;
+    // Dessous si la place y est, sinon dessus ; faute de place des deux côtés, du côté le plus large, avec défilement.
+    const dessous = ph <= placeBas || (ph > placeHaut && placeBas >= placeHaut);
+    const place = dessous ? placeBas : placeHaut;
+    if (ph > place) {
+      p.style.maxBlockSize = `${Math.max(place, 80)}px`;
+      p.style.overflowY = 'auto';
+      ph = p.offsetHeight;
+    }
+    const y = dessous ? b.bottom + 8 : b.top - 8 - ph;
+    const x = Math.max(gauche, Math.min(b.right - pw, droite - pw));
     p.style.left = `${x - zone.left}px`;
     p.style.top = `${y - zone.top}px`;
-    p.dataset.sens = bas ? 'bas' : 'haut';
+    p.dataset.sens = dessous ? 'bas' : 'haut';
     p.style.setProperty('--fleche', `${Math.max(12, Math.min(pw - 24, b.left + b.width / 2 - x - 6))}px`);
   }
   /** Le contenu d'un menu ouvert vient de changer (liste chargée) : on le replace. */
@@ -1901,10 +1921,12 @@ function main(): void {
   function fermerFlottants(): void {
     for (const m of menus) if (m.flottant) closeMenu(m);
   }
-  // Redimensionner la fenêtre déplace les boutons : les menus ouverts suivent.
-  window.addEventListener('resize', () => {
+  // Redimensionner ou faire défiler la fenêtre déplace les boutons par rapport à elle : les menus ouverts suivent (dessous ou dessus selon la place).
+  const suivreMenus = () => {
     for (const m of menus) if (m.flottant && isOpen(m)) placer(m);
-  });
+  };
+  window.addEventListener('resize', suivreMenus);
+  window.addEventListener('scroll', suivreMenus, { passive: true });
   // Défiler la liste (ou la redimensionner) déplace les boutons : les menus ouverts les suivent, et se ferment quand leur bouton sort de la liste.
   calquesListe.addEventListener('scroll', () => {
     const l = calquesListe.getBoundingClientRect();
@@ -2061,9 +2083,19 @@ function main(): void {
     { cle: 'contrast', nom: 'Contraste' },
     { cle: 'warmth', nom: 'Balance des blancs' },
   ];
-  const imageMenu: Menu = { button: $('image-bouton'), panel: $('image-panneau'), onOpen: () => void fillImage(), flottant: true };
-  menus.push(imageMenu);
-  imageMenu.button.addEventListener('click', () => toggle(imageMenu));
+  // Image : une sous-rangée repliable de la ligne dépliée (plus de panneau flottant).
+  const imageBouton = $('image-bouton');
+  const imagePanneau = $('image-panneau');
+  function ouvrirImage(ouvert: boolean): void {
+    imageBouton.setAttribute('aria-expanded', String(ouvert));
+    imagePanneau.hidden = !ouvert;
+    if (ouvert) {
+      void fillImage();
+      const li = imagePanneau.closest<HTMLElement>('li.calque');
+      if (li) faireVoir(li);
+    }
+  }
+  imageBouton.addEventListener('click', () => ouvrirImage(imageBouton.getAttribute('aria-expanded') !== 'true'));
   const imageValeurs: WebcamImage = { brightness: 0, contrast: 0, warmth: 0 };
   const imageCurseurs = new Map<keyof WebcamImage, HTMLInputElement>();
   let imageEnvoi: ReturnType<typeof setTimeout> | null = null;
@@ -2084,11 +2116,11 @@ function main(): void {
     const c = imageCurseurs.get(cle);
     if (c) {
       c.value = String(v);
-      const sortie = imageMenu.panel.querySelector<HTMLElement>(`[data-cle="${cle}"]`);
+      const sortie = imagePanneau.querySelector<HTMLElement>(`[data-cle="${cle}"]`);
       if (sortie) sortie.textContent = String(v);
     }
   }
-  imageMenu.panel.append(...IMAGE_REGLAGES.map(({ cle, nom }) => {
+  imagePanneau.append(...IMAGE_REGLAGES.map(({ cle, nom }) => {
     const ligne = el('div', 'image-ligne');
     const id = `image-${cle}`;
     const label = el('label', '', nom);

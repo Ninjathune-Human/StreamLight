@@ -197,7 +197,8 @@ h1, h2, p, dl, dd { margin: 0; }
 #fiche-menu .btn[data-variant="discret"] { justify-content: flex-start; }
 #fiche-supprimer { --btn-fg: var(--danger-texte); }
 #fiche-supprimer:disabled { opacity: .45; cursor: not-allowed; }
-.calque-interrupteur { position: relative; flex: none; inline-size: 48px; block-size: 44px; margin-block: -1px; padding: 0; border: 0; background: transparent; cursor: pointer; display: grid; place-items: center; border-radius: 8px; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+.calque-interrupteur { position: relative; flex: none; inline-size: 44px; block-size: 100%; padding: 0; border: 0; background: transparent; cursor: pointer; display: grid; place-items: center; border-radius: 8px; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+.calque-interrupteur::before { content: ""; position: absolute; inset-inline: 0; inset-block: min(0px, calc((100% - 44px) / 2)); }
 .calque-interrupteur:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .interrupteur-piste { position: relative; inline-size: 34px; block-size: 20px; border-radius: 10px; background: var(--line); transition: background-color .15s; }
 .interrupteur-piste::after { content: ""; position: absolute; inset-block-start: 2px; inset-inline-start: 2px; inline-size: 16px; block-size: 16px; border-radius: 50%; background: var(--text-2); transition: translate .15s, background-color .15s; }
@@ -274,47 +275,62 @@ h1, h2, p, dl, dd { margin: 0; }
 .guide[data-axe="y"] { inset-inline: 0; block-size: 1px; translate: 0 -.5px; }
 
 /* Calques : une liste sous le Plan, un rang par élément, le plus haut de l'empilement en premier */
-.calques-zone { flex: 0 1 auto; min-block-size: 0; display: flex; flex-direction: column; margin-block-start: 0; --rang-h: 42px; }
+.calques-zone { flex: 0 1 auto; min-block-size: 0; display: flex; flex-direction: column; margin-block-start: 0; --rang-h: 36px; --pastille-h: 28px; }
 .calques-zone .rubrique { margin: 0 0 4px; flex: none; }
-.calques { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; min-block-size: 0; overflow-y: auto; scrollbar-width: thin; }
+.calques { --fh: 0px; --fb: 0px; list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; min-block-size: 0; overflow-y: auto; scrollbar-width: thin;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fh), #000 calc(100% - var(--fb)), transparent 100%); mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fh), #000 calc(100% - var(--fb)), transparent 100%); }
+/* Fondu de bord de 16 px : seulement du côté où du contenu est caché, jamais une ligne coupée net */
+.calques[data-fondu-haut="true"] { --fh: 16px; }
+.calques[data-fondu-bas="true"] { --fb: 16px; }
 .calque { flex: none; display: block; border-radius: 8px; transition: background-color .15s, box-shadow .15s, transform .15s; }
-.calque-ligne { display: flex; align-items: center; gap: 4px; block-size: var(--rang-h); }
+/* Grille unique de toutes les lignes : poignée | icône | nom | pastille | chevron | interrupteur ; une colonne reste vide quand la ligne n'a pas l'élément */
+.calque-ligne { display: grid; grid-template-columns: 20px 20px minmax(0, 1fr) auto 28px 44px; grid-template-rows: minmax(0, 1fr); align-items: center; column-gap: 6px; padding-inline-start: 4px; block-size: var(--rang-h); }
+.calque-ligne > .calque-poignee, .calque-ligne > .calque-poignee-vide { grid-column: 1; }
+.calque-ligne > .calque-icone { grid-column: 2; }
+.calque-ligne > .calque-bouton { grid-column: 3; }
+.calque-ligne > .calque-detail, .calque-ligne > .ancre-pastille { grid-column: 4; justify-self: end; }
+.calque-ligne > .calque-chevron { grid-column: 5; }
+.calque-ligne > .calque-interrupteur, .calque-ligne > .calque-interrupteur-vide { grid-column: 6; }
 .calque[aria-current="true"] { background: rgba(169, 139, 255, .14); box-shadow: inset 0 0 0 1px rgba(169, 139, 255, .5); }
 /* Poignée de réordonnancement : seule elle retient le geste (touch-action: none), le reste de la ligne laisse défiler la liste au doigt */
-.calque-poignee { position: relative; flex: none; inline-size: 28px; block-size: 100%; display: grid; place-items: center; color: var(--text-2); cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; border-radius: 8px; }
+.calque-poignee { position: relative; inline-size: 20px; block-size: 100%; display: grid; place-items: center; color: var(--text-2); cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; border-radius: 8px; }
 .calque-poignee > svg { inline-size: 14px; block-size: 14px; fill: currentColor; stroke: none; }
 .calque-poignee::before { content: ""; position: absolute; inset-inline: min(0px, calc((100% - 44px) / 2)); inset-block: min(0px, calc((100% - 44px) / 2)); }
 @media (hover: hover) { .calque-poignee:hover { color: var(--text); } }
-.calque-poignee-vide { flex: none; inline-size: 28px; }
+.calque-poignee-vide { inline-size: 20px; }
 .calque[data-leve="true"] { position: relative; z-index: 6; background: var(--surface); box-shadow: 0 10px 28px rgba(0, 0, 0, .45), inset 0 0 0 1px var(--accent); transition: none; cursor: grabbing; }
 .calque[data-leve="true"] > .calque-panneau, .calque[data-depose="true"] > .calque-panneau { display: none; }
 .calque[data-depose="true"] { transition: transform .15s ease; }
-.calque-icone { flex: none; inline-size: 22px; display: grid; place-items: center; color: var(--text-2); }
-.calque-icone > svg { inline-size: 18px; block-size: 18px; fill: none; stroke: currentColor; stroke-width: 1.8px; stroke-linecap: round; stroke-linejoin: round; }
+.calque-icone { inline-size: 20px; display: grid; place-items: center; color: var(--text-2); }
+.calque-icone > svg { inline-size: 20px; block-size: 20px; fill: none; stroke: currentColor; stroke-width: 1.8px; stroke-linecap: round; stroke-linejoin: round; }
 .calque[aria-current="true"] .calque-icone { color: var(--accent); }
 .calque-bouton {
-  position: relative; flex: 1; min-inline-size: 0; block-size: 100%; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 6px; border: 0; border-radius: 8px; background: transparent; color: var(--text);
+  position: relative; min-inline-size: 0; block-size: 100%; display: flex; align-items: center; gap: 6px; padding: 0 4px; border: 0; border-radius: 8px; background: transparent; color: var(--text);
   font: inherit; font-weight: 500; text-align: start; cursor: pointer; -webkit-tap-highlight-color: transparent;
 }
 .calque-nom { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.calque-bouton > .encoche { flex: none; inline-size: 16px; block-size: 16px; color: var(--text-2); }
+.calque-chevron { position: relative; display: grid; place-items: center; block-size: 100%; color: var(--text-2); cursor: pointer; }
+.calque-chevron::before { content: ""; position: absolute; inset-inline: 0; inset-block: min(0px, calc((100% - 44px) / 2)); }
+.calque-chevron > .encoche { inline-size: 16px; block-size: 16px; }
+.calque[data-ouvert="true"] .calque-chevron > .encoche { rotate: 180deg; }
 .calque[aria-current="true"] .calque-bouton { font-weight: 650; }
 /* Zone de clic de 44 px au moins, sans changer le dessin du rang (42 px à la souris) */
 .calque-bouton::before { content: ""; position: absolute; inset-inline: 0; inset-block: min(0px, calc((100% - 44px) / 2)); }
 .calque-bouton:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 @media (hover: hover) { .calque:not([aria-current="true"]):hover { background: var(--surface); } }
-.calque-detail { flex: none; padding-inline-end: 14px; font-size: .8125rem; color: var(--text-2); white-space: nowrap; }
+.calque-detail { font-size: .8125rem; color: var(--text-2); white-space: nowrap; }
 /* Pastille : le réglage le plus courant du calque, un menu à encoche, modifiable sans déplier la ligne */
-.ancre-pastille { flex: 0 1 auto; min-inline-size: 0; max-inline-size: 52%; min-block-size: 0; }
-.pastille-bouton { min-inline-size: 0; max-inline-size: 100%; gap: 4px; padding-inline: 12px 6px; }
+.ancre-pastille { min-inline-size: 0; min-block-size: 0; block-size: var(--pastille-h); justify-content: flex-end; }
+.calque-ligne .pastille-bouton.btn { --btn-h: var(--pastille-h); min-inline-size: 0; max-inline-size: 9.5rem; gap: 4px; padding-inline: 10px; font-size: .8125rem; font-variant-numeric: tabular-nums; }
 .pastille-bouton > .calque-detail { padding: 0; color: inherit; overflow: hidden; text-overflow: ellipsis; min-inline-size: 0; }
-.pastille-bouton > .encoche { inline-size: 16px; block-size: 16px; }
-.calque-interrupteur-vide { flex: none; inline-size: 48px; }
+.pastille-bouton > .encoche { inline-size: 12px; block-size: 12px; }
+.calque-interrupteur-vide { inline-size: 44px; }
 .calque-interrupteur[aria-disabled="true"] { cursor: default; opacity: .55; }
-.calque-panneau { padding: 2px 10px 10px 40px; }
+.calque-panneau { padding: 2px 8px 10px 30px; }
 .calque-panneau[hidden] { display: none; }
 /* Ajouter : en bas de la liste, en pastilles (Fond ne s'y offre que si la scène n'en a pas, sa place reste réservée) */
 .ajouter { flex: none; display: flex; flex-wrap: wrap; gap: 8px; padding-block: 10px 0; }
+.ajouter .btn { --btn-h: 32px; padding-inline: 10px; gap: 4px; font-size: .8125rem; --btn-icon: 14px; }
 .ajouter .btn > svg { fill: none; stroke: currentColor; stroke-width: 1.8px; stroke-linecap: round; }
 .ajouter .btn:disabled { opacity: .45; cursor: default; }
 .ajouter [data-present="true"] { visibility: hidden; }
@@ -325,9 +341,27 @@ h1, h2, p, dl, dd { margin: 0; }
 .popover[data-flottant]::before { content: ""; position: absolute; inset-inline-start: var(--fleche, 22px); inline-size: 12px; block-size: 6px; background: var(--surface); pointer-events: none; }
 .popover[data-sens="bas"]::before { inset-block-start: -6px; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 .popover[data-sens="haut"]::before { inset-block-end: -6px; clip-path: polygon(0 0, 100% 0, 50% 100%); }
-@media (pointer: coarse) { .calques-zone { --rang-h: 44px; } }
+@media (pointer: coarse) { .calques-zone { --rang-h: 44px; --pastille-h: 32px; } }
 /* Réglages du calque déplié : ils vivent dans sa ligne (la rangée d'outils du bas du Plan n'existe plus) */
-.outils-actif { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-inline-size: 0; }
+.visuellement-cache { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* Ligne dépliée, même gabarit pour tous les types : les réglages du type (libellé à gauche, commande à droite), puis toujours la rangée d'actions */
+.outils-actif { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; min-inline-size: 0; }
+.outils-actif > .champ { grid-column: 1 / -1; inline-size: 100%; }
+.reglage { display: contents; }
+.reglage-lib { grid-column: 1; color: var(--text-2); font-size: .875rem; }
+.reglage > .calque-interrupteur { grid-column: 2; block-size: var(--rang-h); }
+.image-ancre { grid-column: 1 / -1; display: grid; }
+.sous-rangee { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; block-size: var(--rang-h); padding: 0; border: 0; background: transparent; color: var(--text-2); font: inherit; font-size: .875rem; cursor: pointer; text-align: start; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+.sous-rangee::before { content: ""; position: absolute; inset-inline: 0; inset-block: min(0px, calc((100% - 44px) / 2)); }
+.sous-rangee:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+.sous-rangee > .encoche { inline-size: 16px; block-size: 16px; }
+.image-panneau { display: grid; gap: 4px; padding-block-end: 4px; }
+.actions-ligne { grid-column: 1 / -1; display: flex; align-items: center; gap: 4px; margin-block-start: 6px; }
+.trait { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.actions-ligne .btn { --btn-h: var(--rang-h); }
+.actions-ligne .btn.btn-icone { inline-size: var(--rang-h); padding: 0; }
+.btn-icone > svg { inline-size: 20px; block-size: 20px; }
+.actions-ligne .btn.btn-supprimer { margin-inline-start: auto; --btn-fg: var(--danger-texte); }
 .outil-label { font-size: .875rem; color: var(--text-2); white-space: nowrap; }
 .champ {
   flex: 1; min-inline-size: 0; block-size: 44px; padding: 0 16px; border: 0; border-radius: 22px;
@@ -604,12 +638,12 @@ h1, h2, p, dl, dd { margin: 0; }
 }
 #format-nom { display: inline-block; min-inline-size: 4.5ch; text-align: center; font-variant-numeric: tabular-nums; }
 #format-bouton[aria-disabled="true"] { opacity: .5; cursor: default; }
-#image-panneau { inline-size: min(20rem, calc(100vw - 24px)); padding: 12px 16px; gap: 4px; }
+
 .image-ligne { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 12px; }
 .image-ligne > label { color: var(--text-2); font-size: .875rem; }
 .image-ligne > output { font-variant-numeric: tabular-nums; min-inline-size: 3ch; text-align: end; font-weight: 500; }
 .image-curseur { grid-column: 1 / -1; inline-size: 100%; block-size: 44px; margin: 0; accent-color: var(--selection); touch-action: pan-y; }
-#image-reinit { justify-self: end; margin-block-start: 4px; }
+#image-reinit { justify-self: end; --btn-h: var(--rang-h); }
 .vignette-musique { position: absolute; inset-inline-start: 6px; inset-block-end: 6px; inline-size: 22px; block-size: 22px; display: grid; place-items: center; border-radius: 6px; background: rgba(12, 13, 14, .72); pointer-events: none; }
 .vignette-musique > svg { inline-size: 16px; block-size: 16px; fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .vignette-musique > svg > * { fill: none; stroke: #f4f5f6; stroke-width: 1.8px; }

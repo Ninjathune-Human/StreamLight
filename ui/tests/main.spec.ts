@@ -206,7 +206,13 @@ async function audit44(page: Page, label: string): Promise<void> {
         if (parseFloat(b.width) < 43.9 || parseFloat(b.height) < 43.9) out.push(`BTN zone de clic ${b.width}x${b.height} ${el.id}`);
         continue;
       }
-      if (r.width < 43.99 || r.height < 43.99) out.push(`${el.tagName}#${el.id}.${el.className} ${r.width}x${r.height}`);
+      if (r.width < 43.99 || r.height < 43.99) {
+        // Interrupteur de 36 px, pastille de 28 px, pastille d'ajout de 32 px : la zone de clic (::before) s'étend à 44 px.
+        const b = getComputedStyle(el, '::before');
+        const z = b.position === 'absolute' ? { w: parseFloat(b.width) || 0, h: parseFloat(b.height) || 0 } : { w: 0, h: 0 };
+        if (Math.max(r.width, z.w) >= 43.9 && Math.max(r.height, z.h) >= 43.9) continue;
+        out.push(`${el.tagName}#${el.id}.${el.className} ${r.width}x${r.height}`);
+      }
     }
     return out;
   });
@@ -539,25 +545,24 @@ test('ajouter un compte à rebours : 5 minutes par défaut', async ({ page }) =>
   const k = saved.items[1]!.kind;
   expect(k.type).toBe('Countdown');
   expect(k.durationSecs).toBe(300);
-  await expect(page.locator('#outil-champ')).toHaveValue('5');
+  // La durée se règle en un seul endroit : la pastille de la ligne (plus de champ de durée).
+  await expect(page.locator('#outil-champ')).toBeHidden();
+  await expect(page.locator('#calques .pastille-duree')).toHaveText('5 min');
 });
 
-test('modifier la durée du compte à rebours : un seul champ, en minutes (la durée est enregistrée, pas une échéance)', async ({ page }) => {
+test('modifier la durée du compte à rebours : un seul endroit, la pastille de la ligne, en minutes (la durée est enregistrée, pas une échéance)', async ({ page }) => {
   await open(page);
   await selectItem(page, 'countdown');
-  const champ = page.locator('#outil-champ');
-  await expect(champ).toHaveAccessibleName('Durée en minutes');
-  await champ.fill('12');
-  await champ.press('Enter');
+  await expect(page.locator('#outil-champ')).toBeHidden();
+  await expect(page.getByText('Durée en minutes')).toHaveCount(0);
+  const pastille = page.locator('#calques .pastille-duree');
+  await expect(pastille).toHaveAccessibleName('Durée du compte à rebours : 5 min');
+  await pastille.click();
+  await page.locator('.duree-menu [data-minutes="15"]').click();
   const k = (await lastSaved(page)).items.find((i) => i.kind.type === 'Countdown')!.kind;
-  expect(k.durationSecs).toBe(720);
-  await expect(item(page, 'countdown')).toHaveText('12:00');
-  // Valeur invalide : refusée, l'ancienne durée est conservée et le champ la réaffiche.
-  const before = (await calls(page, 'save_scene')).length;
-  await champ.fill('abc');
-  await champ.press('Enter');
-  expect((await calls(page, 'save_scene')).length).toBe(before);
-  await expect(champ).toHaveValue('12');
+  expect(k.durationSecs).toBe(900);
+  await expect(item(page, 'countdown')).toHaveText('15:00');
+  await expect(pastille).toHaveText('15 min');
 });
 
 test('éditer un texte : saisie immédiate dans l\'aperçu, enregistrée à la validation', async ({ page }) => {
@@ -2360,11 +2365,12 @@ test('miroir de la webcam : bascule du panneau de l\'élément, désactivée par
   await expect(miroir).toBeHidden();
   await selectItem(page, 'webcam');
   await expect(miroir).toBeVisible();
-  await expect(miroir).toHaveText('Miroir');
-  await expect(miroir).toHaveAttribute('aria-pressed', 'false');
+  await expect(miroir).toHaveAccessibleName('Miroir');
+  await expect(miroir).toHaveAttribute('role', 'switch');
+  await expect(miroir).toHaveAttribute('aria-checked', 'false');
   expect((await hit(miroir)).height).toBeGreaterThanOrEqual(43.9);
   await miroir.click();
-  await expect(miroir).toHaveAttribute('aria-pressed', 'true');
+  await expect(miroir).toHaveAttribute('aria-checked', 'true');
   const dernier = async () => {
     const c = (await calls(page, 'save_scene')).at(-1)!.args as { scene: { items: Array<{ kind: { type: string }; mirror?: boolean }> } };
     return c.scene.items.map((i) => [i.kind.type, i.mirror === true]);
@@ -2373,9 +2379,9 @@ test('miroir de la webcam : bascule du panneau de l\'élément, désactivée par
   // L'option tient à l'élément : reselectionné, le bouton garde son état.
   await selectItem(page, 'screen');
   await selectItem(page, 'webcam');
-  await expect(miroir).toHaveAttribute('aria-pressed', 'true');
+  await expect(miroir).toHaveAttribute('aria-checked', 'true');
   await miroir.click();
-  await expect(miroir).toHaveAttribute('aria-pressed', 'false');
+  await expect(miroir).toHaveAttribute('aria-checked', 'false');
   await expect.poll(dernier).toEqual([['Screen', false], ['Webcam', false]]);
 });
 
@@ -2998,11 +3004,12 @@ test('calques : le réglage de l\'élément est dans sa ligne dépliée, sous so
   await page.locator('#outil-champ').fill('Salut');
   await expect(rang(page, 0).locator('.calque-bouton')).toHaveText('Salut');
   await expect(page.locator('#outil-champ')).toBeFocused();
-  // Un compte à rebours : les minutes se règlent dans la ligne et la pastille suit.
+  // Un compte à rebours : les minutes se règlent par la pastille de la ligne (plus de champ), qui suit.
   await rang(page, 1).locator('.calque-bouton').click();
-  await page.locator('#outil-champ').fill('12');
-  await page.locator('#outil-champ').press('Enter');
-  await expect(rang(page, 1).locator('.calque-detail')).toHaveText('12 min');
+  await expect(page.locator('#outil-champ')).toBeHidden();
+  await rang(page, 1).locator('.pastille-duree').click();
+  await page.locator('.duree-menu [data-minutes="10"]').click();
+  await expect(rang(page, 1).locator('.calque-detail')).toHaveText('10 min');
   // Le Fond : un menu Thème (la pastille de la ligne).
   await rang(page, 3).locator('.calque-bouton').click();
   await expect(page.locator('#theme-bouton')).toBeVisible();
@@ -3012,9 +3019,9 @@ test('calques : le réglage de l\'élément est dans sa ligne dépliée, sous so
   await expect(page.locator('#outil-miroir')).toBeVisible();
 });
 
-test('calques : rang de 42 px à la souris et 44 px au toucher, zone de clic de 44 px au moins', async ({ page }, info) => {
+test('calques : rang de 36 px à la souris et 44 px au toucher, zone de clic de 44 px au moins', async ({ page }, info) => {
   await open(page);
-  const attendu = info.project.name === 'main-desktop' ? 42 : 44;
+  const attendu = info.project.name === 'main-desktop' ? 36 : 44;
   for (const li of await page.locator('#calques > li').all()) {
     const b = await docBox(li.locator('.calque-ligne'));
     expect(b.height).toBe(attendu);
@@ -3511,7 +3518,7 @@ test('habillage : Archivo, sombre seul, bouton de 36 px à la souris et 44 px au
   expect(body.fond).toBe('rgb(35, 37, 40)');
   expect(body.schema).toBe('dark');
   for (const f of body.familles) expect(f).not.toMatch(/Fraunces|Inter/);
-  const h = (await box(page.locator('#ajouter-texte'))).height;
+  const h = (await box(page.locator('#resultat-detacher'))).height;
   expect(h).toBe(info.project.name === 'main-desktop' ? 36 : 44);
 });
 
@@ -3548,13 +3555,14 @@ test('musique : la ligne Musique des calques ouvre le choix du fichier du dossie
   await expect(ligneMusique(page).locator('.calque-detail')).toHaveText('Ambiance.ogg');
   await expect(ligneMusique(page)).not.toHaveAttribute('aria-current', 'true');
   await expect(page.locator('#musique-bouton')).toContainText('Ambiance.ogg');
-  // Le nom de la ligne la déplie : Supprimer y est.
-  await ligneMusique(page).locator('.calque-bouton').click();
-  await expect(ligneMusique(page)).toHaveAttribute('aria-current', 'true');
-  await expect(ligneMusique(page).locator('#outil-supprimer')).toBeVisible();
+  // La ligne Musique ne se déplie pas : sa pastille suffit (pas de chevron, la colonne reste vide), la sélection ne change pas.
+  await expect(ligneMusique(page)).toHaveAttribute('data-depliable', 'false');
+  await expect(ligneMusique(page).locator('.calque-chevron')).toHaveCount(0);
+  await expect(ligneMusique(page).locator('button.calque-bouton')).toHaveCount(0);
+  await expect(page.locator('#outils-actif')).toBeHidden();
 });
 
-test('musique : le réglage est un menu du fichier avec encoche, le choix est enregistré ; Supprimer retire la musique', async ({ page }) => {
+test('musique : le réglage est un menu du fichier avec encoche, le choix est enregistré ; « Aucune » retire la musique', async ({ page }) => {
   await open(page);
   await ajouterMusique(page, 0);
   const bouton = page.locator('#musique-bouton');
@@ -3581,9 +3589,9 @@ test('musique : le réglage est un menu du fichier avec encoche, le choix est en
   await expect(ligneMusique(page).locator('.calque-detail')).toHaveText('Générique de fin.wav');
   const saved = await lastSaved(page);
   expect(saved.items.filter((i) => i.kind.type === 'Music').map((i) => i.kind)).toEqual([{ type: 'Music', file: 'Générique de fin.wav' }]);
-  // Supprimer : la musique disparaît de la scène et des Calques.
-  await ligneMusique(page).locator('.calque-bouton').click();
-  await page.locator('#outil-supprimer').click();
+  // « Aucune » (la ligne ne se déplie pas, il n'y a plus de Supprimer) : la musique disparaît de la scène et des Calques.
+  await bouton.click();
+  await page.locator('#musique-menu [data-aucune]').click();
   await expect(page.locator('#calques > li .calque-detail', { hasText: 'Générique de fin.wav' })).toHaveCount(0);
   expect((await lastSaved(page)).items.some((i) => i.kind.type === 'Music')).toBe(false);
 });
@@ -3648,8 +3656,8 @@ test('musique : la vignette de la scène montre une petite note de musique au tr
     expect(t.stroke).not.toBe('none');
   }
   await expect(sceneBtn(page, 'Jeu').locator('.vignette-musique')).toHaveCount(0);
-  await ligneMusique(page).locator('.calque-bouton').click();
-  await page.locator('#outil-supprimer').click();
+  await page.locator('#musique-bouton').click();
+  await page.locator('#musique-menu [data-aucune]').click();
   await expect(vig.locator('.vignette-musique')).toHaveCount(0);
 });
 
@@ -3698,8 +3706,8 @@ test('musique : la tranche Musique n\'apparaît que si une scène contient une m
   await page.locator('#console').screenshot({ path: `${shots}/${test.info().project.name}-mixeur-trois-tranches.png` });
   await audit44(page, 'mixeur à trois tranches');
   // Supprimer la seule musique : la tranche disparaît.
-  await ligneMusique(page).locator('.calque-bouton').click();
-  await page.locator('#outil-supprimer').click();
+  await page.locator('#musique-bouton').click();
+  await page.locator('#musique-menu [data-aucune]').click();
   await expect(tranche).toBeHidden();
 });
 
@@ -4044,7 +4052,7 @@ test('mixeur : les boutons Actif / Coupé ont la géométrie des boutons, la mê
   await open(page);
   await ajouterMusique(page, 0);
   await expect(page.locator('#tranche-musique')).toBeVisible();
-  const ref = await page.locator('#ajouter-texte').evaluate((e) => {
+  const ref = await page.locator('#resultat-detacher').evaluate((e) => {
     const c = getComputedStyle(e);
     return { famille: c.fontFamily, taille: c.fontSize, graisse: c.fontWeight, etirement: c.fontStretch, variation: c.fontVariationSettings };
   });
@@ -4333,6 +4341,11 @@ test('format : pendant un direct la ligne est visible mais inactive et dit pourq
 const curseur = (page: Page, nom: string) => page.locator('#image-panneau').getByRole('slider', { name: nom });
 const IMAGE_CURSEURS = ['Luminosité', 'Contraste', 'Balance des blancs'];
 
+async function fermerImage(page: Page): Promise<void> {
+  await page.locator('#image-bouton').click();
+  await expect(page.locator('#image-panneau')).toBeHidden();
+}
+
 async function ouvrirImage(page: Page): Promise<void> {
   await page.locator('#image-bouton').click();
   await expect(page.locator('#image-panneau')).toBeVisible();
@@ -4340,7 +4353,7 @@ async function ouvrirImage(page: Page): Promise<void> {
 
 const dernierReglage = async (page: Page) => (await calls(page, 'set_webcam_image')).at(-1)?.args;
 
-test('image webcam : le bouton Image est à côté de Miroir, seulement pour un calque Webcam, à la même place dans toutes les scènes', async ({ page }) => {
+test('image webcam : la sous-rangée Image est sous Miroir, seulement pour un calque Webcam, à la même place dans toutes les scènes', async ({ page }) => {
   await open(page, '?scene=Jeu%20%2B%20Webcam');
   const bouton = page.locator('#image-bouton');
   await selectItem(page, 'screen');
@@ -4352,27 +4365,28 @@ test('image webcam : le bouton Image est à côté de Miroir, seulement pour un 
   expect((await hit(bouton)).height).toBeGreaterThanOrEqual(43.9);
   const m = await docBox(page.locator('#outil-miroir'));
   const b = await docBox(bouton);
-  expect(Math.abs(b.y - m.y), 'même rangée que Miroir').toBeLessThan(2);
-  expect(b.x, 'à droite de Miroir').toBeGreaterThan(m.x + m.width - 1);
+  expect(b.y, 'sous la rangée de Miroir').toBeGreaterThan(m.y + m.height - 4);
   expect(await bouton.locator('.encoche').count()).toBe(1);
   // Même place dans la scène « Webcam ».
   await sceneBtn(page, 'Webcam').click();
   await selectItem(page, 'webcam');
   const b2 = await docBox(bouton);
   const m2 = await docBox(page.locator('#outil-miroir'));
+  const ligne = await docBox(page.locator('#calques > li[data-ouvert="true"]'));
   expect(Math.abs((b2.x - m2.x) - (b.x - m.x)) + Math.abs((b2.y - m2.y) - (b.y - m.y))).toBeLessThanOrEqual(2);
+  expect(b2.x + b2.width).toBeLessThanOrEqual(ligne.x + ligne.width);
   // Ni sans sélection (la ligne est repliée), ni sur un autre calque.
   await page.keyboard.press('Escape');
   await expect(bouton).toBeHidden();
 });
 
-test('image webcam : le panneau a une encoche, trois curseurs avec leur valeur, au clavier, double clic et Réinitialiser', async ({ page }) => {
+test('image webcam : trois curseurs avec leur valeur dans la ligne, au clavier, double clic et Réinitialiser', async ({ page }) => {
   await open(page, '?scene=Webcam');
   await selectItem(page, 'webcam');
   await ouvrirImage(page);
   const panneau = page.locator('#image-panneau');
-  await insideViewport(page, panneau, 'panneau Image');
-  expect(await panneau.evaluate((e) => getComputedStyle(e, '::before').clipPath)).toContain('polygon');
+  // Plus de panneau flottant : les curseurs sont dans le flux de la ligne dépliée.
+  expect(await panneau.evaluate((e) => getComputedStyle(e).position)).toBe('static');
   await expect(page.locator('#image-bouton')).toHaveAttribute('aria-expanded', 'true');
   for (const nom of IMAGE_CURSEURS) {
     const c = curseur(page, nom);
@@ -4405,8 +4419,7 @@ test('image webcam : le panneau a une encoche, trois curseurs avec leur valeur, 
   await reinit.click();
   for (const nom of IMAGE_CURSEURS) await expect(curseur(page, nom)).toHaveValue('0');
   await expect.poll(() => dernierReglage(page)).toEqual({ brightness: 0, contrast: 0, warmth: 0 });
-  await page.keyboard.press('Escape');
-  await expect(panneau).toBeHidden();
+  await fermerImage(page);
 });
 
 test('image webcam : le réglage suit la caméra choisie, se retrouve à la réouverture et ne touche ni la scène ni le miroir', async ({ page }) => {
@@ -4417,18 +4430,18 @@ test('image webcam : le réglage suit la caméra choisie, se retrouve à la réo
   await curseur(page, 'Contraste').focus();
   for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowRight');
   await expect.poll(() => dernierReglage(page)).toEqual({ brightness: 0, contrast: 5, warmth: 0 });
-  await page.keyboard.press('Escape');
+  await fermerImage(page);
   await ouvrirImage(page);
   await expect(curseur(page, 'Contraste')).toHaveValue('5');
   // Une autre caméra a ses propres réglages (neutres) ; revenir à la première les retrouve.
-  await page.keyboard.press('Escape');
+  await fermerImage(page);
   await page.locator('#reglages-bouton').click();
   await page.locator('#camera-bouton').click();
   await page.locator('#camera-menu [data-camera="Elgato Facecam"]').click();
   await page.keyboard.press('Escape');
   await ouvrirImage(page);
   await expect(curseur(page, 'Contraste')).toHaveValue('0');
-  await page.keyboard.press('Escape');
+  await fermerImage(page);
   await page.locator('#reglages-bouton').click();
   await page.locator('#camera-bouton').click();
   await page.locator('#camera-menu [role="option"]').first().click();
@@ -4439,17 +4452,21 @@ test('image webcam : le réglage suit la caméra choisie, se retrouve à la réo
   expect((await calls(page, 'save_scene')).length).toBe(sauvegardes);
 });
 
-test('image webcam : le panneau reste dans la fenêtre sans défilement horizontal, sélection d\'un autre calque le ferme', async ({ page }) => {
+test('image webcam : la sous-rangée reste dans la ligne sans défilement horizontal, sélection d\'un autre calque la ferme', async ({ page }) => {
   await open(page, '?scene=Jeu%20%2B%20Webcam');
   await selectItem(page, 'webcam');
   await ouvrirImage(page);
-  await insideViewport(page, page.locator('#image-panneau'), 'panneau Image');
+  const ligne = await docBox(page.locator('#calques > li[data-ouvert="true"]'));
+  const p = await docBox(page.locator('#image-panneau'));
+  expect(p.x).toBeGreaterThanOrEqual(ligne.x);
+  expect(p.x + p.width).toBeLessThanOrEqual(ligne.x + ligne.width);
   expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1)).toBe(false);
-  await page.keyboard.press('Escape');
-  await ouvrirImage(page);
   await selectItem(page, 'screen');
   await expect(page.locator('#image-panneau')).toBeHidden();
   await expect(page.locator('#image-bouton')).toBeHidden();
+  // Revenu sur la webcam, la sous-rangée est repliée.
+  await selectItem(page, 'webcam');
+  await expect(page.locator('#image-bouton')).toHaveAttribute('aria-expanded', 'false');
 });
 
 
@@ -4825,11 +4842,17 @@ test('fiche de scène : captures de l\'en-tête, des interrupteurs et du menu (P
   for (const [nom, w, h] of [['pc', 1440, 900], ['ipad-portrait', 820, 1180], ['ipad-paysage', 1180, 820], ['iphone', 390, 844]] as const) {
     await page.setViewportSize({ width: w, height: h });
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
-    const zone = page.locator('.calques-zone');
-    await zone.screenshot({ path: `${shots}/fiche-scene-repliee-${nom}.png` });
+    await page.screenshot({ path: `${shots}/fiche-scene-repliee-${nom}.png`, fullPage: true });
+    // Menu d'une pastille ouvert (thème du fond), page entière.
+    await page.locator('#theme-bouton').click();
+    await expect(page.locator('#theme-menu')).toBeVisible();
+    await settled(page.locator('.calques-zone'));
+    await page.screenshot({ path: `${shots}/fiche-scene-menu-${nom}.png`, fullPage: true });
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#theme-menu')).toBeHidden();
     await page.locator('#fiche-menu-bouton').click();
     await expect(page.locator('#fiche-menu')).toBeVisible();
-    await page.screenshot({ path: `${shots}/fiche-scene-menu-${nom}.png` });
+    await page.screenshot({ path: `${shots}/fiche-scene-menu-scene-${nom}.png` });
     await page.keyboard.press('Escape');
     await expect(page.locator('#fiche-menu')).toBeHidden();
   }
@@ -4854,7 +4877,7 @@ test('fiche dépliable : plus de rangée d\'outils, de menu Ajouter dans l\'en-t
 
 test('fiche dépliable : Tchat, Musique et Transition sont les trois premières lignes, au même rang, à la même place et à la même hauteur dans les six scènes @paysage', async ({ page }, info) => {
   await open(page);
-  const hauteur = info.project.name === 'main-desktop' ? 42 : 44;
+  const hauteur = info.project.name === 'main-desktop' ? 36 : 44;
   let repere: number[] | null = null;
   for (const nom of SCENES) {
     await sceneBtn(page, nom).click();
@@ -4891,16 +4914,15 @@ test('fiche dépliable : une seule ligne dépliée à la fois, avec un chevron q
   await expect(page.locator('#calques > li[data-ouvert="true"]')).toHaveCount(1);
   // Le chevron a tourné et la ligne garde sa hauteur ; le liseré d'accent entoure la ligne dépliée.
   await settled(ligneDe(page, 'Compte à rebours'));
-  expect(await bouton('Compte à rebours').locator('.encoche').evaluate((e) => getComputedStyle(e).rotate)).toBe('180deg');
+  expect(await ligneDe(page, 'Compte à rebours').locator('.calque-chevron .encoche').evaluate((e) => getComputedStyle(e).rotate)).toBe('180deg');
   expect((await docBox(ligneDe(page, 'Compte à rebours').locator('.calque-ligne'))).height).toBe(hauteurRepliee);
   await expect(ligneDe(page, 'Compte à rebours')).toHaveCSS('box-shadow', /rgba\(169, 139, 255, 0\.5\) 0px 0px 0px 1px inset/);
   // Les réglages sont dans la ligne dépliée, sous son nom.
   const l = ligneDe(page, 'Compte à rebours');
-  await expect(l.locator('#outil-champ')).toBeVisible();
   await expect(l.locator('#outil-supprimer')).toBeVisible();
   const nom = await docBox(l.locator('.calque-ligne'));
-  const champ = await docBox(l.locator('#outil-champ'));
-  expect(champ.y).toBeGreaterThanOrEqual(nom.y + nom.height - 1);
+  const supprimer = await docBox(l.locator('#outil-supprimer'));
+  expect(supprimer.y).toBeGreaterThanOrEqual(nom.y + nom.height - 1);
   // Choisir une autre ligne replie la première : une seule à la fois.
   await bouton('Fond').click();
   await expect(page.locator('#calques > li[data-ouvert="true"]')).toHaveCount(1);
@@ -4937,8 +4959,8 @@ test('fiche dépliable : chaque type de calque déplie ses propres réglages, sa
   await expect(l.locator('#image-bouton')).toBeHidden();
   // Compte à rebours : les minutes.
   l = await ouvre('Compte à rebours');
-  await expect(l.locator('#outil-champ')).toHaveValue('5');
-  await expect(page.locator('#outil-label')).toHaveText('Durée en minutes');
+  await expect(l.locator('#outil-champ')).toBeHidden();
+  await expect(l.locator('.pastille-duree')).toHaveText('5 min');
   // Fond : Supprimer seulement (le thème est dans la pastille).
   l = await ouvre('Fond');
   await expect(l.locator('#outil-champ')).toBeHidden();
@@ -5135,12 +5157,12 @@ test('fiche dépliable : captures de la fiche dépliée (PC, iPad portrait et pa
     await ligneDe(page, 'Webcam').locator('#image-bouton').click();
     await expect(page.locator('#image-panneau')).toBeVisible();
     await settled(page.locator('.calques-zone'));
-    await page.screenshot({ path: `${shots}/fiche-scene-depliee-image-${nom}.png` });
+    await page.screenshot({ path: `${shots}/fiche-scene-depliee-image-${nom}.png`, fullPage: true });
     await page.keyboard.press('Escape');
     await sceneBtn(page, 'Pause').click();
     await ligneDe(page, 'Compte à rebours').locator('.calque-bouton').click();
     await settled(page.locator('.calques-zone'));
-    await page.locator('.calques-zone').screenshot({ path: `${shots}/fiche-scene-depliee-${nom}.png` });
+    await page.screenshot({ path: `${shots}/fiche-scene-depliee-${nom}.png`, fullPage: true });
     await page.keyboard.press('Escape');
   }
 });
@@ -5310,7 +5332,8 @@ test('réordonner : glisser une ligne dépliée garde son réglage avec elle et 
   await p.up();
   await expect.poll(() => ordreCalques(page)).toEqual(['Retour dans', 'Je reviens dans quelques minutes', 'Pause', 'Compte à rebours', 'Fond']);
   await expect(ligneDe(page, 'Compte à rebours')).toHaveAttribute('data-ouvert', 'true');
-  await expect(ligneDe(page, 'Compte à rebours').locator('#outil-champ')).toHaveValue('5');
+  await expect(ligneDe(page, 'Compte à rebours').locator('#outil-supprimer')).toBeVisible();
+  await expect(ligneDe(page, 'Compte à rebours').locator('.pastille-duree')).toHaveText('5 min');
   await expect(page.locator('#cadre .item[data-kind="countdown"]')).toHaveAttribute('data-selected', 'true');
   expect(await empilement(page)).toEqual(['Background', 'Countdown', 'Pause', 'Je reviens dans quelques minutes', 'Retour dans']);
 });
@@ -5333,4 +5356,302 @@ test('réordonner : captures de la fiche pendant un glisser (PC, iPad portrait e
     await p.up();
     expect(await ordreCalques(page)).toEqual(PAUSE_ORDRE);
   }
+});
+
+// ---------------------------------------------------------------------------
+// Retouche de la fiche : grille unique, densité, pastilles, gabarit de la ligne dépliée, rien ne déborde, défilement à fondu
+
+const hauteurLigne = (info: { project: { name: string } }) => (info.project.name === 'main-desktop' ? 36 : 44);
+const hauteurPastille = (info: { project: { name: string } }) => (info.project.name === 'main-desktop' ? 28 : 32);
+const croise = (a: Box, b: Box) => a.x < b.x + b.width - 0.5 && b.x < a.x + a.width - 0.5 && a.y < b.y + b.height - 0.5 && b.y < a.y + a.height - 0.5;
+
+test('retouche de la fiche : mêmes abscisses, au pixel, des interrupteurs, des chevrons et du bord droit des pastilles sur toutes les lignes des six scènes @paysage', async ({ page }) => {
+  await open(page);
+  for (const nom of SCENES) {
+    await sceneBtn(page, nom).click();
+    await expect(page.locator('#fiche-nom')).toHaveText(nom);
+    const m = await page.evaluate(() => {
+      const x = (e: Element, droite = false) => { const r = e.getBoundingClientRect(); return Math.round((droite ? r.right : r.left) * 100) / 100; };
+      const lis = [...document.querySelectorAll('#calques > li')];
+      return {
+        poignee: lis.map((li) => li.querySelector('.calque-poignee, .calque-poignee-vide')).map((e) => (e ? x(e) : null)),
+        icone: lis.map((li) => x(li.querySelector('.calque-icone')!)),
+        interrupteur: lis.map((li) => x(li.querySelector('.calque-interrupteur, .calque-interrupteur-vide')!)),
+        chevron: lis.flatMap((li) => [...li.querySelectorAll('.calque-chevron')].map((e) => x(e))),
+        pastille: lis.flatMap((li) => [...li.querySelectorAll('.ancre-pastille .pastille-bouton')].map((e) => x(e, true))),
+        nom: lis.map((li) => x(li.querySelector('.calque-bouton')!)),
+      };
+    });
+    for (const [cle, valeurs] of Object.entries(m)) {
+      expect(new Set(valeurs).size, `${nom} : ${cle} aligné (${valeurs.join(', ')})`).toBe(1);
+    }
+    expect(m.pastille.length, `${nom} : des pastilles`).toBeGreaterThan(1);
+    expect(m.chevron.length, `${nom} : des chevrons`).toBeGreaterThan(0);
+  }
+});
+
+test('retouche de la fiche : la hauteur d\'une ligne repliée est constante dans tous les états (36 px au pointeur fin, 44 px au pointeur grossier)', async ({ page }, info) => {
+  await open(page, '?scene=Pause');
+  const h = hauteurLigne(info);
+  const mesure = async (etat: string) => {
+    const hs = await page.locator('#calques > li > .calque-ligne').evaluateAll((es) => es.map((e) => e.getBoundingClientRect().height));
+    expect(new Set(hs.map((v) => Math.round(v * 100) / 100)), `${etat} : ${hs.join(', ')}`).toEqual(new Set([h]));
+  };
+  await mesure('tout replié');
+  for (const nom of ['Compte à rebours', 'Retour dans', 'Fond']) {
+    await ligneDe(page, nom).locator('.calque-bouton').click();
+    await mesure(`${nom} déplié`);
+  }
+  await page.locator('#theme-bouton').click();
+  await mesure('menu du thème ouvert');
+  await page.keyboard.press('Escape');
+  await page.locator('#ajouter-texte').click();
+  await mesure('texte ajouté');
+  await sceneBtn(page, 'Jeu + Webcam').click();
+  await ligneDe(page, 'Webcam').locator('.calque-bouton').click();
+  await page.locator('#image-bouton').click();
+  await mesure('Image ouverte');
+});
+
+test('retouche de la fiche : pastilles de 28 px (32 px au pointeur grossier) avec au moins 4 px d\'air, sans jamais se toucher ni mordre sur une ligne voisine', async ({ page }, info) => {
+  await open(page, '?scene=Pause');
+  const hp = hauteurPastille(info);
+  const pastilles = page.locator('#calques .pastille-bouton');
+  const n = await pastilles.count();
+  expect(n).toBeGreaterThanOrEqual(4);
+  const bs: Box[] = [];
+  for (let i = 0; i < n; i++) {
+    const p = pastilles.nth(i);
+    const b = await docBox(p);
+    const ligne = await docBox(p.locator('xpath=ancestor::li[1]/div[contains(@class,"calque-ligne")]'));
+    expect(b.height, 'hauteur de la pastille').toBe(hp);
+    expect(b.y - ligne.y, 'air au-dessus').toBeGreaterThanOrEqual(4);
+    expect(ligne.y + ligne.height - (b.y + b.height), 'air au-dessous').toBeGreaterThanOrEqual(4);
+    const rayon = await p.evaluate((e) => parseFloat(getComputedStyle(e).borderTopLeftRadius));
+    expect(rayon).toBeGreaterThanOrEqual(hp / 2 - 0.5);
+    const css = await p.evaluate((e) => { const s = getComputedStyle(e); return { taille: s.fontSize, num: s.fontVariantNumeric, pad: s.paddingLeft }; });
+    expect(css.taille).toBe('13px');
+    expect(css.num).toContain('tabular-nums');
+    expect(css.pad).toBe('10px');
+    expect(await p.locator('.encoche').evaluate((e) => e.getBoundingClientRect().width)).toBe(12);
+    for (const l of await page.locator('#calques > li > .calque-ligne').all()) {
+      const lb = await docBox(l);
+      if (Math.abs(lb.y - ligne.y) < 1) continue;
+      expect(croise(b, lb), 'pastille et ligne voisine').toBe(false);
+    }
+    bs.push(b);
+  }
+  for (let i = 0; i < bs.length; i++) for (let j = i + 1; j < bs.length; j++) expect(croise(bs[i]!, bs[j]!), `pastilles ${i} et ${j}`).toBe(false);
+});
+
+test('retouche de la fiche : la rangée d\'actions est la dernière, à la même place pour chaque type (Monter et Descendre à gauche, Supprimer à droite)', async ({ page }) => {
+  const releve = async () => page.evaluate(() => {
+    const li = document.querySelector<HTMLElement>('#calques > li[data-ouvert="true"]')!;
+    const r = li.getBoundingClientRect();
+    const b = (id: string) => document.getElementById(id)!.getBoundingClientRect();
+    const m = b('outil-monter');
+    const d = b('outil-descendre');
+    const s = b('outil-supprimer');
+    return {
+      montant: Math.round(m.left - r.left),
+      descendre: Math.round(d.left - r.left),
+      supprimer: Math.round(r.right - s.right),
+      bas: Math.round(r.bottom - s.bottom),
+      alignes: Math.abs(m.top - s.top) < 1 || m.width === 0,
+      dernier: [...document.querySelectorAll('#calques > li[data-ouvert="true"] .outils-actif > *')].filter((e) => !(e as HTMLElement).hidden).at(-1)?.classList.contains('actions-ligne'),
+      couleur: getComputedStyle(document.getElementById('outil-supprimer')!).color,
+      icones: [document.getElementById('outil-monter')!, document.getElementById('outil-descendre')!].map((e) => [e.querySelector('svg')?.getAttribute('class') ?? '', e.textContent!.trim(), e.getAttribute('aria-label') ?? '', e.getAttribute('title') ?? '']),
+    };
+  });
+  const releves: Awaited<ReturnType<typeof releve>>[] = [];
+  await open(page, '?scene=Pause');
+  for (const nom of ['Compte à rebours', 'Retour dans']) {
+    await ligneDe(page, nom).locator('.calque-bouton').click();
+    releves.push(await releve());
+  }
+  await sceneBtn(page, 'Jeu + Webcam').click();
+  await ligneDe(page, 'Webcam').locator('.calque-bouton').click();
+  releves.push(await releve());
+  await sceneBtn(page, 'Jeu').click();
+  await ligneDe(page, 'Écran').locator('.calque-bouton').click();
+  releves.push(await releve());
+  for (const r of releves) {
+    expect(r.dernier, 'la rangée d\'actions est la dernière').toBe(true);
+    expect(r.alignes).toBe(true);
+    expect(r.icones[0]![1], 'Monter : icône seule').toBe('');
+    expect(r.icones[1]![1], 'Descendre : icône seule').toBe('');
+    expect(r.icones[0]![2]).toBe('Monter le calque');
+    expect(r.icones[0]![3]).toBe('Monter le calque');
+    expect(r.icones[1]![3]).toBe('Descendre le calque');
+    expect(r.couleur).toBe(releves[0]!.couleur);
+  }
+  const { couleur, icones, ...geo } = releves[0]!;
+  for (const r of releves) expect({ ...r, couleur: undefined, icones: undefined }).toEqual({ ...geo, couleur: undefined, icones: undefined });
+  expect(couleur).not.toBe('rgb(236, 238, 240)');
+  expect(icones.length).toBe(2);
+});
+
+test('retouche de la fiche : le compte à rebours déplié n\'a pas de champ de durée, le texte a son champ sur toute la largeur, Miroir est un interrupteur', async ({ page }) => {
+  await open(page, '?scene=Pause');
+  await ligneDe(page, 'Compte à rebours').locator('.calque-bouton').click();
+  await expect(page.locator('#outil-champ')).toBeHidden();
+  await expect(page.locator('#outil-label')).toBeHidden();
+  await expect(page.getByText('Durée en minutes')).toHaveCount(0);
+  await expect(ligneDe(page, 'Compte à rebours').locator('.pastille-duree')).toHaveText('5 min');
+  await ligneDe(page, 'Retour dans').locator('.calque-bouton').click();
+  const champ = await docBox(page.locator('#outil-champ'));
+  const panneau = await docBox(page.locator('#calques > li[data-ouvert="true"] .calque-panneau'));
+  expect(champ.width).toBeGreaterThan(panneau.width - 40);
+  await sceneBtn(page, 'Jeu + Webcam').click();
+  await ligneDe(page, 'Webcam').locator('.calque-bouton').click();
+  const miroir = page.locator('#outil-miroir');
+  await expect(miroir).toHaveAttribute('role', 'switch');
+  await expect(miroir).toHaveAttribute('aria-checked', 'false');
+  await miroir.click();
+  await expect(miroir).toHaveAttribute('aria-checked', 'true');
+  expect((await lastSaved(page)).items.some((i) => (i as { mirror?: boolean }).mirror === true)).toBe(true);
+});
+
+test('retouche de la fiche : Image est une sous-rangée repliable avec ses trois curseurs dans la ligne, et plus de panneau flottant', async ({ page }) => {
+  await open(page, '?scene=Jeu%20%2B%20Webcam');
+  await sceneBtn(page, 'Jeu + Webcam').click();
+  await ligneDe(page, 'Webcam').locator('.calque-bouton').click();
+  const bouton = page.locator('#image-bouton');
+  await expect(bouton).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#image-panneau')).toBeHidden();
+  const avant = await docBox(page.locator('#calques > li[data-ouvert="true"]'));
+  await bouton.click();
+  await expect(bouton).toHaveAttribute('aria-expanded', 'true');
+  await settled(bouton);
+  expect(await bouton.locator('.encoche').evaluate((e) => getComputedStyle(e).rotate)).toBe('180deg');
+  const ligne = await docBox(page.locator('#calques > li[data-ouvert="true"]'));
+  expect(ligne.height).toBeGreaterThan(avant.height + 100);
+  await expect(page.locator('#image-panneau')).not.toHaveClass(/popover/);
+  await expect(page.locator('#image-panneau')).toHaveCSS('position', 'static');
+  for (const cle of ['brightness', 'contrast', 'warmth']) {
+    const c = await docBox(page.locator(`#image-${cle}`));
+    expect(c.x).toBeGreaterThanOrEqual(ligne.x - 0.5);
+    expect(c.x + c.width).toBeLessThanOrEqual(ligne.x + ligne.width + 0.5);
+    expect(c.y + c.height).toBeLessThanOrEqual(ligne.y + ligne.height + 0.5);
+    expect(await page.locator(`#image-panneau output[data-cle="${cle}"]`).evaluate((e) => getComputedStyle(e).fontVariantNumeric)).toContain('tabular-nums');
+  }
+  const r = await docBox(page.locator('#image-reinit'));
+  expect(Math.abs(r.x + r.width - (ligne.x + ligne.width)), 'Réinitialiser aligné à droite').toBeLessThan(24);
+  // Le comportement des curseurs est inchangé.
+  await page.locator('#image-brightness').focus();
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(async () => (await calls(page, 'set_webcam_image')).length).toBeGreaterThan(0);
+  await bouton.click();
+  await expect(page.locator('#image-panneau')).toBeHidden();
+});
+
+test('retouche de la fiche : rien de la fiche ne sort du volet Plan ni ne recouvre la bande des scènes, le séparateur ou le Résultat (chaque type déplié, Image ouverte, chaque menu de pastille)', async ({ page }) => {
+  await open(page, '?scene=Pause');
+  const verifier = async (etat: string) => {
+    const r = await page.evaluate(() => {
+      const rect = (e: Element) => { const b = e.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; };
+      const volet = rect(document.getElementById('vue-plan')!);
+      const liste = rect(document.getElementById('calques')!);
+      const interdits = ['scenes', 'separateur', 'vue-resultat'].map((id) => [id, rect(document.getElementById(id)!)] as const);
+      const dedans = (b: ReturnType<typeof rect>, c: ReturnType<typeof rect>) => b.x >= c.x - 0.5 && b.y >= c.y - 0.5 && b.x + b.w <= c.x + c.w + 0.5 && b.y + b.h <= c.y + c.h + 0.5;
+      const coupe = (a: ReturnType<typeof rect>, c: ReturnType<typeof rect>) => a.x < c.x + c.w - 0.5 && c.x < a.x + a.w - 0.5 && a.y < c.y + c.h - 0.5 && c.y < a.y + a.h - 0.5;
+      const fautes: string[] = [];
+      const cibles = [...document.querySelectorAll('.calques-zone, #calques, #ajouter, #ajouter > *, #fiche-entete, .popover:not([hidden]), #calques > li[data-ouvert="true"] *')].filter((e) => !(e as HTMLElement).closest('[hidden]'));
+      for (const e of cibles) {
+        const b = rect(e);
+        if (b.w === 0 || b.h === 0) continue;
+        const nom = (e.id ? '#' + e.id : typeof e.className === 'string' ? e.className.split(' ')[0] : '') || e.tagName;
+        if (e.closest('#calques')) {
+          // Ce que la liste en montre : l'élément est coupé par elle (défilement), jamais visible hors d'elle.
+          const x0 = Math.max(b.x, liste.x), y0 = Math.max(b.y, liste.y), x1 = Math.min(b.x + b.w, liste.x + liste.w), y1 = Math.min(b.y + b.h, liste.y + liste.h);
+          if (x1 <= x0 || y1 <= y0) continue;
+          if (b.x < liste.x - 0.5 || b.x + b.w > liste.x + liste.w + 0.5) fautes.push(`${nom} déborde de la liste en largeur`);
+          b.x = x0; b.y = y0; b.w = x1 - x0; b.h = y1 - y0;
+        }
+        if (!dedans(b, volet)) fautes.push(`${nom} sort du volet`);
+        for (const [id, c] of interdits) if (coupe(b, c)) fautes.push(`${nom} coupe #${id}`);
+      }
+      const ouvert = document.querySelector<HTMLElement>('#calques > li[data-ouvert="true"]');
+      if (ouvert) {
+        const o = rect(ouvert);
+        // Entièrement visible quand la liste a la place, sinon son haut (le nom) est en vue et le reste défile.
+        if (o.h <= liste.h && !dedans(o, liste)) fautes.push('ligne dépliée pas entièrement visible');
+        if (o.h > liste.h && (o.y < liste.y - 0.5 || o.y > liste.y + liste.h)) fautes.push('haut de la ligne dépliée hors de vue');
+      }
+      return fautes;
+    });
+    expect(r, etat).toEqual([]);
+  };
+  await verifier('repliée');
+  for (const nom of ['Compte à rebours', 'Retour dans', 'Fond']) {
+    await ligneDe(page, nom).locator('.calque-bouton').click();
+    await verifier(`${nom} déplié`);
+  }
+  // Chaque menu de pastille, avec la ligne de sa pastille dépliée (la dernière ouverte : Fond) ou repliée.
+  for (const [id, ligne] of [['#theme-bouton', 'Fond'], ['#musique-bouton', ''], ['#transition-bouton', ''], ['.pastille-duree', 'Compte à rebours'], ['.pastille-duree', '']] as const) {
+    const ouverte = page.locator('#calques > li[data-ouvert="true"] .calque-bouton');
+    if (await ouverte.count()) await ouverte.click();
+    if (ligne) await ligneDe(page, ligne).locator('.calque-bouton').click();
+    await page.locator(id).first().click();
+    await expect(page.locator('.popover:not([hidden])')).toHaveCount(1);
+    await verifier(`menu ${id} (${ligne || 'lignes repliées'})`);
+    await page.keyboard.press('Escape');
+  }
+  await sceneBtn(page, 'Jeu + Webcam').click();
+  await ligneDe(page, 'Webcam').locator('.calque-bouton').click();
+  await verifier('Webcam dépliée');
+  await page.locator('#image-bouton').click();
+  await verifier('Image ouverte');
+  await sceneBtn(page, 'Jeu').click();
+  await ligneDe(page, 'Écran').locator('.calque-bouton').click();
+  await verifier('Écran déplié');
+});
+
+test('retouche de la fiche : à 390 px rien ne sort du volet, menus compris, et la ligne dépliée est entièrement visible après ouverture', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, '?scene=Pause');
+  const visible = async (nom: string) => {
+    const l = await page.evaluate((n) => {
+      const li = [...document.querySelectorAll<HTMLElement>('#calques > li')].find((e) => e.querySelector('.calque-bouton')?.textContent?.includes(n))!;
+      const a = li.getBoundingClientRect();
+      const b = document.getElementById('calques')!.getBoundingClientRect();
+      return { haut: a.top - b.top, bas: b.bottom - a.bottom, gauche: a.left, droite: 390 - a.right };
+    }, nom);
+    expect(l.haut, `${nom} : haut visible`).toBeGreaterThanOrEqual(-0.5);
+    expect(l.bas, `${nom} : bas visible`).toBeGreaterThanOrEqual(-0.5);
+    expect(l.gauche).toBeGreaterThanOrEqual(-0.5);
+    expect(l.droite).toBeGreaterThanOrEqual(-0.5);
+  };
+  for (const nom of ['Fond', 'Compte à rebours', 'Retour dans']) {
+    await ligneDe(page, nom).locator('.calque-bouton').click();
+    await visible(nom);
+  }
+  await sceneBtn(page, 'Jeu + Webcam').click();
+  await ligneDe(page, 'Webcam').locator('.calque-bouton').click();
+  await page.locator('#image-bouton').click();
+  await visible('Webcam');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+});
+
+test('retouche de la fiche : la liste défile sous l\'en-tête fixe avec un fondu de 16 px, visible seulement quand du contenu est caché de ce côté', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 640 });
+  await open(page, '?scene=Pause');
+  const liste = page.locator('#calques');
+  const etat = () => liste.evaluate((e) => ({ haut: (e as HTMLElement).dataset.fonduHaut, bas: (e as HTMLElement).dataset.fonduBas, masque: getComputedStyle(e).maskImage || getComputedStyle(e).webkitMaskImage, defile: e.scrollHeight > e.clientHeight }));
+  for (let i = 0; i < 6; i++) await page.locator('#ajouter-texte').click();
+  await expect.poll(async () => (await etat()).defile).toBe(true);
+  await liste.evaluate((e) => { e.scrollTop = 0; });
+  await expect.poll(async () => { const s = await etat(); return `${s.haut}/${s.bas}`; }).toBe('false/true');
+  let s = await etat();
+  expect(s.masque).toContain('linear-gradient');
+  await liste.evaluate((e) => { e.scrollTop = e.scrollHeight; });
+  await expect.poll(async () => { const t = await etat(); return `${t.haut}/${t.bas}`; }).toBe('true/false');
+  await liste.evaluate((e) => { e.scrollTop = 40; });
+  await expect.poll(async () => { const t = await etat(); return `${t.haut}/${t.bas}`; }).toBe('true/true');
+  // L'en-tête de la fiche ne bouge pas quand la liste défile.
+  const y0 = (await docBox(page.locator('#fiche-entete'))).y;
+  await liste.evaluate((e) => { e.scrollTop = 0; });
+  expect((await docBox(page.locator('#fiche-entete'))).y).toBe(y0);
+  await liste.evaluate((e) => { e.scrollTop = 40; });
+  expect((await etat()).masque).toContain('16px');
 });
