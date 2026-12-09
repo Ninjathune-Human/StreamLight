@@ -5673,13 +5673,13 @@ test('vocal : sans sortie choisie, aucune tranche Vocal ; la ligne Vocal de Para
   const menu = page.locator('#vocal-menu');
   await expect(menu).toBeVisible();
   const options = menu.locator('[role="option"]');
-  await expect(options).toHaveText(['Aucun', 'Haut-parleurs (Realtek Audio)', 'JBL QUANTUM600 GAME', 'JBL QUANTUM600 CHAT']);
+  await expect(options).toHaveText(['Aucun', 'Haut-parleurs (Realtek Audio)', 'Haut-parleurs (2- JBL Quantum 600 Game)', 'Casque pour téléphone (2- JBL Quantum 600 Chat)']);
   await expect(options.filter({ hasText: /défaut/i })).toHaveCount(0);
   await insideViewport(page, menu, 'menu Vocal');
   await options.nth(3).click();
   await expect(menu).toBeHidden();
-  expect((await calls(page, 'set_voice_output')).at(-1)!.args).toEqual({ name: 'JBL QUANTUM600 CHAT' });
-  await expect(bouton).toContainText('JBL QUANTUM600 CHAT');
+  expect((await calls(page, 'set_voice_output')).at(-1)!.args).toEqual({ name: 'Casque pour téléphone (2- JBL Quantum 600 Chat)' });
+  await expect(bouton).toContainText('Casque pour téléphone');
   await expect(vocalTranche(page)).toBeVisible();
   await bouton.click();
   await expect(options.nth(3)).toHaveAttribute('aria-selected', 'true');
@@ -5747,21 +5747,51 @@ test('vocal : sortie choisie mais absente (casque éteint), la tranche reste ave
   await expect(vocalTranche(page).locator('.vu')).toHaveAttribute('data-absent', 'false');
 });
 
-test('vocal : les quatre tranches tiennent dans la console, rien ne déborde (PC, iPad, iPhone), captures', async ({ page }) => {
+/** Capuchon et vumètre de chaque tranche visible : rectangles disjoints (même tranche et tranche voisine, 6 px d'air au moins), libellés dans la console. */
+async function auditTranches(page: Page, label: string): Promise<void> {
+  const r = await page.evaluate(() => {
+    const con = document.querySelector('#console')!.getBoundingClientRect();
+    return [...document.querySelectorAll<HTMLElement>('#console .tranche')].filter((t) => !t.hidden).map((t) => {
+      const vu = t.querySelector('.vu')!.getBoundingClientRect();
+      const f = t.querySelector<HTMLElement>('.fader')!;
+      const fr = f.getBoundingClientRect();
+      const l = parseFloat(getComputedStyle(f).getPropertyValue('--capuchon-l'));
+      const cx = fr.x + fr.width / 2;
+      const lab = t.querySelector('label')!.getBoundingClientRect();
+      const db = t.querySelector('.tranche-db')!.getBoundingClientRect();
+      return { canal: t.dataset.canal, vu: [vu.x, vu.x + vu.width], cap: [cx - l / 2, cx + l / 2], prise: fr.width, lab: [lab.x, lab.x + lab.width], db: [db.x, db.x + db.width], con: [con.x, con.x + con.width] };
+    });
+  });
+  for (const [i, t] of r.entries()) {
+    expect(t.cap[0]! - t.vu[1]!, `${label} ${t.canal} : air entre le vumètre et le capuchon`).toBeGreaterThanOrEqual(5.5);
+    expect(t.prise, `${label} ${t.canal} : zone de prise`).toBeGreaterThanOrEqual(43.9);
+    const suivante = r[i + 1];
+    if (suivante) expect(suivante.vu[0]! - t.cap[1]!, `${label} ${t.canal} : air entre le capuchon et le vumètre voisin`).toBeGreaterThanOrEqual(5.5);
+    expect(t.lab[0]!, `${label} ${t.canal} : libellé, bord gauche`).toBeGreaterThanOrEqual(t.con[0]!);
+    expect(t.lab[1]!, `${label} ${t.canal} : libellé, bord droit`).toBeLessThanOrEqual(t.con[1]! - 4);
+    expect(t.db[1]!, `${label} ${t.canal} : niveau en dB, bord droit`).toBeLessThanOrEqual(t.con[1]! - 4);
+  }
+}
+
+test('vocal : capuchons et vumètres disjoints pour deux, trois et quatre tranches, libellés dans la console, rien ne déborde (PC, iPad, iPhone), captures', async ({ page }) => {
   for (const [nom, w, h] of [['pc', 0, 0], ['iphone', 390, 844]] as const) {
     if (w > 0) await page.setViewportSize({ width: w, height: h });
+    await open(page);
+    await auditTranches(page, `${nom}, deux tranches`);
     await open(page, '?vocal=oui');
+    await auditTranches(page, `${nom}, trois tranches (Vocal)`);
     await ajouterMusique(page, 0);
     await expect(page.locator('#tranche-musique')).toBeVisible();
     await expect(vocalTranche(page)).toBeVisible();
     await expect(page.locator('#console .tranches')).toHaveAttribute('data-colonnes', '4');
+    await auditTranches(page, `${nom}, quatre tranches`);
     const consoleBox = await docBox(page.locator('#console'));
     expect(await page.locator('#console').evaluate((e) => e.scrollWidth <= e.clientWidth + 1), `${nom} : pas de défilement horizontal`).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
     for (const t of await page.locator('#console .tranche:visible').all()) {
       const b = await docBox(t);
       expect(b.x + b.width, `${nom} : tranche dans la console`).toBeLessThanOrEqual(consoleBox.x + consoleBox.width + 0.5);
-      for (const sel of ['.fader', '.vu', '.btn-muet', '.valeur', 'label', '.tranche-db']) {
+      for (const sel of ['.vu', '.btn-muet', '.valeur', 'label', '.tranche-db']) {
         const c = await docBox(t.locator(sel).first());
         expect(c.x, `${nom} ${sel} gauche`).toBeGreaterThanOrEqual(b.x - 0.5);
         expect(c.x + c.width, `${nom} ${sel} droite`).toBeLessThanOrEqual(b.x + b.width + 0.5);
@@ -5778,10 +5808,61 @@ test('vocal : les quatre tranches tiennent dans la console, rien ne déborde (PC
   }
 });
 
+test('vocal : les noms réels des sorties tiennent dans Paramètres sur une ligne avec ellipse, la liste les rend en entier, sans débordement du panneau (PC, iPad, iPhone)', async ({ page }) => {
+  const long = 'Casque pour téléphone (2- JBL Quantum 600 Chat)';
+  for (const [nom, w, h] of [['pc', 0, 0], ['iphone', 390, 844]] as const) {
+    if (w > 0) await page.setViewportSize({ width: w, height: h });
+    await open(page, '?vocal=oui');
+    await page.locator('#reglages-bouton').click();
+    const panneau = page.locator('#reglages-panneau');
+    const p = await docBox(panneau);
+    const bouton = page.locator('#vocal-bouton');
+    const bb = await docBox(bouton);
+    expect(bb.x, `${nom} : bouton, bord gauche`).toBeGreaterThanOrEqual(p.x - 0.5);
+    expect(bb.x + bb.width, `${nom} : bouton, bord droit`).toBeLessThanOrEqual(p.x + p.width + 0.5);
+    // Une seule ligne, chevron à l'intérieur du bouton.
+    const nomBox = await docBox(page.locator('#vocal-nom'));
+    expect(nomBox.height, `${nom} : une seule ligne`).toBeLessThan(26);
+    const chev = await docBox(bouton.locator('.encoche'));
+    expect(chev.x + chev.width).toBeLessThanOrEqual(bb.x + bb.width + 0.5);
+    expect(nomBox.x + nomBox.width).toBeLessThanOrEqual(chev.x + 0.5);
+    // Les lignes Caméra, Micro et Vocal restent dans le panneau (leur contenu ne le déborde pas).
+    for (const id of ['camera-bouton', 'micro-bouton', 'vocal-bouton']) {
+      const bx = await docBox(page.locator(`#${id}`));
+      expect(bx.x, `${nom} : ${id} à gauche`).toBeGreaterThanOrEqual(p.x - 0.5);
+      expect(bx.x + bx.width, `${nom} : ${id} à droite`).toBeLessThanOrEqual(p.x + p.width + 0.5);
+    }
+    expect(await panneau.evaluate((e) => [...e.querySelectorAll<HTMLElement>('#camera-bouton, #micro-bouton, #vocal-bouton, #camera-nom, #micro-nom, #vocal-nom')].every((n) => n.scrollWidth <= n.clientWidth + 1 || getComputedStyle(n).textOverflow === 'ellipsis')), `${nom} : noms avec ellipse`).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    // Liste dépliée : le nom complet est lisible (retour à la ligne permis), aligné à gauche, dans la fenêtre.
+    await bouton.click();
+    const menu = page.locator('#vocal-menu');
+    const option = menu.locator('[role="option"]', { hasText: 'Casque pour téléphone' });
+    await expect(option.locator('span')).toHaveText(long);
+    expect(await option.locator('span').evaluate((e) => e.scrollWidth <= e.clientWidth + 1), `${nom} : nom entier dans la liste`).toBe(true);
+    const mb = await docBox(menu);
+    expect(mb.x).toBeGreaterThanOrEqual(-0.5);
+    expect(mb.x + mb.width).toBeLessThanOrEqual(page.viewportSize()!.width + 0.5);
+    const note = await docBox(menu.locator('.menu-note'));
+    const sp = await docBox(option.locator('span'));
+    const decal = await menu.locator('.menu-note').evaluate((e) => parseFloat(getComputedStyle(e).paddingLeft));
+    expect(Math.abs(note.x + decal - sp.x), `${nom} : note alignée à gauche sur les libellés`).toBeLessThanOrEqual(1.5);
+    expect(await menu.locator('.menu-note').evaluate((e) => getComputedStyle(e).textAlign)).toMatch(/start|left/);
+    await expect(menu.locator('.menu-note')).toHaveText('Sortie Windows où jouent les voix de vos coéquipiers. Ne choisissez pas la sortie par défaut de Windows, le jeu serait doublé.');
+    expect(await menu.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+    await insideViewport(page, menu, `${nom} : menu Vocal`);
+    // La ligne Micro (même composant) : mêmes garanties avec un nom long.
+    await page.keyboard.press('Escape');
+    const micro = page.locator('#micro-bouton');
+    const mic = await docBox(micro);
+    expect(mic.x + mic.width).toBeLessThanOrEqual(p.x + p.width + 0.5);
+  }
+});
+
 test('vocal : la ligne Vocal de Paramètres, ouverte sur son menu, tient dans la fenêtre (captures)', async ({ page }) => {
   await open(page, '?vocal=oui');
   await page.locator('#reglages-bouton').click();
-  await expect(page.locator('#vocal-bouton')).toContainText('JBL QUANTUM600 CHAT');
+  await expect(page.locator('#vocal-bouton')).toContainText('Casque pour téléphone');
   await insideViewport(page, page.locator('#reglages-panneau'), 'Paramètres avec la ligne Vocal');
   await page.locator('#vocal-bouton').click();
   await expect(page.locator('#vocal-menu .menu-note')).toContainText('sortie par défaut');

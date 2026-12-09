@@ -650,7 +650,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     },
     async listVoiceOutputs() {
       log('list_voice_outputs');
-      return { devices: ['Haut-parleurs (Realtek Audio)', 'JBL QUANTUM600 GAME', 'JBL QUANTUM600 CHAT'], selected: voiceChoice };
+      return { devices: ['Haut-parleurs (Realtek Audio)', 'Haut-parleurs (2- JBL Quantum 600 Game)', 'Casque pour téléphone (2- JBL Quantum 600 Chat)'], selected: voiceChoice };
     },
     async setVoiceOutput(name) {
       log('set_voice_output', { name });
@@ -973,7 +973,7 @@ export function selectApi(): Api | null {
       sceneCount: q.get('scenes') ? Number(q.get('scenes')) : undefined,
       sceneRequest: q.get('demande') ?? undefined,
       musicFiles: q.get('musiques') === 'aucune' ? [] : undefined,
-      voiceOutput: q.get('vocal') === 'oui' ? 'JBL QUANTUM600 CHAT' : undefined,
+      voiceOutput: q.get('vocal') === 'oui' ? 'Casque pour téléphone (2- JBL Quantum 600 Chat)' : undefined,
       chatShown: q.get('tchat') === '1',
       updateMode: ((m) => (['aucune', 'disponible', 'jour', 'hors', 'nouvelle', 'echec', 'installee'].includes(m ?? '') ? m : undefined) as MockOptions['updateMode'])(q.get('maj')),
       importMode: q.get('import') === 'refus' ? 'refus' : q.get('import') === 'annule' ? 'annule' : 'ok',

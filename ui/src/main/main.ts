@@ -2992,7 +2992,7 @@ function main(): void {
       const w = await api.listVoiceOutputs();
       vocalNom.textContent = w.selected ?? 'Aucun';
       const choices: Array<[string | null, string]> = [[null, 'Aucun'], ...w.devices.map((d): [string, string] => [d, d])];
-      const note = el('p', 'menu-note', 'Sortie Windows où jouent les voix de vos coéquipiers. Évitez la sortie par défaut de Windows : le jeu serait doublé.');
+      const note = el('p', 'menu-note', 'Sortie Windows où jouent les voix de vos coéquipiers. Ne choisissez pas la sortie par défaut de Windows, le jeu serait doublé.');
       vocalMenu.replaceChildren(...choices.map(([value, label]) => {
         const b = document.createElement('button');
         b.type = 'button';
