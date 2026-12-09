@@ -68,3 +68,19 @@ fn le_diagnostic_du_vumetre_alerte_apres_3_s_sans_mesure_puis_se_tait() {
     m.opened(10_000);
     assert_eq!(m.observe(10_500, 1, -30.0), Some(MeterEvent::FirstLevels { raw_peak: -30.0 }));
 }
+
+#[test]
+fn les_sorties_proposees_pour_le_vocal_excluent_la_sortie_par_defaut() {
+    let sorties = vec![
+        d("Par défaut", "default"),
+        d("Haut-parleurs (JBL QUANTUM600 GAME)", "{0.0.0}.{game}"),
+        d("Haut-parleurs (JBL QUANTUM600 CHAT)", "{0.0.0}.{chat}"),
+    ];
+    assert_eq!(
+        selectable_names(&sorties),
+        vec!["Haut-parleurs (JBL QUANTUM600 GAME)".to_string(), "Haut-parleurs (JBL QUANTUM600 CHAT)".to_string()]
+    );
+    assert_eq!(pick_audio_device(&sorties, Some("Haut-parleurs (JBL QUANTUM600 CHAT)")), (Some(2), false));
+    // Casque éteint : la sortie choisie est signalée absente, jamais remplacée par la sortie par défaut.
+    assert_eq!(pick_audio_device(&sorties[..2], Some("Haut-parleurs (JBL QUANTUM600 CHAT)")), (None, true));
+}

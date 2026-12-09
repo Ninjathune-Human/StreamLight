@@ -55,7 +55,7 @@ export function toError(e: unknown): Error {
   return new ApiError(errorMessage(e), errorCode(e));
 }
 
-export type Channel = 'Mic' | 'Desktop' | 'Music';
+export type Channel = 'Mic' | 'Desktop' | 'Music' | 'Voice';
 
 export interface Transform {
   x: number;
@@ -179,6 +179,12 @@ export interface Microphones {
   selected: string | null;
 }
 
+/** Réponse de `list_voice_outputs` : sorties audio de Windows (sans « Par défaut ») et sortie choisie pour le Vocal (`null` : aucune). */
+export interface VoiceOutputs {
+  devices: string[];
+  selected: string | null;
+}
+
 /** Réponse de `get_levels` : niveaux en direct (0 à 1) et état muet ; `available` faux si le moteur ne mesure rien. */
 export interface Levels {
   available: boolean;
@@ -191,6 +197,13 @@ export interface Levels {
   musicMuted: boolean;
   /** Faux sans musique à l'antenne ou sans mesure : « pas de signal ». */
   musicAvailable: boolean;
+  /** Niveau du vocal (sortie Windows choisie), 0 sans choix. */
+  voice: number;
+  voiceMuted: boolean;
+  /** Vrai quand une sortie est choisie : la tranche Vocal est affichée. */
+  voiceChosen: boolean;
+  /** Faux quand la sortie choisie est absente (casque éteint) ou non mesurée : « pas de signal ». */
+  voiceAvailable: boolean;
 }
 
 /** Réponse de `list_webcams` : caméras vues par libobs et caméra choisie (`null` : automatique). */
@@ -262,6 +275,10 @@ export interface Api {
   setOutputFormat(format: string): Promise<void>;
   /** Commande `set_webcam { name }` : choisit la caméra pour toutes les scènes (`null` : automatique, caméra physique d'abord). */
   setWebcam(name: string | null): Promise<void>;
+  /** Commande `list_voice_outputs` -> VoiceOutputs */
+  listVoiceOutputs(): Promise<VoiceOutputs>;
+  /** Commande `set_voice_output { name }` : choisit la sortie captée pour le Vocal (`null` : aucune, la tranche disparaît). */
+  setVoiceOutput(name: string | null): Promise<void>;
   /** Commande `list_microphones` -> Microphones */
   listMicrophones(): Promise<Microphones>;
   /** Commande `set_microphone { name }` : choisit le micro pour toutes les scènes (`null` : défaut de Windows). */
@@ -369,6 +386,8 @@ export function tauriApi(tauri: TauriGlobal): Api {
     setOutputFormat: (format) => call('set_output_format', { format }),
     setWebcamImage: (brightness, contrast, warmth) => call('set_webcam_image', { brightness, contrast, warmth }),
     setWebcam: (name) => call('set_webcam', { name }),
+    listVoiceOutputs: () => call('list_voice_outputs'),
+    setVoiceOutput: (name) => call('set_voice_output', { name }),
     listMicrophones: () => call('list_microphones'),
     setMicrophone: (name) => call('set_microphone', { name }),
     listThemes: () => call('list_themes'),
@@ -483,6 +502,8 @@ export interface MockOptions {
   sceneRequest?: string;
   /** Fichiers du dossier des musiques (défaut : trois exemples ; liste vide : dossier vide). */
   musicFiles?: string[];
+  /** Sortie Vocal déjà choisie au démarrage (la tranche Vocal est affichée). */
+  voiceOutput?: string;
   /** Tchat à l'antenne déjà affiché au démarrage. */
   chatShown?: boolean;
   /** Import de fond simulé : `ok` (défaut), `refus` (message de refus) ou `annule` (dialogue annulé). */
@@ -500,7 +521,7 @@ export interface MockApi extends Api {
   /** Pour les tests : l'ouverture de la fenêtre d'aperçu échoue avec ce message (`null` : elle réussit). */
   setPreviewWindowError(message: string | null): void;
   /** Pour les tests : le moteur mesure (ou non) les niveaux ; `mic` et `desktop` valent 0 à 1. */
-  setLevels(levels: { available: boolean; mic: number; desktop: number; music?: number }): void;
+  setLevels(levels: { available: boolean; mic: number; desktop: number; music?: number; voice?: number; voiceAvailable?: boolean }): void;
   /** Simule la demande de fermeture de la fenêtre pendant le direct. */
   requestClose(): void;
   /** Simule l'arrivée d'une adresse `streamlight://scene/<id>` (touche du Stream Deck), comme le backend la reçoit. */
@@ -582,7 +603,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     const name = i === o.sceneCount ? 'Scène au nom très long '.repeat(3).slice(0, 60) : `Scène ${i}`;
     scenes.push({ id: `scene-${i}`, name, items: [{ kind: { type: 'Screen' }, transform: { x: 0, y: 0, w: 1, h: 1 } }] });
   }
-  const volumes: Record<Channel, number> = { Mic: 0.8, Desktop: 0.6, Music: 1 };
+  const volumes: Record<Channel, number> = { Mic: 0.8, Desktop: 0.6, Music: 1, Voice: 0.7 };
   let streaming = false;
   let startedAt = 0;
   let polls = 0;
@@ -592,6 +613,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   let previewDetached = false;
   let outputFormat = '16:9';
   let micChoice: string | null = null;
+  let voiceChoice: string | null = o.voiceOutput ?? null;
   let pauseMute = false;
   const mockThemes: ThemeInfo[] = clone(MOCK_THEMES);
   const mode = o.updateMode ?? 'aucune';
@@ -606,8 +628,8 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     check: null,
   };
   let chatLayer: ChatLayer = { ...DEFAULT_CHAT_LAYER, shown: o.chatShown === true };
-  const muted: Record<Channel, boolean> = { Mic: false, Desktop: false, Music: false };
-  let mockLevels = { available: true, mic: 0.5, desktop: 0.25, music: 0.4 };
+  const muted: Record<Channel, boolean> = { Mic: false, Desktop: false, Music: false, Voice: false };
+  let mockLevels: { available: boolean; mic: number; desktop: number; music: number; voice: number; voiceAvailable: boolean } = { available: true, mic: 0.5, desktop: 0.25, music: 0.4, voice: 0.3, voiceAvailable: true };
   const musicFiles = o.musicFiles ?? ['Attente douce.mp3', 'Ambiance.ogg', 'Générique de fin.wav'];
   let webcamChoice: string | null = null;
   const webcamImages = new Map<string, WebcamImage>();
@@ -624,7 +646,15 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       previewWindowError = message;
     },
     setLevels: (l) => {
-      mockLevels = { music: 0.4, ...l };
+      mockLevels = { music: 0.4, voice: 0.3, voiceAvailable: true, ...l };
+    },
+    async listVoiceOutputs() {
+      log('list_voice_outputs');
+      return { devices: ['Haut-parleurs (Realtek Audio)', 'JBL QUANTUM600 GAME', 'JBL QUANTUM600 CHAT'], selected: voiceChoice };
+    },
+    async setVoiceOutput(name) {
+      log('set_voice_output', { name });
+      voiceChoice = name;
     },
     async listMicrophones() {
       log('list_microphones');
@@ -754,6 +784,10 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
         music: musicOn && !muted.Music ? mockLevels.music : 0,
         musicMuted: muted.Music,
         musicAvailable: mockLevels.available && musicOn,
+        voice: muted.Voice || voiceChoice === null ? 0 : mockLevels.voice,
+        voiceMuted: muted.Voice,
+        voiceChosen: voiceChoice !== null,
+        voiceAvailable: mockLevels.available && voiceChoice !== null && mockLevels.voiceAvailable,
       };
     },
     async openPreviewWindow() {
@@ -939,6 +973,7 @@ export function selectApi(): Api | null {
       sceneCount: q.get('scenes') ? Number(q.get('scenes')) : undefined,
       sceneRequest: q.get('demande') ?? undefined,
       musicFiles: q.get('musiques') === 'aucune' ? [] : undefined,
+      voiceOutput: q.get('vocal') === 'oui' ? 'JBL QUANTUM600 CHAT' : undefined,
       chatShown: q.get('tchat') === '1',
       updateMode: ((m) => (['aucune', 'disponible', 'jour', 'hors', 'nouvelle', 'echec', 'installee'].includes(m ?? '') ? m : undefined) as MockOptions['updateMode'])(q.get('maj')),
       importMode: q.get('import') === 'refus' ? 'refus' : q.get('import') === 'annule' ? 'annule' : 'ok',

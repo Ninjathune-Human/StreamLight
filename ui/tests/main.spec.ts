@@ -653,7 +653,7 @@ test('un texte très long est rogné dans son cadre sans agrandir l\'élément',
 // ---------------------------------------------------------------------------
 // Mixeur : console à tranches (reprise Régie, lot R1)
 
-const setLevels = (page: Page, l: { available: boolean; mic: number; desktop: number; music?: number }) =>
+const setLevels = (page: Page, l: { available: boolean; mic: number; desktop: number; music?: number; voice?: number; voiceAvailable?: boolean }) =>
   page.evaluate((v) => (window as unknown as { __mock: { setLevels(l: object): void } }).__mock.setLevels(v), l);
 const barres = (page: Page, canal: 'mic' | 'bureau') => page.locator(`#niveau-${canal} .vu-barre`);
 const clipDe = (page: Page, canal: 'mic' | 'bureau', i: number) => barres(page, canal).nth(i).locator('.vu-allume').evaluate((e) => (e as HTMLElement).style.clipPath);
@@ -4010,7 +4010,7 @@ test('glisser : la ligne « Ouvrir le dossier des raccourcis » est toujours au 
     return menu.locator('dl > div > dt').allTextContents();
   };
   const sansMaj = await rangees('');
-  expect(sansMaj).toEqual(['Caméra', 'Micro', 'Format', 'Pause', 'Mise à jour', 'Stream Deck']);
+  expect(sansMaj).toEqual(['Caméra', 'Micro', 'Vocal', 'Format', 'Pause', 'Mise à jour', 'Stream Deck']);
   expect(await rangees('?maj=disponible')).toEqual(sansMaj);
   const bouton = page.getByRole('button', { name: 'Ouvrir le dossier des raccourcis' });
   await expect(bouton).toBeVisible();
@@ -5654,4 +5654,138 @@ test('retouche de la fiche : la liste défile sous l\'en-tête fixe avec un fond
   expect((await docBox(page.locator('#fiche-entete'))).y).toBe(y0);
   await liste.evaluate((e) => { e.scrollTop = 40; });
   expect((await etat()).masque).toContain('16px');
+});
+
+// ---------------------------------------------------------------------------------------------
+// Tranche Vocal : une quatrième tranche pour la sortie Windows où jouent les voix des coéquipiers.
+
+const vocalTranche = (page: Page) => page.locator('#console .tranche[data-canal="Voice"]');
+
+test('vocal : sans sortie choisie, aucune tranche Vocal ; la ligne Vocal de Paramètres propose « Aucun » puis les sorties, sans « Par défaut »', async ({ page }) => {
+  await open(page);
+  await expect(vocalTranche(page)).toBeHidden();
+  await expect(page.locator('#console .tranche[data-canal]:visible')).toHaveCount(2);
+  await page.locator('#reglages-bouton').click();
+  const bouton = page.locator('#vocal-bouton');
+  await expect(bouton).toContainText('Aucun');
+  expect((await hit(bouton)).height).toBeGreaterThanOrEqual(44);
+  await bouton.click();
+  const menu = page.locator('#vocal-menu');
+  await expect(menu).toBeVisible();
+  const options = menu.locator('[role="option"]');
+  await expect(options).toHaveText(['Aucun', 'Haut-parleurs (Realtek Audio)', 'JBL QUANTUM600 GAME', 'JBL QUANTUM600 CHAT']);
+  await expect(options.filter({ hasText: /défaut/i })).toHaveCount(0);
+  await insideViewport(page, menu, 'menu Vocal');
+  await options.nth(3).click();
+  await expect(menu).toBeHidden();
+  expect((await calls(page, 'set_voice_output')).at(-1)!.args).toEqual({ name: 'JBL QUANTUM600 CHAT' });
+  await expect(bouton).toContainText('JBL QUANTUM600 CHAT');
+  await expect(vocalTranche(page)).toBeVisible();
+  await bouton.click();
+  await expect(options.nth(3)).toHaveAttribute('aria-selected', 'true');
+  await options.first().click();
+  expect((await calls(page, 'set_voice_output')).at(-1)!.args).toEqual({ name: null });
+  await expect(vocalTranche(page)).toBeHidden();
+  mkdirSync(shots, { recursive: true });
+});
+
+test('vocal : l\'ordre des tranches est Micro, Jeu, Vocal, Musique ; Micro et Jeu ne bougent pas quand Vocal apparaît', async ({ page }) => {
+  await open(page);
+  const mic = page.locator('#console .tranche[data-canal="Mic"]');
+  const jeu = page.locator('#console .tranche[data-canal="Desktop"]');
+  const avant = [await docBox(mic), await docBox(jeu)];
+  await page.locator('#reglages-bouton').click();
+  await page.locator('#vocal-bouton').click();
+  await page.locator('#vocal-menu [role="option"]').nth(3).click();
+  await expect(vocalTranche(page)).toBeVisible();
+  await ajouterMusique(page, 0);
+  await expect(page.locator('#tranche-musique')).toBeVisible();
+  const ordre = await page.locator('#console .tranche[data-canal]:visible').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.canal));
+  expect(ordre).toEqual(['Mic', 'Desktop', 'Voice', 'Music']);
+  const xs = await page.locator('#console .tranche:visible').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().x));
+  expect([...xs].sort((a, b) => a - b)).toEqual(xs);
+  const apres = [await docBox(mic), await docBox(jeu)];
+  expect(apres[0]!.y).toBeCloseTo(avant[0]!.y, 0);
+  expect(apres[1]!.y).toBeCloseTo(avant[1]!.y, 0);
+  await expect(vocalTranche(page).locator('label')).toHaveText('Vocal');
+  await expect(vocalTranche(page).locator('.btn-muet')).toHaveAccessibleName('Couper le vocal');
+});
+
+test('vocal : même vumètre, même curseur et même bouton Actif/Coupé que les autres, qui parlent au moteur', async ({ page }) => {
+  await open(page, '?vocal=oui');
+  const t = vocalTranche(page);
+  await expect(t).toBeVisible();
+  await expect(t.locator('.vu')).toHaveCount(1);
+  await expect(t.locator('.fader')).toHaveCount(1);
+  const muet = t.locator('.btn-muet');
+  await expect(muet).toHaveText('Actif');
+  expect((await hit(muet)).height).toBeGreaterThanOrEqual(44);
+  await muet.click();
+  await expect(muet).toHaveText('Coupé');
+  expect((await calls(page, 'set_muted')).at(-1)!.args).toEqual({ channel: 'Voice', muted: true });
+  // Couper le vocal ne touche pas aux autres tranches.
+  await expect(page.locator('#muet-mic')).toHaveText('Actif');
+  await expect(page.locator('#muet-bureau')).toHaveText('Actif');
+  await t.locator('.fader').fill('40');
+  await expect.poll(async () => (await calls(page, 'set_volume')).some((c) => (c.args as { channel: string }).channel === 'Voice')).toBe(true);
+  // Même typographie que le Jeu.
+  const police = (loc: Locator) => loc.evaluate((e) => { const c = getComputedStyle(e); return `${c.fontFamily}|${c.fontSize}|${c.fontWeight}`; });
+  expect(await police(t.locator('label'))).toBe(await police(page.locator('#console .tranche[data-canal="Desktop"] label')));
+  expect(await police(t.locator('.btn-muet'))).toBe(await police(page.locator('#muet-bureau')));
+  await setLevels(page, { available: true, mic: 0.5, desktop: 0.1, voice: 0.8 });
+  await expect(t.locator('.vu')).toHaveAttribute('data-absent', 'false');
+  await expect(page.locator('#niveau-bureau')).toHaveAttribute('data-absent', 'false');
+});
+
+test('vocal : sortie choisie mais absente (casque éteint), la tranche reste avec « pas de signal »', async ({ page }) => {
+  await open(page, '?vocal=oui');
+  await setLevels(page, { available: true, mic: 0.5, desktop: 0.1, voice: 0, voiceAvailable: false });
+  await expect(vocalTranche(page)).toBeVisible();
+  await expect(vocalTranche(page).locator('.vu')).toHaveAttribute('data-absent', 'true');
+  await expect(vocalTranche(page).locator('.tranche-db')).toHaveText('pas de signal');
+  await setLevels(page, { available: true, mic: 0.5, desktop: 0.1, voice: 0.6, voiceAvailable: true });
+  await expect(vocalTranche(page).locator('.vu')).toHaveAttribute('data-absent', 'false');
+});
+
+test('vocal : les quatre tranches tiennent dans la console, rien ne déborde (PC, iPad, iPhone), captures', async ({ page }) => {
+  for (const [nom, w, h] of [['pc', 0, 0], ['iphone', 390, 844]] as const) {
+    if (w > 0) await page.setViewportSize({ width: w, height: h });
+    await open(page, '?vocal=oui');
+    await ajouterMusique(page, 0);
+    await expect(page.locator('#tranche-musique')).toBeVisible();
+    await expect(vocalTranche(page)).toBeVisible();
+    await expect(page.locator('#console .tranches')).toHaveAttribute('data-colonnes', '4');
+    const consoleBox = await docBox(page.locator('#console'));
+    expect(await page.locator('#console').evaluate((e) => e.scrollWidth <= e.clientWidth + 1), `${nom} : pas de défilement horizontal`).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    for (const t of await page.locator('#console .tranche:visible').all()) {
+      const b = await docBox(t);
+      expect(b.x + b.width, `${nom} : tranche dans la console`).toBeLessThanOrEqual(consoleBox.x + consoleBox.width + 0.5);
+      for (const sel of ['.fader', '.vu', '.btn-muet', '.valeur', 'label', '.tranche-db']) {
+        const c = await docBox(t.locator(sel).first());
+        expect(c.x, `${nom} ${sel} gauche`).toBeGreaterThanOrEqual(b.x - 0.5);
+        expect(c.x + c.width, `${nom} ${sel} droite`).toBeLessThanOrEqual(b.x + b.width + 0.5);
+      }
+      // Le libellé Actif/Coupé tient dans le bouton.
+      const muet = t.locator('.btn-muet');
+      await muet.click();
+      expect(await muet.evaluate((e) => e.scrollWidth <= e.clientWidth + 1), `${nom} : Coupé dans le bouton`).toBe(true);
+      await muet.click();
+    }
+    await audit44(page, `${nom}, quatre tranches`);
+    mkdirSync(shots, { recursive: true });
+    await page.locator('#console').screenshot({ path: `${shots}/${test.info().project.name}-mixeur-quatre-tranches-${nom}.png` });
+  }
+});
+
+test('vocal : la ligne Vocal de Paramètres, ouverte sur son menu, tient dans la fenêtre (captures)', async ({ page }) => {
+  await open(page, '?vocal=oui');
+  await page.locator('#reglages-bouton').click();
+  await expect(page.locator('#vocal-bouton')).toContainText('JBL QUANTUM600 CHAT');
+  await insideViewport(page, page.locator('#reglages-panneau'), 'Paramètres avec la ligne Vocal');
+  await page.locator('#vocal-bouton').click();
+  await expect(page.locator('#vocal-menu .menu-note')).toContainText('sortie par défaut');
+  await insideViewport(page, page.locator('#vocal-menu'), 'menu Vocal');
+  mkdirSync(shots, { recursive: true });
+  await page.screenshot({ path: `${shots}/${test.info().project.name}-parametres-vocal.png`, fullPage: true });
 });

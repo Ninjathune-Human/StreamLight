@@ -23,7 +23,9 @@ pub struct FakeEngine {
     native: Option<(isize, u32, u32)>,
     native_rect: Option<(i32, i32, u32, u32, bool)>,
     mic_choice: Option<String>,
-    muted: [bool; 3],
+    voice_choice: Option<String>,
+    voice_volume: f32,
+    muted: [bool; 4],
     music_volume: f32,
     /// La scène à l'antenne a une musique.
     music_on_air: bool,
@@ -76,7 +78,7 @@ const FAKE_STATS: EngineStats = EngineStats {
 impl FakeEngine {
     /// Moteur avec webcam disponible.
     pub fn new() -> Self {
-        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, native_rect: None, mic_choice: None, muted: [false; 3], music_volume: 1.0, music_on_air: false, music_dir: None, transition_plays: Arc::new(Mutex::new(Vec::new())), format: Arc::default(), webcam_filter: Arc::default(), webcam_images: Arc::default(), camera: Default::default(), shared: Default::default(), countdowns: Vec::new(), countdown_start: None, texts: Arc::default(), fonts: Arc::default(), chat_layer: ChatLayer::new(), chat: Arc::default(), chat_emotes: Vec::new(), output_frames: Arc::default() }
+        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, native_rect: None, mic_choice: None, voice_choice: None, voice_volume: 1.0, muted: [false; 4], music_volume: 1.0, music_on_air: false, music_dir: None, transition_plays: Arc::new(Mutex::new(Vec::new())), format: Arc::default(), webcam_filter: Arc::default(), webcam_images: Arc::default(), camera: Default::default(), shared: Default::default(), countdowns: Vec::new(), countdown_start: None, texts: Arc::default(), fonts: Arc::default(), chat_layer: ChatLayer::new(), chat: Arc::default(), chat_emotes: Vec::new(), output_frames: Arc::default() }
     }
 
     /// Moteur dont la scène à l'antenne signale ces problèmes de sources.
@@ -101,6 +103,11 @@ impl FakeEngine {
     /// Dernier micro choisi par nom.
     pub fn chosen_microphone(&self) -> Option<&str> {
         self.mic_choice.as_deref()
+    }
+
+    /// Sortie choisie pour le Vocal (`None` : aucune source Vocal).
+    pub fn chosen_voice_output(&self) -> Option<&str> {
+        self.voice_choice.as_deref()
     }
 
     /// Nombre d'ouvertures de la caméra simulée (1 tant que la source est partagée).
@@ -179,6 +186,7 @@ fn channel_index(ch: AudioChannel) -> usize {
         AudioChannel::Mic => 0,
         AudioChannel::Desktop => 1,
         AudioChannel::Music => 2,
+        AudioChannel::Voice => 3,
     }
 }
 
@@ -282,6 +290,7 @@ impl StreamEngine for FakeEngine {
             AudioChannel::Mic => self.mic = v,
             AudioChannel::Desktop => self.desktop = v,
             AudioChannel::Music => self.music_volume = v,
+            AudioChannel::Voice => self.voice_volume = v,
         }
     }
 
@@ -290,6 +299,7 @@ impl StreamEngine for FakeEngine {
             AudioChannel::Mic => self.mic,
             AudioChannel::Desktop => self.desktop,
             AudioChannel::Music => self.music_volume,
+            AudioChannel::Voice => self.voice_volume,
         }
     }
 
@@ -328,6 +338,19 @@ impl StreamEngine for FakeEngine {
     fn set_microphone_device(&mut self, name: Option<String>) -> Result<(), EngineError> {
         self.mic_choice = name;
         Ok(())
+    }
+
+    fn voice_output_devices(&self) -> Vec<String> {
+        vec!["Haut-parleurs (Realtek)".to_string(), "JBL QUANTUM600 GAME".to_string(), "JBL QUANTUM600 CHAT".to_string()]
+    }
+
+    fn set_voice_device(&mut self, name: Option<String>) -> Result<(), EngineError> {
+        self.voice_choice = name;
+        Ok(())
+    }
+
+    fn voice_level(&mut self) -> Option<f32> {
+        self.voice_choice.as_ref().map(|_| if self.muted[3] { 0.0 } else { 0.35 })
     }
 
     fn set_muted(&mut self, ch: AudioChannel, muted: bool) {

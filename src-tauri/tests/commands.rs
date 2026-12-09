@@ -212,6 +212,20 @@ fn close_preview_window_sans_fenetre_ne_fait_rien() {
 }
 
 #[test]
+fn la_sortie_vocal_a_ses_commandes_et_ses_cles_camel_case() {
+    let (_app, w) = window(true);
+    let l = invoke(&w, "list_voice_outputs", json!({})).unwrap();
+    assert!(l.get("devices").is_some() && l.get("selected").is_some(), "{l}");
+    invoke(&w, "set_voice_output", json!({ "name": "JBL QUANTUM600 CHAT" })).unwrap();
+    assert_eq!(invoke(&w, "list_voice_outputs", json!({})).unwrap()["selected"], json!("JBL QUANTUM600 CHAT"));
+    invoke(&w, "set_muted", json!({ "channel": "Voice", "muted": true })).unwrap();
+    let lv = invoke(&w, "get_levels", json!({})).unwrap();
+    assert_eq!(lv["voiceMuted"], json!(true), "{lv}");
+    assert!(lv.get("voice").is_some() && lv.get("voiceChosen").is_some() && lv.get("voiceAvailable").is_some(), "{lv}");
+    invoke(&w, "set_voice_output", json!({ "name": null })).unwrap();
+}
+
+#[test]
 fn micro_muet_et_niveaux_ont_les_bonnes_cles_camel_case() {
     let (_app, w) = window(true);
     let l = invoke(&w, "list_microphones", json!({})).unwrap();

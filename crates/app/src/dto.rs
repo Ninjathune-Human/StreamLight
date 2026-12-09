@@ -261,12 +261,13 @@ pub fn validate_scene_list(scenes: &[Scene]) -> Result<(), ValidationError> {
 // ---------------------------------------------------------------------------------------------
 // Autres formes du contrat
 
-/// Canal audio : `'Mic' | 'Desktop' | 'Music'`.
+/// Canal audio : `'Mic' | 'Desktop' | 'Music' | 'Voice'`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChannelDto {
     Mic,
     Desktop,
     Music,
+    Voice,
 }
 
 impl From<ChannelDto> for AudioChannel {
@@ -275,6 +276,7 @@ impl From<ChannelDto> for AudioChannel {
             ChannelDto::Mic => AudioChannel::Mic,
             ChannelDto::Desktop => AudioChannel::Desktop,
             ChannelDto::Music => AudioChannel::Music,
+            ChannelDto::Voice => AudioChannel::Voice,
         }
     }
 }
@@ -358,6 +360,14 @@ pub struct MicrophonesDto {
     pub selected: Option<String>,
 }
 
+/// `list_voice_outputs` : sorties audio vues par libobs (sans « Par défaut ») et sortie choisie pour le Vocal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceOutputsDto {
+    pub devices: Vec<String>,
+    pub selected: Option<String>,
+}
+
 /// `get_levels` : niveaux en direct (0 à 1) et état muet. `available` est faux quand le moteur ne mesure rien.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -372,6 +382,13 @@ pub struct LevelsDto {
     pub music_muted: bool,
     /// Faux quand la scène à l'antenne n'a pas de musique ou que le moteur ne la mesure pas : « pas de signal ».
     pub music_available: bool,
+    /// Niveau du vocal (sortie Windows choisie) ; 0 sans sortie choisie.
+    pub voice: f32,
+    pub voice_muted: bool,
+    /// Vrai quand une sortie est choisie : la tranche Vocal est affichée.
+    pub voice_chosen: bool,
+    /// Faux quand la sortie choisie est absente (casque éteint) ou que le moteur ne la mesure pas.
+    pub voice_available: bool,
 }
 
 /// `list_webcams` : caméras vues par libobs et caméra choisie par l'utilisateur (`None` : automatique).

@@ -24,7 +24,7 @@ use tokio::task::JoinHandle;
 use crate::chat::{ChatBackend, ChatRuntime};
 use crate::dto::{
     validate_scene_list, ChannelDto, ChatPairingDto, DeviceCodeDto, LoginPollDto, LoginState,
-    ChatLayerDto, LevelsDto, MicrophonesDto, PauseMuteDto, PreviewWindowDto, SceneDto, StatsDto, StatusDto, ThemeDto, WebcamsDto, MAX_SCENES,
+    ChatLayerDto, LevelsDto, MicrophonesDto, VoiceOutputsDto, PauseMuteDto, PreviewWindowDto, SceneDto, StatsDto, StatusDto, ThemeDto, WebcamsDto, MAX_SCENES,
 };
 use crate::error::CommandError;
 use crate::net::lan_address;
@@ -229,6 +229,7 @@ pub struct AppCore {
     /// Dossier des musiques de l'utilisateur (`musiques`, à côté des scènes).
     music_dir: PathBuf,
     mic_pref: Mutex<Option<String>>,
+    voice_pref: Mutex<Option<String>>,
     /// Fichier et dernière géométrie connue de la fenêtre d'aperçu natif.
     window_path: PathBuf,
     window_geometry: Mutex<Option<PreviewWindowDto>>,
@@ -393,6 +394,18 @@ fn read_music_prefs(path: &std::path::Path) -> (f32, bool) {
     (volume, muted)
 }
 
+/// Volume (0 à 1) et coupure du vocal enregistrés ; défauts : 100 %, non coupé. Valeur hors bornes ou mal typée ignorée.
+fn read_voice_prefs(path: &std::path::Path) -> (f32, bool) {
+    let map = read_audio_map(path);
+    let volume = map
+        .get("voiceVolume")
+        .and_then(serde_json::Value::as_f64)
+        .filter(|v| (0.0..=1.0).contains(v))
+        .map_or(1.0, |v| v as f32);
+    let muted = map.get("voiceMuted").and_then(serde_json::Value::as_bool).unwrap_or(false);
+    (volume, muted)
+}
+
 fn engine_error(e: &EngineError, secret: Option<&str>) -> CommandError {
     match e {
         EngineError::WebcamMissing => CommandError::webcam_absente(),
@@ -494,6 +507,7 @@ impl AppCore {
         let format_path = deps.scenes_path.with_file_name("sortie.json");
         let output_format = read_output_format(&format_path);
         let mic_pref = read_saved_name(&audio_path, "microphone");
+        let voice_pref = read_saved_name(&audio_path, "voiceOutput");
         let window_path = deps.scenes_path.with_file_name("preview_window.json");
         let window_geometry = std::fs::read_to_string(&window_path)
             .ok()
@@ -565,6 +579,9 @@ impl AppCore {
         let (music_volume, music_muted) = read_music_prefs(&audio_path);
         engine.set_volume(studio_engine::AudioChannel::Music, music_volume);
         engine.set_muted(studio_engine::AudioChannel::Music, music_muted);
+        let (voice_volume, voice_muted) = read_voice_prefs(&audio_path);
+        engine.set_volume(studio_engine::AudioChannel::Voice, voice_volume);
+        engine.set_muted(studio_engine::AudioChannel::Voice, voice_muted);
         let shortcuts = crate::shortcuts::Shortcuts::new(deps.scenes_path.with_file_name("raccourcis"));
         let scene_file = SceneFile::new(deps.scenes_path);
         let mut loaded = scene_file.load();
@@ -610,6 +627,7 @@ impl AppCore {
             output_format: Mutex::new(output_format),
             music_dir,
             mic_pref: Mutex::new(mic_pref),
+            voice_pref: Mutex::new(voice_pref),
             window_path,
             window_geometry: Mutex::new(window_geometry),
             themes: Mutex::new(themes),
@@ -972,6 +990,8 @@ impl AppCore {
         let _ = lock(&self.engine).set_webcam_device(pref);
         let mic = lock(&self.mic_pref).clone();
         let _ = lock(&self.engine).set_microphone_device(mic);
+        let voice = lock(&self.voice_pref).clone();
+        let _ = lock(&self.engine).set_voice_device(voice);
         let first = {
             let book = lock(&self.book);
             if book.current.is_some() {
@@ -1128,12 +1148,45 @@ impl AppCore {
         saved.map_err(|_| CommandError::new("enregistrement", "Le choix du micro n'a pas pu être enregistré sur le disque."))
     }
 
+    /// Commande `list_voice_outputs` : sorties audio vues par libobs (sans « Par défaut ») et choix enregistré.
+    pub fn list_voice_outputs(&self) -> VoiceOutputsDto {
+        let devices = lock(&self.engine).voice_output_devices();
+        VoiceOutputsDto { devices, selected: lock(&self.voice_pref).clone() }
+    }
+
+    /// Commande `set_voice_output { name }` : choisit la sortie captée pour le Vocal (`None` : aucune, donc aucune
+    /// source), à chaud, et enregistre le choix dans `audio.json`. Le choix vaut pour toutes les scènes.
+    pub fn set_voice_output(&self, name: Option<String>) -> Result<(), CommandError> {
+        let name = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+        if let Some(n) = &name {
+            if n.chars().count() > 200 || n.chars().any(char::is_control) {
+                return Err(CommandError::new("configuration_invalide", "Nom de sortie invalide."));
+            }
+        }
+        lock(&self.engine).set_voice_device(name.clone()).map_err(|e| engine_error(&e, None))?;
+        let saved = update_audio_json(&self.audio_path, |m| match &name {
+            Some(n) => {
+                m.insert("voiceOutput".into(), serde_json::Value::String(n.clone()));
+            }
+            None => {
+                m.remove("voiceOutput");
+            }
+        });
+        *lock(&self.voice_pref) = name;
+        saved.map_err(|_| CommandError::new("enregistrement", "Le choix de la sortie Vocal n'a pas pu être enregistré sur le disque."))
+    }
+
     /// Commande `set_muted { channel, muted }`.
     pub fn set_muted(&self, channel: ChannelDto, muted: bool) {
         lock(&self.engine).set_muted(channel.into(), muted);
         if channel == ChannelDto::Music {
             let _ = update_audio_json(&self.audio_path, |m| {
                 m.insert("musicMuted".into(), serde_json::Value::Bool(muted));
+            });
+        }
+        if channel == ChannelDto::Voice {
+            let _ = update_audio_json(&self.audio_path, |m| {
+                m.insert("voiceMuted".into(), serde_json::Value::Bool(muted));
             });
         }
     }
@@ -1143,6 +1196,8 @@ impl AppCore {
         let mut engine = lock(&self.engine);
         let levels = engine.levels();
         let music = engine.music_level();
+        let voice = engine.voice_level();
+        let voice_chosen = lock(&self.voice_pref).is_some();
         LevelsDto {
             available: levels.is_some(),
             mic: levels.map_or(0.0, |l| l.0),
@@ -1152,6 +1207,10 @@ impl AppCore {
             music: music.unwrap_or(0.0),
             music_muted: engine.muted(studio_engine::AudioChannel::Music),
             music_available: music.is_some(),
+            voice: voice.unwrap_or(0.0),
+            voice_muted: engine.muted(studio_engine::AudioChannel::Voice),
+            voice_chosen,
+            voice_available: voice.is_some(),
         }
     }
 
@@ -1165,6 +1224,12 @@ impl AppCore {
             drop(engine);
             let _ = update_audio_json(&self.audio_path, |m| {
                 m.insert("musicVolume".into(), serde_json::json!(f64::from((v * 1000.0).round() / 1000.0)));
+            });
+        } else if channel == ChannelDto::Voice {
+            let v = engine.volume(studio_engine::AudioChannel::Voice);
+            drop(engine);
+            let _ = update_audio_json(&self.audio_path, |m| {
+                m.insert("voiceVolume".into(), serde_json::json!(f64::from((v * 1000.0).round() / 1000.0)));
             });
         }
     }

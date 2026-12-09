@@ -44,6 +44,10 @@
             <button id="micro-bouton" class="btn" data-variant="discret" type="button" aria-expanded="false" aria-controls="micro-menu"><span id="micro-nom">automatique</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
             <div id="micro-menu" class="popover" role="listbox" aria-label="Choix du micro" hidden></div>
           </div></dd></div>
+          <div><dt>Vocal</dt><dd><div class="ancre ancre-reglage">
+            <button id="vocal-bouton" class="btn" data-variant="discret" type="button" aria-expanded="false" aria-controls="vocal-menu"><span id="vocal-nom">Aucun</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+            <div id="vocal-menu" class="popover" role="listbox" aria-label="Choix de la sortie du vocal" hidden></div>
+          </div></dd></div>
           <div><dt>Format</dt><dd><div class="ancre ancre-reglage">
             <button id="format-bouton" class="btn" data-variant="discret" type="button" aria-expanded="false" aria-controls="format-menu" aria-describedby="format-raison"><span id="format-nom">16:9</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
             <div id="format-menu" class="popover" role="listbox" aria-label="Format de l'image diffusée" hidden></div>
@@ -226,6 +230,20 @@
           <div class="tranche-pied">
             <output id="vol-bureau-val" for="vol-bureau" class="valeur">0</output>
             <button id="muet-bureau" class="btn btn-muet" data-variant="secondaire" type="button" aria-pressed="false" aria-label="Couper le son du jeu"><span>Actif</span></button>
+          </div>
+        </div>
+        <div class="tranche" data-canal="Voice" id="tranche-vocal" hidden>
+          <div class="tranche-entete"><label for="vol-vocal">Vocal</label><span id="niveau-vocal-db" class="tranche-db" aria-hidden="true">pas de signal</span></div>
+          <div class="tranche-corps">
+            <div id="niveau-vocal" class="vu" role="meter" aria-label="Niveau du vocal" aria-valuemin="-60" aria-valuemax="0" aria-valuenow="-60" data-absent="true">
+              <div class="vu-barre"><i class="vu-eteint"></i><i class="vu-allume"></i><i class="vu-masque"></i><i class="vu-pic"></i></div>
+              <div class="vu-barre"><i class="vu-eteint"></i><i class="vu-allume"></i><i class="vu-masque"></i><i class="vu-pic"></i></div>
+            </div>
+            <input id="vol-vocal" class="fader" type="range" min="0" max="100" step="1" value="0" aria-orientation="vertical">
+          </div>
+          <div class="tranche-pied">
+            <output id="vol-vocal-val" for="vol-vocal" class="valeur">0</output>
+            <button id="muet-vocal" class="btn btn-muet" data-variant="secondaire" type="button" aria-pressed="false" aria-label="Couper le vocal"><span>Actif</span></button>
           </div>
         </div>
         <div class="tranche" data-canal="Music" id="tranche-musique" hidden>

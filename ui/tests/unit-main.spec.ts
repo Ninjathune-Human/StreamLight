@@ -428,6 +428,8 @@ async function callEverything(api: ReturnType<typeof tauriApi>): Promise<void> {
   await api.setWebcam('Elgato Facecam');
   await api.listMicrophones();
   await api.setMicrophone('Microphone (NVIDIA Broadcast)');
+  await api.listVoiceOutputs();
+  await api.setVoiceOutput('JBL QUANTUM600 CHAT');
   await api.setMuted('Mic', true);
   await api.getLevels();
   await api.listThemes();
@@ -456,7 +458,7 @@ async function callEverything(api: ReturnType<typeof tauriApi>): Promise<void> {
 test.describe('tauriApi : noms de commandes et clés d\'arguments', () => {
   test('chaque commande appelée existe dans commands.rs, avec exactement les clés camelCase de ses paramètres', async () => {
     const contract = rustContract();
-    expect(contract.size).toBe(43);
+    expect(contract.size).toBe(45);
     const { tauri, log } = fakeTauri();
     await callEverything(tauriApi(tauri));
     expect(log.map((l) => l.cmd).sort()).toEqual([...contract.keys()].sort());

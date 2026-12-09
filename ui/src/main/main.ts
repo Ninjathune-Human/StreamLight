@@ -2820,10 +2820,10 @@ function main(): void {
     };
   }
   // Muet, niveaux en direct et choix du micro. L'état muet et les niveaux viennent du moteur (une seule source de vérité).
-  const CANAUX = ['Mic', 'Desktop', 'Music'] as const;
-  const muteButtons: Record<Channel, HTMLElement> = { Mic: $('muet-mic'), Desktop: $('muet-bureau'), Music: $('muet-musique') };
-  const meterEls: Record<Channel, HTMLElement> = { Mic: $('niveau-mic'), Desktop: $('niveau-bureau'), Music: $('niveau-musique') };
-  const muteState: Record<Channel, boolean> = { Mic: false, Desktop: false, Music: false };
+  const CANAUX = ['Mic', 'Desktop', 'Voice', 'Music'] as const;
+  const muteButtons: Record<Channel, HTMLElement> = { Mic: $('muet-mic'), Desktop: $('muet-bureau'), Voice: $('muet-vocal'), Music: $('muet-musique') };
+  const meterEls: Record<Channel, HTMLElement> = { Mic: $('niveau-mic'), Desktop: $('niveau-bureau'), Voice: $('niveau-vocal'), Music: $('niveau-musique') };
+  const muteState: Record<Channel, boolean> = { Mic: false, Desktop: false, Voice: false, Music: false };
   function paintMute(channel: Channel): void {
     const b = muteButtons[channel];
     b.setAttribute('aria-pressed', String(muteState[channel]));
@@ -2865,7 +2865,7 @@ function main(): void {
       disponible: false,
     };
   }
-  const vus: Record<Channel, Vu> = { Mic: buildVu(meterEls.Mic, $('niveau-mic-db')), Desktop: buildVu(meterEls.Desktop, $('niveau-bureau-db')), Music: buildVu(meterEls.Music, $('niveau-musique-db')) };
+  const vus: Record<Channel, Vu> = { Mic: buildVu(meterEls.Mic, $('niveau-mic-db')), Desktop: buildVu(meterEls.Desktop, $('niveau-bureau-db')), Voice: buildVu(meterEls.Voice, $('niveau-vocal-db')), Music: buildVu(meterEls.Music, $('niveau-musique-db')) };
   function paintVu(vu: Vu): void {
     const { niveau, crete } = vu.etat;
     const coupe = `inset(${((1 - niveau) * 100).toFixed(2)}% 0 0 0)`;
@@ -2904,12 +2904,15 @@ function main(): void {
     if (document.visibilityState === 'hidden') return 500;
     try {
       const l = await api.getLevels();
-      const values: Record<Channel, number> = { Mic: l.mic, Desktop: l.desktop, Music: l.music };
+      const values: Record<Channel, number> = { Mic: l.mic, Desktop: l.desktop, Voice: l.voice, Music: l.music };
       // La musique n'a de signal que si la scène à l'antenne en contient une.
-      const dispo: Record<Channel, boolean> = { Mic: l.available, Desktop: l.available, Music: l.available && l.musicAvailable };
+      const dispo: Record<Channel, boolean> = { Mic: l.available, Desktop: l.available, Voice: l.available && l.voiceAvailable, Music: l.available && l.musicAvailable };
       muteState.Mic = l.micMuted;
       muteState.Desktop = l.desktopMuted;
       muteState.Music = l.musicMuted;
+      muteState.Voice = l.voiceMuted;
+      voiceChosen = l.voiceChosen;
+      syncMusicTranche();
       for (const channel of CANAUX) {
         paintMute(channel);
         const vu = vus[channel];
@@ -2977,11 +2980,53 @@ function main(): void {
       showError(e);
     }
   }
-  const loadVolumes = [setupSlider('vol-mic', 'vol-mic-val', 'Mic'), setupSlider('vol-bureau', 'vol-bureau-val', 'Desktop'), setupSlider('vol-musique', 'vol-musique-val', 'Music')];
+  // Sortie Windows du vocal : la liste ne propose jamais la sortie par défaut ; « Aucun » retire la tranche.
+  const vocalBouton = $('vocal-bouton');
+  const vocalMenu = $('vocal-menu');
+  const vocalNom = $('vocal-nom');
+  const vocal: Menu = { button: vocalBouton, panel: vocalMenu, onOpen: () => void fillVoiceOutputs() };
+  menus.push(vocal);
+  vocalBouton.addEventListener('click', () => toggle(vocal));
+  async function fillVoiceOutputs(): Promise<void> {
+    try {
+      const w = await api.listVoiceOutputs();
+      vocalNom.textContent = w.selected ?? 'Aucun';
+      const choices: Array<[string | null, string]> = [[null, 'Aucun'], ...w.devices.map((d): [string, string] => [d, d])];
+      const note = el('p', 'menu-note', 'Sortie Windows où jouent les voix de vos coéquipiers. Évitez la sortie par défaut de Windows : le jeu serait doublé.');
+      vocalMenu.replaceChildren(...choices.map(([value, label]) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn';
+        b.dataset.variant = 'discret';
+        b.setAttribute('role', 'option');
+        b.setAttribute('aria-selected', String(value === w.selected));
+        b.append(el('span', '', label));
+        b.addEventListener('click', () => {
+          closeMenu(vocal, true);
+          api.setVoiceOutput(value).then(() => {
+            vocalNom.textContent = value ?? 'Aucun';
+            voiceChosen = value !== null;
+            syncMusicTranche();
+            return refreshStatus();
+          }).catch((e: unknown) => showError(e));
+        });
+        return b;
+      }), note);
+    } catch (e) {
+      showError(e);
+    }
+  }
+  const loadVolumes = [setupSlider('vol-mic', 'vol-mic-val', 'Mic'), setupSlider('vol-bureau', 'vol-bureau-val', 'Desktop'), setupSlider('vol-vocal', 'vol-vocal-val', 'Voice'), setupSlider('vol-musique', 'vol-musique-val', 'Music')];
   /** La tranche Musique n'existe que si une scène au moins contient une Musique (les deux autres ne bougent pas : colonne réservée). */
   function syncMusicTranche(): void {
-    $('tranche-musique').hidden = !state.scenes.some((sc) => sc.items.some((it) => it.kind.type === 'Music'));
+    const musique = state.scenes.some((sc) => sc.items.some((it) => it.kind.type === 'Music'));
+    $('tranche-musique').hidden = !musique;
+    // La tranche Vocal n'apparaît qu'avec une sortie choisie (Paramètres) ; la console passe à quatre colonnes quand les quatre sont là.
+    $('tranche-vocal').hidden = !voiceChosen;
+    document.querySelector<HTMLElement>('.tranches')?.setAttribute('data-colonnes', String(musique && voiceChosen ? 4 : 3));
   }
+  /** Une sortie est choisie pour le Vocal (vient de `get_levels`). */
+  let voiceChosen = false;
 
   // ---------------------------------------------------------------- premier lancement
 
@@ -3336,6 +3381,9 @@ function main(): void {
     }).catch(() => undefined);
     api.listMicrophones().then((w) => {
       microNom.textContent = microLabel(w.selected);
+    }).catch(() => undefined);
+    api.listVoiceOutputs().then((w) => {
+      vocalNom.textContent = w.selected ?? 'Aucun';
     }).catch(() => undefined);
     api.getPauseMute().then(showPauseMute).catch(() => undefined);
   }

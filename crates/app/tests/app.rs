@@ -241,6 +241,15 @@ impl StreamEngine for RecEngine {
     fn set_microphone_device(&mut self, name: Option<String>) -> Result<(), EngineError> {
         self.inner.set_microphone_device(name)
     }
+    fn voice_output_devices(&self) -> Vec<String> {
+        self.inner.voice_output_devices()
+    }
+    fn set_voice_device(&mut self, name: Option<String>) -> Result<(), EngineError> {
+        self.inner.set_voice_device(name)
+    }
+    fn voice_level(&mut self) -> Option<f32> {
+        self.inner.voice_level()
+    }
     fn set_muted(&mut self, ch: AudioChannel, muted: bool) {
         self.inner.set_muted(ch, muted)
     }
@@ -1970,6 +1979,96 @@ async fn pause_et_fin_acceptent_une_musique_comme_les_autres_scenes_livrees() {
     let relues = again.app.list_scenes();
     let musiques: Vec<&str> = relues.iter().filter(|s| s.items.iter().any(|it| matches!(it.kind, ItemKindDto::Music { .. }))).map(|s| s.name.as_str()).collect();
     assert_eq!(musiques, ["Démarrage", "Jeu", "Jeu + Webcam", "Webcam", "Fin"]);
+}
+
+#[tokio::test]
+async fn la_sortie_vocal_est_validee_enregistree_retiree_et_sans_choix_aucune_source() {
+    let e = env(Opts::default());
+    let v = e.app.list_voice_outputs();
+    assert_eq!(v.selected, None);
+    assert!(v.devices.iter().any(|d| d.contains("QUANTUM600 CHAT")), "{:?}", v.devices);
+    assert!(!v.devices.iter().any(|d| d.to_lowercase().contains("défaut")), "la sortie par défaut doublerait le Bureau : {:?}", v.devices);
+    // Sans choix : ni tranche ni source.
+    let l = e.app.get_levels();
+    assert!(!l.voice_chosen && !l.voice_available && l.voice == 0.0 && !l.voice_muted);
+    assert!(!e.dir.join("audio.json").exists(), "rien d'enregistré tant que rien n'a changé");
+    e.app.set_voice_output(Some("  JBL QUANTUM600 CHAT ".into())).unwrap();
+    assert_eq!(e.app.list_voice_outputs().selected.as_deref(), Some("JBL QUANTUM600 CHAT"));
+    let l = e.app.get_levels();
+    assert!(l.voice_chosen && l.voice_available && l.voice > 0.0);
+    let saved = std::fs::read_to_string(e.dir.join("audio.json")).unwrap();
+    assert!(saved.contains("\"voiceOutput\"") && saved.contains("QUANTUM600 CHAT"), "{saved}");
+    assert!(e.app.set_voice_output(Some("a\nb".into())).is_err());
+    assert!(e.app.set_voice_output(Some("x".repeat(201))).is_err());
+    assert_eq!(e.app.list_voice_outputs().selected.as_deref(), Some("JBL QUANTUM600 CHAT"));
+    // « Aucun » : la source disparaît et le fichier se vide.
+    e.app.set_voice_output(None).unwrap();
+    assert_eq!(e.app.list_voice_outputs().selected, None);
+    let l = e.app.get_levels();
+    assert!(!l.voice_chosen && !l.voice_available);
+    assert!(!e.dir.join("audio.json").exists());
+}
+
+#[tokio::test]
+async fn le_vocal_a_son_volume_sa_coupure_et_ne_touche_ni_au_micro_ni_au_jeu() {
+    let e = env(Opts::default());
+    e.app.set_voice_output(Some("JBL QUANTUM600 CHAT".into())).unwrap();
+    assert_eq!(e.app.get_volume(ChannelDto::Voice), 1.0);
+    e.app.set_volume(ChannelDto::Voice, 0.4);
+    assert!((e.app.get_volume(ChannelDto::Voice) - 0.4).abs() < 1e-6);
+    assert_eq!(e.app.get_volume(ChannelDto::Desktop), 1.0, "le Bureau ne change pas");
+    assert_eq!(e.app.get_volume(ChannelDto::Mic), 1.0);
+    e.app.set_muted(ChannelDto::Voice, true);
+    let l = e.app.get_levels();
+    assert!(l.voice_muted && l.voice == 0.0 && !l.mic_muted && !l.desktop_muted);
+    assert!(l.desktop > 0.0, "le jeu garde son niveau");
+    let json = serde_json::to_string(&l).unwrap();
+    assert!(json.contains("\"voiceMuted\":true") && json.contains("\"voiceChosen\":true") && json.contains("\"voiceAvailable\":true"), "{json}");
+    assert_eq!(serde_json::to_string(&ChannelDto::Voice).unwrap(), "\"Voice\"");
+    e.app.set_muted(ChannelDto::Voice, false);
+    assert!(!e.app.get_levels().voice_muted);
+}
+
+#[tokio::test]
+async fn la_sortie_le_volume_et_la_coupure_du_vocal_sont_enregistres_et_retablis_au_demarrage() {
+    let dir = temp_dir();
+    // Ancien fichier : micro et musique seulement. Défauts du vocal : aucune sortie, 100 %, non coupé.
+    std::fs::write(dir.join("audio.json"), r#"{"microphone":"Microphone (Realtek)","musicMuted":true}"#).unwrap();
+    let e = env_in(dir.clone(), Opts::default());
+    assert_eq!(e.app.list_voice_outputs().selected, None);
+    assert_eq!(e.app.get_volume(ChannelDto::Voice), 1.0);
+    assert!(!e.app.get_levels().voice_muted && !e.app.get_levels().voice_chosen);
+    e.app.set_voice_output(Some("JBL QUANTUM600 CHAT".into())).unwrap();
+    e.app.set_volume(ChannelDto::Voice, 0.3);
+    e.app.set_muted(ChannelDto::Voice, true);
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("audio.json")).unwrap()).unwrap();
+    assert_eq!(saved["microphone"], "Microphone (Realtek)", "les autres choix sont gardés");
+    assert_eq!(saved["musicMuted"], true);
+    assert_eq!(saved["voiceOutput"], "JBL QUANTUM600 CHAT");
+    assert!((saved["voiceVolume"].as_f64().unwrap() - 0.3).abs() < 1e-6);
+    assert_eq!(saved["voiceMuted"], true);
+    // Relance : sortie, volume et coupure rétablis avant tout signal.
+    let again = env_in(dir.clone(), Opts::default());
+    assert_eq!(again.app.list_voice_outputs().selected.as_deref(), Some("JBL QUANTUM600 CHAT"));
+    assert!((again.app.get_volume(ChannelDto::Voice) - 0.3).abs() < 1e-6);
+    let l = again.app.get_levels();
+    assert!(l.voice_chosen && l.voice_muted);
+    // Retirer la sortie garde le reste.
+    again.app.set_voice_output(None).unwrap();
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("audio.json")).unwrap()).unwrap();
+    assert!(saved.get("voiceOutput").is_none());
+    assert_eq!(saved["microphone"], "Microphone (Realtek)");
+}
+
+#[tokio::test]
+async fn un_audio_json_vocal_hors_bornes_ou_mal_type_donne_les_valeurs_par_defaut() {
+    let dir = temp_dir();
+    std::fs::write(dir.join("audio.json"), r#"{"voiceVolume": 7, "voiceMuted": "oui", "voiceOutput": 12}"#).unwrap();
+    let e = env_in(dir, Opts::default());
+    assert_eq!(e.app.get_volume(ChannelDto::Voice), 1.0);
+    let l = e.app.get_levels();
+    assert!(!l.voice_muted && !l.voice_chosen);
+    assert_eq!(e.app.list_voice_outputs().selected, None);
 }
 
 #[tokio::test]

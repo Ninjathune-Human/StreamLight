@@ -377,8 +377,20 @@ h1, h2, p, dl, dd { margin: 0; }
 .mixeur .rubrique { margin: 0; min-block-size: 32px; display: flex; align-items: center; }
 /* Trois colonnes fixes (Micro, Jeu, Musique) et une seule graduation à gauche : Micro et Jeu ne bougent pas quand la tranche Musique apparaît.
    Les tranches partagent les trois rangées de la grille (en-tête, corps, pied) pour que la graduation soit alignée sur chaque corps. */
-.tranches { --corps-h: clamp(144px, 26dvh, 216px); display: grid; grid-template-columns: 30px repeat(3, minmax(0, 1fr)); grid-template-rows: auto var(--corps-h) auto; column-gap: 8px; row-gap: 12px; max-inline-size: 22rem; }
+.tranches { --corps-h: clamp(144px, 26dvh, 216px); display: grid; grid-template-columns: 30px repeat(var(--colonnes, 3), minmax(0, 1fr)); grid-template-rows: auto var(--corps-h) auto; column-gap: 8px; row-gap: 12px; max-inline-size: 22rem; }
 .tranche { grid-row: 1 / span 3; display: grid; grid-template-rows: subgrid; row-gap: inherit; min-inline-size: 0; }
+.tranches[data-colonnes="4"] { --colonnes: 4; }
+/* Quatre tranches dans une console étroite (PC) : colonnes d'environ 50 px. Le curseur garde sa zone de 44 px ; le vumètre, resserré,
+   se pose dans la marge libre à sa gauche (le capuchon, plus étroit, ne le recouvre pas). */
+.tranches { container-type: inline-size; }
+@container (max-width: 300px) {
+  .tranches[data-colonnes="4"] .tranche-corps { position: relative; }
+  .tranches[data-colonnes="4"] .vu { position: absolute; inset-block: 0; inset-inline-start: 0; gap: 1px; }
+  .tranches[data-colonnes="4"] .vu-barre { inline-size: 5px; }
+  .tranches[data-colonnes="4"] .fader::-webkit-slider-thumb { width: 20px; }
+  .tranches[data-colonnes="4"] .fader::-moz-range-thumb { width: 20px; }
+  .tranches[data-colonnes="4"] .tranche-entete label { font-size: .75rem; }
+}
 .tranche[hidden] { display: none; }
 .tranche-entete { display: flex; flex-direction: column; align-items: flex-start; min-inline-size: 0; }
 .tranche-entete label { font-weight: 600; }
@@ -537,7 +549,7 @@ h1, h2, p, dl, dd { margin: 0; }
 /* Paramètres : choix de la caméra et du micro, dans le panneau de la barre du haut : ils s'ouvrent vers le bas, encoche en haut */
 .ancre-reglage { justify-content: flex-end; min-inline-size: 0; max-inline-size: 100%; }
 .reglages-liste dd { min-inline-size: 0; }
-.reglages-liste > div { padding-block: 8px; }
+.reglages-liste > div { padding-block: 2px; }
 #camera-bouton, #micro-bouton { max-inline-size: 100%; min-inline-size: 44px; }
 #camera-nom, #micro-nom { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-inline-size: 0; max-inline-size: 12rem; }
 #camera-menu, #micro-menu { inline-size: max-content; max-inline-size: min(19rem, calc(100vw - 48px)); inset-inline-start: auto; inset-inline-end: 0; }

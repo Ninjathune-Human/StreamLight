@@ -46,6 +46,8 @@ pub enum AudioChannel {
     Desktop,
     /// Musique de la scène à l'antenne (une source par scène qui en a une).
     Music,
+    /// Sortie audio de Windows choisie par l'utilisateur (la voix des coéquipiers) : seconde source de capture de sortie.
+    Voice,
 }
 
 /// Paramètres de diffusion. `Debug` est écrit à la main : la clé de diffusion ne doit jamais
@@ -193,6 +195,20 @@ pub trait StreamEngine {
     /// absent donne un avertissement et un repli sur le défaut.
     fn set_microphone_device(&mut self, _name: Option<String>) -> Result<(), EngineError> {
         Ok(())
+    }
+    /// Sorties audio de Windows vues par libobs (la dernière énumération), sans « Par défaut » : choisir la sortie
+    /// par défaut doublerait le son du bureau.
+    fn voice_output_devices(&self) -> Vec<String> {
+        Vec::new()
+    }
+    /// Choisit la sortie captée pour le canal Vocal par son nom (`None` : aucune, donc aucune source). Une sortie
+    /// absente donne un avertissement, sans repli sur la sortie par défaut.
+    fn set_voice_device(&mut self, _name: Option<String>) -> Result<(), EngineError> {
+        Ok(())
+    }
+    /// Niveau du vocal, de 0 à 1 ; `None` sans sortie choisie (ou sortie absente). À appeler après `levels`.
+    fn voice_level(&mut self) -> Option<f32> {
+        None
     }
     /// Coupe ou rétablit un canal audio (muet).
     fn set_muted(&mut self, _ch: AudioChannel, _muted: bool) {}

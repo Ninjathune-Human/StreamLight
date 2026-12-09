@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use studio_app::{
-    AppHost, ChannelDto, ChatPairingDto, CommandError, ConfigDto, DeviceCodeDto, LevelsDto, LoginPollDto, MicrophonesDto,
+    AppHost, ChannelDto, ChatPairingDto, CommandError, ConfigDto, DeviceCodeDto, LevelsDto, LoginPollDto, MicrophonesDto, VoiceOutputsDto,
     ChatLayerDto, PauseMuteDto, PreviewWindowDto, SceneDto, StatsDto, StatusDto, ThemeDto, UpdateDto, WebcamsDto,
 };
 use tauri::{Manager, State};
@@ -187,6 +187,16 @@ async fn set_webcam(host: State<'_, Arc<AppHost>>, name: Option<String>) -> Resu
 #[tauri::command]
 async fn list_microphones(host: State<'_, Arc<AppHost>>) -> Result<MicrophonesDto, CommandError> {
     host.inner().list_microphones()
+}
+
+#[tauri::command]
+async fn list_voice_outputs(host: State<'_, Arc<AppHost>>) -> Result<VoiceOutputsDto, CommandError> {
+    host.inner().list_voice_outputs()
+}
+
+#[tauri::command]
+async fn set_voice_output(host: State<'_, Arc<AppHost>>, name: Option<String>) -> Result<(), CommandError> {
+    host.inner().set_voice_output(name)
 }
 
 #[tauri::command]
@@ -504,6 +514,8 @@ pub fn handlers<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
         close_preview_window,
         list_microphones,
         set_microphone,
+        list_voice_outputs,
+        set_voice_output,
         set_muted,
         get_levels,
         list_themes,

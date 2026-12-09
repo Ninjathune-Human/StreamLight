@@ -99,6 +99,7 @@ fn channel_index(ch: AudioChannel) -> usize {
         AudioChannel::Mic => 0,
         AudioChannel::Desktop => 1,
         AudioChannel::Music => 2,
+        AudioChannel::Voice => 3,
     }
 }
 
@@ -113,6 +114,8 @@ struct Slot {
     def: Option<Scene>,
     mic: Option<SourceItem>,
     desktop: Option<SourceItem>,
+    /// Sortie Windows choisie pour le Vocal (seconde capture de sortie) ; `None` sans choix ou sortie absente.
+    voice: Option<SourceItem>,
     /// Musique de la scène (une source `ffmpeg_source` audio propre à la scène, active seulement à l'antenne).
     music: Option<SourceItem>,
     /// Élément du tchat à l'antenne (source image partagée, au-dessus de tout).
@@ -138,6 +141,7 @@ pub struct ObsEngine {
     stream_counter: u32,
     mic: f32,
     desktop: f32,
+    voice: f32,
     music: f32,
     /// Dossier des musiques de l'utilisateur.
     music_dir: Option<std::path::PathBuf>,
@@ -165,8 +169,12 @@ pub struct ObsEngine {
     mic_src: RefCell<Option<ObsSourceRef>>,
     desktop_src: RefCell<Option<ObsSourceRef>>,
     /// Avertissements de chaque source audio (micro, bureau), recopiés dans les scènes qui la réutilisent.
-    audio_issues: RefCell<[Vec<String>; 2]>,
+    audio_issues: RefCell<[Vec<String>; 4]>,
     mic_pref: Option<String>,
+    /// Sortie choisie pour le Vocal (`None` : aucune source), source partagée par toutes les scènes, et noms proposés.
+    voice_pref: Option<String>,
+    voice_src: RefCell<Option<ObsSourceRef>>,
+    output_names: RefCell<Vec<String>>,
     /// Thèmes d'écrans d'attente connus (boucles vidéo des éléments `Background`).
     themes: Vec<studio_core::theme::Theme>,
     /// Départ des comptes à rebours (voir `StreamEngine::set_countdown_start`).
@@ -192,11 +200,11 @@ pub struct ObsEngine {
     chat_emote_files: Vec<Option<std::path::PathBuf>>,
     chat_emotes: Vec<crate::chat_layer::ChatEmoteSlot>,
     /// Coupure des canaux : micro, bureau, musique.
-    muted: [bool; 3],
+    muted: [bool; 4],
     /// Volmètres : micro, bureau, et celui de la musique de la scène à l'antenne (recréé à chaque changement de scène).
-    meters: RefCell<[Option<(ObsVolumeMeter, SignalReceiver<VolumeMeterFrame>)>; 3]>,
-    last_levels: [f32; 3],
-    meter_diag: RefCell<[MeterDiag; 3]>,
+    meters: RefCell<[Option<(ObsVolumeMeter, SignalReceiver<VolumeMeterFrame>)>; 4]>,
+    last_levels: [f32; 4],
+    meter_diag: RefCell<[MeterDiag; 4]>,
     started: Instant,
 }
 
@@ -263,6 +271,7 @@ impl ObsEngine {
             stream_counter: 0,
             mic: 1.0,
             desktop: 1.0,
+            voice: 1.0,
             music: 1.0,
             music_dir: None,
             last_error: None,
@@ -278,8 +287,11 @@ impl ObsEngine {
             webcam_issues: RefCell::new(Vec::new()),
             mic_src: RefCell::new(None),
             desktop_src: RefCell::new(None),
-            audio_issues: RefCell::new([Vec::new(), Vec::new()]),
+            audio_issues: RefCell::new([Vec::new(), Vec::new(), Vec::new(), Vec::new()]),
             mic_pref: None,
+            voice_pref: None,
+            voice_src: RefCell::new(None),
+            output_names: RefCell::new(Vec::new()),
             themes: Vec::new(),
             countdown_start: None,
             mic_names: RefCell::new(Vec::new()),
@@ -293,10 +305,10 @@ impl ObsEngine {
             chat_emote_srcs: RefCell::new(Vec::new()),
             chat_emote_files: vec![None; crate::chat_layer::MAX_EMOTE_SLOTS],
             chat_emotes: Vec::new(),
-            muted: [false; 3],
-            meters: RefCell::new([None, None, None]),
-            last_levels: [0.0; 3],
-            meter_diag: RefCell::new([MeterDiag::default(), MeterDiag::default(), MeterDiag::default()]),
+            muted: [false; 4],
+            meters: RefCell::new([None, None, None, None]),
+            last_levels: [0.0; 4],
+            meter_diag: RefCell::new([MeterDiag::default(), MeterDiag::default(), MeterDiag::default(), MeterDiag::default()]),
             started: Instant::now(),
         })
     }
@@ -383,6 +395,7 @@ impl ObsEngine {
         slot.scene.clear().map_err(backend)?;
         slot.mic = None;
         slot.desktop = None;
+        slot.voice = None;
         slot.music = None;
         slot.chat = None;
         slot.transition = None;
@@ -395,6 +408,11 @@ impl ObsEngine {
         }
         slot.mic = Some(self.audio_item(slot, key, false)?);
         slot.desktop = Some(self.audio_item(slot, key, true)?);
+        // Le Vocal vient après le bureau : sa liste de sorties vient de la source du bureau. Un échec ne bloque pas la scène.
+        match self.voice_item(slot, key) {
+            Ok(item) => slot.voice = item,
+            Err(e) => diag::warn(&format!("scène « {key} » : Vocal indisponible : {e}")),
+        }
         // Le tchat est ajouté en dernier : au-dessus de tout. Un échec ne fait pas échouer la scène.
         if let Err(e) = self.add_chat(slot, key) {
             diag::warn(&format!("scène « {key} » : tchat à l'antenne indisponible : {e}"));
@@ -605,6 +623,61 @@ impl ObsEngine {
         }
         *cell.borrow_mut() = Some(src);
         Ok(item)
+    }
+
+    /// Sortie audio choisie pour le Vocal : une seconde capture de sortie, partagée par toutes les scènes (un seul
+    /// périphérique, un seul état muet, un seul indicateur). Sans choix, aucune source. Une sortie absente (casque
+    /// éteint) donne un avertissement sans bloquer la scène et sans repli sur la sortie par défaut, qui doublerait le jeu.
+    fn voice_item(&self, slot: &mut Slot, key: &str) -> Result<Option<SourceItem>, EngineError> {
+        let Some(wanted) = self.voice_pref.clone() else { return Ok(None) };
+        let shared = self.voice_src.borrow().clone();
+        if let Some(src) = shared {
+            diag::info(&format!("scène « {key} » : vocal partagé réutilisé"));
+            let item = slot.scene.add(src).map_err(|e| self.failed("vocal", e))?;
+            slot.issues.extend(self.audio_issues.borrow()[3].iter().cloned());
+            return Ok(Some(item));
+        }
+        // Les sorties sont lues sur la source du bureau (même type de source, même liste de périphériques).
+        let devices = match self.desktop_src.borrow().as_ref() {
+            Some(src) => list_devices(src, "device_id").unwrap_or_else(|e| {
+                diag::warn(&format!("vocal : liste des sorties illisible : {e}"));
+                Vec::new()
+            }),
+            None => Vec::new(),
+        };
+        diag::info(&format!("vocal : sorties vues par libobs : {}", describe(&devices)));
+        *self.output_names.borrow_mut() = selectable_names(&devices);
+        let (picked, _missing) = pick_audio_device(&devices, Some(wanted.as_str()));
+        let Some(index) = picked else {
+            diag::warn(&format!("vocal : la sortie choisie \"{wanted}\" est absente, aucune source Vocal"));
+            slot.issues.push(format!("La sortie Vocal choisie ({wanted}) est absente : le Vocal reprendra quand elle reviendra."));
+            self.audio_issues.borrow_mut()[3] = Vec::new();
+            return Ok(None);
+        };
+        let id = devices[index].id.clone();
+        diag::info(&format!("vocal : sortie réglée sur \"{id}\""));
+        let mut settings = self.context.data().map_err(backend)?;
+        settings.bulk_update().set_string("device_id", id.as_str()).apply().map_err(backend)?;
+        let item = self.add_source(&mut slot.scene, SRC_DESKTOP, format!("{key}::vocal"), Some(settings)).map_err(|e| self.failed("vocal", e))?;
+        let mut issues = Vec::new();
+        self.route_audio(&item, "vocal", "Aucune sortie audio n'a été trouvée pour le Vocal.", &mut issues);
+        slot.issues.extend(issues.iter().cloned());
+        self.audio_issues.borrow_mut()[3] = issues;
+        let src = item.inner_source().clone();
+        if self.muted[3] {
+            let _ = src.set_muted(true);
+        }
+        match src.create_volume_meter(ObsFaderScale::Iec, ObsPeakMeterType::SamplePeak) {
+            Ok(meter) => {
+                let rx = meter.on_update();
+                diag::info(&format!("vocal : indicateur de niveau branché, {} canaux", meter.channel_count()));
+                self.meters.borrow_mut()[3] = Some((meter, rx));
+                self.meter_diag.borrow_mut()[3].opened(self.started.elapsed().as_millis() as u64);
+            }
+            Err(e) => diag::warn(&format!("vocal : indicateur de niveau indisponible : {e}")),
+        }
+        *self.voice_src.borrow_mut() = Some(src);
+        Ok(Some(item))
     }
 
     /// Règle le périphérique du micro d'après le choix de l'utilisateur ; sans choix, le défaut de Windows.
@@ -950,7 +1023,7 @@ impl ObsEngine {
     fn apply_volume_to(&mut self, key: &str) {
         let Some(slot) = self.slots.get(key) else { return };
         let mut errors = Vec::new();
-        for (item, v) in [(&slot.mic, self.mic), (&slot.desktop, self.desktop), (&slot.music, self.music)] {
+        for (item, v) in [(&slot.mic, self.mic), (&slot.desktop, self.desktop), (&slot.voice, self.voice), (&slot.music, self.music)] {
             let Some(item) = item else { continue };
             let result = LinearVolume::new(v).and_then(|lv| item.inner_source().set_volume(lv));
             if let Err(e) = result {
@@ -1089,6 +1162,38 @@ impl StreamEngine for ObsEngine {
         Ok(())
     }
 
+    fn voice_output_devices(&self) -> Vec<String> {
+        // Relecture à la demande : un casque branché depuis le lancement apparaît à l'ouverture des paramètres.
+        if let Some(src) = self.desktop_src.borrow().as_ref() {
+            if let Ok(devices) = list_devices(src, "device_id") {
+                *self.output_names.borrow_mut() = selectable_names(&devices);
+            }
+        }
+        self.output_names.borrow().clone()
+    }
+
+    fn set_voice_device(&mut self, name: Option<String>) -> Result<(), EngineError> {
+        diag::info(&format!("vocal : choix de l'utilisateur : {}", name.as_deref().unwrap_or("aucun")));
+        self.voice_pref = name;
+        // Source partagée remplacée : on l'oublie, ainsi que son indicateur ; les scènes se reconstruisent.
+        *self.voice_src.borrow_mut() = None;
+        self.meters.borrow_mut()[3] = None;
+        self.last_levels[3] = 0.0;
+        self.audio_issues.borrow_mut()[3] = Vec::new();
+        let current_def = self.current.as_ref().and_then(|k| self.slots.get(k)).and_then(|s| s.def.clone());
+        for slot in self.slots.values_mut() {
+            slot.def = None;
+        }
+        if let Some(def) = current_def {
+            return self.apply_scene(&def);
+        }
+        Ok(())
+    }
+
+    fn voice_level(&mut self) -> Option<f32> {
+        self.meters.borrow()[3].as_ref().map(|_| self.last_levels[3])
+    }
+
     fn set_muted(&mut self, ch: AudioChannel, muted: bool) {
         let index = channel_index(ch);
         self.muted[index] = muted;
@@ -1101,7 +1206,11 @@ impl StreamEngine for ObsEngine {
             }
             return;
         }
-        let cell = if index == 1 { &self.desktop_src } else { &self.mic_src };
+        let cell = match index {
+            1 => &self.desktop_src,
+            3 => &self.voice_src,
+            _ => &self.mic_src,
+        };
         if let Some(src) = cell.borrow().as_ref() {
             if let Err(e) = src.set_muted(muted) {
                 diag::warn(&format!("muet : réglage refusé : {e}"));
@@ -1135,6 +1244,7 @@ impl StreamEngine for ObsEngine {
             let label = match i {
                 0 => "micro",
                 1 => "son du bureau",
+                3 => "vocal",
                 _ => "musique",
             };
             let now = self.started.elapsed().as_millis() as u64;
@@ -1325,6 +1435,7 @@ impl StreamEngine for ObsEngine {
                     def: None,
                     mic: None,
                     desktop: None,
+                    voice: None,
                     music: None,
                     chat: None,
                     transition: None,
@@ -1396,6 +1507,7 @@ impl StreamEngine for ObsEngine {
             AudioChannel::Mic => self.mic = v,
             AudioChannel::Desktop => self.desktop = v,
             AudioChannel::Music => self.music = v,
+            AudioChannel::Voice => self.voice = v,
         }
         let keys: Vec<String> = self.slots.keys().cloned().collect();
         for key in keys {
@@ -1408,6 +1520,7 @@ impl StreamEngine for ObsEngine {
             AudioChannel::Mic => self.mic,
             AudioChannel::Desktop => self.desktop,
             AudioChannel::Music => self.music,
+            AudioChannel::Voice => self.voice,
         }
     }
 
