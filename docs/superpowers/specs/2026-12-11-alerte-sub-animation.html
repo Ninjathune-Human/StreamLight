@@ -1,0 +1,223 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>html, body { margin: 0; background: #000; } canvas { image-rendering: pixelated; }</style>
+<canvas id="c" width="240" height="135"></canvas>
+<script>
+// Alerte « merci pour le sub » : un mur de briques cache le nom, une balle le casse, les éclats écrivent MERCI.
+// Fin : le héros du thème Arcade se suspend au titre, qui cède et s'écrase sur le cartouche dans un nuage.
+// Grille de 240 x 135 gros pixels (1 pour 8 en 1920 x 1080), comme la transition Briques.
+// La couche vidéo (briques, balle, MERCI, cotillons, guirlande) est transparente. Le cartouche et le nom sont
+// dessinés à l'exécution par StreamLight, SOUS la vidéo : ici ils ne sont tracés qu'en aperçu.
+const VW = 240, VH = 135;
+const T = { mur: .40, balle: .45, choc: .85, merci: 1.55, saut: 4.40, prise: 4.80, casse: 5.25, impact: 5.61, envol: 5.75, clair: 6.02, fin: 6.90, nomOn: .75, nomOff: 5.97 };
+const MUR = ['#ffe83a', '#ff5fa8', '#29e6ff', '#b4ff39', '#ff7a1a'], NUIT = '#17102b';
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+const cl = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const frac = (v) => v - Math.floor(v);
+const outCubic = (p) => 1 - Math.pow(1 - p, 3);
+const outBack = (p) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(p - 1, 3) + c1 * Math.pow(p - 1, 2); };
+const hasard = (i) => frac(Math.sin(i * 127.1 + 311.7) * 43758.5453);
+function P(x, y, w, h, c) { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); }
+
+// ---- Lettres 5 x 7 dessinées pour StreamLight ------------------------------------------------------------------------
+const L = {
+  A: '.###.#...##...#######...##...##...#', B: '####.#...##...#####.#...##...#####.', C: '.###.#...##....#....#....#...#.###.',
+  D: '####.#...##...##...##...##...#####.', E: '######....#....####.#....#....#####', F: '######....#....####.#....#....#....',
+  G: '.###.#...##....#.####...##...#.###.', H: '#...##...##...#######...##...##...#', I: '#####..#....#....#....#....#..#####',
+  J: '..###...#....#....#....#.#..#..##..', K: '#...##..#.#.#..##...#.#..#..#.#...#', L: '#....#....#....#....#....#....#####',
+  M: '#...###.###.#.##.#.##...##...##...#', N: '#...###..##.#.##..###...##...##...#', O: '.###.#...##...##...##...##...#.###.',
+  P: '####.#...##...#####.#....#....#....', Q: '.###.#...##...##...##.#.##..#..##.#', R: '####.#...##...#####.#.#..#..#.#...#',
+  S: '.#####....#.....###.....#....#####.', T: '#####..#....#....#....#....#....#..', U: '#...##...##...##...##...##...#.###.',
+  V: '#...##...##...##...##...#.#.#...#..', W: '#...##...##...##.#.##.#.###.###...#', X: '#...##...#.#.#...#...#.#.#...##...#',
+  Y: '#...##...#.#.#...#....#....#....#..', Z: '#####....#...#...#...#...#....#####',
+  0: '.###.#...##..###.#.###..##...#.###.', 1: '..#...##....#....#....#....#...###.', 2: '.###.#...#....#...#...#...#...#####',
+  3: '####.....#....#.###.....#....#####.', 4: '...#...##..#.#.#..#.#####...#....#.', 5: '######....####.....#....##...#.###.',
+  6: '.###.#....#....####.#...##...#.###.', 7: '#####....#...#...#....#....#....#..', 8: '.###.#...##...#.###.#...##...#.###.',
+  9: '.###.#...##...#.####....#....#.###.', _: '..............................#####', '!': '..#....#....#....#....#.........#..', ' ': '',
+};
+// Les gros pixels d'un texte : [x, y, rang de la lettre].
+function pixels(texte, x, y, e) {
+  const r = [];
+  [...texte.toUpperCase()].forEach((ch, n) => { const d = L[ch] || ''; for (let k = 0; k < d.length; k++) if (d[k] === '#') r.push([x + n * 6 * e + (k % 5) * e, y + Math.floor(k / 5) * e, n]); });
+  return r;
+}
+const largeur = (texte, e) => texte.length * 6 * e - e;
+function ecrire(texte, x, y, e, c, ombre) {
+  const px = pixels(texte, x, y, e);
+  if (ombre) for (const [a, b] of px) P(a + 1, b + 1, e, e, ombre);
+  for (const [a, b] of px) P(a, b, e, e, c);
+}
+
+// ---- Le mur : 3 rangs de briques de 20 x 15 qui couvrent exactement le cartouche (30..210, 40..85) -------------------
+const X0 = 30, Y0 = 40, briquesMur = [];
+for (let j = 0; j < 3; j++) {
+  if (j % 2 === 0) for (let i = 0; i < 9; i++) briquesMur.push({ x: X0 + i * 20, y: Y0 + j * 15, w: 20, j, i });
+  else { briquesMur.push({ x: X0, y: Y0 + j * 15, w: 10, j, i: 0 }); for (let i = 0; i < 8; i++) briquesMur.push({ x: X0 + 10 + i * 20, y: Y0 + j * 15, w: 20, j, i: i + 1 }); briquesMur.push({ x: X0 + 170, y: Y0 + j * 15, w: 10, j, i: 9 }); }
+}
+briquesMur.forEach((b, k) => { b.k = k; b.c = MUR[(b.i + b.j * 2) % 5]; });
+function brique(x, y, w, c) { P(x, y, w, 15, NUIT); P(x + 1, y + 1, w - 2, 13, c); P(x + 1, y + 11, w - 2, 3, 'rgba(23,16,43,.28)'); P(x + 2, y + 2, Math.min(8, w - 4), 2, '#ffffff'); }
+const CHOC = { x: 120, y: 84 };
+function mur(t) {
+  if (t > T.choc + 1.6) return;
+  for (const b of briquesMur) {
+    let x = b.x, y = b.y;
+    if (t < T.mur) { const e = outCubic(cl(t / T.mur * 1.5 - (hasard(b.k) * .3 + (2 - b.j) * .08))); if (e <= 0) continue; y = Math.round((b.y - (1 - e) * (b.y + 20)) / 3) * 3; }
+    else if (t >= T.choc) {
+      const dx = b.x + b.w / 2 - CHOC.x, dy = b.y + 7 - CHOC.y, d = Math.hypot(dx, dy) + 1, te = t - T.choc - d / 520;
+      if (te > 0) { const v = 95 + hasard(b.k) * 110; x = b.x + dx / d * v * te; y = b.y + dy / d * v * te - 55 * te + 230 * te * te; if (y > VH + 4) continue; }
+    } else if (t > T.choc - .03) { x += 1; }
+    brique(x, y, b.w, b.c);
+  }
+}
+
+// ---- La balle et son choc --------------------------------------------------------------------------------------------
+function balle(t) {
+  if (t < T.balle || t > T.choc) return;
+  const p = (t - T.balle) / (T.choc - T.balle), x0 = -8, y0 = 128;
+  for (let s = 3; s >= 0; s--) { const q = cl(p - s * .05); if (q <= 0) continue; const x = x0 + (CHOC.x - x0) * q, y = y0 + (CHOC.y + 4 - y0) * q - Math.sin(q * Math.PI) * 10; if (s) P(x, y, 3, 3, ['', '#29e6ff', '#8a3dff', '#5a1fd1'][s]); else { P(x - 1, y - 1, 5, 5, NUIT); P(x, y, 3, 3, '#ffffff'); } }
+}
+function choc(t) {
+  const te = t - T.choc; if (te < 0 || te > .34) return;
+  const r = 6 + te * 260, c = te < .12 ? '#ffffff' : te < .22 ? '#ffe83a' : '#ff7a1a';
+  for (let a = 0; a < 28; a++) { const an = a / 28 * Math.PI * 2; P(CHOC.x + Math.cos(an) * r - 1, CHOC.y - 12 + Math.sin(an) * r * .55 - 1, 3, 3, c); }
+}
+
+// ---- MERCI : les éclats du mur se rangent en lettres, puis sautillent ------------------------------------------------
+const EM = 4, MLARG = largeur('MERCI', EM) + 3 * EM + 5 * EM, MX = Math.round((VW - MLARG) / 2), MY = 6;
+const blocs = [...pixels('MERCI', MX, MY, EM), ...pixels('!', MX + largeur('MERCI', EM) + 3 * EM, MY, EM).map(([x, y]) => [x, y, 5])].map(([x, y, n], k) => ({ x, y, n, k, sx: X0 + hasard(k + 7) * 180, sy: Y0 + hasard(k + 90) * 45, r: hasard(k + 300) }));
+const TEINTE = ['#ffe83a', '#ff5fa8', '#29e6ff', '#b4ff39', '#ff7a1a', '#ffffff', '#ffe83a'];
+// Le titre sous le poids du héros : il s'affaisse, tremble, puis tombe.
+const pese = (t) => t < T.prise ? 0 : t < T.casse ? Math.min(2, Math.round((t - T.prise) / .06 * 2)) : 2 + 320 * (t - T.casse) * (t - T.casse);
+const tremble = (t) => t > T.prise + .15 && t < T.casse ? [0, 1, 0, -1][Math.floor(t / .05) % 4] : 0;
+function merci(t) {
+  if (t < T.choc) return;
+  const pos = [];
+  for (const b of blocs) {
+    let x, y;
+    if (t < T.impact) {
+      const p = cl((t - T.choc - b.r * .22 - b.n * .03) / .42); if (p <= 0) continue;
+      const e = outBack(p), saut = t > T.merci && t < T.prise ? Math.max(0, Math.sin((t - T.merci) * 5.2 - b.n * .7)) : 0;
+      x = b.sx + (b.x - b.sx) * e + tremble(t); y = b.sy + (b.y - b.sy) * e - Math.sin(p * Math.PI) * 16 * (1 - p) - Math.round(saut * 3) + pese(t);
+    } else {
+      const te = t - T.impact, vx = (b.x - 120) * 2.2 + (hasard(b.k + 11) - .5) * 120, vy = -60 - hasard(b.k + 12) * 140;
+      x = b.x + vx * te; y = b.y + pese(T.impact) + vy * te + 300 * te * te; if (y > VH + 4) continue;
+    }
+    pos.push([Math.round(x), Math.round(y), b.n]);
+  }
+  for (const [x, y] of pos) P(x - 1, y - 1, EM + 2, EM + 2, NUIT);
+  for (const [x, y] of pos) P(x + 1, y + 1, EM, EM, '#5a1fd1');
+  for (const [x, y, n] of pos) P(x, y, EM, EM, TEINTE[n]);
+}
+
+// ---- Le héros du thème Arcade (original) : une créature ronde. x, y : coin haut gauche du corps (16 x 14) ------------
+const tmp = document.createElement('canvas'), sil = document.createElement('canvas'); tmp.width = sil.width = 40; tmp.height = sil.height = 36;
+const TT = tmp.getContext('2d'), SI = sil.getContext('2d');
+function heros(x, y, o = {}) {
+  x = Math.round(x); y = Math.round(y);
+  const c = ['#fff4d6', '#ffffff', '#f2c49b'], ox = 10, oy = 12, lw = 38, lh = 34, G = (a, b, w, h, k) => { TT.fillStyle = k; TT.fillRect(a + 1, b + 1, w, h); };
+  TT.clearRect(0, 0, 40, 36);
+  if (o.pend) { G(ox + 1, oy + 13, 4, 3, c[2]); G(ox + 11, oy + 13, 4, 3, c[2]); } else { G(ox + 2, oy + 14, 4, 2, c[2]); G(ox + 10, oy + 14, 4, 2, c[2]); }
+  if (o.bras) { G(ox - 2, oy - 6, 3, 11, c[0]); G(ox + 15, oy - 6, 3, 11, c[0]); G(ox - 3, oy - 9, 5, 4, c[0]); G(ox + 14, oy - 9, 5, 4, c[0]); G(ox - 3, oy - 6, 5, 1, c[2]); G(ox + 14, oy - 6, 5, 1, c[2]); }
+  G(ox + 1, oy, 14, 14, c[0]); G(ox, oy + 1, 16, 12, c[0]);
+  G(ox + 2, oy + 1, 5, 1, c[1]); G(ox + 1, oy + 2, 1, 4, c[1]); G(ox + 2, oy + 2, 2, 1, c[1]);
+  G(ox + 2, oy + 13, 13, 1, c[2]); G(ox + 15, oy + 4, 1, 9, c[2]); G(ox + 13, oy + 12, 2, 1, c[2]);
+  SI.globalCompositeOperation = 'source-over'; SI.clearRect(0, 0, 40, 36); SI.drawImage(tmp, 0, 0);
+  SI.globalCompositeOperation = 'source-in'; SI.fillStyle = NUIT; SI.fillRect(0, 0, 40, 36);
+  const px = x - ox - 1, py = y - oy - 1;
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) g.drawImage(sil, px + dx, py + dy);
+  g.drawImage(tmp, px, py);
+  const ex = x + 5;
+  if (o.yeux === 'k') { for (const dx of [0, 6]) { P(ex + dx - 1, y + 4, 1, 1, NUIT); P(ex + dx + 1, y + 4, 1, 1, NUIT); P(ex + dx, y + 5, 1, 1, NUIT); P(ex + dx - 1, y + 6, 1, 1, NUIT); P(ex + dx + 1, y + 6, 1, 1, NUIT); } }
+  else if (o.yeux === 'f') { P(ex - 1, y + 6, 3, 1, NUIT); P(ex + 5, y + 6, 3, 1, NUIT); }
+  else { const h = o.yeux === 'g' ? 5 : 4; P(ex, y + 8 - h, 2, h, NUIT); P(ex + 6, y + 8 - h, 2, h, NUIT); P(ex, y + 8 - h, 1, 1, '#ffffff'); P(ex + 6, y + 8 - h, 1, 1, '#ffffff'); }
+  P(x + 1, y + 9, 2, 1, '#ff5fa8'); P(x + 13, y + 9, 2, 1, '#ff5fa8');
+  P(ex + 3, y + 9 + (o.bouche ? 1 : 0), 2, o.bouche ? 2 : 1, NUIT);
+}
+const HX = 144, HY = 43;      // pendu sous le I de MERCI
+function personnage(t) {
+  if (t < T.saut) return;
+  if (t < T.prise) { const p = (t - T.saut) / (T.prise - T.saut); heros(226 + (HX - 226) * p, 150 + (HY - 150) * outCubic(p), { bras: p > .7, pend: true, bouche: true }); }
+  else if (t < T.casse) heros(HX + tremble(t), HY + pese(t), { bras: true, pend: true, yeux: t > T.prise + .15 ? 'g' : '', bouche: t > T.prise + .15 });
+  else if (t < T.impact) heros(HX, HY + pese(t), { bras: true, pend: true, yeux: 'g', bouche: true });
+  else if (t >= T.envol) { const te = t - T.envol, y = 52 - 120 * te + 210 * te * te; if (y < VH + 16) heros(150 + 46 * te, y, { yeux: 'k', bouche: true }); }
+}
+
+// ---- Le nuage : il couvre entièrement le cartouche pendant que StreamLight retire le nom -----------------------------
+function rond(cx, cy, r, c) { for (let dy = -r; dy <= r; dy++) { const l = Math.floor(Math.sqrt(r * r - dy * dy + r * .8)); P(Math.round(cx) - l, Math.round(cy) + dy, 2 * l + 1, 1, c); } }
+const PUFFS = [];
+for (let i = 0; i < 11; i++) for (const [cy, r0] of [[38, 13], [62, 15], [87, 13]]) PUFFS.push({ cx: 30 + i * 18 + Math.round((hasard(i * 7 + cy) - .5) * 8), cy: cy + Math.round((hasard(i * 11 + cy) - .5) * 5), r: r0 + Math.round(hasard(i * 3 + cy) * 5), k: PUFFS.length });
+function nuage(t) {
+  const te = t - T.impact; if (te < 0 || t > T.clair + .5) return;
+  const plein = te > .08 && t <= T.clair, liste = [];
+  for (const p of PUFFS) {
+    let s = outBack(cl(te / .09)) + Math.sin(t * 40 + p.k) * .04, dx = 0, dy = 0;
+    if (t > T.clair) { const q = cl((t - T.clair - hasard(p.k + 5) * .12) / .34); s = 1 - q; dx = (p.cx - 120) * .25 * q; dy = (p.cy - 62) * .5 * q - 10 * q; }
+    const r = Math.round(p.r * s); if (r > 0) liste.push([p.cx + dx, p.cy + dy, r]);
+  }
+  for (const [x, y, r] of liste) rond(x, y, r + 1, NUIT);
+  for (const [x, y, r] of liste) rond(x, y, r, '#d6d0ea');
+  if (plein) P(X0, Y0, 180, 45, '#d6d0ea');
+  for (const [x, y, r] of liste) if (r > 3) rond(x - 1, y - 2, r - 3, '#ffffff');
+}
+
+// ---- Cotillons : une gerbe au choc, puis une pluie -------------------------------------------------------------------
+const COT = ['#ffe83a', '#ff5fa8', '#29e6ff', '#b4ff39', '#ff7a1a', '#ffffff', '#8a3dff'];
+function cotillon(x, y, k, t) { const f = Math.floor(t * 7 + k) % 3, c = COT[k % 7]; if (f === 0) P(x, y, 3, 2, c); else if (f === 1) P(x, y, 2, 3, c); else P(x, y + 1, 3, 1, c); }
+function cotillons(t) {
+  const te = t - T.choc;
+  if (te > 0 && te < 2.2) for (let k = 0; k < 70; k++) {
+    const an = hasard(k + 500) * Math.PI * 2, v = 60 + hasard(k + 600) * 150, x = CHOC.x + Math.cos(an) * v * te * (1 - te * .18), y = CHOC.y - 14 + Math.sin(an) * v * .7 * te - 60 * te + 120 * te * te;
+    if (y < VH + 3 && x > -3 && x < VW + 3) cotillon(x, y, k, t);
+  }
+  const ti = t - T.impact;
+  if (ti > 0) for (let k = 0; k < 60; k++) {
+    if (ti > .85 + hasard(k + 1700) * .35) continue;      // ils s'éteignent un à un avant la fin
+    const an = hasard(k + 1500) * Math.PI * 2, v = 70 + hasard(k + 1600) * 150, x = 120 + Math.cos(an) * v * ti, y = 62 + Math.sin(an) * v * .7 * ti - 70 * ti + 150 * ti * ti;
+    if (y < VH + 3 && x > -3 && x < VW + 3) cotillon(x, y, k + 3, t);
+  }
+  for (let k = 0; k < 110; k++) {
+    const depart = 1.1 + hasard(k + 800) * 3.2, tp = t - depart; if (tp < 0) continue;
+    const y = -4 + tp * (62 + hasard(k + 900) * 50); if (y > VH + 3) continue;
+    cotillon(hasard(k + 1000) * VW + Math.sin(tp * 3 + k) * 5, y, k, t);
+  }
+}
+
+// ---- Guirlande autour du cartouche et étincelles ---------------------------------------------------------------------
+function guirlande(t) {
+  if (t < T.choc + .35 || t > T.casse) return;
+  const pas = Math.floor(t / .14), pts = [];
+  for (let x = X0 - 4; x <= X0 + 182; x += 8) { pts.push([x, Y0 - 5]); pts.push([x, Y0 + 48]); }
+  for (let y = Y0 + 3; y <= Y0 + 40; y += 8) { pts.push([X0 - 4, y]); pts.push([X0 + 182, y]); }
+  pts.forEach(([x, y], k) => { const on = (k + pas) % 3 === 0; P(x - 1, y - 1, 4, 4, NUIT); P(x, y, 2, 2, on ? '#ffffff' : (k % 2 ? '#ff5fa8' : '#29e6ff')); });
+}
+function etincelles(t) {
+  if (t < T.merci || t > T.casse) return;
+  for (let k = 0; k < 7; k++) {
+    const cycle = 1.1 + hasard(k + 60) * .6, ph = frac((t + hasard(k + 61) * 3) / cycle), n = Math.floor((t + hasard(k + 61) * 3) / cycle);
+    if (ph > .45) continue;
+    const cote = hasard(k * 13 + n * 7) < .5, x = Math.round(cote ? 6 + hasard(k + n * 3) * 20 : 214 + hasard(k + n * 3) * 20), y = Math.round(8 + hasard(k * 5 + n * 11) * 84), r = ph < .15 ? 1 : ph < .3 ? 2 : 1, c = k % 2 ? '#ffe83a' : '#ffffff';
+    P(x - r, y, 2 * r + 1, 1, c); P(x, y - r, 1, 2 * r + 1, c);
+  }
+}
+
+// ---- Couche dessinée par StreamLight à l'exécution (aperçu seulement) -------------------------------------------------
+function cartouche(nom, ligne) {
+  P(X0, Y0, 180, 45, NUIT); P(X0 + 1, Y0 + 1, 178, 43, '#8a3dff'); P(X0 + 2, Y0 + 2, 176, 41, NUIT);
+  const e = nom.length <= 9 ? 3 : nom.length <= 14 ? 2 : 1, h = 7 * e;
+  ecrire(nom, Math.round(VW / 2 - largeur(nom, e) / 2), Y0 + 6 + Math.round((21 - h) / 2), e, '#ffe83a', '#ff7a1a');
+  ecrire(ligne, Math.round(VW / 2 - largeur(ligne, 1) / 2), Y0 + 33, 1, '#29e6ff', null);
+}
+function fondApercu() {
+  P(0, 0, VW, VH, '#232a36');
+  for (let i = -6; i < 14; i++) { g.fillStyle = '#283040'; g.beginPath(); g.moveTo(i * 26, VH); g.lineTo(i * 26 + 13, VH); g.lineTo(i * 26 + 73, 0); g.lineTo(i * 26 + 60, 0); g.fill(); }
+}
+
+window.rendu = (t, apercu, nom = 'PIXELPANDA_42', ligne = 'NOUVEAU SUB') => {
+  g.clearRect(0, 0, VW, VH);
+  if (apercu) { fondApercu(); if (t >= T.nomOn && t < T.nomOff) cartouche(nom, ligne); }
+  if (t > T.fin - .04) return;                             // les dernières images sont vides
+  guirlande(t); mur(t); choc(t); balle(t); merci(t); nuage(t); cotillons(t); personnage(t); etincelles(t);
+};
+window.image = () => cv.toDataURL('image/png');
+window.T = T;
+</script>
