@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use studio_app::{
     AppHost, ChannelDto, ChatPairingDto, CommandError, ConfigDto, DeviceCodeDto, LevelsDto, LoginPollDto, MicrophonesDto, ProfilesDto, CategoryDto, VoiceOutputsDto,
-    ChatLayerDto, PauseMuteDto, PreviewWindowDto, SceneDto, StatsDto, StatusDto, ThemeDto, UpdateDto, WebcamsDto,
+    ChatLayerDto, PauseMuteDto, PreviewWindowDto, SceneDto, StatsDto, StatusDto, SubAlertDto, ThemeDto, UpdateDto, WebcamsDto,
 };
 use tauri::{Manager, State};
 
@@ -366,6 +366,21 @@ async fn set_chat_layer(host: State<'_, Arc<AppHost>>, layer: ChatLayerDto) -> R
 }
 
 #[tauri::command]
+async fn get_sub_alert(host: State<'_, Arc<AppHost>>) -> Result<SubAlertDto, CommandError> {
+    host.inner().get_sub_alert()
+}
+
+#[tauri::command]
+async fn set_sub_alert(host: State<'_, Arc<AppHost>>, enabled: bool) -> Result<(), CommandError> {
+    host.inner().set_sub_alert(enabled)
+}
+
+#[tauri::command]
+async fn test_sub_alert(host: State<'_, Arc<AppHost>>) -> Result<(), CommandError> {
+    host.inner().test_sub_alert()
+}
+
+#[tauri::command]
 async fn get_pause_mute(host: State<'_, Arc<AppHost>>) -> Result<PauseMuteDto, CommandError> {
     host.inner().get_pause_mute()
 }
@@ -603,6 +618,9 @@ pub fn handlers<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
         take_scene_request,
         get_chat_layer,
         set_chat_layer,
+        get_sub_alert,
+        set_sub_alert,
+        test_sub_alert,
         get_pause_mute,
         set_pause_mute,
     ])

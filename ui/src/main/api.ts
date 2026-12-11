@@ -359,6 +359,12 @@ export interface Api {
   getChatLayer(): Promise<ChatLayer>;
   /** Commande `set_chat_layer { layer }` : enregistre l'état et la boîte (fractions du cadre), commune à toutes les scènes. */
   setChatLayer(layer: ChatLayer): Promise<void>;
+  /** Commande `get_sub_alert` -> SubAlert : l'alerte de sub (interrupteur, active par défaut ; installée ou non). */
+  getSubAlert(): Promise<SubAlert>;
+  /** Commande `set_sub_alert { enabled }` : coupée, les déclenchements sont ignorés et l'alerte en cours se termine. */
+  setSubAlert(enabled: boolean): Promise<void>;
+  /** Commande `test_sub_alert` : joue l'alerte avec le pseudo PSEUDO_TEST et la mention NOUVEAU SUB (refusée si elle est coupée). */
+  testSubAlert(): Promise<void>;
   /** Commande `get_pause_mute` -> { enabled } : « Couper le micro en Pause » (désactivé par défaut). */
   getPauseMute(): Promise<boolean>;
   /** Commande `set_pause_mute { enabled }` */
@@ -477,6 +483,9 @@ export function tauriApi(tauri: TauriGlobal): Api {
     openMusicFolder: () => call('open_music_folder'),
     getChatLayer: async () => normalizeChatLayer(await call<Partial<ChatLayer> | null>('get_chat_layer')),
     setChatLayer: (layer) => call('set_chat_layer', { layer }),
+    getSubAlert: async () => normalizeSubAlert(await call<Partial<SubAlert> | null>('get_sub_alert')),
+    setSubAlert: (enabled) => call('set_sub_alert', { enabled }),
+    testSubAlert: () => call('test_sub_alert'),
     getPauseMute: async () => (await call<{ enabled?: boolean } | null>('get_pause_mute'))?.enabled === true,
     setPauseMute: (enabled) => call('set_pause_mute', { enabled }),
     setMuted: (channel, muted) => call('set_muted', { channel, muted }),
@@ -541,6 +550,19 @@ export function normalizeChatLayer(raw: Partial<ChatLayer> | null | undefined): 
   };
 }
 
+/** Alerte de sub : interrupteur (actif par défaut) et présence de l'alerte livrée. */
+export interface SubAlert {
+  enabled: boolean;
+  available: boolean;
+}
+
+export const DEFAULT_SUB_ALERT: SubAlert = { enabled: true, available: true };
+
+/** Réponse de `get_sub_alert` : un champ absent ou invalide retrouve sa valeur par défaut. */
+export function normalizeSubAlert(raw: Partial<SubAlert> | null | undefined): SubAlert {
+  return { enabled: raw?.enabled !== false, available: raw?.available !== false };
+}
+
 export interface MockOptions {
   webcamPresent?: boolean;
   loggedIn?: boolean;
@@ -574,6 +596,8 @@ export interface MockOptions {
   voiceOutput?: string;
   /** Tchat à l'antenne déjà affiché au démarrage. */
   chatShown?: boolean;
+  /** Alerte de sub au départ : `coupee` (interrupteur coupé) ou `absente` (non installée) ; défaut : active. */
+  subAlert?: 'coupee' | 'absente';
   /** Import de fond simulé : `ok` (défaut), `refus` (message de refus) ou `annule` (dialogue annulé). */
   importMode?: 'ok' | 'refus' | 'annule';
   /** Profils simulés au départ : `aucun` (défaut), `trois`, `long` (nom de 60 caractères, titre de 140, dix tags de 25) ou `actif-vide` (un profil sans titre). */
@@ -752,6 +776,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     check: null,
   };
   let chatLayer: ChatLayer = { ...DEFAULT_CHAT_LAYER, shown: o.chatShown === true };
+  const subAlert: SubAlert = { enabled: o.subAlert !== 'coupee', available: o.subAlert !== 'absente' };
   const muted: Record<Channel, boolean> = { Mic: false, Desktop: false, Music: false, Voice: false };
   let mockLevels: { available: boolean; mic: number; desktop: number; music: number; voice: number; voiceAvailable: boolean } = { available: true, mic: 0.5, desktop: 0.25, music: 0.4, voice: 0.3, voiceAvailable: true };
   const musicFiles = o.musicFiles ?? ['Attente douce.mp3', 'Ambiance.ogg', 'Générique de fin.wav'];
@@ -981,6 +1006,19 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       log('set_chat_layer', { layer });
       chatLayer = { ...layer };
     },
+    async getSubAlert() {
+      log('get_sub_alert');
+      return { ...subAlert };
+    },
+    async setSubAlert(enabled) {
+      log('set_sub_alert', { enabled });
+      subAlert.enabled = enabled;
+    },
+    async testSubAlert() {
+      log('test_sub_alert');
+      if (!subAlert.available) throw new ApiError("L'alerte de sub n'est pas installée avec l'application.", 'alerte_absente');
+      if (!subAlert.enabled) throw new ApiError("L'alerte de sub est coupée : activez-la pour l'essayer.", 'alerte_coupee');
+    },
     async getPauseMute() {
       log('get_pause_mute');
       return pauseMute;
@@ -1197,6 +1235,7 @@ export function selectApi(): Api | null {
       musicFiles: q.get('musiques') === 'aucune' ? [] : undefined,
       voiceOutput: q.get('vocal') === 'oui' ? 'Casque pour téléphone (2- JBL Quantum 600 Chat)' : undefined,
       chatShown: q.get('tchat') === '1',
+      subAlert: ((m) => (m === 'coupee' || m === 'absente' ? m : undefined) as MockOptions['subAlert'])(q.get('alerte')),
       profiles: ((m) => (['trois', 'long', 'actif-vide'].includes(m ?? '') ? m : 'aucun') as MockOptions['profiles'])(q.get('profils')),
       channelPrefill: q.get('chaine') === 'oui',
       profileSend: ((m) => (['hors', 'refus', 'reconnexion'].includes(m ?? '') ? m : 'ok') as MockOptions['profileSend'])(q.get('envoi')),

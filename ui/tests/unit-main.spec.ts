@@ -438,6 +438,9 @@ async function callEverything(api: ReturnType<typeof tauriApi>): Promise<void> {
   await api.openMusicFolder();
   await api.getChatLayer();
   await api.setChatLayer({ shown: true, x: 0.1, y: 0.2, w: 0.3, h: 0.4 });
+  await api.getSubAlert();
+  await api.setSubAlert(false);
+  await api.testSubAlert();
   await api.getPauseMute();
   await api.setPauseMute(true);
   await api.openPreviewWindow();
@@ -472,7 +475,7 @@ async function callEverything(api: ReturnType<typeof tauriApi>): Promise<void> {
 test.describe('tauriApi : noms de commandes et clés d\'arguments', () => {
   test('chaque commande appelée existe dans commands.rs, avec exactement les clés camelCase de ses paramètres', async () => {
     const contract = rustContract();
-    expect(contract.size).toBe(57);
+    expect(contract.size).toBe(60);
     const { tauri, log } = fakeTauri();
     await callEverything(tauriApi(tauri));
     expect(log.map((l) => l.cmd).sort()).toEqual([...contract.keys()].sort());

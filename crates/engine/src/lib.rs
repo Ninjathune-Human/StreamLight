@@ -21,7 +21,7 @@ use std::fmt;
 
 use studio_core::scene::{Scene, Transform};
 
-pub use fake::{ChatRecord, FakeEngine};
+pub use fake::{AlertRecord, ChatRecord, FakeEngine};
 #[cfg(windows)]
 pub use obs::ObsEngine;
 pub use stats::{snapshot, StatsSnapshot};
@@ -230,6 +230,19 @@ pub trait StreamEngine {
     fn play_transition(&mut self, _video: &std::path::Path) -> bool {
         false
     }
+    /// Géométrie de l'alerte de sub, tirée de son manifeste : grille de gros pixels et rectangle du cartouche. L'alerte
+    /// occupe un cadre de ce rapport, contenu et centré dans la sortie (jamais rogné). À donner avant la construction
+    /// des scènes ; elle se recalcule à chaque reconstruction (changement de format).
+    fn set_alert_layout(&mut self, _grid: studio_core::alert::Grid, _rect: studio_core::alert::GridRect) {}
+    /// Joue la vidéo de l'alerte (WebM avec couche alpha et piste audio, dans son cadre, au-dessus du pseudo, tchat et
+    /// pseudo compris) : la lecture repart du début. Vrai si elle est lancée ; faux (moteur sans alerte, fichier
+    /// refusé) : l'appelant abandonne l'alerte. La vidéo s'efface seule à sa fin.
+    fn play_alert(&mut self, _video: &std::path::Path) -> bool {
+        false
+    }
+    /// Pose (`Some`) ou retire (`None`) l'image du pseudo, SOUS la vidéo de l'alerte, au rectangle du cartouche. Le
+    /// fichier PNG fait exactement la taille du cartouche en pixels du canevas (jamais mis à l'échelle).
+    fn set_alert_name(&mut self, _image: Option<std::path::PathBuf>) {}
     /// Dossier des musiques (`%APPDATA%\obs-leger\musiques`) : les éléments `Music` y désignent un fichier par son nom.
     fn set_music_dir(&mut self, _dir: std::path::PathBuf) {}
     /// Règle le calque du tchat à l'antenne : affiché ou non, et boîte commune à toutes les scènes (fractions du

@@ -537,6 +537,14 @@ impl ChatLayerDto {
     }
 }
 
+/// `get_sub_alert` : l'alerte de sub, son interrupteur (actif par défaut) et si elle est installée.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubAlertDto {
+    pub enabled: bool,
+    pub available: bool,
+}
+
 /// `get_pause_mute` : « Couper le micro en Pause ».
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

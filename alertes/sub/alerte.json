@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "sub",
+  "name": {
+    "fr": "Alerte de sub",
+    "en": "Sub alert"
+  },
+  "duration_ms": 6900,
+  "name_on_ms": 750,
+  "name_off_ms": 5970,
+  "grid": {
+    "w": 240,
+    "h": 135
+  },
+  "rect": {
+    "x": 30,
+    "y": 40,
+    "w": 180,
+    "h": 45
+  },
+  "video": "alerte.webm",
+  "poster": "poster.png"
+}

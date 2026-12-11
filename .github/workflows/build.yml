@@ -115,13 +115,14 @@ jobs:
       - name: Décision de publication (cas de test)
         run: bash tools/release/tester.sh
       # Contrôle du thème livré (codec, taille, images par seconde, raccord de boucle) : ffprobe et ffmpeg sont requis.
-      - name: Thèmes et transitions livrés (vidéos 1080p60)
+      - name: Thèmes, transitions et alertes livrés (vidéos 1080p60)
         run: |
           command -v ffprobe >/dev/null && command -v ffmpeg >/dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg; }
           node tools/themes/verifier.mjs themes/nocturne
           node tools/themes/verifier.mjs themes/arcade
           node tools/transitions/verifier.mjs transitions/tuiles
           node tools/transitions/verifier.mjs transitions/briques
+          node tools/alertes/verifier.mjs alertes/sub
 
   windows:
     name: Moteur libobs et enveloppe Tauri (Windows)
@@ -211,7 +212,7 @@ jobs:
         env:
           STREAMLIGHT_VERSION: ${{ needs.decide.outputs.version }}
         run: |
-          Set-Content -Path obs-resources.conf.json -Value ('{ "version": "' + $env:STREAMLIGHT_VERSION + '", "bundle": { "resources": { "obs-runtime": "", "../themes/nocturne": "themes/nocturne", "../themes/arcade": "themes/arcade", "../transitions/tuiles": "transitions/tuiles", "../transitions/briques": "transitions/briques" } } }')
+          Set-Content -Path obs-resources.conf.json -Value ('{ "version": "' + $env:STREAMLIGHT_VERSION + '", "bundle": { "resources": { "obs-runtime": "", "../themes/nocturne": "themes/nocturne", "../themes/arcade": "themes/arcade", "../transitions/tuiles": "transitions/tuiles", "../transitions/briques": "transitions/briques", "../alertes/sub": "alertes/sub" } } }')
           cargo tauri build --config obs-resources.conf.json
         working-directory: src-tauri
       # Nom stable de l'installateur dans chaque version : celui que l'appli cherche (StreamLight-Setup.exe).
@@ -269,6 +270,10 @@ jobs:
             foreach ($f in 'transition.json','transition.webm','poster.png') {
               if (-not (Test-Path (Join-Path $dossier $f))) { Write-Error "transition $id incomplète : $f absent de $dossier"; exit 1 }
             }
+          }
+          # L'alerte de sub aussi (dossier alertes\sub : manifeste, vidéo avec son, affiche).
+          foreach ($f in 'alerte.json','alerte.webm','poster.png') {
+            if (-not (Test-Path (Join-Path $exe.DirectoryName "alertes\sub\$f"))) { Write-Error "alerte de sub incomplète : $f absent de l'installation"; exit 1 }
           }
       # Essai de démarrage : l'application installée doit rester ouverte 15 s (sans obs.dll Windows la ferme aussitôt).
       - name: Essai de démarrage de l'application installée

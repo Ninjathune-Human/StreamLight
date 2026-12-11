@@ -26,7 +26,7 @@ use libobs_wrapper::logger::ObsLogger;
 use libobs_wrapper::graphics::Vec2;
 use libobs_wrapper::scenes::{ObsSceneItemRef, ObsSceneRef, ObsTransformInfoBuilder, SceneItemTrait};
 use libobs_wrapper::signals::SignalReceiver;
-use libobs_wrapper::sources::{ObsFaderScale, ObsFilterRef, ObsMediaSourceExt, ObsPeakMeterType, ObsSourceAudioExt, ObsSourceRef, ObsSourceTrait, ObsVolumeMeter, VolumeMeterFrame};
+use libobs_wrapper::sources::{AudioMonitoringType, ObsFaderScale, ObsFilterRef, ObsMediaSourceExt, ObsPeakMeterType, ObsSourceAudioExt, ObsSourceRef, ObsSourceTrait, ObsVolumeMeter, VolumeMeterFrame};
 use libobs_wrapper::utils::{ObsError, ObsPath, SourceInfo};
 use studio_core::countdown::Countdown;
 use studio_core::scene::{ItemKind, Scene, SceneItem};
@@ -120,6 +120,10 @@ struct Slot {
     music: Option<SourceItem>,
     /// Élément du tchat à l'antenne (source image partagée, au-dessus de tout).
     chat: Option<SourceItem>,
+    /// Image du pseudo de l'alerte de sub (source image partagée, au-dessus du tchat, sous la vidéo de l'alerte).
+    alert_name: Option<SourceItem>,
+    /// Vidéo de l'alerte de sub (source partagée, au-dessus du pseudo, sous le volet de transition).
+    alert: Option<SourceItem>,
     /// Élément du volet de transition (source partagée, tout en haut).
     transition: Option<SourceItem>,
     /// Piscine des emotes animées (GIF) : un élément par source partagée, masqué tant qu'il n'est pas utilisé.
@@ -187,6 +191,11 @@ pub struct ObsEngine {
     /// Volet des transitions : UNE source vidéo (alpha) pour toutes les scènes, ajoutée en dernier donc au-dessus de
     /// tout, tchat compris ; relancée par `play_transition`, elle s'efface seule à la fin de la vidéo.
     transition_src: RefCell<Option<ObsSourceRef>>,
+    /// Alerte de sub : UNE source vidéo (alpha, avec son) et UNE source image (le pseudo) pour toutes les scènes,
+    /// placées dans le cadre de l'alerte (contenu et centré) ; géométrie du manifeste, fichier du pseudo en cours.
+    alert_src: RefCell<Option<ObsSourceRef>>,
+    alert_name_src: RefCell<Option<ObsSourceRef>>,
+    alert_layout: Option<(studio_core::alert::Grid, studio_core::alert::GridRect)>,
     /// Réglages d'image de la webcam de la caméra choisie, et le filtre « color_filter » posé sur la source webcam
     /// partagée à la première valeur non neutre (pas de retrait public dans libobs-wrapper : il reste posé, aux valeurs
     /// neutres, ce qui laisse l'image inchangée).
@@ -215,6 +224,8 @@ impl Drop for ObsEngine {
         self.camera.borrow_mut().release();
         *self.webcam_src.borrow_mut() = None;
         *self.transition_src.borrow_mut() = None;
+        *self.alert_src.borrow_mut() = None;
+        *self.alert_name_src.borrow_mut() = None;
         *self.webcam_filter.borrow_mut() = None;
     }
 }
@@ -298,6 +309,9 @@ impl ObsEngine {
             chat_layer: crate::chat_layer::ChatLayer::new(),
             chat_src: RefCell::new(None),
             transition_src: RefCell::new(None),
+            alert_src: RefCell::new(None),
+            alert_name_src: RefCell::new(None),
+            alert_layout: None,
             webcam_image: studio_core::webcam_image::WebcamImage::default(),
             webcam_filter: RefCell::new(None),
             canvas,
@@ -399,6 +413,8 @@ impl ObsEngine {
         slot.music = None;
         slot.chat = None;
         slot.transition = None;
+        slot.alert_name = None;
+        slot.alert = None;
         slot.chat_emotes.clear();
         slot.countdowns.clear();
         slot.issues.clear();
@@ -421,7 +437,14 @@ impl ObsEngine {
         if let Err(e) = self.add_chat_emotes(slot, key) {
             diag::warn(&format!("scène « {key} » : emotes animées du tchat indisponibles : {e}"));
         }
-        // Enfin le volet des transitions, au-dessus de tout (le tchat reste dessous). Jamais bloquant.
+        // Puis l'alerte de sub : le pseudo, et au-dessus la vidéo (qui cache sa pose et son retrait). Jamais bloquant.
+        if let Err(e) = self.add_alert_name(slot, key) {
+            diag::warn(&format!("scène « {key} » : pseudo de l'alerte indisponible : {e}"));
+        }
+        if let Err(e) = self.add_alert(slot, key) {
+            diag::warn(&format!("scène « {key} » : vidéo de l'alerte indisponible : {e}"));
+        }
+        // Enfin le volet des transitions, au-dessus de tout (le tchat et l'alerte restent dessous). Jamais bloquant.
         if let Err(e) = self.add_transition(slot, key) {
             diag::warn(&format!("scène « {key} » : volet de transition indisponible : {e}"));
         }
@@ -458,6 +481,88 @@ impl ObsEngine {
         };
         self.place_bounded(&item, &studio_core::scene::Transform::FULL, false, ObsBoundsType::ScaleOuter)?;
         slot.transition = Some(item);
+        Ok(())
+    }
+
+    /// Cadre de l'alerte dans le canevas actuel : contenu et centré, jamais rogné (voir `studio_core::alert::Frame`).
+    fn alert_frame(&self) -> Option<(studio_core::alert::Frame, studio_core::alert::GridRect)> {
+        self.alert_layout.map(|(grid, rect)| (studio_core::alert::Frame::for_canvas(self.canvas, grid), rect))
+    }
+
+    /// Image du pseudo de l'alerte : `image_source` partagée (comme le tchat), vide au départ (rien n'est dessiné sans
+    /// fichier), posée à taille réelle au rectangle du cartouche, sans mise à l'échelle par libobs.
+    fn add_alert_name(&self, slot: &mut Slot, key: &str) -> Result<(), EngineError> {
+        let Some((frame, rect)) = self.alert_frame() else { return Ok(()) };
+        let shared = self.alert_name_src.borrow().clone();
+        let item = match shared {
+            Some(src) => slot.scene.add(src).map_err(backend)?,
+            None => {
+                let mut settings = self.context.data().map_err(backend)?;
+                settings.bulk_update().set_string("file", "").set_bool("unload", false).set_bool("linear_alpha", false).apply().map_err(backend)?;
+                let item = self.add_source(&mut slot.scene, SRC_IMAGE, "alerte-pseudo".to_string(), Some(settings)).map_err(backend)?;
+                *self.alert_name_src.borrow_mut() = Some(item.inner_source().clone());
+                diag::info(&format!("scène « {key} » : source du pseudo de l'alerte créée"));
+                item
+            }
+        };
+        let (x, y, _, _) = frame.rect_px(rect);
+        let info = ObsTransformInfoBuilder::new()
+            .set_pos(Vec2::new(x as f32, y as f32))
+            .set_scale(Vec2::new(1.0, 1.0))
+            .set_bounds_type(ObsBoundsType::None)
+            .set_alignment(ObsAlignment::LEFT | ObsAlignment::TOP)
+            .build(self.canvas.0, self.canvas.1);
+        item.set_transform_info(&info).map_err(backend)?;
+        slot.alert_name = Some(item);
+        Ok(())
+    }
+
+    /// Vidéo de l'alerte : `ffmpeg_source` partagée, mêmes réglages que le volet des transitions (pas de boucle, pas de
+    /// décodage matériel qui perdrait la couche alpha, la lecture ne repart pas d'une scène à l'autre, image vide donc
+    /// transparente à la fin), mais AVEC le son : toutes les pistes de mixage, comme le micro et la musique, et
+    /// l'écoute par le streamer (monitoring, `set_monitoring_type`, API sûre du wrapper) vers le périphérique d'écoute
+    /// de libobs. Posée dans son cadre (ScaleInner : contenue, centrée, jamais rognée). Le fichier n'est donné qu'à
+    /// `play_alert`.
+    fn add_alert(&self, slot: &mut Slot, key: &str) -> Result<(), EngineError> {
+        let Some((frame, _)) = self.alert_frame() else { return Ok(()) };
+        let shared = self.alert_src.borrow().clone();
+        let item = match shared {
+            Some(src) => slot.scene.add(src).map_err(backend)?,
+            None => {
+                let mut settings = self.context.data().map_err(backend)?;
+                settings
+                    .bulk_update()
+                    .set_bool("is_local_file", true)
+                    .set_string("local_file", "")
+                    .set_bool("looping", false)
+                    .set_bool("hw_decode", false)
+                    .set_bool("restart_on_activate", false)
+                    .set_bool("close_when_inactive", false)
+                    .set_bool("clear_on_media_end", true)
+                    .apply()
+                    .map_err(backend)?;
+                let item = self.add_source(&mut slot.scene, SRC_MEDIA, "alerte".to_string(), Some(settings)).map_err(backend)?;
+                match item.inner_source().set_audio_mixes(AudioMixMask::all()) {
+                    Ok(()) => {}
+                    Err(e) => diag::error(&format!("alerte : pistes de mixage non réglées : {e}")),
+                }
+                match item.inner_source().set_monitoring_type(AudioMonitoringType::MonitorAndOutput) {
+                    Ok(()) => diag::info("alerte : écoute par le streamer activée (monitoring, sortie et écoute)"),
+                    Err(e) => diag::warn(&format!("alerte : écoute par le streamer impossible : {e}")),
+                }
+                *self.alert_src.borrow_mut() = Some(item.inner_source().clone());
+                diag::info(&format!("scène « {key} » : source vidéo de l'alerte créée"));
+                item
+            }
+        };
+        let t = studio_core::scene::Transform {
+            x: frame.x as f32 / self.canvas.0 as f32,
+            y: frame.y as f32 / self.canvas.1 as f32,
+            w: frame.w as f32 / self.canvas.0 as f32,
+            h: frame.h as f32 / self.canvas.1 as f32,
+        };
+        self.place_bounded(&item, &t, false, ObsBoundsType::ScaleInner)?;
+        slot.alert = Some(item);
         Ok(())
     }
 
@@ -1294,6 +1399,54 @@ impl StreamEngine for ObsEngine {
         }
     }
 
+    fn set_alert_layout(&mut self, grid: studio_core::alert::Grid, rect: studio_core::alert::GridRect) {
+        self.alert_layout = Some((grid, rect));
+    }
+
+    fn play_alert(&mut self, video: &std::path::Path) -> bool {
+        let Some(src) = self.alert_src.borrow().clone() else {
+            diag::warn("alerte : aucune scène construite avec l'alerte, la vidéo n'existe pas encore");
+            return false;
+        };
+        let started = self
+            .context
+            .data()
+            .and_then(|mut data| {
+                data.bulk_update().set_string("local_file", video.to_string_lossy().into_owned()).apply()?;
+                src.update_settings(data)
+            })
+            .and_then(|()| src.media_restart());
+        match started {
+            Ok(()) => {
+                diag::info(&format!("alerte : vidéo lancée ({})", video.display()));
+                true
+            }
+            Err(e) => {
+                diag::warn(&format!("alerte : vidéo refusée par libobs : {e}"));
+                false
+            }
+        }
+    }
+
+    fn set_alert_name(&mut self, image: Option<std::path::PathBuf>) {
+        let Some(src) = self.alert_name_src.borrow().clone() else { return };
+        let file = image.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        let shown = image.is_some();
+        match self.context.data() {
+            Ok(mut data) => {
+                if let Err(e) = data.bulk_update().set_string("file", file).apply() {
+                    diag::warn(&format!("alerte : réglage de l'image du pseudo : {e}"));
+                    return;
+                }
+                match src.update_settings(data) {
+                    Ok(()) => diag::info(if shown { "alerte : pseudo posé" } else { "alerte : pseudo retiré" }),
+                    Err(e) => diag::warn(&format!("alerte : chargement de l'image du pseudo : {e}")),
+                }
+            }
+            Err(e) => diag::warn(&format!("alerte : réglages indisponibles : {e}")),
+        }
+    }
+
     /// Reconfigure la vidéo de libobs (`ObsContext::reset_video`, à chaud : même module graphique, aucune sortie
     /// active), puis invalide toutes les scènes et reconstruit celle à l'antenne dans la nouvelle taille.
     fn set_output_format(&mut self, format: studio_core::format::OutputFormat) -> Result<(), EngineError> {
@@ -1439,6 +1592,8 @@ impl StreamEngine for ObsEngine {
                     music: None,
                     chat: None,
                     transition: None,
+                    alert_name: None,
+                    alert: None,
                     chat_emotes: Vec::new(),
                     countdowns: Vec::new(),
                     issues: Vec::new(),

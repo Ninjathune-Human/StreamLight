@@ -33,6 +33,6 @@
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.png", "icons/icon.ico"],
     "shortDescription": "Diffusion Twitch légère : écran, webcam et tchat sur l'iPad",
     "publisher": "StreamLight",
-    "resources": { "../themes/nocturne": "themes/nocturne", "../themes/arcade": "themes/arcade", "../transitions/tuiles": "transitions/tuiles", "../transitions/briques": "transitions/briques" }
+    "resources": { "../themes/nocturne": "themes/nocturne", "../themes/arcade": "themes/arcade", "../transitions/tuiles": "transitions/tuiles", "../transitions/briques": "transitions/briques", "../alertes/sub": "alertes/sub" }
   }
 }

@@ -339,6 +339,7 @@ impl AppHost {
         core.apply_initial_scene();
         drop(core.spawn_countdown_tick(Duration::from_secs(1)));
         drop(core.spawn_transition_tick(Duration::from_millis(20)));
+        drop(core.spawn_alert_tick(Duration::from_millis(20)));
         drop(core.spawn_chat_overlay());
         drop(core.spawn_profile_sender());
         drop(core.spawn_chat_load_poll(crate::chat_load::POLL_EVERY));
@@ -432,6 +433,21 @@ impl AppHost {
     /// Commande `set_chat_layer { shown, x, y, w, h }`.
     pub fn set_chat_layer(&self, layer: crate::dto::ChatLayerDto) -> Result<(), CommandError> {
         self.core()?.set_chat_layer(layer)
+    }
+
+    /// Commande `get_sub_alert`.
+    pub fn get_sub_alert(&self) -> Result<crate::dto::SubAlertDto, CommandError> {
+        Ok(self.core()?.get_sub_alert())
+    }
+
+    /// Commande `set_sub_alert { enabled }`.
+    pub fn set_sub_alert(&self, enabled: bool) -> Result<(), CommandError> {
+        self.core()?.set_sub_alert(enabled)
+    }
+
+    /// Commande `test_sub_alert`.
+    pub fn test_sub_alert(&self) -> Result<(), CommandError> {
+        self.core()?.test_sub_alert()
     }
 
     /// Commande `get_pause_mute`.

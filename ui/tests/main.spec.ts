@@ -2936,22 +2936,22 @@ test('scènes : la vignette de la scène choisie suit les modifications du Plan'
 // ---------------------------------------------------------------------------
 // Calques et réglage de l'élément (reprise Régie, lot R1)
 
-const rang = (page: Page, i: number) => page.locator('#calques > li:not(.calque-tchat):not(.calque-musique):not(.calque-transition)').nth(i);
+const rang = (page: Page, i: number) => page.locator('#calques > li:not(.calque-tchat):not(.calque-musique):not(.calque-transition):not(.calque-alerte)').nth(i);
 
 test('calques : un rang par élément, le plus haut de l\'empilement en premier, avec son icône, son libellé et sa pastille', async ({ page }) => {
   await open(page);
-  const rangs = page.locator('#calques > li:not(.calque-tchat):not(.calque-musique):not(.calque-transition)');
+  const rangs = page.locator('#calques > li:not(.calque-tchat):not(.calque-musique):not(.calque-transition):not(.calque-alerte)');
   await expect(rangs).toHaveCount(4);
   const lignes = await rangs.evaluateAll((els) => els.map((e) => [e.querySelector('.calque-bouton')!.textContent, e.querySelector('.calque-detail')?.textContent ?? null]));
   expect(lignes).toEqual([['Bienvenue', null], ['Compte à rebours', '5 min'], ['Le direct commence bientôt', null], ['Fond', 'Nocturne']]);
   await expect(rang(page, 0).locator('.calque-bouton')).toHaveAccessibleName('Texte : Bienvenue');
   await expect(rangs.locator('.calque-icone svg')).toHaveCount(4);
   await sceneBtn(page, 'Jeu + Webcam').click();
-  const l2 = await page.locator('#calques > li:not(.calque-tchat):not(.calque-musique):not(.calque-transition)').evaluateAll((els) => els.map((e) => [e.querySelector('.calque-bouton')!.textContent, e.querySelector('.calque-detail')?.textContent ?? null]));
+  const l2 = await page.locator('#calques > li:not(.calque-tchat):not(.calque-musique):not(.calque-transition):not(.calque-alerte)').evaluateAll((els) => els.map((e) => [e.querySelector('.calque-bouton')!.textContent, e.querySelector('.calque-detail')?.textContent ?? null]));
   expect(l2).toEqual([['Webcam', null], ['Écran', null]]);
   // Les lignes de calque : le nom (qui déplie) et l'interrupteur afficher / masquer ; les fixes ont aussi leur pastille.
-  await expect(page.locator('#calques > li:not(.calque-tchat):not(.calque-musique):not(.calque-transition) button')).toHaveCount(4);
-  await expect(page.locator('#calques .calque-interrupteur')).toHaveCount(4); // Tchat, Musique, Webcam, Écran
+  await expect(page.locator('#calques > li:not(.calque-tchat):not(.calque-musique):not(.calque-transition):not(.calque-alerte) button')).toHaveCount(4);
+  await expect(page.locator('#calques .calque-interrupteur')).toHaveCount(5); // Tchat, Alerte de sub, Musique, Webcam, Écran
 });
 
 test('calques : cliquer un rang sélectionne l\'élément du Plan et inversement, Échap désélectionne', async ({ page }) => {
@@ -2987,7 +2987,7 @@ test('calques : le clavier sélectionne un rang (Entrée) et Suppr supprime l\'�
   await expect(page.locator('#cadre .item[data-selected="true"]')).toHaveCount(1);
   await page.keyboard.press('Delete');
   await expect(page.locator('#cadre .item')).toHaveCount(3);
-  await expect(page.locator('#calques > li:not(.calque-tchat):not(.calque-musique):not(.calque-transition)')).toHaveCount(3);
+  await expect(page.locator('#calques > li:not(.calque-tchat):not(.calque-musique):not(.calque-transition):not(.calque-alerte)')).toHaveCount(3);
   expect((await lastSaved(page)).items).toHaveLength(3);
 });
 
@@ -3094,7 +3094,7 @@ test('Plan : avec douze éléments c\'est la liste des calques qui défile, pas 
   for (let i = 0; i < 8; i += 1) {
     await page.locator('#ajouter-texte').click();
   }
-  await expect(page.locator('#calques .calque:not(.calque-tchat):not(.calque-musique):not(.calque-transition)')).toHaveCount(12);
+  await expect(page.locator('#calques .calque:not(.calque-tchat):not(.calque-musique):not(.calque-transition):not(.calque-alerte)')).toHaveCount(12);
   expect(await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)).toBeLessThanOrEqual(0);
   const liste = page.locator('#calques');
   expect(await liste.evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true);
@@ -4876,7 +4876,7 @@ test('fiche dépliable : plus de rangée d\'outils, de menu Ajouter dans l\'en-t
   await expect(page.getByRole('button', { name: /Afficher le tchat|Masquer le tchat/ })).toHaveCount(0);
 });
 
-test('fiche dépliable : Tchat, Musique et Transition sont les trois premières lignes, au même rang, à la même place et à la même hauteur dans les six scènes @paysage', async ({ page }, info) => {
+test('fiche dépliable : Tchat, Alerte de sub, Musique et Transition sont les quatre premières lignes, au même rang, à la même place et à la même hauteur dans les six scènes @paysage', async ({ page }, info) => {
   await open(page);
   const hauteur = info.project.name === 'main-desktop' ? 36 : 44;
   let repere: number[] | null = null;
@@ -4884,11 +4884,12 @@ test('fiche dépliable : Tchat, Musique et Transition sont les trois premières 
     await sceneBtn(page, nom).click();
     await expect(page.locator('#fiche-nom')).toHaveText(nom);
     await expect(lignes(page).nth(0)).toHaveClass(/calque-tchat/);
-    await expect(lignes(page).nth(1)).toHaveClass(/calque-musique/);
-    await expect(lignes(page).nth(2)).toHaveClass(/calque-transition/);
+    await expect(lignes(page).nth(1)).toHaveClass(/calque-alerte/);
+    await expect(lignes(page).nth(2)).toHaveClass(/calque-musique/);
+    await expect(lignes(page).nth(3)).toHaveClass(/calque-transition/);
     const titre = await docBox(page.locator('#fiche-entete'));
     const ys: number[] = [];
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 4; i++) {
       const b = await docBox(lignes(page).nth(i));
       ys.push(Math.round(b.y - titre.y));
       expect(b.height, `${nom} : ligne ${i}`).toBe(hauteur);
@@ -4896,10 +4897,11 @@ test('fiche dépliable : Tchat, Musique et Transition sont les trois premières 
     repere ??= ys;
     expect(ys, `${nom} : mêmes places`).toEqual(repere);
     // Chaque ligne a son icône, son nom, et une place d'interrupteur (vide pour la transition).
-    for (let i = 0; i < 3; i++) await expect(lignes(page).nth(i).locator('.calque-icone svg')).toHaveCount(1);
+    for (let i = 0; i < 4; i++) await expect(lignes(page).nth(i).locator('.calque-icone svg')).toHaveCount(1);
     await expect(lignes(page).nth(0).locator('.calque-interrupteur')).toHaveCount(1);
     await expect(lignes(page).nth(1).locator('.calque-interrupteur')).toHaveCount(1);
-    await expect(lignes(page).nth(2).locator('.calque-interrupteur')).toHaveCount(0);
+    await expect(lignes(page).nth(2).locator('.calque-interrupteur')).toHaveCount(1);
+    await expect(lignes(page).nth(3).locator('.calque-interrupteur')).toHaveCount(0);
   }
 });
 
@@ -5219,7 +5221,7 @@ test('réordonner : Monter et Descendre dans la ligne dépliée changent l\'empi
   await expect(page.locator('#outil-monter')).toBeHidden();
   await expect(page.locator('#outil-descendre')).toBeHidden();
   await expect(ligneDe(page, 'Fond').locator('.calque-poignee')).toHaveCount(0);
-  for (const c of ['calque-tchat', 'calque-musique', 'calque-transition']) await expect(page.locator(`#calques > li.${c} .calque-poignee`)).toHaveCount(0);
+  for (const c of ['calque-tchat', 'calque-alerte', 'calque-musique', 'calque-transition']) await expect(page.locator(`#calques > li.${c} .calque-poignee`)).toHaveCount(0);
 });
 
 test('réordonner : la vignette et le fichier de la scène suivent, et un fichier relu garde l\'ordre', async ({ page }) => {
@@ -5434,7 +5436,8 @@ test('retouche de la fiche : pastilles de 28 px (32 px au pointeur grossier) ave
     expect(css.taille).toBe('13px');
     expect(css.num).toContain('tabular-nums');
     expect(css.pad).toBe('10px');
-    expect(await p.locator('.encoche').evaluate((e) => e.getBoundingClientRect().width)).toBe(12);
+    // « Tester » (ligne Alerte de sub) est une action, sans menu : pas d'encoche.
+    if (await p.locator('.encoche').count()) expect(await p.locator('.encoche').evaluate((e) => e.getBoundingClientRect().width)).toBe(12);
     for (const l of await page.locator('#calques > li > .calque-ligne').all()) {
       const lb = await docBox(l);
       if (Math.abs(lb.y - ligne.y) < 1) continue;
@@ -6330,4 +6333,136 @@ test('profils : la pastille de la ligne d\'état est sur la première ligne du t
   });
   expect(Math.abs(meme.point - meme.centre)).toBeLessThanOrEqual(1.5);
   expect(meme.gauche).toBeGreaterThanOrEqual(meme.droite + 4);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Alerte de sub : une ligne sous Tchat dans la fiche de la scène, « Tester » et un interrupteur
+
+const ligneAlerte = (page: Page) => page.locator('#calques > li.calque-alerte');
+const testerAlerte = (page: Page) => page.locator('#alerte-tester');
+const interrupteurAlerte = (page: Page) => ligneAlerte(page).locator('.calque-interrupteur');
+
+test('alerte de sub : la ligne est juste sous Tchat, au même rang dans les six scènes, avec son icône, son nom, « Tester » et un interrupteur actif', async ({ page }) => {
+  await open(page);
+  const rangs: number[] = [];
+  for (const nom of SCENES) {
+    await sceneBtn(page, nom).click();
+    await expect(ligneAlerte(page), `${nom} : ligne Alerte de sub`).toHaveCount(1);
+    expect(await ligneAlerte(page).evaluate((li) => li.previousElementSibling?.classList.contains('calque-tchat')), `${nom} : sous Tchat`).toBe(true);
+    expect(await ligneAlerte(page).evaluate((li) => li.nextElementSibling?.classList.contains('calque-musique')), `${nom} : au-dessus de Musique`).toBe(true);
+    await expect(ligneAlerte(page).locator('.calque-nom')).toHaveText('Alerte de sub');
+    await expect(ligneAlerte(page).locator('.calque-icone svg')).toHaveCount(1);
+    await expect(testerAlerte(page)).toHaveText('Tester');
+    await expect(interrupteurAlerte(page)).toHaveAttribute('aria-checked', 'true');
+    await expect(ligneAlerte(page).locator('.calque-poignee')).toHaveCount(0);
+    rangs.push(await ligneAlerte(page).evaluate((li) => [...li.parentElement!.children].indexOf(li)));
+  }
+  expect(new Set(rangs).size, 'même rang dans toutes les scènes').toBe(1);
+});
+
+test('alerte de sub : même grille que les autres lignes (icône, nom, bord droit de la pastille, interrupteur au pixel), hauteurs, cibles de 44 px', async ({ page }, info) => {
+  await open(page);
+  const m = await page.evaluate(() => {
+    const x = (e: Element, droite = false) => { const r = e.getBoundingClientRect(); return Math.round((droite ? r.right : r.left) * 100) / 100; };
+    const de = (cls: string) => document.querySelector(`#calques > li.${cls}`)!;
+    const cote = (li: Element) => ({
+      poignee: x(li.querySelector('.calque-poignee, .calque-poignee-vide')!),
+      icone: x(li.querySelector('.calque-icone')!),
+      nom: x(li.querySelector('.calque-bouton')!),
+      pastille: x(li.querySelector('.ancre-pastille .pastille-bouton')!, true),
+      interrupteur: x(li.querySelector('.calque-interrupteur, .calque-interrupteur-vide')!),
+      hauteur: li.querySelector('.calque-ligne')!.getBoundingClientRect().height,
+    });
+    return { alerte: cote(de('calque-alerte')), transition: cote(de('calque-transition')) };
+  });
+  expect(m.alerte).toEqual({ ...m.transition, hauteur: m.transition.hauteur });
+  expect(m.alerte.hauteur).toBe(hauteurLigne(info));
+  const pastille = await docBox(testerAlerte(page));
+  expect(pastille.height).toBe(hauteurPastille(info));
+  expect((await hit(testerAlerte(page))).height).toBeGreaterThanOrEqual(44);
+  expect((await hit(interrupteurAlerte(page))).height).toBeGreaterThanOrEqual(44);
+  expect((await hit(interrupteurAlerte(page))).width).toBeGreaterThanOrEqual(44);
+  // Les pastilles de la ligne et de ses voisines ne se touchent pas.
+  const ligne = await docBox(ligneAlerte(page).locator('.calque-ligne'));
+  expect(pastille.y - ligne.y).toBeGreaterThanOrEqual(4);
+  expect(ligne.y + ligne.height - (pastille.y + pastille.height)).toBeGreaterThanOrEqual(4);
+});
+
+for (const [nom, largeur, hauteur] of [['PC', 1440, 900], ['iPad', 834, 1194], ['iPhone', 390, 844], ['iPhone étroit', 360, 740]] as const) {
+  test(`alerte de sub : rien ne déborde de la ligne ni de la fiche (${nom})`, async ({ page }) => {
+    await page.setViewportSize({ width: largeur, height: hauteur });
+    await open(page);
+    const m = await page.evaluate(() => {
+      const li = document.querySelector('#calques > li.calque-alerte')!;
+      const ligne = li.querySelector('.calque-ligne')!.getBoundingClientRect();
+      const liste = document.getElementById('calques')!;
+      const enfants = [...li.querySelectorAll('.calque-ligne > *')].map((e) => e.getBoundingClientRect());
+      return {
+        debordeLigne: li.querySelector('.calque-ligne')!.scrollWidth > li.querySelector('.calque-ligne')!.clientWidth + 1,
+        debordeListe: liste.scrollWidth > liste.clientWidth + 1,
+        page: document.documentElement.scrollWidth > window.innerWidth + 1,
+        horsLigne: enfants.some((r) => r.left < ligne.left - 0.5 || r.right > ligne.right + 0.5),
+        nom: (li.querySelector('.calque-nom') as HTMLElement).scrollWidth > (li.querySelector('.calque-nom') as HTMLElement).clientWidth + 1,
+      };
+    });
+    expect(m, `${nom} : ${JSON.stringify(m)}`).toEqual({ debordeLigne: false, debordeListe: false, page: false, horsLigne: false, nom: false });
+    expect(await testerAlerte(page).isVisible()).toBe(true);
+  });
+}
+
+test('alerte de sub : « Tester » joue l\'alerte une seule fois par appui, quelle que soit la façon de l\'appuyer', async ({ page }) => {
+  await open(page);
+  expect(await calls(page, 'test_sub_alert')).toHaveLength(0);
+  await testerAlerte(page).click();
+  await expect.poll(async () => (await calls(page, 'test_sub_alert')).length).toBe(1);
+  await testerAlerte(page).focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await calls(page, 'test_sub_alert')).length).toBe(2);
+  await page.keyboard.press('Space');
+  await expect.poll(async () => (await calls(page, 'test_sub_alert')).length).toBe(3);
+  // Aucune erreur affichée, et le bouton reste à sa place.
+  await expect(page.locator('#alerte')).toBeHidden();
+  await expect(testerAlerte(page)).toHaveText('Tester');
+});
+
+test('alerte de sub : l\'interrupteur coupe l\'alerte (enregistré), grise la ligne et rend « Tester » inactif ; le rallumer rétablit tout', async ({ page }) => {
+  await open(page);
+  await interrupteurAlerte(page).click();
+  await expect(interrupteurAlerte(page)).toHaveAttribute('aria-checked', 'false');
+  expect((await calls(page, 'set_sub_alert')).map((c) => c.args)).toEqual([{ enabled: false }]);
+  await expect(ligneAlerte(page)).toHaveAttribute('data-masque', 'true');
+  await expect(testerAlerte(page)).toHaveAttribute('aria-disabled', 'true');
+  await testerAlerte(page).click({ force: true });
+  expect(await calls(page, 'test_sub_alert')).toHaveLength(0);
+  // Le réglage vaut pour toutes les scènes et reste après un changement de scène.
+  await sceneBtn(page, 'Jeu').click();
+  await expect(interrupteurAlerte(page)).toHaveAttribute('aria-checked', 'false');
+  await interrupteurAlerte(page).click();
+  await expect(interrupteurAlerte(page)).toHaveAttribute('aria-checked', 'true');
+  expect((await calls(page, 'set_sub_alert')).map((c) => c.args)).toEqual([{ enabled: false }, { enabled: true }]);
+  await expect(testerAlerte(page)).not.toHaveAttribute('aria-disabled', 'true');
+  await testerAlerte(page).click();
+  await expect.poll(async () => (await calls(page, 'test_sub_alert')).length).toBe(1);
+});
+
+test('alerte de sub : coupée au démarrage elle est lue coupée ; non installée, « Tester » et l\'interrupteur sont inactifs', async ({ page }) => {
+  await open(page, '?alerte=coupee');
+  await expect(interrupteurAlerte(page)).toHaveAttribute('aria-checked', 'false');
+  await expect(testerAlerte(page)).toHaveAttribute('aria-disabled', 'true');
+  await page.goto('/?alerte=absente');
+  await expect(testerAlerte(page)).toHaveAttribute('aria-disabled', 'true');
+  await expect(interrupteurAlerte(page)).toHaveAttribute('aria-disabled', 'true');
+  await interrupteurAlerte(page).click({ force: true });
+  expect(await calls(page, 'set_sub_alert')).toHaveLength(0);
+});
+
+test('alerte de sub : captures de la ligne sur PC et sur iPhone', async ({ page }, info) => {
+  mkdirSync(shots, { recursive: true });
+  const tag = info.project.name;
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page);
+  await page.locator('.calques-zone').screenshot({ path: `${shots}/alerte-sub-pc-${tag}.png` });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(ligneAlerte(page)).toBeVisible();
+  await page.locator('.calques-zone').screenshot({ path: `${shots}/alerte-sub-iphone-${tag}.png` });
 });

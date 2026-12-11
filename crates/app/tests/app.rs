@@ -268,6 +268,15 @@ impl StreamEngine for RecEngine {
     fn play_transition(&mut self, video: &std::path::Path) -> bool {
         self.inner.play_transition(video)
     }
+    fn set_alert_layout(&mut self, grid: studio_core::alert::Grid, rect: studio_core::alert::GridRect) {
+        self.inner.set_alert_layout(grid, rect)
+    }
+    fn play_alert(&mut self, video: &std::path::Path) -> bool {
+        self.inner.play_alert(video)
+    }
+    fn set_alert_name(&mut self, image: Option<PathBuf>) {
+        self.inner.set_alert_name(image)
+    }
     fn set_webcam_image(&mut self, image: studio_core::webcam_image::WebcamImage) {
         self.inner.set_webcam_image(image)
     }
@@ -489,6 +498,7 @@ struct Env {
     chat: Arc<Mutex<studio_engine::ChatRecord>>,
     output: Arc<Mutex<Option<(u64, u64)>>>,
     plays: Arc<Mutex<Vec<PathBuf>>>,
+    alert: Arc<Mutex<studio_engine::AlertRecord>>,
     format: Arc<Mutex<studio_core::format::OutputFormat>>,
     images: Arc<Mutex<Vec<studio_core::webcam_image::WebcamImage>>>,
     dir: PathBuf,
@@ -549,6 +559,7 @@ fn env_in(dir: PathBuf, o: Opts) -> Env {
     let chat_rec = inner.chat_handle();
     let output = inner.output_frames_handle();
     let plays = inner.transition_plays_handle();
+    let alert = inner.alert_handle();
     let format = inner.output_format_handle();
     let images = inner.webcam_images_handle();
     let engine = RecEngine { inner, started: started.clone(), starts: starts.clone(), ticks: ticks.clone(), fail_start: o.fail_start };
@@ -568,7 +579,8 @@ fn env_in(dir: PathBuf, o: Opts) -> Env {
     deps.settings.chat_port = 0;
     deps.settings.builtin_theme_dirs = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../themes")];
     deps.settings.builtin_transition_dirs = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../transitions")];
-    Env { app: Arc::new(AppCore::new(deps)), twitch, store, clock, started, starts, ticks, texts, fonts, chat: chat_rec, output, plays, format, images, dir }
+    deps.settings.builtin_alert_dirs = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../alertes")];
+    Env { app: Arc::new(AppCore::new(deps)), twitch, store, clock, started, starts, ticks, texts, fonts, chat: chat_rec, output, plays, alert, format, images, dir }
 }
 
 fn scene_dto(name: &str) -> SceneDto {
@@ -3133,4 +3145,162 @@ async fn profil_apres_la_reconnexion_le_profil_est_renvoye_tout_seul() {
     }
     assert_eq!(e.app.list_profiles().status.state, "sent");
     assert_eq!(e.twitch.updates.lock().unwrap().len(), 1);
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// Alerte de sub (vidéo, pseudo dessiné à l'exécution, file d'attente, interrupteur)
+
+/// Largeur et hauteur d'un PNG (en-tête IHDR).
+fn png_size(path: &std::path::Path) -> (u32, u32) {
+    let b = std::fs::read(path).unwrap();
+    assert_eq!(&b[..8], b"\x89PNG\r\n\x1a\n");
+    (u32::from_be_bytes(b[16..20].try_into().unwrap()), u32::from_be_bytes(b[20..24].try_into().unwrap()))
+}
+
+fn alert_plays(e: &Env) -> usize {
+    e.alert.lock().unwrap().plays.len()
+}
+
+fn alert_names(e: &Env) -> Vec<Option<PathBuf>> {
+    e.alert.lock().unwrap().names.clone()
+}
+
+fn tick_alerts_to(e: &Env, ms: u64, from: &mut u64) {
+    e.clock.advance(Duration::from_millis(ms - *from));
+    *from = ms;
+    e.app.tick_alerts();
+}
+
+#[tokio::test]
+async fn le_moteur_recoit_la_geometrie_de_l_alerte_livree() {
+    let e = env(Opts::default());
+    let (grid, rect) = e.alert.lock().unwrap().layout.unwrap();
+    assert_eq!((grid.w, grid.h, rect.x, rect.y, rect.w, rect.h), (240, 135, 30, 40, 180, 45));
+    assert_eq!(e.app.get_sub_alert(), studio_app::SubAlertDto { enabled: true, available: true });
+}
+
+#[tokio::test]
+async fn tester_joue_la_video_puis_pose_et_retire_le_pseudo_aux_instants_du_manifeste() {
+    let e = env(Opts::default());
+    e.app.test_sub_alert().unwrap();
+    // Rien ne part avant le premier tic.
+    assert_eq!(alert_plays(&e), 0);
+    let mut ms = 0;
+    tick_alerts_to(&e, 0, &mut ms);
+    assert_eq!(alert_plays(&e), 1);
+    assert!(e.alert.lock().unwrap().plays[0].ends_with("alertes/sub/alerte.webm"));
+    tick_alerts_to(&e, 749, &mut ms);
+    assert!(alert_names(&e).is_empty());
+    tick_alerts_to(&e, 750, &mut ms);
+    let names = alert_names(&e);
+    assert_eq!(names.len(), 1);
+    // L'image du pseudo fait la taille du cartouche en 16/9 : 180 x 45 gros pixels de 8 pixels.
+    assert_eq!(png_size(names[0].as_ref().unwrap()), (1440, 360));
+    tick_alerts_to(&e, 5969, &mut ms);
+    assert_eq!(alert_names(&e).len(), 1);
+    tick_alerts_to(&e, 5970, &mut ms);
+    assert_eq!(alert_names(&e).last(), Some(&None));
+    tick_alerts_to(&e, 6900, &mut ms);
+    assert_eq!(alert_names(&e).len(), 2);
+    assert_eq!(alert_plays(&e), 1);
+}
+
+#[tokio::test]
+async fn le_pseudo_est_dessine_a_la_taille_reelle_de_chaque_format() {
+    for (format, taille) in [("21:9", (1440, 360)), ("4:3", (1080, 270))] {
+        let e = env(Opts::default());
+        e.app.set_output_format(format).unwrap();
+        e.app.test_sub_alert().unwrap();
+        let mut ms = 0;
+        tick_alerts_to(&e, 0, &mut ms);
+        tick_alerts_to(&e, 750, &mut ms);
+        let image = alert_names(&e)[0].clone().unwrap();
+        assert_eq!(png_size(&image), taille, "format {format}");
+    }
+}
+
+#[tokio::test]
+async fn trois_tests_de_suite_s_enchainent_sans_jamais_se_chevaucher() {
+    let e = env(Opts::default());
+    for _ in 0..3 {
+        e.app.test_sub_alert().unwrap();
+    }
+    let mut ms = 0;
+    tick_alerts_to(&e, 0, &mut ms);
+    assert_eq!(alert_plays(&e), 1);
+    // Pendant la première, les autres attendent.
+    tick_alerts_to(&e, 3000, &mut ms);
+    assert_eq!(alert_plays(&e), 1);
+    tick_alerts_to(&e, 6900, &mut ms);
+    tick_alerts_to(&e, 7199, &mut ms);
+    assert_eq!(alert_plays(&e), 1);
+    tick_alerts_to(&e, 7200, &mut ms);
+    assert_eq!(alert_plays(&e), 2);
+    // Les deux images du pseudo alternent : jamais le fichier que libobs peut encore lire.
+    tick_alerts_to(&e, 7200 + 750, &mut ms);
+    tick_alerts_to(&e, 7200 + 5970, &mut ms);
+    tick_alerts_to(&e, 14100, &mut ms);
+    tick_alerts_to(&e, 14400, &mut ms);
+    assert_eq!(alert_plays(&e), 3);
+    let posees: Vec<PathBuf> = alert_names(&e).into_iter().flatten().collect();
+    assert_eq!(posees.len(), 2);
+    assert_ne!(posees[0], posees[1]);
+}
+
+#[tokio::test]
+async fn l_interrupteur_coupe_refuse_l_essai_vide_la_file_et_se_relit_apres_redemarrage() {
+    let e = env(Opts::default());
+    e.app.test_sub_alert().unwrap();
+    e.app.test_sub_alert().unwrap();
+    let mut ms = 0;
+    tick_alerts_to(&e, 0, &mut ms);
+    e.app.set_sub_alert(false).unwrap();
+    assert_eq!(e.app.get_sub_alert().enabled, false);
+    assert_eq!(e.app.test_sub_alert().unwrap_err().code, "alerte_coupee");
+    assert!(!e.app.trigger_sub_alert("A", "NOUVEAU SUB"));
+    // L'alerte en cours se termine (pseudo posé puis retiré), la suivante est abandonnée.
+    tick_alerts_to(&e, 750, &mut ms);
+    tick_alerts_to(&e, 5970, &mut ms);
+    tick_alerts_to(&e, 6900, &mut ms);
+    tick_alerts_to(&e, 8000, &mut ms);
+    assert_eq!(alert_plays(&e), 1);
+    assert_eq!(alert_names(&e).len(), 2);
+    // Relance sur les mêmes fichiers : toujours coupée.
+    let e2 = env_in(e.dir.clone(), Opts::default());
+    assert_eq!(e2.app.get_sub_alert().enabled, false);
+    e2.app.set_sub_alert(true).unwrap();
+    let e3 = env_in(e.dir.clone(), Opts::default());
+    assert_eq!(e3.app.get_sub_alert().enabled, true);
+}
+
+#[tokio::test]
+async fn un_moteur_qui_refuse_la_video_abandonne_l_alerte_sans_poser_de_pseudo() {
+    let e = env(Opts::default());
+    e.alert.lock().unwrap().refuse = true;
+    e.app.test_sub_alert().unwrap();
+    e.app.test_sub_alert().unwrap();
+    let mut ms = 0;
+    tick_alerts_to(&e, 0, &mut ms);
+    // La première est abandonnée, la suivante repart tout de suite (elle est refusée aussi), la file se vide.
+    tick_alerts_to(&e, 20, &mut ms);
+    tick_alerts_to(&e, 2000, &mut ms);
+    assert_eq!(alert_plays(&e), 0);
+    assert!(alert_names(&e).is_empty());
+    e.alert.lock().unwrap().refuse = false;
+    e.app.test_sub_alert().unwrap();
+    tick_alerts_to(&e, 2020, &mut ms);
+    assert_eq!(alert_plays(&e), 1);
+}
+
+#[tokio::test]
+async fn le_pseudo_est_mis_en_forme_avant_le_dessin() {
+    let e = env(Opts::default());
+    assert!(e.app.trigger_sub_alert("Ninja_Panda", "Resub 3 mois"));
+    let mut ms = 0;
+    tick_alerts_to(&e, 0, &mut ms);
+    tick_alerts_to(&e, 750, &mut ms);
+    let image = alert_names(&e)[0].clone().unwrap();
+    // 11 caractères : 2 gros pixels par point, comme le décide `nick_scale` ; l'image reste celle du cartouche entier.
+    assert_eq!(png_size(&image), (1440, 360));
 }

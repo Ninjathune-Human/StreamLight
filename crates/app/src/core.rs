@@ -25,7 +25,7 @@ mod profiles;
 use crate::chat::{ChatBackend, ChatRuntime};
 use crate::dto::{
     validate_scene_list, ChannelDto, ChatPairingDto, DeviceCodeDto, LoginPollDto, LoginState,
-    CategoryDto, ChatLayerDto, LevelsDto, MicrophonesDto, ProfileDto, ProfileStatusDto, ProfilesDto, VoiceOutputsDto, PauseMuteDto, PreviewWindowDto, SceneDto, StatsDto, StatusDto, ThemeDto, WebcamsDto, MAX_SCENES,
+    CategoryDto, ChatLayerDto, LevelsDto, MicrophonesDto, ProfileDto, ProfileStatusDto, ProfilesDto, VoiceOutputsDto, PauseMuteDto, PreviewWindowDto, SceneDto, StatsDto, StatusDto, SubAlertDto, ThemeDto, WebcamsDto, MAX_SCENES,
 };
 use crate::error::CommandError;
 use crate::net::lan_address;
@@ -66,6 +66,8 @@ pub struct AppSettings {
     pub builtin_theme_dirs: Vec<PathBuf>,
     /// Dossiers des transitions livrées (ressources de l'installateur), par ordre de préférence.
     pub builtin_transition_dirs: Vec<PathBuf>,
+    /// Dossiers des alertes livrées (ressources de l'installateur) ; l'alerte de sub est le sous-dossier `sub`.
+    pub builtin_alert_dirs: Vec<PathBuf>,
 }
 
 impl Default for AppSettings {
@@ -80,6 +82,7 @@ impl Default for AppSettings {
             token_margin: Duration::from_secs(300),
             builtin_theme_dirs: default_builtin_theme_dirs(),
             builtin_transition_dirs: default_builtin_dirs("transitions"),
+            builtin_alert_dirs: default_builtin_dirs("alertes"),
         }
     }
 }
@@ -256,6 +259,14 @@ pub struct AppCore {
     /// Transitions livrées, lues au démarrage ; la séquence du volet en cours (un seul à la fois).
     transitions: Vec<studio_core::transition::TransitionDef>,
     sequencer: Mutex<studio_core::transition::Sequencer>,
+    /// Alerte de sub : manifeste lu au démarrage (absent : pas d'alerte), séquence avec file d'attente, interrupteur
+    /// enregistré (`alertes.json`), dossier et alternance des deux images du pseudo, image prête pour la pose.
+    alert: Option<studio_core::alert::AlertDef>,
+    alert_seq: Mutex<studio_core::alert::Sequencer>,
+    alert_path: PathBuf,
+    alert_dir: PathBuf,
+    alert_next_b: std::sync::atomic::AtomicBool,
+    alert_name: Mutex<Option<PathBuf>>,
     /// Option « Couper le micro en Pause » et fichier qui la garde.
     pause_mute: std::sync::atomic::AtomicBool,
     pause_path: PathBuf,
@@ -539,6 +550,22 @@ impl AppCore {
             studio_engine::diag::warn(line);
         }
         studio_engine::diag::info(&format!("transitions : {} trouvée(s) ({})", transitions.len(), transitions.iter().map(|t| t.id.as_str()).collect::<Vec<_>>().join(", ")));
+        // Alerte de sub : la première trouvée dans les dossiers livrés ; invalide ou absente, il n'y a pas d'alerte.
+        let alert = deps.settings.builtin_alert_dirs.iter().find_map(|root| match studio_core::alert::load_alert(&root.join("sub")) {
+            Ok(a) => Some(a),
+            Err(why) => {
+                studio_engine::diag::warn(&format!("alerte de sub ignorée ({}) : {why}", root.join("sub").display()));
+                None
+            }
+        });
+        studio_engine::diag::info(&format!("alerte de sub : {}", if alert.is_some() { "trouvée" } else { "absente" }));
+        let alert_path = deps.scenes_path.with_file_name("alertes.json");
+        let alert_enabled = std::fs::read_to_string(&alert_path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .and_then(|v| v.get("sub").and_then(serde_json::Value::as_bool))
+            .unwrap_or(true);
+        let alert_dir = deps.scenes_path.with_file_name("cache").join("alerte");
         // Thèmes : livrés puis ceux de l'utilisateur (ils prévalent) ; un thème invalide est ignoré avec une ligne de journal.
         let user_themes = deps.scenes_path.with_file_name("themes");
         let mut theme_log = Vec::new();
@@ -587,6 +614,10 @@ impl AppCore {
             }
         }
         engine.set_chat_layer(chat_layer.shown, chat_layer.rect());
+        if let Some(a) = &alert {
+            // Avant la première scène : les éléments de l'alerte se placent à la construction.
+            engine.set_alert_layout(a.grid, a.rect);
+        }
         engine.set_theme_catalog(themes.clone());
         let music_dir = deps.scenes_path.with_file_name("musiques");
         engine.set_music_dir(music_dir.clone());
@@ -663,6 +694,16 @@ impl AppCore {
             builtin_theme_dirs: deps.settings.builtin_theme_dirs.clone(),
             transitions,
             sequencer: Mutex::new(studio_core::transition::Sequencer::default()),
+            alert,
+            alert_seq: Mutex::new({
+                let mut seq = studio_core::alert::Sequencer::default();
+                seq.set_enabled(alert_enabled);
+                seq
+            }),
+            alert_path,
+            alert_dir,
+            alert_next_b: std::sync::atomic::AtomicBool::new(false),
+            alert_name: Mutex::new(None),
             pause_mute: std::sync::atomic::AtomicBool::new(pause_mute),
             pause_path,
             muted_by_pause: std::sync::atomic::AtomicBool::new(false),
@@ -797,6 +838,103 @@ impl AppCore {
                 tokio::time::sleep(every).await;
                 let Some(app) = weak.upgrade() else { break };
                 app.tick_transitions();
+            }
+        })
+    }
+
+    /// Commande `get_sub_alert` : interrupteur de l'alerte de sub, et si elle est installée.
+    pub fn get_sub_alert(&self) -> SubAlertDto {
+        SubAlertDto { enabled: lock(&self.alert_seq).is_enabled(), available: self.alert.is_some() }
+    }
+
+    /// Commande `set_sub_alert { enabled }` : coupée, les déclenchements sont ignorés et la file est vidée, l'alerte
+    /// en cours se termine ; le choix est enregistré (`alertes.json`).
+    pub fn set_sub_alert(&self, enabled: bool) -> Result<(), CommandError> {
+        lock(&self.alert_seq).set_enabled(enabled);
+        std::fs::write(&self.alert_path, serde_json::json!({ "sub": enabled }).to_string())
+            .map_err(|_| CommandError::new("enregistrement", "Le réglage n'a pas pu être enregistré sur le disque."))
+    }
+
+    /// Commande `test_sub_alert` : joue l'alerte avec le pseudo fictif et la mention « NOUVEAU SUB » (file comprise).
+    pub fn test_sub_alert(&self) -> Result<(), CommandError> {
+        if self.alert.is_none() {
+            return Err(CommandError::new("alerte_absente", "L'alerte de sub n'est pas installée avec l'application."));
+        }
+        if self.trigger_sub_alert(studio_core::alert::TEST_NICK, studio_core::alert::TEST_MENTION) {
+            Ok(())
+        } else if !lock(&self.alert_seq).is_enabled() {
+            Err(CommandError::new("alerte_coupee", "L'alerte de sub est coupée : activez-la pour l'essayer."))
+        } else {
+            Err(CommandError::new("alerte_file_pleine", "Trop d'alertes en attente : réessayez dans un instant."))
+        }
+    }
+
+    /// Met une alerte de sub en file d'attente (le pseudo et la mention sont mis en forme pour le dessin) ; faux si
+    /// elle est ignorée : pas d'alerte installée, interrupteur coupé, file pleine.
+    pub fn trigger_sub_alert(&self, nick: &str, mention: &str) -> bool {
+        if self.alert.is_none() {
+            return false;
+        }
+        lock(&self.alert_seq).trigger(studio_core::alert::Request {
+            nick: studio_core::alert::display_nick(nick, ""),
+            mention: studio_core::alert::display_mention(mention),
+        })
+    }
+
+    /// Fait avancer l'alerte : démarre la suivante de la file, pose le pseudo à l'instant du manifeste, le retire à
+    /// l'instant du retrait. Appelée toutes les 20 ms.
+    pub fn tick_alerts(&self) {
+        let Some(def) = &self.alert else { return };
+        let steps = lock(&self.alert_seq).poll(self.now(), &studio_core::alert::Timing::of(def));
+        for step in steps {
+            match step {
+                studio_core::alert::Step::Start(req) => {
+                    if let Err(why) = self.start_alert(def, &req) {
+                        studio_engine::diag::warn(&format!("alerte de sub abandonnée : {why}"));
+                        lock(&self.alert_seq).abort();
+                    }
+                }
+                studio_core::alert::Step::ShowName => {
+                    let image = lock(&self.alert_name).clone();
+                    lock(&self.engine).set_alert_name(image);
+                }
+                studio_core::alert::Step::HideName => {
+                    *lock(&self.alert_name) = None;
+                    lock(&self.engine).set_alert_name(None);
+                }
+                studio_core::alert::Step::End => studio_engine::diag::info("alerte de sub : terminée"),
+            }
+        }
+    }
+
+    /// Dessine l'image du pseudo à la taille réelle du cartouche (un gros pixel vaut 8 pixels en 16/9 et en 21/9, 6 en
+    /// 4/3), l'écrit dans l'un de deux fichiers alternés, puis lance la vidéo.
+    fn start_alert(&self, def: &studio_core::alert::AlertDef, req: &studio_core::alert::Request) -> Result<(), String> {
+        let canvas = lock(&self.output_format).size();
+        let frame = studio_core::alert::Frame::for_canvas(canvas, def.grid);
+        let card = studio_core::alert::render_card(&req.nick, &req.mention, def.rect, def.grid, frame.cell);
+        let bytes = studio_chat_render::encode_png(&studio_chat_render::Image { width: card.width, height: card.height, rgba: card.rgba })?;
+        std::fs::create_dir_all(&self.alert_dir).map_err(|e| format!("dossier du pseudo : {e}"))?;
+        let b = self.alert_next_b.fetch_xor(true, Ordering::SeqCst);
+        let path = self.alert_dir.join(if b { "pseudo-b.png" } else { "pseudo-a.png" });
+        std::fs::write(&path, bytes).map_err(|e| format!("image du pseudo : {e}"))?;
+        *lock(&self.alert_name) = Some(path);
+        if !lock(&self.engine).play_alert(&def.video) {
+            *lock(&self.alert_name) = None;
+            return Err("le moteur ne joue pas la vidéo".to_string());
+        }
+        studio_engine::diag::info(&format!("alerte de sub : départ ({} caractères, {})", req.nick.chars().count(), req.mention));
+        Ok(())
+    }
+
+    /// Minuterie de l'alerte (production : toutes les 20 ms). S'arrête quand le coeur est abandonné.
+    pub fn spawn_alert_tick(self: &Arc<Self>, every: Duration) -> JoinHandle<()> {
+        let weak: Weak<AppCore> = Arc::downgrade(self);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(every).await;
+                let Some(app) = weak.upgrade() else { break };
+                app.tick_alerts();
             }
         })
     }

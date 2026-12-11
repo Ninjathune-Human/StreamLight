@@ -31,6 +31,7 @@ pub struct FakeEngine {
     music_on_air: bool,
     music_dir: Option<std::path::PathBuf>,
     transition_plays: Arc<Mutex<Vec<std::path::PathBuf>>>,
+    alert: Arc<Mutex<AlertRecord>>,
     format: Arc<Mutex<studio_core::format::OutputFormat>>,
     /// Filtre d'image de la webcam : `None` tant qu'aucune valeur non neutre n'est venue, ensuite toujours posé.
     webcam_filter: Arc<Mutex<Option<studio_core::webcam_image::WebcamImage>>>,
@@ -47,6 +48,18 @@ pub struct FakeEngine {
     chat: Arc<Mutex<ChatRecord>>,
     chat_emotes: Vec<crate::chat_layer::ChatEmoteSlot>,
     output_frames: Arc<Mutex<Option<(u64, u64)>>>,
+}
+
+/// Ce que le moteur factice a reçu pour l'alerte de sub (tests).
+#[derive(Debug, Default, Clone)]
+pub struct AlertRecord {
+    pub layout: Option<(studio_core::alert::Grid, studio_core::alert::GridRect)>,
+    /// Vidéos lancées, dans l'ordre.
+    pub plays: Vec<std::path::PathBuf>,
+    /// Images du pseudo posées (`Some`) ou retirées (`None`), dans l'ordre.
+    pub names: Vec<Option<std::path::PathBuf>>,
+    /// Le moteur refuse de lancer la vidéo (fichier illisible, aucune scène construite).
+    pub refuse: bool,
 }
 
 /// Ce que le moteur factice a appliqué pour le tchat à l'antenne (tests).
@@ -78,7 +91,7 @@ const FAKE_STATS: EngineStats = EngineStats {
 impl FakeEngine {
     /// Moteur avec webcam disponible.
     pub fn new() -> Self {
-        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, native_rect: None, mic_choice: None, voice_choice: None, voice_volume: 1.0, muted: [false; 4], music_volume: 1.0, music_on_air: false, music_dir: None, transition_plays: Arc::new(Mutex::new(Vec::new())), format: Arc::default(), webcam_filter: Arc::default(), webcam_images: Arc::default(), camera: Default::default(), shared: Default::default(), countdowns: Vec::new(), countdown_start: None, texts: Arc::default(), fonts: Arc::default(), chat_layer: ChatLayer::new(), chat: Arc::default(), chat_emotes: Vec::new(), output_frames: Arc::default() }
+        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, native_rect: None, mic_choice: None, voice_choice: None, voice_volume: 1.0, muted: [false; 4], music_volume: 1.0, music_on_air: false, music_dir: None, transition_plays: Arc::new(Mutex::new(Vec::new())), alert: Arc::default(), format: Arc::default(), webcam_filter: Arc::default(), webcam_images: Arc::default(), camera: Default::default(), shared: Default::default(), countdowns: Vec::new(), countdown_start: None, texts: Arc::default(), fonts: Arc::default(), chat_layer: ChatLayer::new(), chat: Arc::default(), chat_emotes: Vec::new(), output_frames: Arc::default() }
     }
 
     /// Moteur dont la scène à l'antenne signale ces problèmes de sources.
@@ -159,6 +172,11 @@ impl FakeEngine {
 
     pub fn webcam_images_handle(&self) -> Arc<Mutex<Vec<studio_core::webcam_image::WebcamImage>>> {
         self.webcam_images.clone()
+    }
+
+    /// Journal de l'alerte de sub : géométrie reçue, vidéos lancées, images du pseudo posées (`Some`) ou retirées (`None`).
+    pub fn alert_handle(&self) -> Arc<Mutex<AlertRecord>> {
+        self.alert.clone()
     }
 
     pub fn transition_plays_handle(&self) -> Arc<Mutex<Vec<std::path::PathBuf>>> {
@@ -363,6 +381,23 @@ impl StreamEngine for FakeEngine {
 
     fn music_level(&mut self) -> Option<f32> {
         self.music_on_air.then(|| if self.muted[2] { 0.0 } else { 0.4 })
+    }
+
+    fn set_alert_layout(&mut self, grid: studio_core::alert::Grid, rect: studio_core::alert::GridRect) {
+        self.alert.lock().unwrap().layout = Some((grid, rect));
+    }
+
+    fn play_alert(&mut self, video: &std::path::Path) -> bool {
+        let mut a = self.alert.lock().unwrap();
+        if a.refuse {
+            return false;
+        }
+        a.plays.push(video.to_path_buf());
+        true
+    }
+
+    fn set_alert_name(&mut self, image: Option<std::path::PathBuf>) {
+        self.alert.lock().unwrap().names.push(image);
     }
 
     fn play_transition(&mut self, video: &std::path::Path) -> bool {

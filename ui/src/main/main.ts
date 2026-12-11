@@ -1,4 +1,4 @@
-import { DEFAULT_CHAT_LAYER, errorCode, errorMessage, selectApi, toError, type Api, type Channel, type ChatLayer, type Config, type WebcamImage, type ResultFrame, type Scene, type SceneItem, type StatsSnapshot, type Status, type ThemeInfo, type UpdateInfo } from './api';
+import { DEFAULT_CHAT_LAYER, errorCode, errorMessage, selectApi, toError, type Api, type Channel, type ChatLayer, type SubAlert, type Config, type WebcamImage, type ResultFrame, type Scene, type SceneItem, type StatsSnapshot, type Status, type ThemeInfo, type UpdateInfo } from './api';
 import { formatCountdown, formatDuration, minutesFromSeconds, secondsFromMinutes, DEFAULT_MINUTES } from './clock';
 import { ArmedConfirm } from './confirm';
 import { HANDLES, SNAP_PX, moveRect, resizeRect, snapMove, snapResize, type Handle, type Rect } from './geometry';
@@ -71,6 +71,8 @@ function main(): void {
   let statusKnown = false;
   // Tchat à l'antenne : état commun à toutes les scènes (boîte dans le Plan, rang dans les calques).
   let chat: ChatLayer = { ...DEFAULT_CHAT_LAYER };
+  /** Alerte de sub : interrupteur (actif par défaut) et présence de l'alerte livrée. */
+  let subAlert: SubAlert = { enabled: true, available: true };
   let chatSelected = false;
   const TRANSITIONS: { id: string | null; name: string }[] = [
     { id: null, name: 'Aucune' },
@@ -242,6 +244,8 @@ function main(): void {
     ['path', { d: 'M12 10v4.2l2.6 1.6M9.5 3h5' }],
   ];
   const TCHAT: Forme[] = [['path', { d: 'M3.5 5h17v11.5H10.5L6 20.5v-4H3.5z' }]];
+  /** Une cloche : l'alerte de sub. */
+  const ALERTE: Forme[] = [['path', { d: 'M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z' }], ['path', { d: 'M10 20.5a2 2 0 0 0 4 0' }]];
   /** Pictogrammes du socle : ce que contient la scène (musique, compte à rebours) et le tchat tant qu'il est affiché. */
   function paintPictos(b: HTMLElement, scene: Scene): void {
     const box = b.querySelector<HTMLElement>('.scene-pictos');
@@ -753,6 +757,36 @@ function main(): void {
     return ancre;
   }
 
+  /** Pastille « Tester » de la ligne Alerte de sub : joue l'alerte avec un pseudo fictif. Inactive quand l'alerte est coupée. */
+  function pastilleTester(): HTMLElement {
+    const ancre = el('div', 'ancre ancre-pastille');
+    const b = el('button', 'btn pastille-bouton');
+    b.type = 'button';
+    b.dataset.variant = 'secondaire';
+    b.id = 'alerte-tester';
+    b.setAttribute('aria-label', "Tester l'alerte de sub");
+    if (!subAlert.enabled || !subAlert.available) b.setAttribute('aria-disabled', 'true');
+    b.append(el('span', 'calque-detail', 'Tester'));
+    b.addEventListener('click', () => {
+      if (!subAlert.enabled || !subAlert.available) return;
+      void api.testSubAlert().catch(showError);
+    });
+    ancre.append(b);
+    return ancre;
+  }
+
+  /** Interrupteur de la ligne Alerte de sub : enregistré aussitôt ; en cas d'échec, l'état précédent est rétabli. */
+  function basculerAlerte(): void {
+    const previous = subAlert;
+    subAlert = { ...subAlert, enabled: !subAlert.enabled };
+    renderCalques();
+    void api.setSubAlert(subAlert.enabled).catch((e: unknown) => {
+      subAlert = previous;
+      renderCalques();
+      showError(e);
+    });
+  }
+
   /** Cherche le calque de ce type dans la scène courante. */
   const indexDe = (type: SceneItem['kind']['type']): number => (currentScene(state)?.items ?? []).findIndex((it) => it.kind.type === type);
 
@@ -793,6 +827,19 @@ function main(): void {
       detail: 'toutes les scènes',
       interrupteur: commutateur({ on: chat.shown, libelle: 'Afficher le tchat', onBascule: basculerTchat }),
       masque: !chat.shown,
+    }));
+    // Alerte de sub : toujours là, sous Tchat, commune à toutes les scènes ; « Tester » la joue, l'interrupteur l'active.
+    calquesListe.append(ligne({
+      classe: 'calque-alerte',
+      cle: 'alerte',
+      icone: ALERTE,
+      nom: 'Alerte de sub',
+      libelle: subAlert.available ? 'Alerte de sub : toutes les scènes' : "Alerte de sub : non installée",
+      depliable: false,
+      bouton: false,
+      pastille: pastilleTester(),
+      interrupteur: commutateur({ on: subAlert.enabled, libelle: "Activer l'alerte de sub", inactif: !subAlert.available, onBascule: basculerAlerte }),
+      masque: !subAlert.enabled,
     }));
     // Musique : le fichier (ou « Aucune ») en pastille ; un interrupteur toujours là, inactif sans fichier.
     const mi = items.findIndex((it) => it.kind.type === 'Music');
@@ -3383,6 +3430,7 @@ function main(): void {
       let statusError: unknown = null;
       themes = await api.listThemes().catch(() => []);
       chat = await api.getChatLayer().catch(() => chat);
+      subAlert = await api.getSubAlert().catch(() => subAlert);
       paintChatButton();
       const [scenes, initial] = await Promise.all([
         api.listScenes(),

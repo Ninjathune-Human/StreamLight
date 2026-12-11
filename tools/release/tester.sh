@@ -15,12 +15,13 @@ cas oui ui/src/main/main.ts
 cas oui ui/package-lock.json
 cas oui themes/nocturne/theme.json
 cas oui transitions/tuiles/transition.webm
+cas oui alertes/sub/alerte.webm
 cas oui Cargo.lock
 cas oui Cargo.toml
 cas oui docs/notes.md crates/app/src/update.rs
 cas non docs/superpowers/specs/x.md
 cas non orchestrator/STATE.md orchestrator/criteria.md
-cas non tools/themes/generer.mjs tools/release/decider.sh
+cas non tools/themes/generer.mjs tools/release/decider.sh tools/alertes/generer.mjs
 cas non README.md index.html banner.png
 cas non .github/workflows/build.yml
 cas non ui/tests/main.spec.ts ui/tests/unit-main.spec.ts
