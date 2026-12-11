@@ -32,6 +32,8 @@ fn le_moteur_simule_peut_refuser_la_video() {
 #[test]
 fn les_couches_du_moteur_reel_sont_dans_l_ordre_contenu_tchat_pseudo_video_transition() {
     let src = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/obs.rs")).unwrap();
+    // Sous Windows, git peut livrer les fins de ligne en CRLF.
+    let src = src.replace("\r\n", "\n");
     let populate = &src[src.find("fn populate(").expect("populate")..];
     let populate = &populate[..populate.find("\n    }\n").expect("fin de populate")];
     let rang = |m: &str| populate.find(m).unwrap_or_else(|| panic!("{m} absent de populate"));
