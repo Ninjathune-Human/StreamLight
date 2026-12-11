@@ -132,8 +132,47 @@ impl AppCore {
             drop(book);
             self.save_profiles(&snapshot)?;
         }
-        self.push_profile().await;
+        // Réglages actuels de la chaîne : le nouveau profil les reprend. Sans réponse, il reste vide.
+        if self.prefill_from_channel().await {
+            *lock(&self.profile_status) = ProfileState::Idle;
+        } else {
+            self.push_profile().await;
+        }
         Ok(self.profiles_snapshot())
+    }
+
+    /// Remplit le profil actif (vide) avec titre, catégorie et tags de la chaîne ; faux si rien n'a pu être repris.
+    async fn prefill_from_channel(&self) -> bool {
+        let Ok(channel) = self.authed_raw(|t| t.get_channel()).await else { return false };
+        let title: String = channel.title.split_whitespace().collect::<Vec<_>>().join(" ");
+        if title.is_empty() || check_title(&title).is_err() {
+            return false;
+        }
+        let valid: Vec<String> = channel.tags.iter().filter(|t| studio_core::profiles::normalize_tag(t).is_ok()).cloned().collect();
+        let mut tags = normalize_tags(&valid).unwrap_or_default();
+        tags.truncate(studio_core::profiles::MAX_TAGS);
+        let category = if channel.game_id.trim().is_empty() || channel.game_name.trim().is_empty() {
+            None
+        } else {
+            // La lecture de la chaîne ne donne pas la jaquette : la recherche par nom la retrouve (sans elle, pastille neutre).
+            let art = match self.authed_raw(|t| t.search_categories(&channel.game_name)).await {
+                Ok(found) => found.into_iter().find(|c| c.id == channel.game_id).map(|c| c.box_art_url).unwrap_or_default(),
+                Err(_) => String::new(),
+            };
+            Some(Category { id: channel.game_id.clone(), name: channel.game_name.clone(), box_art_url: art })
+        };
+        self.edit_active(|p| {
+            p.title = title;
+            p.tags = tags;
+            p.category = category;
+            Ok(())
+        })
+        .is_ok()
+    }
+
+    /// Vrai quand le dernier envoi a échoué faute de réseau ou de droit : un nouvel essai a un sens.
+    pub(super) fn profile_send_pending(&self) -> bool {
+        matches!(&*lock(&self.profile_status), ProfileState::Failed { kind: "offline" | "relogin", .. })
     }
 
     /// Commande `select_profile { id }` : le profil devient actif et règle la chaîne tout de suite.
@@ -320,10 +359,19 @@ impl AppCore {
     pub fn spawn_profile_sender(self: &Arc<Self>) -> JoinHandle<()> {
         let weak: Weak<AppCore> = Arc::downgrade(self);
         let wake = self.profile_wake.clone();
+        let retry = self.settings.profile_retry_interval;
         tokio::spawn(async move {
             loop {
-                wake.notified().await;
+                // Réveil demandé (démarrage du direct, reconnexion) ou, après un échec faute de réseau, nouvel essai
+                // périodique : l'envoi repart tout seul au retour de Twitch. Un refus ou un droit manquant ne boucle pas.
+                let woken = tokio::select! {
+                    () = wake.notified() => true,
+                    () = tokio::time::sleep(retry) => false,
+                };
                 let Some(app) = weak.upgrade() else { break };
+                if !woken && !matches!(&*lock(&app.profile_status), ProfileState::Failed { kind: "offline", .. }) {
+                    continue;
+                }
                 app.push_profile().await;
             }
         })

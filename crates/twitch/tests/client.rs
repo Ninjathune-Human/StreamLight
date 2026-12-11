@@ -472,3 +472,52 @@ async fn les_modeles_d_adresse_de_jaquette_sont_remplis() {
     let found = client(server.uri()).search_categories("a").await.unwrap();
     assert_eq!(found[0].box_art_url, "https://static-cdn.jtvnw.net/ttv-boxart/1-52x72.jpg");
 }
+
+#[tokio::test]
+async fn get_channel_lit_titre_categorie_et_tags_de_la_chaine() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/helix/channels"))
+        .and(query_param("broadcaster_id", "B1"))
+        .and(header("Authorization", "Bearer tok"))
+        .and(header("Client-Id", "cid"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":[
+            {"broadcaster_id":"B1","title":"Raids du soir","game_id":"1234","game_name":"ARC Raiders","tags":["Français","FPS"],"broadcaster_login":"moncanal"}
+        ]})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let ch = client(server.uri()).get_channel().await.unwrap();
+    assert_eq!(ch.title, "Raids du soir");
+    assert_eq!(ch.game_id, "1234");
+    assert_eq!(ch.game_name, "ARC Raiders");
+    assert_eq!(ch.tags, vec!["Français".to_string(), "FPS".to_string()]);
+}
+
+#[tokio::test]
+async fn get_channel_sans_categorie_ni_tags_et_reponses_vides_ou_refusees() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/helix/channels"))
+        .and(query_param("broadcaster_id", "B1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":[{"title":"t","game_id":"","game_name":""}]})))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    let c = client(server.uri());
+    let ch = c.get_channel().await.unwrap();
+    assert_eq!((ch.title.as_str(), ch.game_id.as_str(), ch.tags.len()), ("t", "", 0));
+    Mock::given(method("GET"))
+        .and(path("/helix/channels"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":[]})))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    assert!(matches!(c.get_channel().await, Err(TwitchError::Other(_))));
+    Mock::given(method("GET"))
+        .and(path("/helix/channels"))
+        .respond_with(ResponseTemplate::new(401))
+        .mount(&server)
+        .await;
+    assert_eq!(c.get_channel().await, Err(TwitchError::Unauthorized));
+}

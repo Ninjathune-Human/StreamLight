@@ -58,6 +58,8 @@ pub struct AppSettings {
     /// Port d'écoute ; 0 laisse le système choisir (tests).
     pub chat_port: u16,
     pub viewer_poll_interval: Duration,
+    /// Délai entre deux nouveaux essais d'un envoi de profil resté sans réponse (Twitch injoignable).
+    pub profile_retry_interval: Duration,
     /// Un jeton qui expire dans moins que cette durée est renouvelé avant usage.
     pub token_margin: Duration,
     /// Dossiers des thèmes livrés (ressources de l'installateur), par ordre de préférence.
@@ -74,6 +76,7 @@ impl Default for AppSettings {
             chat_host: None,
             chat_port: DEFAULT_CHAT_PORT,
             viewer_poll_interval: DEFAULT_VIEWER_POLL,
+            profile_retry_interval: Duration::from_secs(30),
             token_margin: Duration::from_secs(300),
             builtin_theme_dirs: default_builtin_theme_dirs(),
             builtin_transition_dirs: default_builtin_dirs("transitions"),
@@ -1861,6 +1864,10 @@ impl AppCore {
         }
         *lock(&self.user_id) = Some(user.id.clone());
         self.twitch.set_session(&token.access_token, &user.id);
+        // Un profil resté sans envoi (reconnexion demandée, ou Twitch injoignable) repart avec le nouveau jeton.
+        if self.profile_send_pending() {
+            self.profile_wake.notify_one();
+        }
         Ok(())
     }
 

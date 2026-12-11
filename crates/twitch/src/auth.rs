@@ -19,6 +19,7 @@ pub const SCOPES: &[&str] = &[
     "channel:manage:moderators",
     "channel:read:stream_key",
     "channel:manage:broadcast",
+    "channel:read:subscriptions",
 ];
 
 /// Adresse de production du serveur d'authentification Twitch.

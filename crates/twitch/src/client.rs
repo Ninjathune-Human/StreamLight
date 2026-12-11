@@ -69,6 +69,15 @@ pub struct TwitchCategory {
     pub box_art_url: String,
 }
 
+/// Réglages actuels de la chaîne (`GET /helix/channels`) ; `game_id` et `game_name` vides sans catégorie.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TwitchChannel {
+    pub title: String,
+    pub game_id: String,
+    pub game_name: String,
+    pub tags: Vec<String>,
+}
+
 /// Actions de modération, d'envoi sur le tchat et lectures utiles à la diffusion.
 #[async_trait]
 pub trait TwitchApi: Send + Sync {
@@ -85,6 +94,10 @@ pub trait TwitchApi: Send + Sync {
     /// `game_id` vide : catégorie effacée. Un refus de Twitch (400) est `Other("HTTP 400 : …")`.
     async fn update_channel(&self, _title: &str, _game_id: &str, _tags: &[String]) -> Result<(), TwitchError> {
         Err(TwitchError::Other("réglage de la chaîne non pris en charge".to_string()))
+    }
+    /// Titre, catégorie et tags actuels de la chaîne (`GET /helix/channels`).
+    async fn get_channel(&self) -> Result<TwitchChannel, TwitchError> {
+        Err(TwitchError::Other("lecture de la chaîne non prise en charge".to_string()))
     }
     /// Catégories qui correspondent à la recherche, 8 au plus (`GET /helix/search/categories`).
     async fn search_categories(&self, _query: &str) -> Result<Vec<TwitchCategory>, TwitchError> {
@@ -362,6 +375,15 @@ impl TwitchApi for HttpTwitch {
         self.send(req).await.map(|_| ())
     }
 
+    async fn get_channel(&self) -> Result<TwitchChannel, TwitchError> {
+        let req = self.get("/helix/channels")?.query(&[("broadcaster_id", self.broadcaster_id().as_str())]);
+        let body = self.send(req).await?;
+        let parsed: ChannelsResponse = serde_json::from_str(&body)
+            .map_err(|_| TwitchError::Other("réponse de la chaîne illisible".to_string()))?;
+        let c = parsed.data.into_iter().next().ok_or_else(|| TwitchError::Other("réponse sans chaîne".to_string()))?;
+        Ok(TwitchChannel { title: c.title, game_id: c.game_id, game_name: c.game_name, tags: c.tags })
+    }
+
     async fn search_categories(&self, query: &str) -> Result<Vec<TwitchCategory>, TwitchError> {
         let q = query.trim();
         if q.is_empty() {
@@ -426,6 +448,23 @@ struct UserItem {
     login: String,
 }
 
+
+#[derive(Deserialize)]
+struct ChannelsResponse {
+    data: Vec<ChannelItem>,
+}
+
+#[derive(Deserialize)]
+struct ChannelItem {
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    game_id: String,
+    #[serde(default)]
+    game_name: String,
+    #[serde(default)]
+    tags: Vec<String>,
+}
 
 #[derive(Deserialize)]
 struct CategoriesResponse {

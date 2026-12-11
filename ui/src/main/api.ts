@@ -578,6 +578,8 @@ export interface MockOptions {
   importMode?: 'ok' | 'refus' | 'annule';
   /** Profils simulés au départ : `aucun` (défaut), `trois`, `long` (nom de 60 caractères, titre de 140, dix tags de 25) ou `actif-vide` (un profil sans titre). */
   profiles?: 'aucun' | 'trois' | 'long' | 'actif-vide';
+  /** La chaîne a déjà un titre, une catégorie et des tags : un nouveau profil les reprend (rien n'est renvoyé). */
+  channelPrefill?: boolean;
   /** Réponse de Twitch aux envois : `ok` (défaut), `hors` (injoignable), `refus` (tag refusé) ou `reconnexion` (jusqu'à la reconnexion). */
   profileSend?: 'ok' | 'hors' | 'refus' | 'reconnexion';
   /** Mise à jour simulée : `aucune` (défaut, recherche à la main : à jour), `disponible`, `jour` (même chose que `aucune`), `hors` (recherche impossible), `nouvelle` (rien au départ, la recherche à la main en trouve une), `echec` (installation refusée), `installee` (vient d'être installée). */
@@ -780,8 +782,12 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       let name = 'Nouveau profil';
       for (let n = 2; profileBook.some((p) => p.name === name); n += 1) name = `Nouveau profil ${n}`;
       profileId += 1;
-      profileBook.push({ id: `p${profileId}`, name, title: '', category: null, tags: [] });
+      profileBook.push({ id: `p${profileId}`, name, title: o.channelPrefill ? 'En direct sur la chaîne' : '', category: o.channelPrefill ? { ...MOCK_CATEGORIES[0]! } : null, tags: o.channelPrefill ? ['Français', 'FPS'] : [] });
       profileActive = `p${profileId}`;
+      if (o.channelPrefill) {
+        profileState = { state: 'idle' };
+        return profilesNow();
+      }
       return pushProfile();
     },
     async selectProfile(id) {
@@ -1192,6 +1198,7 @@ export function selectApi(): Api | null {
       voiceOutput: q.get('vocal') === 'oui' ? 'Casque pour téléphone (2- JBL Quantum 600 Chat)' : undefined,
       chatShown: q.get('tchat') === '1',
       profiles: ((m) => (['trois', 'long', 'actif-vide'].includes(m ?? '') ? m : 'aucun') as MockOptions['profiles'])(q.get('profils')),
+      channelPrefill: q.get('chaine') === 'oui',
       profileSend: ((m) => (['hors', 'refus', 'reconnexion'].includes(m ?? '') ? m : 'ok') as MockOptions['profileSend'])(q.get('envoi')),
       updateMode: ((m) => (['aucune', 'disponible', 'jour', 'hors', 'nouvelle', 'echec', 'installee'].includes(m ?? '') ? m : undefined) as MockOptions['updateMode'])(q.get('maj')),
       importMode: q.get('import') === 'refus' ? 'refus' : q.get('import') === 'annule' ? 'annule' : 'ok',

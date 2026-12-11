@@ -6119,6 +6119,7 @@ test('profils : la ligne d\'état dit pourquoi l\'envoi a échoué, en clair', a
   await titreProfil(page).press('Enter');
   await expect(etatProfil(page)).toContainText('Non envoyé : tag refusé par Twitch');
   if (test.info().project.name === 'main-desktop') {
+    await page.waitForTimeout(400);
     await page.screenshot({ path: `${shots}/pc-profils-erreur.png`, clip: await clipPanneau(page) });
   }
 });
@@ -6261,6 +6262,7 @@ test('profils : captures du panneau (repos, menu d\'actions, recherche de catég
   for (const [nom, largeur, hauteur] of [['pc', 1440, 900], ['iphone', 390, 844]] as const) {
     await page.setViewportSize({ width: largeur, height: hauteur });
     await ouvrirProfils(page);
+    await page.waitForTimeout(400); // fin de la rotation de l'encoche
     await page.screenshot({ path: `${shots}/${nom}-profils-repos.png` });
     await page.getByRole('button', { name: 'Options du profil' }).click();
     await page.screenshot({ path: `${shots}/${nom}-profils-actions.png`, clip: await clipPanneau(page) });
@@ -6276,8 +6278,56 @@ test('profils : captures du panneau (repos, menu d\'actions, recherche de catég
   await titreProfil(page).fill('Autre titre');
   await titreProfil(page).press('Enter');
   await expect(etatProfil(page)).toContainText('Non envoyé');
+  await page.waitForTimeout(400);
   await page.screenshot({ path: `${shots}/iphone-profils-erreur.png`, clip: await clipPanneau(page) });
   await open(page);
   await pastilleTwitch(page).click();
+  await page.waitForTimeout(400);
   await page.screenshot({ path: `${shots}/iphone-profils-sans-profil.png`, clip: await clipPanneau(page) });
+});
+
+test('profils : un nouveau profil reprend les réglages actuels de la chaîne, sans rien renvoyer', async ({ page }) => {
+  await ouvrirProfils(page, '?profils=trois&chaine=oui');
+  await page.locator('#pf-nouveau').click();
+  await page.getByRole('textbox', { name: 'Nom du profil' }).press('Enter');
+  await expect(pastilleTwitch(page)).toHaveText('Nouveau profil');
+  await expect(titreProfil(page)).toHaveValue('En direct sur la chaîne');
+  await expect(page.locator('#pf-cat-nom')).toHaveText('ARC Raiders');
+  await expect(tagsProfil(page)).toHaveText(['Français', 'FPS']);
+  await expect(etatProfil(page)).toHaveText('');
+  expect((await calls(page, 'set_profile_title')).length).toBe(0);
+});
+
+test('profils : la pastille de la ligne d\'état est sur la première ligne du texte, les lignes suivantes dans la colonne du texte', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await ouvrirProfils(page, '?profils=trois&envoi=refus');
+  await titreProfil(page).fill('Autre');
+  await titreProfil(page).press('Enter');
+  await expect(etatProfil(page)).toContainText('Non envoyé : tag refusé');
+  const m = await page.evaluate(() => {
+    const point = document.querySelector<HTMLElement>('#pf-etat > .pastille')!.getBoundingClientRect();
+    const texte = document.getElementById('pf-etat-texte')!;
+    const r = document.createRange();
+    r.selectNodeContents(texte);
+    const lignes = [...r.getClientRects()];
+    const t = texte.getBoundingClientRect();
+    return { point: { top: point.top, bottom: point.bottom, right: point.right }, premiere: { top: lignes[0]!.top, bottom: lignes[0]!.bottom }, nb: new Set(lignes.map((l) => Math.round(l.top))).size, texteGauche: t.left };
+  });
+  expect(m.nb, 'le message tient sur deux lignes').toBeGreaterThanOrEqual(2);
+  expect(m.point.top).toBeGreaterThanOrEqual(m.premiere.top - 0.5);
+  expect(m.point.bottom).toBeLessThanOrEqual(m.premiere.bottom + 0.5);
+  expect(m.texteGauche).toBeGreaterThanOrEqual(m.point.right + 4);
+  // « Envoi… » et « Envoyé » suivent la même règle : la pastille ne passe jamais sous le texte.
+  await open(page, '?profils=trois');
+  await pastilleTwitch(page).click();
+  await titreProfil(page).fill('Autre bis');
+  await titreProfil(page).press('Enter');
+  await expect(etatProfil(page)).toHaveText(/^Envoyé à Twitch/);
+  const meme = await page.evaluate(() => {
+    const point = document.querySelector<HTMLElement>('#pf-etat > .pastille')!.getBoundingClientRect();
+    const t = document.getElementById('pf-etat-texte')!.getBoundingClientRect();
+    return { point: point.top + point.height / 2, centre: t.top + t.height / 2, droite: point.right, gauche: t.left };
+  });
+  expect(Math.abs(meme.point - meme.centre)).toBeLessThanOrEqual(1.5);
+  expect(meme.gauche).toBeGreaterThanOrEqual(meme.droite + 4);
 });
