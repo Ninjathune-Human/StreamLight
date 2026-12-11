@@ -212,6 +212,36 @@ fn close_preview_window_sans_fenetre_ne_fait_rien() {
 }
 
 #[test]
+fn les_commandes_de_profils_ont_leurs_cles_camel_case() {
+    let (_app, w) = window(true);
+    let l = invoke(&w, "list_profiles", json!({})).unwrap();
+    assert_eq!(l["profiles"], json!([]), "{l}");
+    assert!(l.get("active").is_some() && l["status"]["state"] == json!("idle"), "{l}");
+    let c = invoke(&w, "create_profile", json!({})).unwrap();
+    let id = c["active"].as_str().expect("profil actif").to_string();
+    assert_eq!(c["profiles"][0]["name"], json!("Nouveau profil"), "{c}");
+    assert!(c["profiles"][0].get("category").is_some() && c["profiles"][0].get("tags").is_some(), "{c}");
+    // Sans jeton ni réseau : l'envoi dit pourquoi, il ne plante pas.
+    assert_eq!(c["status"]["state"], json!("failed"), "{c}");
+    let t = invoke(&w, "set_profile_title", json!({ "title": "ARC Raiders" })).unwrap();
+    assert_eq!(t["profiles"][0]["title"], json!("ARC Raiders"), "{t}");
+    let g = invoke(&w, "set_profile_category", json!({ "category": { "id": "1", "name": "ARC Raiders", "boxArtUrl": "https://static-cdn.jtvnw.net/ttv-boxart/1-52x72.jpg" } })).unwrap();
+    assert_eq!(g["profiles"][0]["category"]["boxArtUrl"], json!("https://static-cdn.jtvnw.net/ttv-boxart/1-52x72.jpg"), "{g}");
+    let k = invoke(&w, "set_profile_tags", json!({ "tags": ["FPS", "Coop"] })).unwrap();
+    assert_eq!(k["profiles"][0]["tags"], json!(["FPS", "Coop"]), "{k}");
+    invoke(&w, "rename_profile", json!({ "id": id, "name": "ARC" })).unwrap();
+    let d = invoke(&w, "duplicate_profile", json!({ "id": id })).unwrap();
+    assert_eq!(d["profiles"].as_array().unwrap().len(), 2, "{d}");
+    invoke(&w, "select_profile", json!({ "id": id })).unwrap();
+    assert!(invoke(&w, "send_profile", json!({})).unwrap().get("status").is_some());
+    assert_eq!(invoke(&w, "search_categories", json!({ "query": "  " })).unwrap(), json!([]));
+    assert_eq!(invoke(&w, "get_box_art", json!({ "url": "https://exemple.org/x.jpg" })).unwrap(), json!(null));
+    let x = invoke(&w, "delete_profile", json!({ "id": id })).unwrap();
+    assert_eq!(x["active"], json!(null), "{x}");
+    assert!(invoke(&w, "delete_profile", json!({ "id": "zzz" })).is_err());
+}
+
+#[test]
 fn la_sortie_vocal_a_ses_commandes_et_ses_cles_camel_case() {
     let (_app, w) = window(true);
     let l = invoke(&w, "list_voice_outputs", json!({})).unwrap();

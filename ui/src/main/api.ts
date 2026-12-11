@@ -221,6 +221,38 @@ export interface WebcamImage {
   warmth: number;
 }
 
+/** Catégorie Twitch d'un profil ; `boxArtUrl` est l'adresse de la jaquette (vide : aucune). */
+export interface Category {
+  id: string;
+  name: string;
+  boxArtUrl: string;
+}
+
+/** Profil de stream : titre (140 au plus), catégorie et tags (10 au plus, 25 caractères chacun). */
+export interface Profile {
+  id: string;
+  name: string;
+  title: string;
+  category: Category | null;
+  tags: string[];
+}
+
+/** État du dernier envoi à Twitch ; `kind` : `title`, `refused`, `offline`, `relogin` ou `other`. */
+export interface ProfileStatus {
+  state: 'idle' | 'sending' | 'sent' | 'failed';
+  /** Secondes Unix de l'envoi réussi. */
+  at?: number;
+  kind?: 'title' | 'refused' | 'offline' | 'relogin' | 'other';
+  message?: string;
+}
+
+/** Réponse des commandes de profils. */
+export interface Profiles {
+  active: string | null;
+  profiles: Profile[];
+  status: ProfileStatus;
+}
+
 /** Flux d'autorisation par code d'appareil de Twitch (aucun secret dans l'interface). */
 export interface DeviceCode {
   userCode: string;
@@ -249,6 +281,30 @@ export interface Api {
   startStream(): Promise<void>;
   /** Commande `stop_stream` */
   stopStream(): Promise<void>;
+  /** Commande `list_profiles` -> Profiles */
+  listProfiles(): Promise<Profiles>;
+  /** Commande `create_profile` : « Nouveau profil », vide, actif ; rien n'est envoyé tant que le titre est vide. */
+  createProfile(): Promise<Profiles>;
+  /** Commande `select_profile { id }` : appelle le profil (il devient actif, puis part chez Twitch). */
+  selectProfile(id: string): Promise<Profiles>;
+  /** Commande `rename_profile { id, name }` (erreurs `nom_invalide`, `nom_pris`). */
+  renameProfile(id: string, name: string): Promise<Profiles>;
+  /** Commande `duplicate_profile { id }` : « <nom> copie », non active. */
+  duplicateProfile(id: string): Promise<Profiles>;
+  /** Commande `delete_profile { id }` : sans profil actif ensuite si c'était lui ; Twitch n'est pas modifié. */
+  deleteProfile(id: string): Promise<Profiles>;
+  /** Commande `set_profile_title { title }` : enregistre dans le profil actif puis envoie (erreur `titre_invalide`). */
+  setProfileTitle(title: string): Promise<Profiles>;
+  /** Commande `set_profile_category { category }` : enregistre dans le profil actif puis envoie. */
+  setProfileCategory(category: Category): Promise<Profiles>;
+  /** Commande `set_profile_tags { tags }` : enregistre dans le profil actif puis envoie (erreur `tags_invalides`). */
+  setProfileTags(tags: string[]): Promise<Profiles>;
+  /** Commande `send_profile` : renvoie le profil actif à Twitch (après une reconnexion). */
+  sendProfile(): Promise<Profiles>;
+  /** Commande `search_categories { query }` : huit catégories au plus (erreur `reconnexion_requise`). */
+  searchCategories(query: string): Promise<Category[]>;
+  /** Commande `get_box_art { url }` : la jaquette en adresse `data:`, ou `null` (adresse refusée, réseau). */
+  getBoxArt(url: string): Promise<string | null>;
   /** Commande `get_stats` -> StatsSnapshot */
   getStats(): Promise<StatsSnapshot>;
   /** Commande `get_status` -> Status */
@@ -386,6 +442,18 @@ export function tauriApi(tauri: TauriGlobal): Api {
     setOutputFormat: (format) => call('set_output_format', { format }),
     setWebcamImage: (brightness, contrast, warmth) => call('set_webcam_image', { brightness, contrast, warmth }),
     setWebcam: (name) => call('set_webcam', { name }),
+    listProfiles: () => call('list_profiles'),
+    createProfile: () => call('create_profile'),
+    selectProfile: (id) => call('select_profile', { id }),
+    renameProfile: (id, name) => call('rename_profile', { id, name }),
+    duplicateProfile: (id) => call('duplicate_profile', { id }),
+    deleteProfile: (id) => call('delete_profile', { id }),
+    setProfileTitle: (title) => call('set_profile_title', { title }),
+    setProfileCategory: (category) => call('set_profile_category', { category }),
+    setProfileTags: (tags) => call('set_profile_tags', { tags }),
+    sendProfile: () => call('send_profile'),
+    searchCategories: (query) => call('search_categories', { query }),
+    getBoxArt: (url) => call('get_box_art', { url }),
     listVoiceOutputs: () => call('list_voice_outputs'),
     setVoiceOutput: (name) => call('set_voice_output', { name }),
     listMicrophones: () => call('list_microphones'),
@@ -508,6 +576,10 @@ export interface MockOptions {
   chatShown?: boolean;
   /** Import de fond simulé : `ok` (défaut), `refus` (message de refus) ou `annule` (dialogue annulé). */
   importMode?: 'ok' | 'refus' | 'annule';
+  /** Profils simulés au départ : `aucun` (défaut), `trois`, `long` (nom de 60 caractères, titre de 140, dix tags de 25) ou `actif-vide` (un profil sans titre). */
+  profiles?: 'aucun' | 'trois' | 'long' | 'actif-vide';
+  /** Réponse de Twitch aux envois : `ok` (défaut), `hors` (injoignable), `refus` (tag refusé) ou `reconnexion` (jusqu'à la reconnexion). */
+  profileSend?: 'ok' | 'hors' | 'refus' | 'reconnexion';
   /** Mise à jour simulée : `aucune` (défaut, recherche à la main : à jour), `disponible`, `jour` (même chose que `aucune`), `hors` (recherche impossible), `nouvelle` (rien au départ, la recherche à la main en trouve une), `echec` (installation refusée), `installee` (vient d'être installée). */
   updateMode?: 'aucune' | 'disponible' | 'jour' | 'hors' | 'nouvelle' | 'echec' | 'installee';
 }
@@ -592,6 +664,22 @@ function defaultScenes(): Scene[] {
   ];
 }
 
+const MOCK_CATEGORIES: Category[] = [
+  { id: '1', name: 'ARC Raiders', boxArtUrl: '' },
+  { id: '2', name: 'Just Chatting', boxArtUrl: '' },
+  { id: '3', name: 'World of Warcraft', boxArtUrl: '' },
+  { id: '4', name: 'World of Tanks', boxArtUrl: '' },
+  { id: '5', name: 'World of Warships', boxArtUrl: '' },
+  { id: '6', name: 'World War Z', boxArtUrl: '' },
+  { id: '7', name: 'Warframe', boxArtUrl: '' },
+  { id: '8', name: 'Wow Classic Era', boxArtUrl: '' },
+  { id: '9', name: 'World of Warcraft Classic', boxArtUrl: '' },
+  { id: '10', name: 'Worms W.M.D', boxArtUrl: '' },
+  { id: '11', name: 'Wobbly Life', boxArtUrl: '' },
+  { id: '12', name: 'Wolfenstein II', boxArtUrl: '' },
+  { id: '13', name: 'Wo Long: Fallen Dynasty', boxArtUrl: '' },
+];
+
 export function createMockApi(opts: MockOptions = {}): MockApi {
   const o = { webcamPresent: true, loggedIn: true, viewers: 42 as number | null, pollsBeforeDone: 2, currentScene: 'Démarrage' as string | null, latencyMs: 0, failFirstStatus: false, configured: true, ...opts };
   let config: Config = { clientId: o.configured ? 'abc123' : '', channelLogin: o.configured ? 'moncanal' : '', configured: o.configured, ...(o.configWarning ? { warning: o.configWarning } : {}) };
@@ -603,6 +691,40 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     const name = i === o.sceneCount ? 'Scène au nom très long '.repeat(3).slice(0, 60) : `Scène ${i}`;
     scenes.push({ id: `scene-${i}`, name, items: [{ kind: { type: 'Screen' }, transform: { x: 0, y: 0, w: 1, h: 1 } }] });
   }
+  // Profils de stream simulés : le livre, le profil actif et l'état du dernier envoi (jaquettes : aucune, le jeu de lettres tient lieu d'image).
+  let profileId = 0;
+  const profileBook: Profile[] = [];
+  const mk = (name: string, title: string, category: Category | null, tags: string[]): Profile => {
+    profileId += 1;
+    return { id: `p${profileId}`, name, title, category, tags };
+  };
+  if (o.profiles === 'trois' || o.profiles === 'actif-vide') {
+    profileBook.push(
+      mk('ARC Raiders', o.profiles === 'actif-vide' ? '' : 'ARC Raiders : raids du soir en trio, jour 12', MOCK_CATEGORIES[0]!, ['Français', 'FPS', 'Extraction', 'Coop']),
+      mk('WoW', 'Donjons de la saison', MOCK_CATEGORIES[2]!, ['Français', 'MMO']),
+      mk('Just Chatting', 'On discute', MOCK_CATEGORIES[1]!, ['Français']),
+    );
+  } else if (o.profiles === 'long') {
+    profileBook.push(
+      mk('Un profil au nom vraiment très long pour vérifier la coupure en fin'.slice(0, 60), 'T'.repeat(140), { id: '9', name: 'Une catégorie dont le nom est vraiment très long pour la coupure', boxArtUrl: '' }, Array.from({ length: 10 }, (_, i) => `${'Tag'.padEnd(24, 'x')}${i}`)),
+      mk('WoW', 'Donjons', MOCK_CATEGORIES[2]!, []),
+    );
+  }
+  let profileActive: string | null = profileBook.length > 0 ? profileBook[0]!.id : null;
+  let profileState: ProfileStatus = { state: 'idle' };
+  let reconnected = false;
+  const activeProfile = (): Profile | undefined => profileBook.find((p) => p.id === profileActive);
+  const profilesNow = (): Profiles => clone({ active: profileActive, profiles: profileBook, status: profileState });
+  const pushProfile = (): Profiles => {
+    const p = activeProfile();
+    if (!p) profileState = { state: 'idle' };
+    else if (p.title.trim() === '') profileState = { state: 'failed', kind: 'title', message: 'Titre requis' };
+    else if (o.profileSend === 'hors') profileState = { state: 'failed', kind: 'offline', message: 'Twitch injoignable.' };
+    else if (o.profileSend === 'refus') profileState = { state: 'failed', kind: 'refused', message: 'tag refusé par Twitch (le tag contient un mot interdit).' };
+    else if (o.profileSend === 'reconnexion' && !reconnected) profileState = { state: 'failed', kind: 'relogin', message: "Reconnexion requise : l'autorisation de régler la chaîne manque." };
+    else profileState = { state: 'sent', at: Math.floor(Date.now() / 1000) };
+    return profilesNow();
+  };
   const volumes: Record<Channel, number> = { Mic: 0.8, Desktop: 0.6, Music: 1, Voice: 0.7 };
   let streaming = false;
   let startedAt = 0;
@@ -647,6 +769,99 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     },
     setLevels: (l) => {
       mockLevels = { music: 0.4, voice: 0.3, voiceAvailable: true, ...l };
+    },
+    async listProfiles() {
+      log('list_profiles');
+      return profilesNow();
+    },
+    async createProfile() {
+      log('create_profile');
+      await wait();
+      let name = 'Nouveau profil';
+      for (let n = 2; profileBook.some((p) => p.name === name); n += 1) name = `Nouveau profil ${n}`;
+      profileId += 1;
+      profileBook.push({ id: `p${profileId}`, name, title: '', category: null, tags: [] });
+      profileActive = `p${profileId}`;
+      return pushProfile();
+    },
+    async selectProfile(id) {
+      log('select_profile', { id });
+      await wait();
+      if (!profileBook.some((p) => p.id === id)) throw new ApiError('Profil inconnu.', 'profil_inconnu');
+      profileActive = id;
+      return pushProfile();
+    },
+    async renameProfile(id, name) {
+      log('rename_profile', { id, name });
+      const p = profileBook.find((x) => x.id === id);
+      if (!p) throw new ApiError('Profil inconnu.', 'profil_inconnu');
+      const nom = name.trim();
+      if (nom === '' || [...nom].length > 60) throw new ApiError('Le nom du profil doit faire de 1 à 60 caractères.', 'nom_invalide');
+      if (profileBook.some((x) => x.id !== id && x.name.toLowerCase() === nom.toLowerCase())) throw new ApiError(`Un profil s'appelle déjà « ${nom} ».`, 'nom_pris');
+      p.name = nom;
+      return profilesNow();
+    },
+    async duplicateProfile(id) {
+      log('duplicate_profile', { id });
+      const p = profileBook.find((x) => x.id === id);
+      if (!p) throw new ApiError('Profil inconnu.', 'profil_inconnu');
+      let name = `${p.name} copie`;
+      for (let n = 2; profileBook.some((x) => x.name === name); n += 1) name = `${p.name} copie ${n}`;
+      profileId += 1;
+      profileBook.splice(profileBook.indexOf(p) + 1, 0, { ...clone(p), id: `p${profileId}`, name });
+      return profilesNow();
+    },
+    async deleteProfile(id) {
+      log('delete_profile', { id });
+      const i = profileBook.findIndex((x) => x.id === id);
+      if (i < 0) throw new ApiError('Profil inconnu.', 'profil_inconnu');
+      profileBook.splice(i, 1);
+      if (profileActive === id) profileActive = null;
+      return profilesNow();
+    },
+    async setProfileTitle(title) {
+      log('set_profile_title', { title });
+      const p = activeProfile();
+      if (!p) throw new ApiError("Aucun profil n'est actif.", 'aucun_profil');
+      const t = title.replace(/[\r\n]+/g, ' ').trim();
+      if ([...t].length > 140) throw new ApiError('Le titre dépasse 140 caractères.', 'titre_invalide');
+      p.title = t;
+      await wait();
+      return pushProfile();
+    },
+    async setProfileCategory(category) {
+      log('set_profile_category', { category });
+      const p = activeProfile();
+      if (!p) throw new ApiError("Aucun profil n'est actif.", 'aucun_profil');
+      p.category = clone(category);
+      await wait();
+      return pushProfile();
+    },
+    async setProfileTags(tags) {
+      log('set_profile_tags', { tags });
+      const p = activeProfile();
+      if (!p) throw new ApiError("Aucun profil n'est actif.", 'aucun_profil');
+      if (tags.length > 10 || tags.some((t) => [...t].length > 25 || !/^[\p{L}\p{N}]+$/u.test(t))) throw new ApiError('Tags invalides.', 'tags_invalides');
+      p.tags = [...tags];
+      await wait();
+      return pushProfile();
+    },
+    async sendProfile() {
+      log('send_profile');
+      await wait();
+      return pushProfile();
+    },
+    async searchCategories(query) {
+      log('search_categories', { query });
+      await wait();
+      if (o.profileSend === 'reconnexion' && !reconnected) throw new ApiError('Reconnexion à Twitch requise pour chercher une catégorie.', 'reconnexion_requise');
+      const q = query.trim().toLowerCase();
+      if (q === '') return [];
+      return MOCK_CATEGORIES.filter((c) => c.name.toLowerCase().includes(q)).slice(0, 8).map((c) => ({ ...c }));
+    },
+    async getBoxArt(url) {
+      log('get_box_art', { url });
+      return null;
     },
     async listVoiceOutputs() {
       log('list_voice_outputs');
@@ -911,6 +1126,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       polls += 1;
       if (polls >= o.pollsBeforeDone) {
         loggedIn = true;
+        reconnected = true;
         return { state: 'done' };
       }
       return { state: 'pending' };
@@ -975,6 +1191,8 @@ export function selectApi(): Api | null {
       musicFiles: q.get('musiques') === 'aucune' ? [] : undefined,
       voiceOutput: q.get('vocal') === 'oui' ? 'Casque pour téléphone (2- JBL Quantum 600 Chat)' : undefined,
       chatShown: q.get('tchat') === '1',
+      profiles: ((m) => (['trois', 'long', 'actif-vide'].includes(m ?? '') ? m : 'aucun') as MockOptions['profiles'])(q.get('profils')),
+      profileSend: ((m) => (['hors', 'refus', 'reconnexion'].includes(m ?? '') ? m : 'ok') as MockOptions['profileSend'])(q.get('envoi')),
       updateMode: ((m) => (['aucune', 'disponible', 'jour', 'hors', 'nouvelle', 'echec', 'installee'].includes(m ?? '') ? m : undefined) as MockOptions['updateMode'])(q.get('maj')),
       importMode: q.get('import') === 'refus' ? 'refus' : q.get('import') === 'annule' ? 'annule' : 'ok',
       pairingError: q.get('ipad') === 'erreur' ? 'Connexion à Twitch nécessaire : connectez-vous d\'abord.' : undefined,

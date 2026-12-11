@@ -1,0 +1,367 @@
+//! Profils de stream Twitch : commandes, enregistrement dans `profils.json` et envoi à Twitch.
+//!
+//! Chaque modification du profil actif est enregistrée aussitôt, puis envoyée à Twitch (`PATCH /helix/channels`).
+//! Un échec d'envoi n'annule jamais l'enregistrement et ne bloque jamais le démarrage du direct. Aucun message
+//! ne reprend le corps d'une réponse de Twitch tel quel : seule sa raison est lue, jamais un jeton.
+
+use studio_core::profiles::{
+    check_title, normalize_tags, valid_profile_name, Category, Profile, ProfileBook, ProfileError, MAX_TITLE,
+};
+
+use super::*;
+
+/// Nombre maximal de profils.
+const MAX_PROFILES: usize = 50;
+
+/// État du dernier envoi (jamais enregistré).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(super) enum ProfileState {
+    #[default]
+    Idle,
+    Sending,
+    Sent(u64),
+    Failed { kind: &'static str, message: String },
+}
+
+fn profile_dto(p: &Profile) -> ProfileDto {
+    ProfileDto {
+        id: p.id.clone(),
+        name: p.name.clone(),
+        title: p.title.clone(),
+        category: p.category.as_ref().map(|c| CategoryDto { id: c.id.clone(), name: c.name.clone(), box_art_url: c.box_art_url.clone() }),
+        tags: p.tags.clone(),
+    }
+}
+
+fn unknown() -> CommandError {
+    CommandError::new("profil_inconnu", "Ce profil n'existe pas.")
+}
+
+fn no_active() -> CommandError {
+    CommandError::new("aucun_profil", "Aucun profil n'est actif : choisissez ou créez un profil.")
+}
+
+fn save_failed() -> CommandError {
+    CommandError::new("enregistrement", "Le profil n'a pas pu être enregistré sur le disque.")
+}
+
+/// Cause en clair d'un échec d'envoi : (genre, message).
+fn failure(e: &TwitchError) -> (&'static str, String) {
+    match e {
+        TwitchError::Unauthorized => ("relogin", "Reconnexion requise : l'autorisation de régler la chaîne manque.".to_string()),
+        TwitchError::RateLimited { retry_after_secs } => {
+            ("other", format!("Twitch limite les requêtes, réessayez dans {retry_after_secs} s."))
+        }
+        TwitchError::Other(m) if m.starts_with("réseau") => ("offline", "Twitch injoignable.".to_string()),
+        TwitchError::Other(m) if m.starts_with("HTTP 400") => ("refused", refusal(m)),
+        TwitchError::Other(_) => ("other", "Twitch a renvoyé une erreur.".to_string()),
+    }
+}
+
+/// Raison d'un refus 400, lue dans le champ `message` du corps JSON ; tout autre contenu est ignoré.
+fn refusal(m: &str) -> String {
+    let reason = m
+        .split_once(" : ")
+        .and_then(|(_, body)| serde_json::from_str::<serde_json::Value>(body).ok())
+        .and_then(|v| v.get("message").and_then(|s| s.as_str()).map(str::to_string));
+    match reason {
+        Some(r) => {
+            let short: String = r.chars().take(100).collect();
+            let low = r.to_lowercase();
+            if low.contains("tag") {
+                format!("tag refusé par Twitch ({short}).")
+            } else if low.contains("title") {
+                format!("titre refusé par Twitch ({short}).")
+            } else {
+                format!("demande refusée par Twitch ({short}).")
+            }
+        }
+        None => "demande refusée par Twitch.".to_string(),
+    }
+}
+
+impl AppCore {
+    fn profiles_snapshot(&self) -> ProfilesDto {
+        let book = lock(&self.profiles);
+        let status = match &*lock(&self.profile_status) {
+            ProfileState::Idle => ProfileStatusDto { state: "idle".into(), at: None, kind: None, message: None },
+            ProfileState::Sending => ProfileStatusDto { state: "sending".into(), at: None, kind: None, message: None },
+            ProfileState::Sent(at) => ProfileStatusDto { state: "sent".into(), at: Some(*at), kind: None, message: None },
+            ProfileState::Failed { kind, message } => {
+                ProfileStatusDto { state: "failed".into(), at: None, kind: Some((*kind).to_string()), message: Some(message.clone()) }
+            }
+        };
+        ProfilesDto { active: book.active.clone(), profiles: book.profiles.iter().map(profile_dto).collect(), status }
+    }
+
+    /// Commande `list_profiles`.
+    pub fn list_profiles(&self) -> ProfilesDto {
+        self.profiles_snapshot()
+    }
+
+    fn save_profiles(&self, book: &ProfileBook) -> Result<(), CommandError> {
+        book.save(&self.profiles_path).map_err(|e| {
+            studio_engine::diag::warn(&format!("profils : enregistrement impossible ({e})"));
+            save_failed()
+        })
+    }
+
+    /// Modifie le profil actif sous le verrou, puis l'enregistre.
+    fn edit_active(&self, f: impl FnOnce(&mut Profile) -> Result<(), CommandError>) -> Result<(), CommandError> {
+        let mut book = lock(&self.profiles);
+        let id = book.active.clone().ok_or_else(no_active)?;
+        let profile = book.profiles.iter_mut().find(|p| p.id == id).ok_or_else(no_active)?;
+        f(profile)?;
+        let snapshot = book.clone();
+        drop(book);
+        self.save_profiles(&snapshot)
+    }
+
+    /// Commande `create_profile` : « Nouveau profil », actif tout de suite. Rien n'est envoyé tant que le titre est vide.
+    pub async fn create_profile(&self) -> Result<ProfilesDto, CommandError> {
+        {
+            let mut book = lock(&self.profiles);
+            if book.profiles.len() >= MAX_PROFILES {
+                return Err(CommandError::new("trop_de_profils", "Cinquante profils au plus."));
+            }
+            let id = book.new_id();
+            let name = book.unique_name("Nouveau profil");
+            book.profiles.push(Profile { id: id.clone(), name, title: String::new(), category: None, tags: Vec::new() });
+            book.active = Some(id);
+            let snapshot = book.clone();
+            drop(book);
+            self.save_profiles(&snapshot)?;
+        }
+        self.push_profile().await;
+        Ok(self.profiles_snapshot())
+    }
+
+    /// Commande `select_profile { id }` : le profil devient actif et règle la chaîne tout de suite.
+    pub async fn select_profile(&self, id: &str) -> Result<ProfilesDto, CommandError> {
+        {
+            let mut book = lock(&self.profiles);
+            if book.find(id).is_none() {
+                return Err(unknown());
+            }
+            book.active = Some(id.to_string());
+            let snapshot = book.clone();
+            drop(book);
+            self.save_profiles(&snapshot)?;
+        }
+        self.push_profile().await;
+        Ok(self.profiles_snapshot())
+    }
+
+    /// Commande `rename_profile { id, name }`.
+    pub async fn rename_profile(&self, id: &str, name: &str) -> Result<ProfilesDto, CommandError> {
+        let mut book = lock(&self.profiles);
+        if book.find(id).is_none() {
+            return Err(unknown());
+        }
+        if !valid_profile_name(name) {
+            return Err(CommandError::new("nom_invalide", "Le nom d'un profil fait entre 1 et 60 caractères."));
+        }
+        if book.name_taken(name, Some(id)) {
+            return Err(CommandError::new("nom_pris", "Un autre profil porte déjà ce nom."));
+        }
+        if let Some(p) = book.profiles.iter_mut().find(|p| p.id == id) {
+            p.name = name.trim().to_string();
+        }
+        let snapshot = book.clone();
+        drop(book);
+        self.save_profiles(&snapshot)?;
+        Ok(self.profiles_snapshot())
+    }
+
+    /// Commande `duplicate_profile { id }` : copie « <nom> copie », qui ne devient pas active.
+    pub async fn duplicate_profile(&self, id: &str) -> Result<ProfilesDto, CommandError> {
+        let mut book = lock(&self.profiles);
+        let source = book.find(id).cloned().ok_or_else(unknown)?;
+        if book.profiles.len() >= MAX_PROFILES {
+            return Err(CommandError::new("trop_de_profils", "Cinquante profils au plus."));
+        }
+        let copy_name: String = format!("{} copie", source.name).chars().take(studio_core::profiles::MAX_NAME).collect();
+        let name = book.unique_name(&copy_name);
+        let new_id = book.new_id();
+        book.profiles.push(Profile { id: new_id, name, ..source });
+        let snapshot = book.clone();
+        drop(book);
+        self.save_profiles(&snapshot)?;
+        Ok(self.profiles_snapshot())
+    }
+
+    /// Commande `delete_profile { id }` : supprimer le profil actif n'en laisse aucun, la chaîne n'est pas modifiée.
+    pub async fn delete_profile(&self, id: &str) -> Result<ProfilesDto, CommandError> {
+        let mut book = lock(&self.profiles);
+        if book.find(id).is_none() {
+            return Err(unknown());
+        }
+        book.profiles.retain(|p| p.id != id);
+        let was_active = book.active.as_deref() == Some(id);
+        if was_active {
+            book.active = None;
+        }
+        let snapshot = book.clone();
+        drop(book);
+        self.save_profiles(&snapshot)?;
+        if was_active {
+            *lock(&self.profile_status) = ProfileState::Idle;
+        }
+        Ok(self.profiles_snapshot())
+    }
+
+    /// Commande `set_profile_title { title }` : enregistré dans le profil actif, puis envoyé.
+    pub async fn set_profile_title(&self, title: &str) -> Result<ProfilesDto, CommandError> {
+        let title = title.replace(['\r', '\n'], " ");
+        let title = title.trim();
+        check_title(title).map_err(|_| CommandError::new("titre_invalide", format!("Le titre fait {MAX_TITLE} caractères au plus.")))?;
+        self.edit_active(|p| {
+            p.title = title.to_string();
+            Ok(())
+        })?;
+        self.push_profile().await;
+        Ok(self.profiles_snapshot())
+    }
+
+    /// Commande `set_profile_category { category }` (`None` : aucune catégorie).
+    pub async fn set_profile_category(&self, category: Option<CategoryDto>) -> Result<ProfilesDto, CommandError> {
+        let category = match category {
+            None => None,
+            Some(c) => {
+                let valid = !c.id.is_empty()
+                    && c.id.len() <= 40
+                    && c.id.chars().all(|ch| ch.is_ascii_alphanumeric())
+                    && !c.name.trim().is_empty()
+                    && c.name.chars().count() <= 100
+                    && !c.name.chars().any(char::is_control)
+                    && (c.box_art_url.is_empty() || crate::boxart::allowed_url(&c.box_art_url));
+                if !valid {
+                    return Err(CommandError::new("categorie_invalide", "Cette catégorie n'est pas valable."));
+                }
+                Some(Category { id: c.id, name: c.name.trim().to_string(), box_art_url: c.box_art_url })
+            }
+        };
+        self.edit_active(|p| {
+            p.category = category;
+            Ok(())
+        })?;
+        self.push_profile().await;
+        Ok(self.profiles_snapshot())
+    }
+
+    /// Commande `set_profile_tags { tags }` : doublons ignorés, dix tags au plus.
+    pub async fn set_profile_tags(&self, tags: Vec<String>) -> Result<ProfilesDto, CommandError> {
+        let tags = normalize_tags(&tags).map_err(|e: ProfileError| CommandError::new("tags_invalides", e.to_string()))?;
+        self.edit_active(|p| {
+            p.tags = tags;
+            Ok(())
+        })?;
+        self.push_profile().await;
+        Ok(self.profiles_snapshot())
+    }
+
+    /// Commande `send_profile` : renvoie le profil actif à Twitch (nouvel essai, reconnexion faite).
+    pub async fn send_profile(&self) -> ProfilesDto {
+        self.push_profile().await;
+        self.profiles_snapshot()
+    }
+
+    /// Commande `search_categories { query }` : 8 catégories au plus ; une recherche vide ne part pas.
+    pub async fn search_categories(&self, query: &str) -> Result<Vec<CategoryDto>, CommandError> {
+        let q: String = query.trim().chars().take(100).collect();
+        if q.is_empty() {
+            return Ok(Vec::new());
+        }
+        let found = self.authed_raw(|t| t.search_categories(&q)).await.map_err(|e| match e {
+            TwitchError::Unauthorized => CommandError::new("reconnexion_requise", "Reconnexion à Twitch requise pour chercher une catégorie."),
+            other => twitch_error(&other),
+        })?;
+        Ok(found.into_iter().map(|c| CategoryDto { id: c.id, name: c.name, box_art_url: c.box_art_url }).collect())
+    }
+
+    /// Commande `get_box_art { url }` : jaquette en adresse `data:`, ou `None`.
+    pub async fn box_art(&self, url: &str) -> Option<String> {
+        self.box_art.get(url).await
+    }
+
+    /// Envoie le profil actif à Twitch et note l'état. Les envois se suivent un à un : le dernier gagne, puisque chacun
+    /// relit le profil actif au moment de partir.
+    pub(super) async fn push_profile(&self) {
+        let _turn = self.push_lock.lock().await;
+        let active = lock(&self.profiles).active_profile().cloned();
+        let Some(profile) = active else {
+            *lock(&self.profile_status) = ProfileState::Idle;
+            return;
+        };
+        let title = profile.title.trim().to_string();
+        if title.is_empty() {
+            *lock(&self.profile_status) = ProfileState::Failed { kind: "title", message: "Titre requis".to_string() };
+            return;
+        }
+        *lock(&self.profile_status) = ProfileState::Sending;
+        let game = profile.category.as_ref().map(|c| c.id.clone()).unwrap_or_default();
+        let tags = profile.tags.clone();
+        let result = self.authed_raw(|t| t.update_channel(&title, &game, &tags)).await;
+        let state = match result {
+            Ok(()) => {
+                let at = self.now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                ProfileState::Sent(at)
+            }
+            Err(e) => {
+                let (kind, message) = failure(&e);
+                studio_engine::diag::warn(&format!("profil : envoi à Twitch impossible ({kind})"));
+                ProfileState::Failed { kind, message }
+            }
+        };
+        *lock(&self.profile_status) = state;
+    }
+
+    /// Tâche qui envoie le profil actif quand on le lui demande (démarrage du direct) : le démarrage ne l'attend jamais.
+    pub fn spawn_profile_sender(self: &Arc<Self>) -> JoinHandle<()> {
+        let weak: Weak<AppCore> = Arc::downgrade(self);
+        let wake = self.profile_wake.clone();
+        tokio::spawn(async move {
+            loop {
+                wake.notified().await;
+                let Some(app) = weak.upgrade() else { break };
+                app.push_profile().await;
+            }
+        })
+    }
+
+    /// Appel Twitch authentifié, sans jamais effacer la connexion : sur `Unauthorized`, un renouvellement du jeton puis un
+    /// seul nouvel essai ; un refus persistant (jeton émis avant l'ajout de la portée `channel:manage:broadcast`) reste
+    /// `Unauthorized`, et l'interface propose de se reconnecter.
+    async fn authed_raw<'a, T, Fut>(&'a self, call: impl Fn(&'a dyn TwitchApi) -> Fut) -> Result<T, TwitchError>
+    where
+        Fut: std::future::Future<Output = Result<T, TwitchError>>,
+    {
+        match self.ensure_session().await {
+            Ok(()) => {}
+            Err(SessionError::NotLoggedIn) => return Err(TwitchError::Unauthorized),
+            Err(SessionError::Failed(_)) => return Err(TwitchError::Other("réseau : session indisponible".to_string())),
+        }
+        let api: &'a dyn TwitchApi = &*self.twitch;
+        match call(api).await {
+            Err(TwitchError::Unauthorized) => {}
+            other => return other,
+        }
+        let refreshed = match self.http.as_ref() {
+            Some(http) => refresh_and_store(&*self.store, http, &self.auth_url, &self.client_id()).await,
+            None => Err(AuthError::Network(String::new())),
+        };
+        let token = match refreshed {
+            Ok(t) => t,
+            Err(AuthError::StoreAfterRefresh(t)) => {
+                let _ = self.store.store_token(&t);
+                t
+            }
+            Err(AuthError::RefreshRejected | AuthError::NoStoredToken) => return Err(TwitchError::Unauthorized),
+            Err(AuthError::Network(_)) => return Err(TwitchError::Other("réseau : renouvellement du jeton".to_string())),
+            Err(_) => return Err(TwitchError::Other("renouvellement du jeton impossible".to_string())),
+        };
+        let uid = lock(&self.user_id).clone().unwrap_or_default();
+        self.twitch.set_session(&token.access_token, &uid);
+        call(api).await
+    }
+}

@@ -18,6 +18,7 @@ pub const SCOPES: &[&str] = &[
     "moderator:manage:banned_users",
     "channel:manage:moderators",
     "channel:read:stream_key",
+    "channel:manage:broadcast",
 ];
 
 /// Adresse de production du serveur d'authentification Twitch.

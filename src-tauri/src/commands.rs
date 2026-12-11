@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use studio_app::{
-    AppHost, ChannelDto, ChatPairingDto, CommandError, ConfigDto, DeviceCodeDto, LevelsDto, LoginPollDto, MicrophonesDto, VoiceOutputsDto,
+    AppHost, ChannelDto, ChatPairingDto, CommandError, ConfigDto, DeviceCodeDto, LevelsDto, LoginPollDto, MicrophonesDto, ProfilesDto, CategoryDto, VoiceOutputsDto,
     ChatLayerDto, PauseMuteDto, PreviewWindowDto, SceneDto, StatsDto, StatusDto, ThemeDto, UpdateDto, WebcamsDto,
 };
 use tauri::{Manager, State};
@@ -187,6 +187,66 @@ async fn set_webcam(host: State<'_, Arc<AppHost>>, name: Option<String>) -> Resu
 #[tauri::command]
 async fn list_microphones(host: State<'_, Arc<AppHost>>) -> Result<MicrophonesDto, CommandError> {
     host.inner().list_microphones()
+}
+
+#[tauri::command]
+async fn list_profiles(host: State<'_, Arc<AppHost>>) -> Result<ProfilesDto, CommandError> {
+    Ok(host.core()?.list_profiles())
+}
+
+#[tauri::command]
+async fn create_profile(host: State<'_, Arc<AppHost>>) -> Result<ProfilesDto, CommandError> {
+    host.core()?.create_profile().await
+}
+
+#[tauri::command]
+async fn select_profile(host: State<'_, Arc<AppHost>>, id: String) -> Result<ProfilesDto, CommandError> {
+    host.core()?.select_profile(&id).await
+}
+
+#[tauri::command]
+async fn rename_profile(host: State<'_, Arc<AppHost>>, id: String, name: String) -> Result<ProfilesDto, CommandError> {
+    host.core()?.rename_profile(&id, &name).await
+}
+
+#[tauri::command]
+async fn duplicate_profile(host: State<'_, Arc<AppHost>>, id: String) -> Result<ProfilesDto, CommandError> {
+    host.core()?.duplicate_profile(&id).await
+}
+
+#[tauri::command]
+async fn delete_profile(host: State<'_, Arc<AppHost>>, id: String) -> Result<ProfilesDto, CommandError> {
+    host.core()?.delete_profile(&id).await
+}
+
+#[tauri::command]
+async fn set_profile_title(host: State<'_, Arc<AppHost>>, title: String) -> Result<ProfilesDto, CommandError> {
+    host.core()?.set_profile_title(&title).await
+}
+
+#[tauri::command]
+async fn set_profile_category(host: State<'_, Arc<AppHost>>, category: Option<CategoryDto>) -> Result<ProfilesDto, CommandError> {
+    host.core()?.set_profile_category(category).await
+}
+
+#[tauri::command]
+async fn set_profile_tags(host: State<'_, Arc<AppHost>>, tags: Vec<String>) -> Result<ProfilesDto, CommandError> {
+    host.core()?.set_profile_tags(tags).await
+}
+
+#[tauri::command]
+async fn send_profile(host: State<'_, Arc<AppHost>>) -> Result<ProfilesDto, CommandError> {
+    Ok(host.core()?.send_profile().await)
+}
+
+#[tauri::command]
+async fn search_categories(host: State<'_, Arc<AppHost>>, query: String) -> Result<Vec<CategoryDto>, CommandError> {
+    host.core()?.search_categories(&query).await
+}
+
+#[tauri::command]
+async fn get_box_art(host: State<'_, Arc<AppHost>>, url: String) -> Result<Option<String>, CommandError> {
+    Ok(host.core()?.box_art(&url).await)
 }
 
 #[tauri::command]
@@ -515,6 +575,18 @@ pub fn handlers<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
         list_microphones,
         set_microphone,
         list_voice_outputs,
+        list_profiles,
+        create_profile,
+        select_profile,
+        rename_profile,
+        duplicate_profile,
+        delete_profile,
+        set_profile_title,
+        set_profile_category,
+        set_profile_tags,
+        send_profile,
+        search_categories,
+        get_box_art,
         set_voice_output,
         set_muted,
         get_levels,

@@ -4,6 +4,7 @@
 //!
 //! Licence GPL-3.0-only : cette crate lie `studio-engine` (libobs).
 
+pub mod boxart;
 pub mod chat;
 pub mod chat_gifs;
 pub mod chat_images;

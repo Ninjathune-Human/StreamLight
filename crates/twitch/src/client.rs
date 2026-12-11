@@ -61,6 +61,14 @@ pub struct TwitchUser {
     pub login: String,
 }
 
+/// Catégorie Twitch (`GET /helix/search/categories`) ; `box_art_url` vide si Twitch n'en donne pas.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TwitchCategory {
+    pub id: String,
+    pub name: String,
+    pub box_art_url: String,
+}
+
 /// Actions de modération, d'envoi sur le tchat et lectures utiles à la diffusion.
 #[async_trait]
 pub trait TwitchApi: Send + Sync {
@@ -73,6 +81,15 @@ pub trait TwitchApi: Send + Sync {
     async fn get_viewer_count(&self) -> Result<Option<u32>, TwitchError>;
     /// Utilisateur du jeton (`GET /helix/users` sans paramètre).
     async fn get_user(&self) -> Result<TwitchUser, TwitchError>;
+    /// Règle titre, catégorie et tags de la chaîne (`PATCH /helix/channels`, portée `channel:manage:broadcast`).
+    /// `game_id` vide : catégorie effacée. Un refus de Twitch (400) est `Other("HTTP 400 : …")`.
+    async fn update_channel(&self, _title: &str, _game_id: &str, _tags: &[String]) -> Result<(), TwitchError> {
+        Err(TwitchError::Other("réglage de la chaîne non pris en charge".to_string()))
+    }
+    /// Catégories qui correspondent à la recherche, 8 au plus (`GET /helix/search/categories`).
+    async fn search_categories(&self, _query: &str) -> Result<Vec<TwitchCategory>, TwitchError> {
+        Ok(Vec::new())
+    }
     /// Remplace le jeton d'accès et l'identifiant de l'utilisateur (aussi celui de la chaîne : la
     /// clé de diffusion exige que les deux coïncident) pour les appels suivants.
     fn set_session(&self, access_token: &str, user_id: &str);
@@ -180,6 +197,17 @@ impl HttpTwitch {
             .map_err(|e| TwitchError::Other(format!("client HTTP indisponible: {e}")))?;
         Ok(http
             .post(format!("{}{}", self.base_url, path))
+            .bearer_auth(self.token())
+            .header("Client-Id", self.client_id()))
+    }
+
+    pub(crate) fn patch(&self, path: &str) -> Result<reqwest::RequestBuilder, TwitchError> {
+        let http = self
+            .http
+            .as_ref()
+            .map_err(|e| TwitchError::Other(format!("client HTTP indisponible: {e}")))?;
+        Ok(http
+            .patch(format!("{}{}", self.base_url, path))
             .bearer_auth(self.token())
             .header("Client-Id", self.client_id()))
     }
@@ -325,6 +353,36 @@ impl TwitchApi for HttpTwitch {
         }
     }
 
+    async fn update_channel(&self, title: &str, game_id: &str, tags: &[String]) -> Result<(), TwitchError> {
+        let game = if game_id.trim().is_empty() { "0" } else { game_id };
+        let req = self
+            .patch("/helix/channels")?
+            .query(&[("broadcaster_id", self.broadcaster_id().as_str())])
+            .json(&json!({"title": title, "game_id": game, "tags": tags}));
+        self.send(req).await.map(|_| ())
+    }
+
+    async fn search_categories(&self, query: &str) -> Result<Vec<TwitchCategory>, TwitchError> {
+        let q = query.trim();
+        if q.is_empty() {
+            return Ok(Vec::new());
+        }
+        let req = self.get("/helix/search/categories")?.query(&[("query", q), ("first", "8")]);
+        let body = self.send(req).await?;
+        let parsed: CategoriesResponse = serde_json::from_str(&body)
+            .map_err(|_| TwitchError::Other("réponse des catégories illisible".to_string()))?;
+        Ok(parsed
+            .data
+            .into_iter()
+            .filter(|c| !c.id.is_empty() && !c.name.is_empty())
+            .map(|c| TwitchCategory {
+                id: c.id,
+                name: c.name,
+                box_art_url: c.box_art_url.replace("{width}x{height}", "52x72"),
+            })
+            .collect())
+    }
+
     fn set_client_id(&self, client_id: &str) {
         *self.client_id.write().unwrap_or_else(|e| e.into_inner()) = client_id.to_string();
     }
@@ -368,3 +426,16 @@ struct UserItem {
     login: String,
 }
 
+
+#[derive(Deserialize)]
+struct CategoriesResponse {
+    data: Vec<CategoryItem>,
+}
+
+#[derive(Deserialize)]
+struct CategoryItem {
+    id: String,
+    name: String,
+    #[serde(default)]
+    box_art_url: String,
+}

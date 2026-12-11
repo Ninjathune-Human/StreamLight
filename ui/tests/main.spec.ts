@@ -1720,7 +1720,8 @@ test('menu Twitch : modifier l\'identifiant, changement d\'identifiant coupe la 
   await etat.click();
   const menu = page.locator('#twitch-menu');
   await expect(menu).toBeVisible();
-  await expect(menu.getByRole('button')).toHaveCount(1);
+  // Sans profil : « Nouveau profil » et « Modifier l'identifiant » (le profil actif ajoute son crayon et son menu).
+  await expect(menu.getByRole('button')).toHaveCount(2);
   await menu.getByRole('button', { name: 'Modifier l\'identifiant' }).click();
   const section = page.locator('#config');
   await expect(section.getByRole('heading', { name: 'Modifier l\'identifiant' })).toBeVisible();
@@ -5869,4 +5870,414 @@ test('vocal : la ligne Vocal de Paramètres, ouverte sur son menu, tient dans la
   await insideViewport(page, page.locator('#vocal-menu'), 'menu Vocal');
   mkdirSync(shots, { recursive: true });
   await page.screenshot({ path: `${shots}/${test.info().project.name}-parametres-vocal.png`, fullPage: true });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Profils de stream Twitch : panneau de la pastille (spec 2026-12-10-profils-stream-design.md)
+
+const panneauProfils = (page: Page) => page.locator('#twitch-menu');
+const pastilleTwitch = (page: Page) => page.locator('#twitch-etat');
+const ouvrirProfils = async (page: Page, query = '?profils=trois'): Promise<void> => {
+  await open(page, query);
+  await pastilleTwitch(page).click();
+  await expect(panneauProfils(page)).toBeVisible();
+};
+const titreProfil = (page: Page) => page.locator('#pf-titre');
+const etatProfil = (page: Page) => page.locator('#pf-etat-texte');
+const tagsProfil = (page: Page) => page.locator('#pf-tags-liste .pf-tag-texte');
+const dernierAppel = async (page: Page, cmd: string) => (await calls(page, cmd)).at(-1)?.args;
+
+test('profils : sans profil la pastille dit « Twitch connecté » et le panneau propose d\'en créer un', async ({ page }) => {
+  await open(page);
+  await expect(pastilleTwitch(page)).toHaveText('Twitch connecté');
+  await expect(pastilleTwitch(page)).not.toHaveAttribute('data-profil', /./);
+  await pastilleTwitch(page).click();
+  await expect(page.locator('#pf-vide')).toBeVisible();
+  await expect(page.locator('#pf-edition')).toBeHidden();
+  await expect(page.locator('#pf-liste .pf-profil')).toHaveCount(0);
+  await expect(panneauProfils(page).getByText('Twitch connecté')).toBeVisible();
+  await expect(page.locator('#modifier-id')).toBeVisible();
+  if (test.info().project.name === 'main-desktop') {
+    mkdirSync(shots, { recursive: true });
+    await page.screenshot({ path: `${shots}/pc-profils-sans-profil.png`, clip: await clipPanneau(page) });
+  }
+});
+
+async function clipPanneau(page: Page): Promise<{ x: number; y: number; width: number; height: number }> {
+  const b = await box(panneauProfils(page));
+  const vp = page.viewportSize()!;
+  // La recherche de catégorie déborde du panneau : la capture la contient.
+  const menu = page.locator('#pf-cat-menu');
+  const bas = (await menu.isVisible()) ? Math.max(b.y + b.height, (await box(menu)).y + (await box(menu)).height) : b.y + b.height;
+  return { x: Math.max(0, b.x - 14), y: 0, width: Math.min(vp.width, b.width + 28), height: Math.min(vp.height, bas + 14) };
+}
+
+test('profils : la pastille porte le nom du profil actif, les quatre gestes se sauvent et partent à Twitch', async ({ page }) => {
+  await ouvrirProfils(page);
+  await expect(pastilleTwitch(page)).toHaveText('ARC Raiders');
+  await expect(page.locator('#pf-liste [role="radio"]')).toHaveCount(3);
+  await expect(page.locator('#pf-liste [role="radio"][aria-checked="true"]')).toHaveText('ARC Raiders');
+  // 1. Appeler un profil : un clic, le profil devient actif et part.
+  await page.getByRole('radio', { name: 'WoW' }).click();
+  expect(await dernierAppel(page, 'select_profile')).toEqual({ id: 'p2' });
+  await expect(pastilleTwitch(page)).toHaveText('WoW');
+  await expect(titreProfil(page)).toHaveValue('Donjons de la saison');
+  await expect(etatProfil(page)).toHaveText(/^Envoyé à Twitch à \d{2}:\d{2}$/);
+  // 2. Titre : Entrée envoie sans retour à la ligne ; compteur ; saisie bloquée à 140.
+  await titreProfil(page).fill('Nouveau titre');
+  await expect(page.locator('#pf-titre-compte')).toHaveText('13 / 140');
+  await titreProfil(page).press('Enter');
+  expect(await dernierAppel(page, 'set_profile_title')).toEqual({ title: 'Nouveau titre' });
+  await expect(titreProfil(page)).toHaveValue('Nouveau titre');
+  await titreProfil(page).fill('x'.repeat(200));
+  await expect(page.locator('#pf-titre-compte')).toHaveText('140 / 140');
+  expect([...(await titreProfil(page).inputValue())].length).toBe(140);
+  // L'envoi part aussi à la perte du focus, et une seule fois.
+  const avant = (await calls(page, 'set_profile_title')).length;
+  await titreProfil(page).fill('Titre quitté');
+  await page.locator('#pf-nouveau').focus();
+  await expect.poll(async () => (await calls(page, 'set_profile_title')).length).toBe(avant + 1);
+  expect(await dernierAppel(page, 'set_profile_title')).toEqual({ title: 'Titre quitté' });
+  // Sans modification, perdre le focus n'envoie rien.
+  await titreProfil(page).focus();
+  await page.locator('#pf-nouveau').focus();
+  expect((await calls(page, 'set_profile_title')).length).toBe(avant + 1);
+});
+
+test('profils : le titre garde une ligne par saut collé et grandit avec le texte', async ({ page }) => {
+  await ouvrirProfils(page);
+  const t = titreProfil(page);
+  const court = (await box(t)).height;
+  expect(court).toBeGreaterThanOrEqual(64);
+  await t.fill('mot '.repeat(35).trim());
+  const long = (await box(t)).height;
+  expect(long).toBeGreaterThan(court);
+  await t.evaluate((e) => {
+    const a = e as HTMLTextAreaElement;
+    a.value = 'a\nb\r\nc';
+    a.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await expect(t).toHaveValue('a b c');
+});
+
+test('profils : recherche de catégorie après 250 ms, huit résultats au plus, clavier, choix enregistré', async ({ page }) => {
+  await ouvrirProfils(page, '?profils=trois&latence=500');
+  await page.locator('#pf-cat').click();
+  const champ = page.locator('#pf-cat-champ');
+  await expect(champ).toBeFocused();
+  await expect(page.locator('#pf-cat-menu')).toBeVisible();
+  await champ.pressSequentially('wo', { delay: 40 });
+  // Rien ne part avant la pause de 250 ms, puis une seule requête ; l'attente est annoncée.
+  expect((await calls(page, 'search_categories')).length).toBe(0);
+  await expect(page.locator('#pf-cat-etat')).toHaveText('Recherche…');
+  await expect.poll(async () => (await calls(page, 'search_categories')).length).toBe(1);
+  expect(await dernierAppel(page, 'search_categories')).toEqual({ query: 'wo' });
+  const options = page.locator('#pf-cat-liste [role="option"]');
+  await expect(options).toHaveCount(8);
+  await expect(page.locator('#pf-cat-etat')).toBeHidden();
+  // Clavier : flèche bas, Entrée.
+  await expect(options.first()).toHaveAttribute('aria-selected', 'true');
+  await champ.press('ArrowDown');
+  await expect(options.nth(1)).toHaveAttribute('aria-selected', 'true');
+  await expect(champ).toHaveAttribute('aria-activedescendant', 'pf-cat-opt-1');
+  await champ.press('Enter');
+  expect(await dernierAppel(page, 'set_profile_category')).toEqual({ category: { id: '4', name: 'World of Tanks', boxArtUrl: '' } });
+  await expect(page.locator('#pf-cat-nom')).toHaveText('World of Tanks');
+  await expect(page.locator('#pf-cat-menu')).toBeHidden();
+  await expect(page.locator('#pf-cat')).toBeFocused();
+  await expect(page.locator('#pf-cat-jaq')).toHaveText('WT');
+});
+
+test('profils : « Aucune catégorie » quand la recherche ne trouve rien, Échap ferme la recherche puis le panneau', async ({ page }) => {
+  await ouvrirProfils(page);
+  await page.locator('#pf-cat').click();
+  await page.locator('#pf-cat-champ').fill('zzzz');
+  await expect(page.locator('#pf-cat-etat')).toHaveText('Aucune catégorie');
+  await expect(page.locator('#pf-cat-liste [role="option"]')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#pf-cat-menu')).toBeHidden();
+  await expect(panneauProfils(page)).toBeVisible();
+  await expect(page.locator('#pf-cat')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(panneauProfils(page)).toBeHidden();
+  expect((await calls(page, 'set_profile_category')).length).toBe(0);
+});
+
+test('profils : tags, Entrée, virgule ou espace valident, caractères refusés non insérés, doublons ignorés, dix au plus', async ({ page }) => {
+  await ouvrirProfils(page);
+  await expect(tagsProfil(page)).toHaveText(['Français', 'FPS', 'Extraction', 'Coop']);
+  await expect(page.locator('#pf-tags-compte')).toHaveText('4 / 10');
+  const champ = page.locator('#pf-tag-champ');
+  await champ.click();
+  await champ.pressSequentially('Duo#!');
+  await expect(champ).toHaveValue('Duo');
+  await champ.press('Enter');
+  expect(await dernierAppel(page, 'set_profile_tags')).toEqual({ tags: ['Français', 'FPS', 'Extraction', 'Coop', 'Duo'] });
+  await champ.pressSequentially('Solo ');
+  await expect(tagsProfil(page)).toHaveCount(6);
+  await champ.pressSequentially('Nuit,');
+  await expect(tagsProfil(page)).toHaveCount(7);
+  await expect(champ).toHaveValue('');
+  // Doublon sans tenir compte de la casse : ignoré.
+  const n = (await calls(page, 'set_profile_tags')).length;
+  await champ.pressSequentially('fps');
+  await champ.press('Enter');
+  await expect(tagsProfil(page)).toHaveCount(7);
+  expect((await calls(page, 'set_profile_tags')).length).toBe(n);
+  // 25 caractères au plus.
+  await champ.pressSequentially('a'.repeat(40));
+  await expect(champ).toHaveValue('a'.repeat(25));
+  await champ.press('Enter');
+  await expect(tagsProfil(page)).toHaveCount(8);
+  // Dix tags : le champ disparaît ; retirer un tag le ramène.
+  await champ.pressSequentially('un');
+  await champ.press('Enter');
+  await champ.pressSequentially('deux');
+  await champ.press('Enter');
+  await expect(tagsProfil(page)).toHaveCount(10);
+  await expect(page.locator('#pf-tags-compte')).toHaveText('10 / 10');
+  await expect(champ).toBeHidden();
+  await page.getByRole('button', { name: 'Retirer le tag Coop' }).click();
+  await expect(tagsProfil(page)).toHaveCount(9);
+  await expect(champ).toBeVisible();
+  expect((await dernierAppel(page, 'set_profile_tags')).tags).not.toContain('Coop');
+});
+
+test('profils : renommer sur place, dupliquer, supprimer en deux temps, nouveau profil en renommage', async ({ page }) => {
+  await ouvrirProfils(page);
+  // Renommer sur place (comme une scène) : Entrée valide, Échap annule.
+  await page.getByRole('button', { name: 'Renommer le profil' }).click();
+  const champ = page.getByRole('textbox', { name: 'Nom du profil' });
+  await expect(champ).toBeFocused();
+  await champ.fill('Raids');
+  await champ.press('Escape');
+  await expect(pastilleTwitch(page)).toHaveText('ARC Raiders');
+  await page.getByRole('button', { name: 'Renommer le profil' }).click();
+  await page.getByRole('textbox', { name: 'Nom du profil' }).fill('Raids');
+  await page.getByRole('textbox', { name: 'Nom du profil' }).press('Enter');
+  expect(await dernierAppel(page, 'rename_profile')).toEqual({ id: 'p1', name: 'Raids' });
+  await expect(pastilleTwitch(page)).toHaveText('Raids');
+  // Un nom déjà pris est refusé avec un message, le nom reste.
+  await page.getByRole('button', { name: 'Renommer le profil' }).click();
+  await page.getByRole('textbox', { name: 'Nom du profil' }).fill('wow');
+  await page.getByRole('textbox', { name: 'Nom du profil' }).press('Enter');
+  await expect(page.locator('#alerte')).toContainText('s\'appelle déjà');
+  await expect(pastilleTwitch(page)).toHaveText('Raids');
+  // Dupliquer : « <nom> copie », pas active.
+  await page.getByRole('button', { name: 'Options du profil' }).click();
+  await expect(page.locator('#pf-menu')).toBeVisible();
+  await page.getByRole('button', { name: 'Dupliquer' }).click();
+  await expect(page.getByRole('radio', { name: 'Raids copie' })).toHaveAttribute('aria-checked', 'false');
+  await expect(pastilleTwitch(page)).toHaveText('Raids');
+  // Supprimer le profil actif : deux temps, plus aucun profil actif, Twitch n'est pas touché.
+  const envois = (await calls(page, 'set_profile_title')).length;
+  await page.getByRole('button', { name: 'Options du profil' }).click();
+  const sup = page.locator('#pf-supprimer');
+  await sup.click();
+  await expect(sup).toHaveText('Confirmer la suppression');
+  expect((await calls(page, 'delete_profile')).length).toBe(0);
+  await page.waitForTimeout(700);
+  await sup.click();
+  expect(await dernierAppel(page, 'delete_profile')).toEqual({ id: 'p1' });
+  await expect(pastilleTwitch(page)).toHaveText('Twitch connecté');
+  await expect(page.locator('#pf-edition')).toBeHidden();
+  await expect(page.locator('#pf-liste [role="radio"][aria-checked="true"]')).toHaveCount(0);
+  expect((await calls(page, 'set_profile_title')).length).toBe(envois);
+  // Nouveau profil : « Nouveau profil » en renommage, actif, « Titre requis » tant que le titre est vide.
+  await page.locator('#pf-nouveau').click();
+  await expect(page.getByRole('textbox', { name: 'Nom du profil' })).toHaveValue('Nouveau profil');
+  await expect(page.getByRole('textbox', { name: 'Nom du profil' })).toBeFocused();
+  await page.getByRole('textbox', { name: 'Nom du profil' }).press('Enter');
+  await expect(pastilleTwitch(page)).toHaveText('Nouveau profil');
+  await expect(etatProfil(page)).toHaveText('Titre requis');
+  await expect(titreProfil(page)).toHaveValue('');
+});
+
+test('profils : le menu « … » se ferme au clic dehors et à Échap, sans fermer le panneau', async ({ page }) => {
+  await ouvrirProfils(page);
+  await page.getByRole('button', { name: 'Options du profil' }).click();
+  await expect(page.locator('#pf-menu')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#pf-menu')).toBeHidden();
+  await expect(panneauProfils(page)).toBeVisible();
+  await page.getByRole('button', { name: 'Options du profil' }).click();
+  await page.locator('#pf-titre-compte').click();
+  await expect(page.locator('#pf-menu')).toBeHidden();
+  await expect(panneauProfils(page)).toBeVisible();
+});
+
+test('profils : la ligne d\'état dit pourquoi l\'envoi a échoué, en clair', async ({ page }) => {
+  await ouvrirProfils(page, '?profils=trois&envoi=hors');
+  await expect(page.locator('#pf-etat')).toHaveAttribute('aria-live', 'polite');
+  await titreProfil(page).fill('Autre');
+  await titreProfil(page).press('Enter');
+  await expect(etatProfil(page)).toHaveText('Non envoyé : Twitch injoignable.');
+  await expect(page.locator('#pf-reconnecter')).toBeHidden();
+  await open(page, '?profils=trois&envoi=refus');
+  await pastilleTwitch(page).click();
+  await titreProfil(page).fill('Autre');
+  await titreProfil(page).press('Enter');
+  await expect(etatProfil(page)).toContainText('Non envoyé : tag refusé par Twitch');
+  if (test.info().project.name === 'main-desktop') {
+    await page.screenshot({ path: `${shots}/pc-profils-erreur.png`, clip: await clipPanneau(page) });
+  }
+});
+
+test('profils : « Reconnexion requise » propose « Se reconnecter », qui lance la connexion existante puis renvoie le profil', async ({ page }) => {
+  await ouvrirProfils(page, '?profils=trois&envoi=reconnexion');
+  await titreProfil(page).fill('Autre');
+  await titreProfil(page).press('Enter');
+  await expect(etatProfil(page)).toHaveText('Reconnexion requise');
+  const bouton = page.getByRole('button', { name: 'Se reconnecter' });
+  await expect(bouton).toBeVisible();
+  await bouton.click();
+  await expect(panneauProfils(page)).toBeHidden();
+  await expect(page.locator('#connexion-panneau')).toBeVisible();
+  await expect(page.locator('#connexion-code')).toHaveText('ABCD-EFGH');
+  expect((await calls(page, 'login_start')).length).toBe(1);
+  // La connexion aboutit : la pastille revient et le profil est renvoyé.
+  await expect(pastilleTwitch(page)).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('#connexion-bouton')).toBeHidden();
+  await expect.poll(async () => (await calls(page, 'send_profile')).length).toBe(1);
+  await pastilleTwitch(page).click();
+  await expect(etatProfil(page)).toHaveText(/^Envoyé à Twitch à \d{2}:\d{2}$/);
+});
+
+test('profils : fermer le panneau pendant la reconnexion rend la pastille', async ({ page }) => {
+  await ouvrirProfils(page, '?profils=trois&envoi=reconnexion&latence=0');
+  await titreProfil(page).fill('Autre');
+  await titreProfil(page).press('Enter');
+  await page.getByRole('button', { name: 'Se reconnecter' }).click();
+  await expect(page.locator('#connexion-panneau')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#connexion-panneau')).toBeHidden();
+  await expect(pastilleTwitch(page)).toBeVisible();
+});
+
+test('profils : la liste, le titre, la catégorie et les tags sont rangés sur une grille (rangs 36 / 44 px, pastilles 28 / 32 px)', async ({ page }, info) => {
+  await ouvrirProfils(page);
+  const rang = hauteurLigne(info);
+  for (const r of await page.locator('#pf-liste .pf-profil').all()) expect((await box(r)).height).toBe(rang);
+  expect((await box(page.locator('#pf-nouveau'))).height).toBe(rang);
+  for (const t of await page.locator('#pf-tags .pf-tag').all()) expect((await box(t)).height).toBe(hauteurPastille(info));
+  expect((await box(page.locator('#pf-tag-champ'))).height).toBe(hauteurPastille(info));
+  // Mêmes bords gauche et droit pour le titre, la catégorie et les rangs : une seule colonne.
+  const colonne = await box(page.locator('#pf-titre'));
+  for (const l of [page.locator('#pf-cat'), page.locator('#pf-liste .pf-profil').first()]) {
+    const b = await box(l);
+    expect(Math.abs(b.x - colonne.x)).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(b.x + b.width - (colonne.x + colonne.width))).toBeLessThanOrEqual(0.5);
+  }
+  // Crayon et « … » ont la même taille et le même centre vertical que le rang.
+  const crayon = await box(page.getByRole('button', { name: 'Renommer le profil' }));
+  const points = await box(page.getByRole('button', { name: 'Options du profil' }));
+  const ligne = await box(page.locator('#pf-liste .pf-profil').first());
+  expect(crayon.width).toBe(points.width);
+  expect(Math.abs(crayon.y + crayon.height / 2 - (ligne.y + ligne.height / 2))).toBeLessThanOrEqual(0.5);
+  expect(Math.abs(points.y + points.height / 2 - (ligne.y + ligne.height / 2))).toBeLessThanOrEqual(0.5);
+  expect(points.x + points.width).toBeLessThanOrEqual(ligne.x + ligne.width);
+  // Zones de clic de 44 px.
+  for (const l of [page.getByRole('button', { name: 'Renommer le profil' }), page.getByRole('button', { name: 'Options du profil' }), page.locator('#pf-nouveau'), page.locator('#modifier-id'), page.locator('#pf-cat')]) {
+    expect((await hit(l)).height).toBeGreaterThanOrEqual(44);
+  }
+});
+
+for (const [nom, largeur, hauteur] of [['pc', 1440, 900], ['ipad', 820, 1180], ['iphone', 390, 844]] as const) {
+  test(`profils : panneau entièrement dans la fenêtre à ${largeur} px, aucun débordement avec un nom long et dix tags de 25 caractères (${nom})`, async ({ page }) => {
+    await page.setViewportSize({ width: largeur, height: hauteur });
+    await ouvrirProfils(page, '?profils=long');
+    const p = panneauProfils(page);
+    await insideViewport(page, p, 'panneau');
+    expect(await p.evaluate((e) => e.scrollWidth <= e.clientWidth + 0.5)).toBe(true);
+    const pb = await box(p);
+    expect(pb.width).toBeLessThanOrEqual(384.5);
+    // Aucun élément ne dépasse le panneau, à droite comme à gauche.
+    const sorties = await p.evaluate((e) => {
+      const r = e.getBoundingClientRect();
+      const out: string[] = [];
+      for (const c of e.querySelectorAll<HTMLElement>('*')) {
+        const b = c.getBoundingClientRect();
+        if (b.width === 0 || b.height === 0) continue;
+        if (b.left < r.left - 0.5 || b.right > r.right + 0.5) out.push(`${c.className || c.tagName} ${Math.round(b.left)}-${Math.round(b.right)} / ${Math.round(r.left)}-${Math.round(r.right)}`);
+      }
+      return out;
+    });
+    expect(sorties).toEqual([]);
+    await expect(page.locator('#pf-tags .pf-tag')).toHaveCount(10);
+    // La pastille de l'en-tête coupe le nom par une ellipse sans élargir l'en-tête.
+    const nom = await page.locator('#twitch-nom').evaluate((e) => ({ plein: e.scrollWidth > e.clientWidth, ellipse: getComputedStyle(e).textOverflow }));
+    expect(nom.ellipse).toBe('ellipsis');
+    if (largeur > 640) expect(nom.plein).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    // La recherche de catégorie reste, elle aussi, dans la fenêtre.
+    await page.locator('#pf-cat').click();
+    await page.locator('#pf-cat-champ').fill('wo');
+    await expect(page.locator('#pf-cat-liste [role="option"]')).toHaveCount(8);
+    await insideViewport(page, page.locator('#pf-cat-menu'), 'recherche de catégorie');
+  });
+}
+
+test('profils : la flèche du panneau vise la pastille, à droite sur PC et iPad, sous elle sur iPhone', async ({ page }) => {
+  for (const largeur of [1440, 820, 390]) {
+    await page.setViewportSize({ width: largeur, height: 900 });
+    await ouvrirProfils(page);
+    const pastille = await box(pastilleTwitch(page));
+    const fleche = await panneauProfils(page).evaluate((e) => {
+      const r = e.getBoundingClientRect();
+      const c = getComputedStyle(e, '::before');
+      const g = c.insetInlineStart !== 'auto' && c.left !== 'auto' ? parseFloat(c.left) : r.width - parseFloat(c.right) - parseFloat(c.width);
+      return { x: r.x + g + parseFloat(c.width) / 2 };
+    });
+    expect(fleche.x, `flèche à ${largeur}`).toBeGreaterThanOrEqual(pastille.x - 1);
+    expect(fleche.x, `flèche à ${largeur}`).toBeLessThanOrEqual(pastille.x + pastille.width + 1);
+    await pastilleTwitch(page).click();
+  }
+});
+
+test('en-tête iPhone : le point vert de la pastille ne recouvre jamais le titre « StreamLight », même avec un profil', async ({ page }) => {
+  for (const [largeur, query] of [[390, ''], [390, '?profils=long'], [375, '?profils=long'], [360, '?profils=trois']] as const) {
+    await page.setViewportSize({ width: largeur, height: 844 });
+    await open(page, query);
+    const titre = await box(page.locator('.titre'));
+    const point = await box(page.locator('#twitch-etat .pastille'));
+    const direct = await box(page.locator('#direct'));
+    const texte = await page.locator('.titre').evaluate((e) => {
+      const r = document.createRange();
+      r.selectNodeContents(e);
+      const b = r.getBoundingClientRect();
+      return { droite: b.right, plein: e.scrollWidth > e.clientWidth };
+    });
+    expect(texte.droite, `${largeur} px : le texte du titre finit avant le point`).toBeLessThanOrEqual(point.x - 4);
+    expect(titre.x + titre.width, `${largeur} px : la boîte du titre finit avant la pastille`).toBeLessThanOrEqual((await box(pastilleTwitch(page))).x + 1);
+    expect(point.x + point.width).toBeLessThanOrEqual(direct.x);
+    // Le nom du profil n'est pas affiché à cette largeur : point et encoche seuls.
+    expect((await box(pastilleTwitch(page))).width).toBeLessThanOrEqual(64);
+  }
+});
+
+test('profils : captures du panneau (repos, menu d\'actions, recherche de catégorie) au PC et à l\'iPhone', async ({ page }, info) => {
+  test.skip(info.project.name !== 'main-desktop', 'captures faites au bureau');
+  mkdirSync(shots, { recursive: true });
+  for (const [nom, largeur, hauteur] of [['pc', 1440, 900], ['iphone', 390, 844]] as const) {
+    await page.setViewportSize({ width: largeur, height: hauteur });
+    await ouvrirProfils(page);
+    await page.screenshot({ path: `${shots}/${nom}-profils-repos.png` });
+    await page.getByRole('button', { name: 'Options du profil' }).click();
+    await page.screenshot({ path: `${shots}/${nom}-profils-actions.png`, clip: await clipPanneau(page) });
+    await page.keyboard.press('Escape');
+    await page.locator('#pf-cat').click();
+    await page.locator('#pf-cat-champ').fill('world');
+    await expect(page.locator('#pf-cat-liste [role="option"]')).toHaveCount(5);
+    await page.screenshot({ path: `${shots}/${nom}-profils-categorie.png`, clip: await clipPanneau(page) });
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, '?profils=trois&envoi=hors');
+  await pastilleTwitch(page).click();
+  await titreProfil(page).fill('Autre titre');
+  await titreProfil(page).press('Enter');
+  await expect(etatProfil(page)).toContainText('Non envoyé');
+  await page.screenshot({ path: `${shots}/iphone-profils-erreur.png`, clip: await clipPanneau(page) });
+  await open(page);
+  await pastilleTwitch(page).click();
+  await page.screenshot({ path: `${shots}/iphone-profils-sans-profil.png`, clip: await clipPanneau(page) });
 });

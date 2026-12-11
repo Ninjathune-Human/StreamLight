@@ -1,4 +1,5 @@
 // Tests unitaires de la logique pure de la fenêtre principale (aucun navigateur).
+import { initiales, nettoyerTag, tagAjoutable } from '../src/main/profils';
 import { expect, test } from '@playwright/test';
 import {
   MIN_SIZE,
@@ -453,12 +454,25 @@ async function callEverything(api: ReturnType<typeof tauriApi>): Promise<void> {
   await api.setWebcamImage(1, 2, 3);
   await api.deleteScene('x');
   await api.takeSceneRequest();
+  const categorie = { id: '1', name: 'ARC Raiders', boxArtUrl: '' };
+  await api.listProfiles();
+  await api.createProfile();
+  await api.selectProfile('p1');
+  await api.renameProfile('p1', 'Raids');
+  await api.duplicateProfile('p1');
+  await api.deleteProfile('p1');
+  await api.setProfileTitle('Titre');
+  await api.setProfileCategory(categorie);
+  await api.setProfileTags(['FPS']);
+  await api.sendProfile();
+  await api.searchCategories('arc');
+  await api.getBoxArt('https://static-cdn.jtvnw.net/ttv-boxart/1-52x72.jpg');
 }
 
 test.describe('tauriApi : noms de commandes et clés d\'arguments', () => {
   test('chaque commande appelée existe dans commands.rs, avec exactement les clés camelCase de ses paramètres', async () => {
     const contract = rustContract();
-    expect(contract.size).toBe(45);
+    expect(contract.size).toBe(57);
     const { tauri, log } = fakeTauri();
     await callEverything(tauriApi(tauri));
     expect(log.map((l) => l.cmd).sort()).toEqual([...contract.keys()].sort());
@@ -900,5 +914,22 @@ test.describe('vumètre : balistique (montée immédiate, descente lente, crête
     expect(dbDe(0.8)).toBe('-12 dB');
     expect(dbDe(0.001)).toBe('-60 dB');
     expect(dbDe(7)).toBe('0 dB');
+  });
+});
+
+test.describe('profils : règles pures de l\'interface', () => {
+  test('nettoyerTag garde lettres et chiffres (accents compris) ; tagAjoutable ignore vide, doublon (casse) et coupe à 25', async () => {
+    expect(nettoyerTag('Fran#çais !')).toBe('Français');
+    expect(nettoyerTag('a b,c')).toBe('abc');
+    expect(tagAjoutable('  ', [])).toBeNull();
+    expect(tagAjoutable('fps', ['FPS'])).toBeNull();
+    expect(tagAjoutable('Coop', ['FPS'])).toBe('Coop');
+    expect(tagAjoutable('a'.repeat(40), [])).toBe('a'.repeat(25));
+  });
+  test('initiales : deux premiers mots utiles, petits mots écartés', async () => {
+    expect(initiales('World of Tanks')).toBe('WT');
+    expect(initiales('ARC Raiders')).toBe('AR');
+    expect(initiales('Warframe')).toBe('WA');
+    expect(initiales('???')).toBe('?');
   });
 });

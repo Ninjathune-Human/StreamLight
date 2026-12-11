@@ -7,7 +7,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use studio_chat_server::{generate_token, pairing_url, pump, qr_svg, serve_listener, AppState};
 use studio_core::bots::BotFilter;
@@ -21,10 +21,11 @@ use studio_twitch::auth::{
 use studio_twitch::{TwitchApi, TwitchError};
 use tokio::task::JoinHandle;
 
+mod profiles;
 use crate::chat::{ChatBackend, ChatRuntime};
 use crate::dto::{
     validate_scene_list, ChannelDto, ChatPairingDto, DeviceCodeDto, LoginPollDto, LoginState,
-    ChatLayerDto, LevelsDto, MicrophonesDto, VoiceOutputsDto, PauseMuteDto, PreviewWindowDto, SceneDto, StatsDto, StatusDto, ThemeDto, WebcamsDto, MAX_SCENES,
+    CategoryDto, ChatLayerDto, LevelsDto, MicrophonesDto, ProfileDto, ProfileStatusDto, ProfilesDto, VoiceOutputsDto, PauseMuteDto, PreviewWindowDto, SceneDto, StatsDto, StatusDto, ThemeDto, WebcamsDto, MAX_SCENES,
 };
 use crate::error::CommandError;
 use crate::net::lan_address;
@@ -133,6 +134,8 @@ pub struct AppDeps {
     pub auth_url: String,
     pub clock: Clock,
     pub settings: AppSettings,
+    /// Téléchargeur des jaquettes de catégories (production : HTTP, délai de 5 s) ; les tests en donnent un faux.
+    pub image_fetcher: Option<Arc<dyn crate::chat_images::ImageFetcher>>,
 }
 
 impl AppDeps {
@@ -155,6 +158,7 @@ impl AppDeps {
             auth_url: TWITCH_ID_URL.to_string(),
             clock: Arc::new(SystemTime::now),
             settings: AppSettings::default(),
+            image_fetcher: None,
         }
     }
 }
@@ -230,6 +234,13 @@ pub struct AppCore {
     music_dir: PathBuf,
     mic_pref: Mutex<Option<String>>,
     voice_pref: Mutex<Option<String>>,
+    /// Profils de stream Twitch (`profils.json`), état du dernier envoi, file des envois et jaquettes.
+    profiles: Mutex<studio_core::profiles::ProfileBook>,
+    profiles_path: PathBuf,
+    profile_status: Mutex<profiles::ProfileState>,
+    push_lock: tokio::sync::Mutex<()>,
+    profile_wake: Arc<tokio::sync::Notify>,
+    box_art: crate::boxart::BoxArtCache,
     /// Fichier et dernière géométrie connue de la fenêtre d'aperçu natif.
     window_path: PathBuf,
     window_geometry: Mutex<Option<PreviewWindowDto>>,
@@ -498,7 +509,7 @@ impl Drop for PollGuard<'_> {
 /// Délai du compte à rebours de la scène Démarrage par défaut.
 
 impl AppCore {
-    pub fn new(deps: AppDeps) -> Self {
+    pub fn new(mut deps: AppDeps) -> Self {
         let webcam_path = deps.scenes_path.with_file_name("webcam.json");
         let webcam_pref = read_webcam_choice(&webcam_path);
         let audio_path = deps.scenes_path.with_file_name("audio.json");
@@ -576,6 +587,14 @@ impl AppCore {
         engine.set_theme_catalog(themes.clone());
         let music_dir = deps.scenes_path.with_file_name("musiques");
         engine.set_music_dir(music_dir.clone());
+        let profiles_path = deps.scenes_path.with_file_name("profils.json");
+        let profile_book = studio_core::profiles::ProfileBook::load(&profiles_path);
+        let art_fetcher: Arc<dyn crate::chat_images::ImageFetcher> = deps.image_fetcher.take().unwrap_or_else(|| {
+            match crate::chat_images::HttpFetcher::new(Duration::from_secs(5)) {
+                Ok(f) => Arc::new(f),
+                Err(_) => Arc::new(crate::chat_images::NoFetcher),
+            }
+        });
         let (music_volume, music_muted) = read_music_prefs(&audio_path);
         engine.set_volume(studio_engine::AudioChannel::Music, music_volume);
         engine.set_muted(studio_engine::AudioChannel::Music, music_muted);
@@ -628,6 +647,12 @@ impl AppCore {
             music_dir,
             mic_pref: Mutex::new(mic_pref),
             voice_pref: Mutex::new(voice_pref),
+            profiles: Mutex::new(profile_book),
+            profiles_path,
+            profile_status: Mutex::new(profiles::ProfileState::Idle),
+            push_lock: tokio::sync::Mutex::new(()),
+            profile_wake: Arc::new(tokio::sync::Notify::new()),
+            box_art: crate::boxart::BoxArtCache::new(art_fetcher),
             window_path,
             window_geometry: Mutex::new(window_geometry),
             themes: Mutex::new(themes),
@@ -1343,6 +1368,10 @@ impl AppCore {
         self.ensure_session().await.map_err(Self::session_to_command)?;
         if self.start_cancelled(id) {
             return Err(Self::cancelled_error());
+        }
+        // Le profil de stream actif est renvoyé à Twitch par la tâche d'envoi : le direct ne l'attend pas.
+        if lock(&self.profiles).active_profile().is_some_and(|p| !p.title.trim().is_empty()) {
+            self.profile_wake.notify_one();
         }
         let key = self.authed(|t| t.get_stream_key()).await?;
         let cfg = StreamConfig {

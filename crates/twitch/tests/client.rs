@@ -372,3 +372,103 @@ async fn set_session_change_jeton_et_identifiants_pour_les_appels_suivants() {
     c.set_session("nouveau", "U2");
     assert_eq!(c.get_viewer_count().await, Ok(Some(3)));
 }
+
+#[tokio::test]
+async fn update_channel_envoie_patch_avec_titre_categorie_et_tags_seulement() {
+    let server = MockServer::start().await;
+    Mock::given(method("PATCH"))
+        .and(path("/helix/channels"))
+        .and(query_param("broadcaster_id", "B1"))
+        .and(header("Authorization", "Bearer tok"))
+        .and(header("Client-Id", "cid"))
+        .and(header("Content-Type", "application/json"))
+        .and(body_json(json!({"title":"Raids du soir","game_id":"1234","tags":["FPS","Français"]})))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let tags = vec!["FPS".to_string(), "Français".to_string()];
+    assert_eq!(client(server.uri()).update_channel("Raids du soir", "1234", &tags).await, Ok(()));
+}
+
+#[tokio::test]
+async fn update_channel_sans_categorie_envoie_game_id_zero() {
+    let server = MockServer::start().await;
+    Mock::given(method("PATCH"))
+        .and(path("/helix/channels"))
+        .and(body_json(json!({"title":"t","game_id":"0","tags":[]})))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+    assert_eq!(client(server.uri()).update_channel("t", "", &[]).await, Ok(()));
+}
+
+#[tokio::test]
+async fn update_channel_400_donne_le_message_de_twitch_et_401_donne_unauthorized() {
+    let server = MockServer::start().await;
+    Mock::given(method("PATCH"))
+        .and(body_json(json!({"title":"a","game_id":"0","tags":["Gros"]})))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({"error":"Bad Request","status":400,"message":"The tag \"Gros\" is not allowed"})))
+        .mount(&server)
+        .await;
+    Mock::given(method("PATCH"))
+        .and(body_json(json!({"title":"b","game_id":"0","tags":[]})))
+        .respond_with(ResponseTemplate::new(401).set_body_json(json!({"error":"Unauthorized","status":401,"message":"Missing scope: channel:manage:broadcast"})))
+        .mount(&server)
+        .await;
+    let c = client(server.uri());
+    match c.update_channel("a", "", &["Gros".to_string()]).await {
+        Err(TwitchError::Other(m)) => {
+            assert!(m.starts_with("HTTP 400"), "{m}");
+            assert!(m.contains("not allowed"), "{m}");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(c.update_channel("b", "", &[]).await, Err(TwitchError::Unauthorized));
+}
+
+#[tokio::test]
+async fn search_categories_envoie_la_requete_et_lit_identifiant_nom_et_jaquette() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/helix/search/categories"))
+        .and(query_param("query", "world of"))
+        .and(query_param("first", "8"))
+        .and(header("Authorization", "Bearer tok"))
+        .and(header("Client-Id", "cid"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":[
+            {"id":"18122","name":"World of Warcraft","box_art_url":"https://static-cdn.jtvnw.net/ttv-boxart/18122-52x72.jpg"},
+            {"id":"2","name":"Sans jaquette"}
+        ]})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let found = client(server.uri()).search_categories("world of").await.unwrap();
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[0].id, "18122");
+    assert_eq!(found[0].name, "World of Warcraft");
+    assert_eq!(found[0].box_art_url, "https://static-cdn.jtvnw.net/ttv-boxart/18122-52x72.jpg");
+    assert_eq!(found[1].box_art_url, "");
+}
+
+#[tokio::test]
+async fn search_categories_vide_ne_fait_aucun_appel() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET")).respond_with(ResponseTemplate::new(500)).expect(0).mount(&server).await;
+    assert_eq!(client(server.uri()).search_categories("   ").await, Ok(vec![]));
+}
+
+#[tokio::test]
+async fn les_modeles_d_adresse_de_jaquette_sont_remplis() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/helix/search/categories"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":[
+            {"id":"1","name":"A","box_art_url":"https://static-cdn.jtvnw.net/ttv-boxart/1-{width}x{height}.jpg"}
+        ]})))
+        .mount(&server)
+        .await;
+    let found = client(server.uri()).search_categories("a").await.unwrap();
+    assert_eq!(found[0].box_art_url, "https://static-cdn.jtvnw.net/ttv-boxart/1-52x72.jpg");
+}

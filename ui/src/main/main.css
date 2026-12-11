@@ -115,6 +115,88 @@ h1, h2, p, dl, dd { margin: 0; }
 .ancre-reglages { justify-self: end; }
 .etat-twitch { display: inline-flex; align-items: center; gap: 8px; font-size: .875rem; color: var(--text-2); }
 .pastille { inline-size: 8px; block-size: 8px; border-radius: 50%; background: var(--ok); flex: none; }
+/* Pastille Twitch : le nom du profil actif quand il y en a un ; l'encoche pivote avec le panneau */
+.etat-nom { min-inline-size: 0; max-inline-size: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.etat-twitch[data-profil] { color: var(--text); font-weight: 600; font-size: .9375rem; }
+
+/* Panneau des profils de stream (popover de la pastille) : 24 rem, rangs de 36 px (44 au doigt), pastilles de tag de 28 px (32) */
+.popover.pf-panneau { inline-size: min(24rem, calc(100vw - 24px)); padding: 16px 16px 6px; gap: 0; --pf-rang: 36px; --pf-ico: 32px; --pf-tag: 28px; }
+@media (pointer: coarse) { .popover.pf-panneau { --pf-rang: 44px; --pf-ico: 44px; --pf-tag: 32px; } }
+/* Le panneau défile en dedans quand la fenêtre est trop basse : il reste entièrement dans la fenêtre. */
+.pf-defile { display: grid; gap: 14px; min-inline-size: 0; max-block-size: calc(100dvh - 104px); overflow-y: auto; scrollbar-width: thin; }
+.pf-edition { display: grid; gap: 14px; }
+.pf-bloc { display: grid; gap: 6px; position: relative; min-inline-size: 0; }
+.pf-bloc-profils { gap: 2px; }
+.pf-bloc-profils > .pf-rub { margin-block-end: 4px; }
+.pf-rub { display: flex; justify-content: space-between; align-items: baseline; font: 600 .8125rem/1.2 var(--sans); font-stretch: 108%; color: var(--text-2); }
+.pf-compte { font-weight: 400; font-stretch: 100%; font-variant-numeric: tabular-nums; }
+.pf-sep { block-size: 1px; background: var(--line); margin-inline: -16px; }
+.pf-vide { padding-block: 4px; }
+.pf-liste { display: grid; gap: 2px; min-inline-size: 0; }
+.pf-profil { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 2px; block-size: var(--pf-rang); border-radius: 10px; min-inline-size: 0; }
+.pf-profil[data-actif="true"] { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
+.pf-radio { display: grid; grid-template-columns: 16px minmax(0, 1fr); align-items: center; gap: 10px; min-inline-size: 0; block-size: 100%; padding: 0 2px 0 12px; border: 0; border-radius: 10px; background: transparent; color: var(--text); font: inherit; font-weight: 500; text-align: start; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+@media (hover: hover) { .pf-profil[data-actif="false"] > .pf-radio:hover { background: var(--surface-2); } }
+.pf-radio:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.pf-profil[data-actif="true"] .pf-radio { font-weight: 600; }
+.pf-radio-point { inline-size: 16px; block-size: 16px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px #70767d; }
+.pf-profil[data-actif="true"] .pf-radio-point { box-shadow: inset 0 0 0 5px var(--accent); background: var(--on-accent); }
+.pf-nom { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-profil .champ { block-size: calc(var(--pf-rang) - 8px); margin-inline: 8px 4px; padding: 0 12px; border-radius: 999px; font-size: .9375rem; }
+.pf-profil .pf-nom-champ { grid-column: 1 / -1; }
+.btn.pf-ico { --btn-h: var(--pf-ico); --btn-icon: 18px; inline-size: var(--pf-ico); min-inline-size: var(--pf-ico); padding: 0; color: var(--text-2); }
+.btn.pf-ico[aria-expanded="true"] { --btn-bg: var(--surface); --btn-fg: var(--text); }
+.btn.pf-ico > svg, .pf-nouveau > svg, .pf-rech > svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.pf-ico circle { fill: currentColor; stroke: none; }
+.btn.pf-nouveau { --btn-h: var(--pf-rang); --btn-icon: 18px; justify-self: start; gap: 8px; padding-inline: 11px 12px; color: var(--text-2); font-size: .875rem; font-weight: 400; }
+.pf-menu { position: absolute; z-index: 30; display: grid; gap: 2px; padding: 6px; background: var(--surface); border-radius: 12px; box-shadow: 0 0 0 1px var(--line), 0 16px 40px rgba(0, 0, 0, .4); min-inline-size: 0; }
+.pf-menu > .btn { --btn-h: var(--pf-rang); justify-content: flex-start; border-radius: 8px; }
+.pf-menu > .btn[data-etat="arme"] { --btn-bg: var(--danger); --btn-fg: var(--on-danger); }
+.pf-menu > #pf-supprimer { --btn-fg: var(--danger-texte); }
+.pf-menu > #pf-supprimer[data-etat="arme"] { --btn-fg: var(--on-danger); }
+#pf-menu { inset-inline-end: 2px; min-inline-size: 9rem; }
+.pf-titre { display: block; inline-size: 100%; min-block-size: 64px; padding: 10px 14px; border: 0; border-radius: 14px; background: var(--surface-2); color: var(--text); font: inherit; line-height: 1.35; resize: none; overflow: hidden; outline: none; box-shadow: inset 0 0 0 1px var(--line); }
+.pf-titre:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
+.pf-cat { display: grid; grid-template-columns: 30px minmax(0, 1fr) 18px; gap: 12px; align-items: center; block-size: 52px; padding: 0 12px 0 6px; border: 0; border-radius: 14px; background: var(--surface-2); color: var(--text); font: inherit; font-weight: 500; text-align: start; cursor: pointer; box-shadow: inset 0 0 0 1px var(--line); touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.pf-cat:focus-visible, .pf-cat[aria-expanded="true"] { outline: none; box-shadow: inset 0 0 0 2px var(--focus); }
+.pf-cat > .encoche { inline-size: 18px; block-size: 18px; color: var(--text-2); }
+.pf-cat-nom { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-cat[data-vide="true"] .pf-cat-nom { color: var(--text-2); font-weight: 400; }
+.pf-jaq { inline-size: 30px; block-size: 40px; border-radius: 4px; background: #3b3f6b; color: #cfd3ff; display: grid; place-items: center; overflow: hidden; font: 700 .6875rem/1 var(--sans); }
+.pf-jaq[data-t="1"] { background: #5b4630; color: #f1d9b8; }
+.pf-jaq[data-t="2"] { background: #2f5148; color: #bfe9d9; }
+.pf-jaq[data-t="3"] { background: #4d3550; color: #ecc9f0; }
+.pf-jaq > img { inline-size: 100%; block-size: 100%; object-fit: cover; display: block; }
+.pf-menu-cat { position: fixed; overflow-y: auto; scrollbar-width: thin; }
+.pf-rech { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 10px; align-items: center; block-size: 40px; padding: 0 12px; border-radius: 20px; background: var(--surface-2); box-shadow: inset 0 0 0 2px var(--focus); margin-block-end: 4px; cursor: text; }
+.pf-rech > svg { inline-size: 18px; block-size: 18px; color: var(--text-2); }
+.pf-rech > input { min-inline-size: 0; inline-size: 100%; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; padding: 0; appearance: none; -webkit-appearance: none; }
+.pf-cat-liste { display: grid; gap: 2px; }
+.pf-cat-opt { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 12px; align-items: center; block-size: 44px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font: inherit; text-align: start; cursor: pointer; touch-action: manipulation; }
+.pf-cat-opt .pf-jaq { inline-size: 24px; block-size: 32px; font-size: .5625rem; }
+.pf-cat-opt[aria-selected="true"] { background: var(--surface-2); }
+.pf-cat-etat { padding: 10px 12px; font-size: .875rem; color: var(--text-2); }
+.pf-tags { display: flex; flex-wrap: wrap; gap: 6px; min-inline-size: 0; }
+.pf-tags-liste { display: contents; list-style: none; margin: 0; padding: 0; }
+.pf-tag { display: inline-flex; align-items: center; min-inline-size: 0; max-inline-size: 100%; block-size: var(--pf-tag); padding: 0 0 0 12px; border-radius: 999px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); font-size: .8125rem; }
+.pf-tag-texte { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-croix { position: relative; flex: none; inline-size: var(--pf-tag); block-size: var(--pf-tag); display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--text-2); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.pf-croix > svg { inline-size: 14px; block-size: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.pf-croix:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+@media (hover: hover) { .pf-croix:hover { color: var(--text); } }
+.pf-tag-champ { inline-size: 7rem; min-inline-size: 0; block-size: var(--pf-tag); padding: 0 12px; border: 1px dashed #5a5f66; border-radius: 999px; background: transparent; color: var(--text); font: inherit; font-size: .8125rem; outline: none; appearance: none; -webkit-appearance: none; }
+.pf-tag-champ::placeholder { color: var(--text-2); }
+.pf-tag-champ:focus-visible { border-style: solid; border-color: var(--focus); box-shadow: inset 0 0 0 1px var(--focus); }
+.pf-etat { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-block-size: 22px; font-size: .8125rem; color: var(--text-2); }
+.pf-etat[data-etat="idle"] > .pastille { display: none; }
+.pf-etat[data-etat="sending"] > .pastille { background: var(--text-2); }
+.pf-etat[data-etat="failed"] > .pastille { background: var(--danger); }
+.pf-etat-texte { min-inline-size: 0; overflow-wrap: anywhere; }
+.btn.pf-reconnecter { --btn-h: var(--pf-rang); color: var(--text); font-size: .8125rem; box-shadow: inset 0 0 0 1px var(--line); }
+.pf-pied { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-block-size: var(--pf-rang); font-size: .8125rem; color: var(--text-2); }
+.pf-pied-etat { color: var(--text); font-weight: 500; }
+.pf-pied > .btn { --btn-h: var(--pf-rang); font-size: .8125rem; color: var(--text-2); }
+#twitch-menu[data-etroit]::before { inset-inline-end: auto; inset-inline-start: var(--pf-fleche, 22px); }
 .popover {
   position: absolute; z-index: 20; inset-block-start: calc(100% + 8px); inset-inline-start: 0;
   display: grid; gap: 4px; min-inline-size: 100%; padding: 8px;
@@ -534,16 +616,21 @@ h1, h2, p, dl, dd { margin: 0; }
 @media (max-width: 640px) {
   /* En-tête : mêmes trois éléments, dans le même ordre et à la même place que sur PC et iPad. */
   .duree { font-size: 1.25rem; }
-  .titre { font-size: 1.375rem; white-space: nowrap; }
+  .titre { font-size: 1.125rem; white-space: nowrap; }
   .btn-direct { inline-size: 11rem; }
   /* État Twitch : une pastille à la place du texte (le texte reste lu par les lecteurs d'écran). */
-  .etat-twitch { font-size: 0; gap: .25rem; min-inline-size: 44px; justify-content: center; }
+  .etat-twitch, .etat-twitch[data-profil] { font-size: 0; gap: .25rem; min-inline-size: 44px; justify-content: center; }
   .etat-twitch .pastille { inline-size: 10px; block-size: 10px; }
   #twitch-etat { padding-inline: .75rem; }
   #connexion-bouton { padding-inline: .75rem; gap: .25rem; }
   #connexion-bouton > span { font-size: 0; }
   #connexion-bouton > span::before { content: ""; display: block; inline-size: 10px; block-size: 10px; border-radius: 50%; background: var(--warn); }
   :root { --poignee: 32px; }
+}
+/* iPhone étroit (360 à 380 px) : le titre et le bouton du direct se resserrent pour que la pastille ne touche jamais le titre. */
+@media (max-width: 380px) {
+  .titre { font-size: 1rem; }
+  .btn-direct { inline-size: 9.75rem; }
 }
 
 /* Paramètres : choix de la caméra et du micro, dans le panneau de la barre du haut : ils s'ouvrent vers le bas, encoche en haut */

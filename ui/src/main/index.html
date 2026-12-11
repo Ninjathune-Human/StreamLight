@@ -16,9 +16,43 @@
   <header class="entete">
     <h1 class="titre">StreamLight</h1>
     <div class="ancre ancre-twitch">
-      <button id="twitch-etat" class="btn etat-twitch" data-variant="discret" type="button" aria-expanded="false" aria-controls="twitch-menu" hidden><span class="pastille" aria-hidden="true"></span>Twitch connecté<svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
-      <section id="twitch-menu" class="popover popover-droite" hidden aria-label="Compte Twitch">
-        <button id="modifier-id" class="btn" data-variant="secondaire" type="button"><span>Modifier l'identifiant</span></button>
+      <button id="twitch-etat" class="btn etat-twitch" data-variant="discret" type="button" aria-expanded="false" aria-controls="twitch-menu" hidden><span class="pastille" aria-hidden="true"></span><span id="twitch-nom" class="etat-nom">Twitch connecté</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+      <section id="twitch-menu" class="popover popover-droite pf-panneau" hidden aria-label="Profils de stream">
+        <div id="pf-defile" class="pf-defile">
+          <div class="pf-bloc pf-bloc-profils">
+            <div class="pf-rub"><span id="pf-profils-titre">Profils</span></div>
+            <div id="pf-liste" class="pf-liste" role="radiogroup" aria-labelledby="pf-profils-titre"></div>
+            <button id="pf-nouveau" class="btn pf-nouveau" data-variant="discret" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Nouveau profil</span></button>
+            <div id="pf-menu" class="pf-menu" role="group" aria-label="Options du profil" hidden>
+              <button id="pf-dupliquer" class="btn" data-variant="discret" type="button"><span>Dupliquer</span></button>
+              <button id="pf-supprimer" class="btn" data-variant="discret" type="button"><span>Supprimer</span></button>
+            </div>
+            <p id="pf-vide" class="legende pf-vide" hidden>Choisissez ou créez un profil pour régler le titre, la catégorie et les tags de la chaîne.</p>
+          </div>
+          <div id="pf-edition" class="pf-edition" hidden>
+            <div class="pf-sep"></div>
+            <div class="pf-bloc">
+              <div class="pf-rub"><label for="pf-titre">Titre</label><span id="pf-titre-compte" class="pf-compte">0 / 140</span></div>
+              <textarea id="pf-titre" class="pf-titre" rows="2" maxlength="140" autocomplete="off" spellcheck="true" enterkeyhint="send"></textarea>
+            </div>
+            <div class="pf-bloc">
+              <div class="pf-rub"><span id="pf-cat-titre">Catégorie</span></div>
+              <button id="pf-cat" class="pf-cat" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="pf-cat-menu" aria-labelledby="pf-cat-titre pf-cat-nom"><span id="pf-cat-jaq" class="pf-jaq" aria-hidden="true"></span><span id="pf-cat-nom" class="pf-cat-nom">Choisir une catégorie</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+              <div id="pf-cat-menu" class="pf-menu pf-menu-cat" hidden>
+                <label class="pf-rech"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.500"/><path d="M16 16l4 4"/></svg><input id="pf-cat-champ" type="text" role="combobox" aria-expanded="false" aria-controls="pf-cat-liste" aria-autocomplete="list" aria-label="Chercher une catégorie" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="100" placeholder="Chercher une catégorie"></label>
+                <div id="pf-cat-liste" class="pf-cat-liste" role="listbox" aria-label="Catégories trouvées"></div>
+                <p id="pf-cat-etat" class="pf-cat-etat" role="status" hidden></p>
+              </div>
+            </div>
+            <div class="pf-bloc">
+              <div class="pf-rub"><label for="pf-tag-champ">Tags</label><span id="pf-tags-compte" class="pf-compte">0 / 10</span></div>
+              <div id="pf-tags" class="pf-tags"><ul id="pf-tags-liste" class="pf-tags-liste" aria-label="Tags du profil"></ul><input id="pf-tag-champ" class="pf-tag-champ" type="text" maxlength="25" placeholder="Ajouter" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"></div>
+            </div>
+            <div id="pf-etat" class="pf-etat" aria-live="polite" data-etat="idle"><span class="pastille" aria-hidden="true"></span><span id="pf-etat-texte" class="pf-etat-texte"></span><button id="pf-reconnecter" class="btn pf-reconnecter" data-variant="discret" type="button" hidden><span>Se reconnecter</span></button></div>
+          </div>
+          <div class="pf-sep"></div>
+          <div class="pf-pied"><span class="pf-pied-etat">Twitch connecté</span><button id="modifier-id" class="btn" data-variant="discret" type="button"><span>Modifier l'identifiant</span></button></div>
+        </div>
       </section>
       <button id="connexion-bouton" class="btn" data-variant="discret" type="button" aria-expanded="false" aria-controls="connexion-panneau" hidden><span>Se connecter à Twitch</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
       <section id="connexion-panneau" class="popover popover-droite" hidden aria-label="Connexion à Twitch">

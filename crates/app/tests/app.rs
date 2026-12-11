@@ -336,6 +336,13 @@ struct FakeTwitch {
     viewers: Mutex<Option<Result<Option<u32>, TwitchError>>>,
     user: Mutex<Option<TwitchUser>>,
     sessions: Mutex<Vec<(String, String)>>,
+    /// Envois de profil reçus : (titre, identifiant de catégorie, tags).
+    updates: Mutex<Vec<(String, String, Vec<String>)>>,
+    update_error: Mutex<Option<TwitchError>>,
+    update_unauthorized: AtomicUsize,
+    update_delay: Mutex<Duration>,
+    categories: Mutex<Vec<studio_twitch::TwitchCategory>>,
+    searches: Mutex<Vec<String>>,
 }
 
 impl FakeTwitch {
@@ -384,6 +391,26 @@ impl TwitchApi for FakeTwitch {
     async fn get_user(&self) -> Result<TwitchUser, TwitchError> {
         self.user_calls.fetch_add(1, Ordering::SeqCst);
         self.user.lock().unwrap().clone().ok_or(TwitchError::Unauthorized)
+    }
+    async fn update_channel(&self, title: &str, game_id: &str, tags: &[String]) -> Result<(), TwitchError> {
+        let d = *self.update_delay.lock().unwrap();
+        if !d.is_zero() {
+            tokio::time::sleep(d).await;
+        }
+        let left = self.update_unauthorized.load(Ordering::SeqCst);
+        if left > 0 {
+            self.update_unauthorized.store(left - 1, Ordering::SeqCst);
+            return Err(TwitchError::Unauthorized);
+        }
+        if let Some(e) = self.update_error.lock().unwrap().clone() {
+            return Err(e);
+        }
+        self.updates.lock().unwrap().push((title.to_string(), game_id.to_string(), tags.to_vec()));
+        Ok(())
+    }
+    async fn search_categories(&self, query: &str) -> Result<Vec<studio_twitch::TwitchCategory>, TwitchError> {
+        self.searches.lock().unwrap().push(query.to_string());
+        Ok(self.categories.lock().unwrap().clone())
     }
     fn set_session(&self, access_token: &str, user_id: &str) {
         self.sessions.lock().unwrap().push((access_token.to_string(), user_id.to_string()));
@@ -2691,4 +2718,298 @@ async fn supprimer_la_scene_a_l_antenne_affiche_d_abord_sa_voisine() {
     e.app.apply_scene("Fin").unwrap();
     e.app.delete_scene("Fin").unwrap();
     assert_eq!(e.app.get_status().await.current_scene.as_deref(), Some("Pause"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Profils de stream Twitch
+
+fn cat(id: &str, name: &str) -> CategoryDto {
+    CategoryDto { id: id.into(), name: name.into(), box_art_url: format!("https://static-cdn.jtvnw.net/ttv-boxart/{id}-52x72.jpg") }
+}
+
+fn active_of(p: &ProfilesDto) -> &ProfileDto {
+    let id = p.active.as_ref().expect("un profil actif");
+    p.profiles.iter().find(|x| &x.id == id).unwrap()
+}
+
+#[tokio::test]
+async fn profil_creer_nomme_nouveau_profil_devient_actif_sans_envoi_et_dit_titre_requis() {
+    let e = env(Opts::default());
+    let none = e.app.list_profiles();
+    assert!(none.profiles.is_empty() && none.active.is_none());
+    assert_eq!(none.status.state, "idle");
+    let p = e.app.create_profile().await.unwrap();
+    assert_eq!(p.profiles.len(), 1);
+    assert_eq!(active_of(&p).name, "Nouveau profil");
+    assert_eq!(active_of(&p).title, "");
+    assert_eq!(p.status.state, "failed");
+    assert_eq!(p.status.kind.as_deref(), Some("title"));
+    assert_eq!(p.status.message.as_deref(), Some("Titre requis"));
+    assert!(e.twitch.updates.lock().unwrap().is_empty(), "rien n'est envoyé tant que le titre est vide");
+    let p2 = e.app.create_profile().await.unwrap();
+    assert_eq!(active_of(&p2).name, "Nouveau profil 2");
+    assert_eq!(p2.profiles.len(), 2);
+}
+
+#[tokio::test]
+async fn profil_modifier_le_titre_l_enregistre_puis_l_envoie_a_twitch_et_dit_quand() {
+    let e = env(Opts::default());
+    e.app.create_profile().await.unwrap();
+    let p = e.app.set_profile_title("ARC Raiders : raids du soir").await.unwrap();
+    assert_eq!(active_of(&p).title, "ARC Raiders : raids du soir");
+    assert_eq!(p.status.state, "sent");
+    assert!(p.status.at.unwrap() > 0);
+    assert_eq!(*e.twitch.updates.lock().unwrap(), vec![("ARC Raiders : raids du soir".to_string(), String::new(), vec![])]);
+    // Le titre de 141 caractères est refusé et rien ne change.
+    let err = e.app.set_profile_title(&"x".repeat(141)).await.unwrap_err();
+    assert_eq!(err.code, "titre_invalide");
+    assert_eq!(e.app.list_profiles().profiles[0].title, "ARC Raiders : raids du soir");
+    // Vider le titre : enregistré, plus rien d'envoyé, « Titre requis ».
+    let p = e.app.set_profile_title("   ").await.unwrap();
+    assert_eq!(active_of(&p).title, "");
+    assert_eq!(p.status.message.as_deref(), Some("Titre requis"));
+    assert_eq!(e.twitch.updates.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn profil_categorie_et_tags_sont_enregistres_et_envoyes_avec_le_titre() {
+    let e = env(Opts::default());
+    e.app.create_profile().await.unwrap();
+    e.app.set_profile_title("Titre").await.unwrap();
+    let p = e.app.set_profile_category(Some(cat("1234", "ARC Raiders"))).await.unwrap();
+    assert_eq!(active_of(&p).category.as_ref().unwrap().name, "ARC Raiders");
+    let p = e.app.set_profile_tags(vec!["FPS".into(), "fps".into(), " Français ".into(), "Coop".into()]).await.unwrap();
+    assert_eq!(active_of(&p).tags, ["FPS", "Français", "Coop"]);
+    let last = e.twitch.updates.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(last, ("Titre".to_string(), "1234".to_string(), vec!["FPS".to_string(), "Français".to_string(), "Coop".to_string()]));
+    // Un tag invalide ou un onzième tag est refusé, le profil ne change pas.
+    assert_eq!(e.app.set_profile_tags(vec!["deux mots".into()]).await.unwrap_err().code, "tags_invalides");
+    let onze: Vec<String> = (0..11).map(|i| format!("t{i}")).collect();
+    assert_eq!(e.app.set_profile_tags(onze).await.unwrap_err().code, "tags_invalides");
+    assert_eq!(e.app.list_profiles().profiles[0].tags.len(), 3);
+    // Effacer la catégorie : game_id vide.
+    e.app.set_profile_category(None).await.unwrap();
+    assert_eq!(e.twitch.updates.lock().unwrap().last().unwrap().1, "");
+    // Une catégorie sans identifiant ou sans nom est refusée.
+    assert_eq!(e.app.set_profile_category(Some(cat("", "X"))).await.unwrap_err().code, "categorie_invalide");
+}
+
+#[tokio::test]
+async fn profil_sans_profil_actif_les_modifications_sont_refusees() {
+    let e = env(Opts::default());
+    assert_eq!(e.app.set_profile_title("x").await.unwrap_err().code, "aucun_profil");
+    assert_eq!(e.app.set_profile_tags(vec![]).await.unwrap_err().code, "aucun_profil");
+    assert_eq!(e.app.set_profile_category(None).await.unwrap_err().code, "aucun_profil");
+}
+
+#[tokio::test]
+async fn profil_appeler_un_profil_regle_la_chaine_tout_de_suite() {
+    let e = env(Opts::default());
+    let a = e.app.create_profile().await.unwrap().active.unwrap();
+    e.app.set_profile_title("Titre A").await.unwrap();
+    e.app.set_profile_category(Some(cat("1", "Jeu A"))).await.unwrap();
+    e.app.set_profile_tags(vec!["A1".into()]).await.unwrap();
+    let b = e.app.create_profile().await.unwrap().active.unwrap();
+    e.app.set_profile_title("Titre B").await.unwrap();
+    let before = e.twitch.updates.lock().unwrap().len();
+    let p = e.app.select_profile(&a).await.unwrap();
+    assert_eq!(p.active.as_deref(), Some(a.as_str()));
+    assert_eq!(p.status.state, "sent");
+    assert_eq!(e.twitch.updates.lock().unwrap().len(), before + 1);
+    assert_eq!(e.twitch.updates.lock().unwrap().last().cloned().unwrap(), ("Titre A".to_string(), "1".to_string(), vec!["A1".to_string()]));
+    assert_ne!(a, b);
+    assert_eq!(e.app.select_profile("zzz").await.unwrap_err().code, "profil_inconnu");
+}
+
+#[tokio::test]
+async fn profil_renommer_dupliquer_supprimer() {
+    let e = env(Opts::default());
+    let a = e.app.create_profile().await.unwrap().active.unwrap();
+    e.app.set_profile_title("Titre A").await.unwrap();
+    e.app.set_profile_tags(vec!["FPS".into()]).await.unwrap();
+    let b = e.app.create_profile().await.unwrap().active.unwrap();
+    let p = e.app.rename_profile(&a, "ARC Raiders").await.unwrap();
+    assert_eq!(p.profiles.iter().find(|x| x.id == a).unwrap().name, "ARC Raiders");
+    // Nom pris (casse ignorée), vide ou trop long : refusés.
+    assert_eq!(e.app.rename_profile(&b, "arc raiders").await.unwrap_err().code, "nom_pris");
+    assert_eq!(e.app.rename_profile(&b, "  ").await.unwrap_err().code, "nom_invalide");
+    assert_eq!(e.app.rename_profile(&b, &"x".repeat(61)).await.unwrap_err().code, "nom_invalide");
+    // Garder son propre nom est permis.
+    e.app.rename_profile(&a, "ARC Raiders").await.unwrap();
+    // Dupliquer : copie nommée « <nom> copie », qui ne devient pas active et ne touche pas Twitch.
+    let sent = e.twitch.updates.lock().unwrap().len();
+    let p = e.app.duplicate_profile(&a).await.unwrap();
+    assert_eq!(p.profiles.len(), 3);
+    let copie = p.profiles.iter().find(|x| x.name == "ARC Raiders copie").unwrap();
+    assert_eq!(copie.title, "Titre A");
+    assert_eq!(copie.tags, ["FPS"]);
+    assert_ne!(copie.id, a);
+    assert_eq!(p.active.as_deref(), Some(b.as_str()));
+    assert_eq!(e.twitch.updates.lock().unwrap().len(), sent);
+    let p = e.app.duplicate_profile(&a).await.unwrap();
+    assert!(p.profiles.iter().any(|x| x.name == "ARC Raiders copie 2"));
+    // Supprimer le profil actif : plus aucun profil actif, Twitch n'est pas touché.
+    let p = e.app.delete_profile(&b).await.unwrap();
+    assert!(p.active.is_none());
+    assert!(p.profiles.iter().all(|x| x.id != b));
+    assert_eq!(e.twitch.updates.lock().unwrap().len(), sent);
+    // Supprimer un autre profil laisse le profil actif.
+    e.app.select_profile(&a).await.unwrap();
+    let copie_id = e.app.list_profiles().profiles.iter().find(|x| x.name == "ARC Raiders copie").unwrap().id.clone();
+    let p = e.app.delete_profile(&copie_id).await.unwrap();
+    assert_eq!(p.active.as_deref(), Some(a.as_str()));
+    assert_eq!(e.app.delete_profile("zzz").await.unwrap_err().code, "profil_inconnu");
+}
+
+#[tokio::test]
+async fn profil_est_relu_au_redemarrage_avec_son_profil_actif() {
+    let dir = temp_dir();
+    let e = env_in(dir.clone(), Opts::default());
+    e.app.create_profile().await.unwrap();
+    e.app.set_profile_title("Titre").await.unwrap();
+    e.app.set_profile_category(Some(cat("9", "WoW"))).await.unwrap();
+    e.app.set_profile_tags(vec!["MMO".into()]).await.unwrap();
+    let avant = e.app.list_profiles();
+    drop(e);
+    let e2 = env_in(dir, Opts::default());
+    let apres = e2.app.list_profiles();
+    assert_eq!(apres.profiles, avant.profiles);
+    assert_eq!(apres.active, avant.active);
+    assert_eq!(apres.status.state, "idle", "l'état d'envoi n'est pas enregistré");
+    assert!(e2.twitch.updates.lock().unwrap().is_empty(), "rien n'est envoyé au simple lancement");
+}
+
+#[tokio::test]
+async fn profil_un_refus_de_twitch_dit_la_cause_et_le_profil_garde_sa_modification() {
+    let e = env(Opts::default());
+    e.app.create_profile().await.unwrap();
+    *e.twitch.update_error.lock().unwrap() = Some(TwitchError::Other("HTTP 400 : {\"message\":\"The tag \\\"Gros\\\" is not allowed\"}".into()));
+    let p = e.app.set_profile_title("Titre").await.unwrap();
+    assert_eq!(active_of(&p).title, "Titre", "enregistré malgré le refus");
+    assert_eq!(p.status.state, "failed");
+    assert_eq!(p.status.kind.as_deref(), Some("refused"));
+    let m = p.status.message.unwrap();
+    assert!(m.contains("tag") && m.contains("Twitch"), "{m}");
+    assert!(!m.contains(ACCESS) && !m.contains(REFRESH), "{m}");
+}
+
+#[tokio::test]
+async fn profil_twitch_injoignable_dit_pourquoi_et_limite_de_debit_aussi() {
+    let e = env(Opts::default());
+    e.app.create_profile().await.unwrap();
+    *e.twitch.update_error.lock().unwrap() = Some(TwitchError::Other("réseau : connexion refusée".into()));
+    let p = e.app.set_profile_title("Titre").await.unwrap();
+    assert_eq!(p.status.kind.as_deref(), Some("offline"));
+    assert!(p.status.message.unwrap().contains("injoignable"));
+    *e.twitch.update_error.lock().unwrap() = Some(TwitchError::RateLimited { retry_after_secs: 12 });
+    let p = e.app.send_profile().await;
+    assert_eq!(p.status.kind.as_deref(), Some("other"));
+    assert!(p.status.message.unwrap().contains("12 s"));
+    // Retour à la normale : le même envoi réussit.
+    *e.twitch.update_error.lock().unwrap() = None;
+    assert_eq!(e.app.send_profile().await.status.state, "sent");
+}
+
+#[tokio::test]
+async fn profil_sans_le_droit_requis_demande_la_reconnexion_sans_effacer_la_connexion() {
+    let server = auth_server(200).await;
+    let e = env(Opts { auth_url: server.uri(), ..Opts::default() });
+    e.app.create_profile().await.unwrap();
+    e.twitch.update_unauthorized.store(usize::MAX, Ordering::SeqCst);
+    let p = e.app.set_profile_title("Titre").await.unwrap();
+    assert_eq!(p.status.state, "failed");
+    assert_eq!(p.status.kind.as_deref(), Some("relogin"));
+    assert!(e.store.load_token().unwrap().is_some(), "la connexion n'est pas effacée");
+    assert!(e.app.get_status().await.logged_in);
+    // Un seul renouvellement du jeton est tenté, puis un seul nouvel essai.
+    e.twitch.update_unauthorized.store(0, Ordering::SeqCst);
+    assert_eq!(e.app.send_profile().await.status.state, "sent");
+}
+
+#[tokio::test]
+async fn profil_non_connecte_demande_la_connexion() {
+    let e = env(Opts { logged_in: false, ..Opts::default() });
+    e.app.create_profile().await.unwrap();
+    let p = e.app.set_profile_title("Titre").await.unwrap();
+    assert_eq!(p.status.kind.as_deref(), Some("relogin"));
+    assert!(e.twitch.updates.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn profil_au_demarrage_du_direct_le_profil_actif_est_renvoye_sans_bloquer_le_demarrage() {
+    let e = env(Opts::default());
+    let _sender = e.app.spawn_profile_sender();
+    e.app.create_profile().await.unwrap();
+    e.app.set_profile_title("Titre du soir").await.unwrap();
+    e.app.set_profile_tags(vec!["FPS".into()]).await.unwrap();
+    e.twitch.updates.lock().unwrap().clear();
+    // Twitch répond lentement : le direct démarre sans l'attendre.
+    *e.twitch.update_delay.lock().unwrap() = Duration::from_millis(400);
+    e.app.start_stream().await.unwrap();
+    assert!(e.app.get_status().await.streaming);
+    assert!(e.twitch.updates.lock().unwrap().is_empty(), "le démarrage n'a pas attendu Twitch");
+    for _ in 0..100 {
+        if !e.twitch.updates.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(*e.twitch.updates.lock().unwrap(), vec![("Titre du soir".to_string(), String::new(), vec!["FPS".to_string()])]);
+    assert_eq!(e.app.list_profiles().status.state, "sent");
+}
+
+#[tokio::test]
+async fn profil_un_echec_a_l_envoi_ne_bloque_jamais_le_demarrage_du_direct() {
+    let e = env(Opts::default());
+    let _sender = e.app.spawn_profile_sender();
+    e.app.create_profile().await.unwrap();
+    e.app.set_profile_title("Titre").await.unwrap();
+    *e.twitch.update_error.lock().unwrap() = Some(TwitchError::Other("réseau : coupé".into()));
+    e.app.start_stream().await.unwrap();
+    assert!(e.app.get_status().await.streaming);
+    assert_eq!(e.starts.load(Ordering::SeqCst), 1);
+    for _ in 0..100 {
+        if e.app.list_profiles().status.state == "failed" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(e.app.list_profiles().status.kind.as_deref(), Some("offline"));
+}
+
+#[tokio::test]
+async fn profil_sans_profil_actif_le_demarrage_n_envoie_rien() {
+    let e = env(Opts::default());
+    let _sender = e.app.spawn_profile_sender();
+    e.app.start_stream().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(e.twitch.updates.lock().unwrap().is_empty());
+    assert_eq!(e.app.list_profiles().status.state, "idle");
+}
+
+#[tokio::test]
+async fn profil_recherche_de_categorie_passe_par_twitch_et_la_jaquette_ne_vient_que_du_cdn_de_twitch() {
+    let e = env(Opts::default());
+    *e.twitch.categories.lock().unwrap() = vec![
+        studio_twitch::TwitchCategory { id: "18122".into(), name: "World of Warcraft".into(), box_art_url: "https://static-cdn.jtvnw.net/ttv-boxart/18122-52x72.jpg".into() },
+    ];
+    let found = e.app.search_categories("world").await.unwrap();
+    assert_eq!(found, vec![cat("18122", "World of Warcraft")]);
+    assert_eq!(*e.twitch.searches.lock().unwrap(), vec!["world".to_string()]);
+    assert!(e.app.search_categories("   ").await.unwrap().is_empty());
+    assert_eq!(e.twitch.searches.lock().unwrap().len(), 1, "une recherche vide ne part pas");
+    // Jaquettes : une adresse hors du CDN de Twitch n'est jamais téléchargée.
+    assert_eq!(e.app.box_art("http://127.0.0.1:9/x.jpg").await, None);
+    assert_eq!(e.app.box_art("https://exemple.org/ttv-boxart/1.jpg").await, None);
+    assert_eq!(e.app.box_art("file:///etc/passwd").await, None);
+}
+
+#[tokio::test]
+async fn profil_le_jeton_et_la_cle_n_apparaissent_dans_aucune_sortie_des_profils() {
+    let e = env(Opts::default());
+    e.app.create_profile().await.unwrap();
+    *e.twitch.update_error.lock().unwrap() = Some(TwitchError::Other(format!("HTTP 400 : {{\"message\":\"x\"}} {ACCESS}")));
+    let p = e.app.set_profile_title("Titre").await.unwrap();
+    let s = format!("{p:?} {}", serde_json::to_string(&p).unwrap());
+    assert!(!s.contains(ACCESS) && !s.contains(REFRESH) && !s.contains("SECRET"), "{s}");
 }

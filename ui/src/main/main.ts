@@ -4,6 +4,7 @@ import { ArmedConfirm } from './confirm';
 import { HANDLES, SNAP_PX, moveRect, resizeRect, snapMove, snapResize, type Handle, type Rect } from './geometry';
 import { courbe, etatFlux, type EtatFlux, type Mesure } from './flux';
 import { safeSvgDataUrl } from './qr';
+import { initProfils } from './profils';
 import { sceneDeTouche, vignetteDe } from './vignette';
 import { avancerVu, dbDe, etatVuInitial, type EtatVu } from './vumetre';
 import { bornerSplit, ecrireSplit, lireSplit } from './split';
@@ -2580,8 +2581,12 @@ function main(): void {
           if (gen !== loginGen) return;
           if (r.state === 'done') {
             status = { ...status, loggedIn: true };
+            const apres = reconnexionFinie;
+            reconnexionFinie = null;
+            reconnexionDemandee = false;
             closeMenu(login);
             renderStatus();
+            apres?.();
             return;
           }
           if (r.state === 'pending') {
@@ -2606,15 +2611,44 @@ function main(): void {
     }
   }
 
-  const login: Menu = { button: connexionBouton, panel: connexionPanneau, onOpen: () => void startLogin(), onClose: stopLogin };
+  // Reconnexion demandée depuis le panneau des profils (droit manquant) : la pastille cède la place au bouton de connexion le temps du code.
+  let reconnexionDemandee = false;
+  let reconnexionFinie: (() => void) | null = null;
+  const login: Menu = {
+    button: connexionBouton,
+    panel: connexionPanneau,
+    onOpen: () => void startLogin(),
+    onClose: () => {
+      stopLogin();
+      if (reconnexionDemandee) {
+        reconnexionDemandee = false;
+        reconnexionFinie = null;
+        renderStatus();
+      }
+    },
+  };
   menus.push(login);
   connexionBouton.addEventListener('click', () => toggle(login));
 
   // Menu du compte (connecté) : la seule entrée est la modification de l'identifiant.
   menus.push(camera);
   menus.push(format);
-  const twitchMenu: Menu = { button: twitchEtat, panel: $('twitch-menu') };
+  const twitchMenu: Menu = { button: twitchEtat, panel: $('twitch-menu'), onOpen: () => profils.surOuverture(), onClose: () => profils.surFermeture() };
   menus.push(twitchMenu);
+  const profils = initProfils({
+    api,
+    showError,
+    ouvert: () => isOpen(twitchMenu),
+    reconnecter: (ok) => {
+      closeMenu(twitchMenu);
+      reconnexionDemandee = true;
+      reconnexionFinie = ok;
+      renderStatus();
+      openMenu(login);
+    },
+  });
+  // Les profils se lisent quand la pastille Twitch apparaît (connecté) : au premier lancement rien n'est demandé.
+  let profilsLus = false;
   twitchEtat.addEventListener('click', () => toggle(twitchMenu));
 
   // ---------------------------------------------------------------- état du backend
@@ -2644,10 +2678,14 @@ function main(): void {
 
   function renderStatus(): void {
     renderWarning();
-    twitchEtat.hidden = !(statusKnown && status.loggedIn);
-    connexionBouton.hidden = !(statusKnown && !status.loggedIn);
-    if (status.loggedIn) closeMenu(login);
-    else closeMenu(twitchMenu);
+    twitchEtat.hidden = !(statusKnown && status.loggedIn) || reconnexionDemandee;
+    connexionBouton.hidden = !(statusKnown && (!status.loggedIn || reconnexionDemandee));
+    if (!twitchEtat.hidden && !profilsLus) {
+      profilsLus = true;
+      void profils.charger();
+    }
+    if (status.loggedIn && !reconnexionDemandee) closeMenu(login);
+    else if (!status.loggedIn) closeMenu(twitchMenu);
     syncSceneBar();
     for (const e of itemEls()) {
       const it = currentScene(state)?.items[Number(e.dataset.index)];

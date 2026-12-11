@@ -368,6 +368,50 @@ pub struct VoiceOutputsDto {
     pub selected: Option<String>,
 }
 
+/// Catégorie Twitch d'un profil, telle que l'interface la lit et l'écrit (`boxArtUrl` : adresse de la jaquette).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CategoryDto {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub box_art_url: String,
+}
+
+/// Un profil de stream : nom, titre, catégorie et tags.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileDto {
+    pub id: String,
+    pub name: String,
+    pub title: String,
+    pub category: Option<CategoryDto>,
+    pub tags: Vec<String>,
+}
+
+/// État du dernier envoi à Twitch : `idle`, `sending`, `sent` (`at` : secondes Unix) ou `failed` (`kind` :
+/// `title`, `refused`, `offline`, `relogin`, `other` ; `message` : la cause, en français, sans secret).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileStatusDto {
+    pub state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// Réponse des commandes de profils : profil actif, liste et état du dernier envoi.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfilesDto {
+    pub active: Option<String>,
+    pub profiles: Vec<ProfileDto>,
+    pub status: ProfileStatusDto,
+}
+
 /// `get_levels` : niveaux en direct (0 à 1) et état muet. `available` est faux quand le moteur ne mesure rien.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
