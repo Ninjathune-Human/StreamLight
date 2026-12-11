@@ -5248,8 +5248,8 @@ for (const type of ['mouse', 'touch', 'pen'] as const) {
     await p.move(x, y + ligneH * 1.2, 8);
     // La ligne est soulevée et suit le pointeur exactement ; la voisine a glissé d'une ligne vers le haut.
     await expect(l).toHaveAttribute('data-leve', 'true');
-    const dy = await l.evaluate((e) => new DOMMatrixReadOnly(getComputedStyle(e).transform).m42);
-    expect(Math.abs(dy - ligneH * 1.2), 'suit le pointeur au pixel près').toBeLessThan(0.6);
+    // La ligne rejoint le pointeur à la prochaine image : on attend qu'elle l'ait rejointe (une machine chargée peut avoir une image de retard).
+    await expect.poll(async () => Math.abs((await l.evaluate((e) => new DOMMatrixReadOnly(getComputedStyle(e).transform).m42)) - ligneH * 1.2), { message: 'suit le pointeur au pixel près' }).toBeLessThan(0.6);
     const voisine = ligneDe(page, 'Retour dans');
     await expect.poll(() => voisine.evaluate((e) => new DOMMatrixReadOnly(getComputedStyle(e).transform).m42), { message: 'la voisine s\'écarte' }).toBeCloseTo(-ligneH, 0);
     const suivante = ligneDe(page, 'Je reviens dans quelques minutes');
