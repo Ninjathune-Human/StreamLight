@@ -20,7 +20,7 @@ import { SPLIT_CLE, SPLIT_DEFAUT, SPLIT_MAX, SPLIT_MIN, bornerSplit, ecrireSplit
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ApiError, CLOSE_REQUESTED_EVENT, SCENE_REQUEST_EVENT, createMockApi, errorCode, errorMessage, tauriApi, toError, type Scene, type TauriGlobal } from '../src/main/api';
+import { ApiError, CLOSE_REQUESTED_EVENT, SCENE_REQUEST_EVENT, createMockApi, errorCode, errorMessage, normalizeSubAlert, tauriApi, toError, type Scene, type TauriGlobal } from '../src/main/api';
 
 const inside = (r: { x: number; y: number; w: number; h: number }) => {
   expect(r.w).toBeGreaterThanOrEqual(0);
@@ -935,4 +935,12 @@ test.describe('profils : règles pures de l\'interface', () => {
     expect(initiales('Warframe')).toBe('WA');
     expect(initiales('???')).toBe('?');
   });
+});
+
+test('alerte de sub : la réponse du coeur est lue avec des valeurs sûres, la reconnexion requise est fausse par défaut', () => {
+  expect(normalizeSubAlert(null)).toEqual({ enabled: true, available: true, reconnectRequired: false });
+  expect(normalizeSubAlert({})).toEqual({ enabled: true, available: true, reconnectRequired: false });
+  expect(normalizeSubAlert({ enabled: false, available: false, reconnectRequired: true })).toEqual({ enabled: false, available: false, reconnectRequired: true });
+  // Seule une vraie valeur « vrai » demande la reconnexion.
+  expect(normalizeSubAlert({ reconnectRequired: 'oui' as unknown as boolean }).reconnectRequired).toBe(false);
 });

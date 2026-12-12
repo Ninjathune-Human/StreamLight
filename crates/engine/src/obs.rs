@@ -546,8 +546,8 @@ impl ObsEngine {
                     Ok(()) => {}
                     Err(e) => diag::error(&format!("alerte : pistes de mixage non réglées : {e}")),
                 }
-                match item.inner_source().set_monitoring_type(AudioMonitoringType::MonitorAndOutput) {
-                    Ok(()) => diag::info("alerte : écoute par le streamer activée (monitoring, sortie et écoute)"),
+                match item.inner_source().set_monitoring_type(AudioMonitoringType::MonitorOnly) {
+                    Ok(()) => diag::info("alerte : écoute seule activée (le son part à l'antenne par la capture du bureau, une seule fois)"),
                     Err(e) => diag::warn(&format!("alerte : écoute par le streamer impossible : {e}")),
                 }
                 *self.alert_src.borrow_mut() = Some(item.inner_source().clone());

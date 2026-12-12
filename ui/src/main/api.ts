@@ -554,13 +554,15 @@ export function normalizeChatLayer(raw: Partial<ChatLayer> | null | undefined): 
 export interface SubAlert {
   enabled: boolean;
   available: boolean;
+  /** Twitch refuse les subs faute de droit : il faut se reconnecter (le test de l'alerte reste possible). */
+  reconnectRequired: boolean;
 }
 
-export const DEFAULT_SUB_ALERT: SubAlert = { enabled: true, available: true };
+export const DEFAULT_SUB_ALERT: SubAlert = { enabled: true, available: true, reconnectRequired: false };
 
 /** Réponse de `get_sub_alert` : un champ absent ou invalide retrouve sa valeur par défaut. */
 export function normalizeSubAlert(raw: Partial<SubAlert> | null | undefined): SubAlert {
-  return { enabled: raw?.enabled !== false, available: raw?.available !== false };
+  return { enabled: raw?.enabled !== false, available: raw?.available !== false, reconnectRequired: raw?.reconnectRequired === true };
 }
 
 export interface MockOptions {
@@ -597,7 +599,7 @@ export interface MockOptions {
   /** Tchat à l'antenne déjà affiché au démarrage. */
   chatShown?: boolean;
   /** Alerte de sub au départ : `coupee` (interrupteur coupé) ou `absente` (non installée) ; défaut : active. */
-  subAlert?: 'coupee' | 'absente';
+  subAlert?: 'coupee' | 'absente' | 'reconnexion';
   /** Import de fond simulé : `ok` (défaut), `refus` (message de refus) ou `annule` (dialogue annulé). */
   importMode?: 'ok' | 'refus' | 'annule';
   /** Profils simulés au départ : `aucun` (défaut), `trois`, `long` (nom de 60 caractères, titre de 140, dix tags de 25) ou `actif-vide` (un profil sans titre). */
@@ -776,7 +778,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     check: null,
   };
   let chatLayer: ChatLayer = { ...DEFAULT_CHAT_LAYER, shown: o.chatShown === true };
-  const subAlert: SubAlert = { enabled: o.subAlert !== 'coupee', available: o.subAlert !== 'absente' };
+  const subAlert: SubAlert = { enabled: o.subAlert !== 'coupee', available: o.subAlert !== 'absente', reconnectRequired: o.subAlert === 'reconnexion' };
   const muted: Record<Channel, boolean> = { Mic: false, Desktop: false, Music: false, Voice: false };
   let mockLevels: { available: boolean; mic: number; desktop: number; music: number; voice: number; voiceAvailable: boolean } = { available: true, mic: 0.5, desktop: 0.25, music: 0.4, voice: 0.3, voiceAvailable: true };
   const musicFiles = o.musicFiles ?? ['Attente douce.mp3', 'Ambiance.ogg', 'Générique de fin.wav'];
@@ -1171,6 +1173,8 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       if (polls >= o.pollsBeforeDone) {
         loggedIn = true;
         reconnected = true;
+        // Les subs se réabonnent d'eux-mêmes après la reconnexion.
+        subAlert.reconnectRequired = false;
         return { state: 'done' };
       }
       return { state: 'pending' };
@@ -1235,7 +1239,7 @@ export function selectApi(): Api | null {
       musicFiles: q.get('musiques') === 'aucune' ? [] : undefined,
       voiceOutput: q.get('vocal') === 'oui' ? 'Casque pour téléphone (2- JBL Quantum 600 Chat)' : undefined,
       chatShown: q.get('tchat') === '1',
-      subAlert: ((m) => (m === 'coupee' || m === 'absente' ? m : undefined) as MockOptions['subAlert'])(q.get('alerte')),
+      subAlert: ((m) => (m === 'coupee' || m === 'absente' || m === 'reconnexion' ? m : undefined) as MockOptions['subAlert'])(q.get('alerte')),
       profiles: ((m) => (['trois', 'long', 'actif-vide'].includes(m ?? '') ? m : 'aucun') as MockOptions['profiles'])(q.get('profils')),
       channelPrefill: q.get('chaine') === 'oui',
       profileSend: ((m) => (['hors', 'refus', 'reconnexion'].includes(m ?? '') ? m : 'ok') as MockOptions['profileSend'])(q.get('envoi')),

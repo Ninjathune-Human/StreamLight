@@ -72,7 +72,7 @@ function main(): void {
   // Tchat à l'antenne : état commun à toutes les scènes (boîte dans le Plan, rang dans les calques).
   let chat: ChatLayer = { ...DEFAULT_CHAT_LAYER };
   /** Alerte de sub : interrupteur (actif par défaut) et présence de l'alerte livrée. */
-  let subAlert: SubAlert = { enabled: true, available: true };
+  let subAlert: SubAlert = { enabled: true, available: true, reconnectRequired: false };
   let chatSelected = false;
   const TRANSITIONS: { id: string | null; name: string }[] = [
     { id: null, name: 'Aucune' },
@@ -648,6 +648,8 @@ function main(): void {
     /** `null` : une place vide, pour que les rangs sans interrupteur gardent la même largeur. */
     interrupteur: HTMLElement | null;
     masque?: boolean;
+    /** État affiché du rang (`data-etat`), par exemple « reconnexion-requise ». */
+    etat?: string;
     /** Le rang se réordonne : une poignée le saisit ; sinon une place vide garde l'alignement. */
     poignee?: boolean;
   }
@@ -659,6 +661,7 @@ function main(): void {
     li.dataset.depliable = String(spec.depliable);
     li.dataset.ouvert = 'false';
     if (spec.masque) li.dataset.masque = 'true';
+    if (spec.etat) li.dataset.etat = spec.etat;
     const rang = el('div', 'calque-ligne');
     const icone = el('span', 'calque-icone');
     icone.append(pictogramme(spec.icone));
@@ -775,6 +778,14 @@ function main(): void {
     return ancre;
   }
 
+  /** Relit l'état de l'alerte ; la ligne n'est redessinée que si l'état de la reconnexion a changé. */
+  async function rafraichirAlerte(): Promise<void> {
+    const next = await api.getSubAlert().catch(() => null);
+    if (!next || next.reconnectRequired === subAlert.reconnectRequired) return;
+    subAlert = { ...subAlert, reconnectRequired: next.reconnectRequired };
+    renderCalques();
+  }
+
   /** Interrupteur de la ligne Alerte de sub : enregistré aussitôt ; en cas d'échec, l'état précédent est rétabli. */
   function basculerAlerte(): void {
     const previous = subAlert;
@@ -833,10 +844,17 @@ function main(): void {
       classe: 'calque-alerte',
       cle: 'alerte',
       icone: ALERTE,
-      nom: 'Alerte de sub',
-      libelle: subAlert.available ? 'Alerte de sub : toutes les scènes' : "Alerte de sub : non installée",
+      nom: subAlert.available && subAlert.reconnectRequired ? 'Reconnexion' : 'Alerte de sub',
+      etat: subAlert.available && subAlert.reconnectRequired ? 'reconnexion-requise' : undefined,
+      libelle: !subAlert.available
+        ? 'Alerte de sub : non installée'
+        : subAlert.reconnectRequired
+          ? 'Alerte de sub : reconnexion requise. Se reconnecter à Twitch'
+          : 'Alerte de sub : toutes les scènes',
       depliable: false,
-      bouton: false,
+      // Reconnexion requise : le nom devient le bouton qui rouvre la connexion Twitch ; « Tester » reste là.
+      bouton: subAlert.available && subAlert.reconnectRequired,
+      onChoisir: () => demanderReconnexion(() => void rafraichirAlerte()),
       pastille: pastilleTester(),
       interrupteur: commutateur({ on: subAlert.enabled, libelle: "Activer l'alerte de sub", inactif: !subAlert.available, onBascule: basculerAlerte }),
       masque: !subAlert.enabled,
@@ -2661,6 +2679,14 @@ function main(): void {
   // Reconnexion demandée depuis le panneau des profils (droit manquant) : la pastille cède la place au bouton de connexion le temps du code.
   let reconnexionDemandee = false;
   let reconnexionFinie: (() => void) | null = null;
+  /** Rouvre la connexion Twitch (droit manquant) : la pastille cède la place au bouton de connexion le temps du code. */
+  function demanderReconnexion(ok: () => void): void {
+    closeMenu(twitchMenu);
+    reconnexionDemandee = true;
+    reconnexionFinie = ok;
+    renderStatus();
+    openMenu(login);
+  }
   const login: Menu = {
     button: connexionBouton,
     panel: connexionPanneau,
@@ -2686,13 +2712,7 @@ function main(): void {
     api,
     showError,
     ouvert: () => isOpen(twitchMenu),
-    reconnecter: (ok) => {
-      closeMenu(twitchMenu);
-      reconnexionDemandee = true;
-      reconnexionFinie = ok;
-      renderStatus();
-      openMenu(login);
-    },
+    reconnecter: (ok) => demanderReconnexion(ok),
   });
   // Les profils se lisent quand la pastille Twitch apparaît (connecté) : au premier lancement rien n'est demandé.
   let profilsLus = false;
@@ -2771,6 +2791,7 @@ function main(): void {
       if (!status.streaming) armedStop.disarm();
       renderStatus();
       syncDetache(true);
+      void rafraichirAlerte();
     } catch (e) {
       // L'erreur n'est annoncée qu'au passage en panne, pas à chaque sondage.
       if (!statusFailing) showError(e);

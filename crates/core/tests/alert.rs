@@ -315,3 +315,53 @@ fn une_horloge_qui_recule_ne_panique_pas() {
     s.poll(at(5000), &TIMING);
     assert!(s.poll(at(0), &TIMING).is_empty());
 }
+
+// ---------------------------------------------------------------------------
+// Annonces de sub (tranche 2)
+// ---------------------------------------------------------------------------
+
+fn notice(display: &str, login: &str, kind: SubKind) -> SubNotice {
+    SubNotice { display_name: display.into(), login: login.into(), kind }
+}
+
+#[test]
+fn un_nouveau_sub_donne_le_pseudo_et_la_mention_nouveau_sub() {
+    let r = notice("Cool_User", "cool_user", SubKind::New).request();
+    assert_eq!(r, Request { nick: "COOL_USER".into(), mention: "NOUVEAU SUB".into() });
+}
+
+#[test]
+fn un_resub_annonce_le_cumul_de_mois() {
+    let r = notice("Cool_User", "cool_user", SubKind::Resub { months: 15 }).request();
+    assert_eq!(r.mention, "RESUB 15 MOIS");
+    assert_eq!(notice("A", "a", SubKind::Resub { months: 1 }).request().mention, "RESUB 1 MOIS");
+}
+
+#[test]
+fn des_subs_offerts_annoncent_le_total() {
+    let r = notice("Cool_User", "cool_user", SubKind::Gift { total: 5, anonymous: false }).request();
+    assert_eq!(r.mention, "5 SUBS OFFERTS");
+    let un = notice("Cool_User", "cool_user", SubKind::Gift { total: 1, anonymous: false }).request();
+    assert_eq!(un.mention, "1 SUB OFFERT");
+}
+
+#[test]
+fn un_donateur_anonyme_s_appelle_anonyme_meme_si_un_nom_est_fourni() {
+    let r = notice("Quelqu'un", "quelqu_un", SubKind::Gift { total: 2, anonymous: true }).request();
+    assert_eq!(r.nick, "ANONYME");
+    assert_eq!(r.mention, "2 SUBS OFFERTS");
+    let vide = notice("", "", SubKind::Gift { total: 2, anonymous: false }).request();
+    assert_eq!(vide.nick, "ANONYME");
+}
+
+#[test]
+fn un_nom_d_affichage_hors_table_se_replie_sur_l_identifiant() {
+    let r = notice("Éloïse", "eloise_tv", SubKind::New).request();
+    assert_eq!(r.nick, "ELOISE_TV");
+}
+
+#[test]
+fn un_total_demesure_reste_dans_la_mention() {
+    let r = notice("A", "a", SubKind::Gift { total: 4_000_000_000, anonymous: false }).request();
+    assert!(r.mention.chars().count() <= MAX_MENTION_CHARS, "{}", r.mention);
+}

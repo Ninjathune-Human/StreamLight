@@ -512,6 +512,8 @@ struct Opts {
     fail_start: Option<EngineError>,
     expires_in: Duration,
     issues: Vec<String>,
+    /// Aucune alerte livrée : l'alerte de sub est absente.
+    no_alert: bool,
 }
 
 impl Default for Opts {
@@ -524,6 +526,7 @@ impl Default for Opts {
             fail_start: None,
             expires_in: Duration::from_secs(3 * 3600),
             issues: Vec::new(),
+            no_alert: false,
         }
     }
 }
@@ -579,7 +582,11 @@ fn env_in(dir: PathBuf, o: Opts) -> Env {
     deps.settings.chat_port = 0;
     deps.settings.builtin_theme_dirs = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../themes")];
     deps.settings.builtin_transition_dirs = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../transitions")];
-    deps.settings.builtin_alert_dirs = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../alertes")];
+    deps.settings.builtin_alert_dirs = if o.no_alert {
+        Vec::new()
+    } else {
+        vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../alertes")]
+    };
     Env { app: Arc::new(AppCore::new(deps)), twitch, store, clock, started, starts, ticks, texts, fonts, chat: chat_rec, output, plays, alert, format, images, dir }
 }
 
@@ -3177,7 +3184,7 @@ async fn le_moteur_recoit_la_geometrie_de_l_alerte_livree() {
     let e = env(Opts::default());
     let (grid, rect) = e.alert.lock().unwrap().layout.unwrap();
     assert_eq!((grid.w, grid.h, rect.x, rect.y, rect.w, rect.h), (240, 135, 30, 40, 180, 45));
-    assert_eq!(e.app.get_sub_alert(), studio_app::SubAlertDto { enabled: true, available: true });
+    assert_eq!(e.app.get_sub_alert(), studio_app::SubAlertDto { enabled: true, available: true, reconnect_required: false });
 }
 
 #[tokio::test]
@@ -3303,4 +3310,117 @@ async fn le_pseudo_est_mis_en_forme_avant_le_dessin() {
     let image = alert_names(&e)[0].clone().unwrap();
     // 11 caractères : 2 gros pixels par point, comme le décide `nick_scale` ; l'image reste celle du cartouche entier.
     assert_eq!(png_size(&image), (1440, 360));
+}
+
+// ---------- Alerte de sub : annonces venues de Twitch ----------
+
+fn sub_notice(display: &str, kind: studio_core::alert::SubKind) -> studio_twitch::SubSignal {
+    studio_twitch::SubSignal::Notice(studio_core::alert::SubNotice {
+        display_name: display.into(),
+        login: display.to_lowercase(),
+        kind,
+    })
+}
+
+/// Attend que l'écouteur des subs ait mis l'alerte en file (puis la joue au premier tic).
+async fn wait_pending(e: &Env, expected: usize) {
+    for _ in 0..200 {
+        if e.app.pending_sub_alerts() == expected {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("file d'alertes attendue : {expected}, vue : {}", e.app.pending_sub_alerts());
+}
+
+#[tokio::test]
+async fn un_sub_recu_de_twitch_declenche_l_alerte_comme_le_bouton_tester() {
+    use studio_core::alert::SubKind;
+    let e = env(Opts::default());
+    let listener = e.app.spawn_sub_alerts();
+    let state = e.app.chat_state();
+    studio_chat_server::publish_sub(&state, sub_notice("Alice", SubKind::New));
+    wait_pending(&e, 1).await;
+    let mut ms = 0;
+    tick_alerts_to(&e, 0, &mut ms);
+    assert_eq!(alert_plays(&e), 1);
+    tick_alerts_to(&e, 750, &mut ms);
+    // Même cartouche à la taille réelle que l'essai : 180 x 45 gros pixels de 8 pixels en 16/9.
+    assert_eq!(png_size(alert_names(&e)[0].as_ref().unwrap()), (1440, 360));
+    listener.abort();
+}
+
+#[tokio::test]
+async fn les_subs_en_rafale_se_suivent_sans_se_chevaucher_et_la_file_est_bornee() {
+    use studio_core::alert::SubKind;
+    let e = env(Opts::default());
+    let listener = e.app.spawn_sub_alerts();
+    let state = e.app.chat_state();
+    for i in 0..30 {
+        studio_chat_server::publish_sub(&state, sub_notice(&format!("V{i}"), SubKind::Resub { months: i + 1 }));
+    }
+    // 20 en file au plus (le reste est ignoré), la première part au premier tic.
+    for _ in 0..200 {
+        if e.app.pending_sub_alerts() >= studio_core::alert::MAX_QUEUE {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(e.app.pending_sub_alerts(), studio_core::alert::MAX_QUEUE);
+    let mut ms = 0;
+    tick_alerts_to(&e, 0, &mut ms);
+    tick_alerts_to(&e, 6000, &mut ms);
+    assert_eq!(alert_plays(&e), 1, "une seule vidéo à la fois");
+    tick_alerts_to(&e, 6900, &mut ms);
+    assert_eq!(alert_plays(&e), 1, "pas avant la pause");
+    tick_alerts_to(&e, 7200, &mut ms);
+    tick_alerts_to(&e, 7220, &mut ms);
+    assert_eq!(alert_plays(&e), 2, "la suivante part après la fin et la pause");
+    listener.abort();
+}
+
+#[tokio::test]
+async fn l_interrupteur_coupe_ignore_les_subs_de_twitch() {
+    use studio_core::alert::SubKind;
+    let e = env(Opts::default());
+    let listener = e.app.spawn_sub_alerts();
+    e.app.set_sub_alert(false).unwrap();
+    studio_chat_server::publish_sub(&e.app.chat_state(), sub_notice("Alice", SubKind::New));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let mut ms = 0;
+    tick_alerts_to(&e, 0, &mut ms);
+    assert_eq!(alert_plays(&e), 0);
+    assert_eq!(e.app.pending_sub_alerts(), 0);
+    listener.abort();
+}
+
+#[tokio::test]
+async fn un_scope_manquant_se_lit_dans_l_etat_de_la_ligne_et_disparait_quand_les_subs_reviennent() {
+    use studio_twitch::{SubFeed, SubSignal};
+    let e = env(Opts::default());
+    assert!(!e.app.get_sub_alert().reconnect_required, "rien de signalé au départ");
+    let state = e.app.chat_state();
+    studio_chat_server::publish_sub(&state, SubSignal::Feed(SubFeed::ReconnectRequired));
+    let dto = e.app.get_sub_alert();
+    assert!(dto.reconnect_required);
+    assert!(dto.enabled && dto.available, "le reste de la ligne ne change pas");
+    // Le bouton Tester reste utilisable : seul l'envoi des subs de Twitch manque.
+    e.app.test_sub_alert().unwrap();
+    studio_chat_server::publish_sub(&state, SubSignal::Feed(SubFeed::Failed));
+    assert!(!e.app.get_sub_alert().reconnect_required, "une autre panne n'invite pas à se reconnecter");
+    studio_chat_server::publish_sub(&state, SubSignal::Feed(SubFeed::Active));
+    assert!(!e.app.get_sub_alert().reconnect_required);
+}
+
+#[tokio::test]
+async fn aucun_sub_ne_declenche_rien_sans_alerte_installee() {
+    use studio_core::alert::SubKind;
+    let dir = temp_dir();
+    let e = env_in(dir, Opts { no_alert: true, ..Opts::default() });
+    let listener = e.app.spawn_sub_alerts();
+    studio_chat_server::publish_sub(&e.app.chat_state(), sub_notice("Alice", SubKind::New));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(e.app.pending_sub_alerts(), 0);
+    listener.abort();
 }

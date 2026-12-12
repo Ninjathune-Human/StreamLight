@@ -6456,6 +6456,54 @@ test('alerte de sub : coupée au démarrage elle est lue coupée ; non installé
   expect(await calls(page, 'set_sub_alert')).toHaveLength(0);
 });
 
+for (const [nom, largeur, hauteur] of [['PC', 1440, 900], ['iPad', 834, 1194], ['iPhone', 390, 844], ['iPhone étroit', 360, 740]] as const) {
+  test(`alerte de sub : « reconnexion requise » tient dans la ligne sans rien déborder (${nom})`, async ({ page }) => {
+    await page.setViewportSize({ width: largeur, height: hauteur });
+    await open(page, '?alerte=reconnexion');
+    const li = ligneAlerte(page);
+    await expect(li).toHaveAttribute('data-etat', 'reconnexion-requise');
+    await expect(li.locator('.calque-nom')).toHaveText('Reconnexion');
+    const m = await page.evaluate(() => {
+      const li = document.querySelector('#calques > li.calque-alerte')!;
+      const ligne = li.querySelector('.calque-ligne')!;
+      const r = ligne.getBoundingClientRect();
+      const nom = li.querySelector('.calque-nom') as HTMLElement;
+      return {
+        deborde: ligne.scrollWidth > ligne.clientWidth + 1,
+        horsLigne: [...ligne.children].some((e) => e.getBoundingClientRect().right > r.right + 0.5),
+        nomCoupe: nom.scrollWidth > nom.clientWidth + 1,
+      };
+    });
+    expect(m, `${nom} : ${JSON.stringify(m)}`).toEqual({ deborde: false, horsLigne: false, nomCoupe: false });
+    // Le nom est un bouton d'au moins 44 px, et « Tester » reste à sa place.
+    expect((await hit(li.locator('.calque-bouton'))).height).toBeGreaterThanOrEqual(44);
+    await expect(testerAlerte(page)).toHaveText('Tester');
+  });
+}
+
+test('alerte de sub : « reconnexion requise » rouvre la connexion Twitch et disparaît une fois reconnecté, sans toucher au reste', async ({ page }) => {
+  await open(page, '?alerte=reconnexion');
+  const li = ligneAlerte(page);
+  await expect(li.locator('.calque-bouton')).toHaveAttribute('aria-label', /reconnexion requise/i);
+  // Rien d'autre ne change : l'interrupteur est allumé et « Tester » reste utilisable.
+  await expect(interrupteurAlerte(page)).toHaveAttribute('aria-checked', 'true');
+  await testerAlerte(page).click();
+  await expect.poll(async () => (await calls(page, 'test_sub_alert')).length).toBe(1);
+  await li.locator('.calque-bouton').click();
+  await expect.poll(async () => (await calls(page, 'login_start')).length).toBe(1);
+  // Le code est validé : l'état se relit au sondage suivant et le nom d'origine revient.
+  await expect(li.locator('.calque-nom')).toHaveText('Alerte de sub', { timeout: 10000 });
+  await expect(li).not.toHaveAttribute('data-etat', /.+/);
+});
+
+test('alerte de sub : sans besoin de reconnexion la ligne garde son nom et n\'est pas un bouton', async ({ page }) => {
+  await open(page);
+  const li = ligneAlerte(page);
+  await expect(li.locator('.calque-nom')).toHaveText('Alerte de sub');
+  await expect(li).not.toHaveAttribute('data-etat', /.+/);
+  expect(await li.locator('button.calque-bouton').count()).toBe(0);
+});
+
 test('alerte de sub : captures de la ligne sur PC et sur iPhone', async ({ page }, info) => {
   mkdirSync(shots, { recursive: true });
   const tag = info.project.name;
@@ -6465,4 +6513,7 @@ test('alerte de sub : captures de la ligne sur PC et sur iPhone', async ({ page 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(ligneAlerte(page)).toBeVisible();
   await page.locator('.calques-zone').screenshot({ path: `${shots}/alerte-sub-iphone-${tag}.png` });
+  await page.goto('/?alerte=reconnexion');
+  await expect(ligneAlerte(page).locator('.calque-nom')).toHaveText('Reconnexion');
+  await page.locator('.calques-zone').screenshot({ path: `${shots}/alerte-sub-reconnexion-iphone-${tag}.png` });
 });

@@ -844,7 +844,11 @@ impl AppCore {
 
     /// Commande `get_sub_alert` : interrupteur de l'alerte de sub, et si elle est installée.
     pub fn get_sub_alert(&self) -> SubAlertDto {
-        SubAlertDto { enabled: lock(&self.alert_seq).is_enabled(), available: self.alert.is_some() }
+        SubAlertDto {
+            enabled: lock(&self.alert_seq).is_enabled(),
+            available: self.alert.is_some(),
+            reconnect_required: self.chat_state.sub_feed() == Some(studio_twitch::SubFeed::ReconnectRequired),
+        }
     }
 
     /// Commande `set_sub_alert { enabled }` : coupée, les déclenchements sont ignorés et la file est vidée, l'alerte
@@ -925,6 +929,37 @@ impl AppCore {
         }
         studio_engine::diag::info(&format!("alerte de sub : départ ({} caractères, {})", req.nick.chars().count(), req.mention));
         Ok(())
+    }
+
+    /// Nombre d'alertes de sub en attente (file comprise).
+    pub fn pending_sub_alerts(&self) -> usize {
+        lock(&self.alert_seq).pending()
+    }
+
+    /// État partagé du tchat : l'alerte de sub y lit les subs reçus de Twitch.
+    pub fn chat_state(&self) -> AppState {
+        self.chat_state.clone()
+    }
+
+    /// Écouteur des subs de Twitch : chaque annonce (sub, réabonnement, don) met une alerte en file, comme le bouton
+    /// Tester. S'arrête quand le coeur est abandonné.
+    pub fn spawn_sub_alerts(self: &Arc<Self>) -> JoinHandle<()> {
+        use tokio::sync::broadcast::error::RecvError;
+        let weak: Weak<AppCore> = Arc::downgrade(self);
+        let mut subs = self.chat_state.subscribe_subs();
+        tokio::spawn(async move {
+            loop {
+                match subs.recv().await {
+                    Ok(studio_twitch::SubSignal::Notice(notice)) => {
+                        let Some(app) = weak.upgrade() else { break };
+                        let req = notice.request();
+                        app.trigger_sub_alert(&req.nick, &req.mention);
+                    }
+                    Ok(studio_twitch::SubSignal::Feed(_)) | Err(RecvError::Lagged(_)) => {}
+                    Err(RecvError::Closed) => break,
+                }
+            }
+        })
     }
 
     /// Minuterie de l'alerte (production : toutes les 20 ms). S'arrête quand le coeur est abandonné.

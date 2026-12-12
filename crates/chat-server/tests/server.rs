@@ -554,3 +554,21 @@ async fn les_retraits_et_les_messages_visibles_sont_diffuses_aux_abonnes_du_tcha
     assert_eq!(removals.recv().await.unwrap(), ChatRemoval::Message { message_id: "m1".into() });
     assert_eq!(removals.recv().await.unwrap(), ChatRemoval::All);
 }
+
+#[tokio::test]
+async fn les_subs_et_l_etat_de_leur_reception_sont_diffuses_et_memorises() {
+    use studio_core::alert::{SubKind, SubNotice};
+    use studio_twitch::{SubFeed, SubSignal};
+    let env = start().await;
+    let state = env.state.clone();
+    assert_eq!(state.sub_feed(), None, "aucun état avant le premier abonnement");
+    let mut subs = state.subscribe_subs();
+    let notice = SubNotice { display_name: "Bob".into(), login: "bob".into(), kind: SubKind::New };
+    studio_chat_server::publish_sub(&state, SubSignal::Feed(SubFeed::ReconnectRequired));
+    studio_chat_server::publish_sub(&state, SubSignal::Notice(notice.clone()));
+    assert_eq!(subs.recv().await.unwrap(), SubSignal::Feed(SubFeed::ReconnectRequired));
+    assert_eq!(subs.recv().await.unwrap(), SubSignal::Notice(notice));
+    assert_eq!(state.sub_feed(), Some(SubFeed::ReconnectRequired), "l'état reste lisible après coup");
+    studio_chat_server::publish_sub(&state, SubSignal::Feed(SubFeed::Active));
+    assert_eq!(state.sub_feed(), Some(SubFeed::Active));
+}

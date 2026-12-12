@@ -543,6 +543,8 @@ impl ChatLayerDto {
 pub struct SubAlertDto {
     pub enabled: bool,
     pub available: bool,
+    /// Twitch refuse les subs faute de droit : l'utilisateur doit se reconnecter (la ligne l'indique).
+    pub reconnect_required: bool,
 }
 
 /// `get_pause_mute` : « Couper le micro en Pause ».

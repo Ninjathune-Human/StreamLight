@@ -4,10 +4,11 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
+use studio_core::alert::{SubKind, SubNotice};
 use studio_core::chat::{Badge, ChatMessage, ChatRemoval, Fragment};
 use studio_twitch::eventsub::{
     parse_chat_event, parse_ws_message, ChatStream, ChatSubscriber, ParseError, StreamConfig,
-    WsEvent,
+    SubFeed, SubSignal, WsEvent,
 };
 use studio_twitch::{HttpTwitch, TwitchError};
 use tokio::net::{TcpListener, TcpStream};
@@ -294,11 +295,15 @@ type Ws = WebSocketStream<TcpStream>;
 struct RecSub {
     calls: Mutex<Vec<String>>,
     removals: Mutex<Vec<String>>,
+    subs: Mutex<Vec<String>>,
 }
 
 impl RecSub {
     fn new() -> Arc<Self> {
-        Arc::new(Self { calls: Mutex::new(vec![]), removals: Mutex::new(vec![]) })
+        Arc::new(Self { calls: Mutex::new(vec![]), removals: Mutex::new(vec![]), subs: Mutex::new(vec![]) })
+    }
+    fn sub_calls(&self) -> Vec<String> {
+        self.subs.lock().unwrap().clone()
     }
     fn calls(&self) -> Vec<String> {
         self.calls.lock().unwrap().clone()
@@ -317,6 +322,11 @@ impl ChatSubscriber for RecSub {
 
     async fn subscribe_removals(&self, session_id: &str) -> Result<(), TwitchError> {
         self.removals.lock().unwrap().push(session_id.to_string());
+        Ok(())
+    }
+
+    async fn subscribe_subs(&self, session_id: &str) -> Result<(), TwitchError> {
+        self.subs.lock().unwrap().push(session_id.to_string());
         Ok(())
     }
 }
@@ -822,4 +832,255 @@ fn le_format_anime_d_une_emote_est_garde_et_son_absence_vaut_fixe() {
             Fragment::Emote { id: "303".into(), name: "Sans".into(), animated: false },
         ]
     );
+}
+
+// ---------- Subs : channel.subscribe, channel.subscription.message, channel.subscription.gift ----------
+
+fn sub_notification(message_id: &str, kind: &str, event: Value) -> String {
+    json!({
+        "metadata": {"message_id": message_id, "message_type": "notification"},
+        "payload": {"subscription": {"type": kind, "version": "1"}, "event": event}
+    })
+    .to_string()
+}
+
+/// Exemple de la documentation : `channel.subscribe`.
+fn doc_subscribe(is_gift: bool) -> Value {
+    json!({
+        "user_id": "1234", "user_login": "cool_user", "user_name": "Cool_User",
+        "broadcaster_user_id": "1337", "broadcaster_user_login": "cooler_user", "broadcaster_user_name": "Cooler_User",
+        "tier": "1000", "is_gift": is_gift
+    })
+}
+
+fn notice_of(json: &str) -> SubNotice {
+    match parse_ws_message(json).unwrap() {
+        WsEvent::Sub { notice, .. } => notice,
+        autre => panic!("attendu un sub, reçu {autre:?}"),
+    }
+}
+
+#[test]
+fn les_trois_evenements_de_sub_sont_analyses_sur_les_exemples_de_la_documentation() {
+    let nouveau = sub_notification("n1", "channel.subscribe", doc_subscribe(false));
+    assert_eq!(
+        notice_of(&nouveau),
+        SubNotice { display_name: "Cool_User".into(), login: "cool_user".into(), kind: SubKind::New }
+    );
+    let resub = sub_notification(
+        "n2",
+        "channel.subscription.message",
+        json!({
+            "user_id": "1234", "user_login": "cool_user", "user_name": "Cool_User",
+            "broadcaster_user_id": "1337", "broadcaster_user_login": "cooler_user", "broadcaster_user_name": "Cooler_User",
+            "tier": "1000",
+            "message": {"text": "Love the stream! FevziGG", "emotes": [{"begin": 23, "end": 30, "id": "302976485"}]},
+            "cumulative_months": 15, "streak_months": 1, "duration_months": 6
+        }),
+    );
+    assert_eq!(
+        notice_of(&resub),
+        SubNotice { display_name: "Cool_User".into(), login: "cool_user".into(), kind: SubKind::Resub { months: 15 } }
+    );
+    let gift = sub_notification(
+        "n3",
+        "channel.subscription.gift",
+        json!({
+            "user_id": "1234", "user_login": "cool_user", "user_name": "Cool_User",
+            "broadcaster_user_id": "1337", "broadcaster_user_login": "cooler_user", "broadcaster_user_name": "Cooler_User",
+            "total": 2, "tier": "1000", "cumulative_total": 284, "is_anonymous": false
+        }),
+    );
+    assert_eq!(
+        notice_of(&gift),
+        SubNotice {
+            display_name: "Cool_User".into(),
+            login: "cool_user".into(),
+            kind: SubKind::Gift { total: 2, anonymous: false }
+        }
+    );
+}
+
+#[test]
+fn un_sub_offert_n_est_pas_annonce_une_seconde_fois_au_beneficiaire() {
+    // Le donateur est remercié une fois par channel.subscription.gift ; le sub reçu en cadeau est ignoré.
+    let cadeau = sub_notification("n1", "channel.subscribe", doc_subscribe(true));
+    assert_eq!(parse_ws_message(&cadeau).unwrap(), WsEvent::Ignored);
+}
+
+#[test]
+fn un_don_anonyme_a_des_noms_nuls_et_devient_anonyme() {
+    let gift = sub_notification(
+        "n1",
+        "channel.subscription.gift",
+        json!({
+            "user_id": null, "user_login": null, "user_name": null,
+            "broadcaster_user_id": "1337", "broadcaster_user_login": "cooler_user", "broadcaster_user_name": "Cooler_User",
+            "total": 5, "tier": "1000", "cumulative_total": null, "is_anonymous": true
+        }),
+    );
+    let n = notice_of(&gift);
+    assert_eq!(n.kind, SubKind::Gift { total: 5, anonymous: true });
+    assert_eq!(n.request().nick, "ANONYME");
+    assert_eq!(n.request().mention, "5 SUBS OFFERTS");
+}
+
+#[test]
+fn un_evenement_de_sub_incomplet_donne_une_erreur_sans_panique() {
+    let sans_mois = sub_notification("n1", "channel.subscription.message", json!({"user_id": "1", "user_login": "a", "user_name": "A"}));
+    assert!(parse_ws_message(&sans_mois).is_err());
+    let sans_total = sub_notification("n2", "channel.subscription.gift", json!({"is_anonymous": false}));
+    assert!(parse_ws_message(&sans_total).is_err());
+    let sans_nom = sub_notification("n3", "channel.subscribe", json!({"is_gift": false}));
+    assert!(parse_ws_message(&sans_nom).is_err());
+}
+
+#[tokio::test]
+async fn subscribe_subs_cree_les_trois_abonnements_avec_la_seule_condition_du_diffuseur() {
+    let server = MockServer::start().await;
+    for kind in ["channel.subscribe", "channel.subscription.message", "channel.subscription.gift"] {
+        Mock::given(method("POST"))
+            .and(path("/helix/eventsub/subscriptions"))
+            .and(body_json(json!({
+                "type": kind,
+                "version": "1",
+                "condition": {"broadcaster_user_id": "B1"},
+                "transport": {"method": "websocket", "session_id": "SESS"}
+            })))
+            .respond_with(ResponseTemplate::new(202).set_body_json(json!({"data": []})))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    twitch(&server).subscribe_subs("SESS").await.unwrap();
+}
+
+#[tokio::test]
+async fn un_refus_403_des_subs_est_rendu_comme_erreur_et_le_jeton_n_apparait_pas() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/helix/eventsub/subscriptions"))
+        .respond_with(ResponseTemplate::new(403).set_body_json(json!({"status": 403, "message": "subscription missing proper authorization"})))
+        .mount(&server)
+        .await;
+    let err = twitch(&server).subscribe_subs("SESS").await.unwrap_err();
+    assert!(err.to_string().contains("403"), "{err}");
+}
+
+async fn next_sub(s: &mut ChatStream) -> SubSignal {
+    tokio::time::timeout(Duration::from_secs(10), s.next_sub())
+        .await
+        .expect("délai dépassé en attendant un sub")
+        .expect("flux terminé")
+}
+
+struct SubsRefuses(TwitchError);
+
+#[async_trait]
+impl ChatSubscriber for SubsRefuses {
+    async fn subscribe_chat(&self, _: &str) -> Result<(), TwitchError> {
+        Ok(())
+    }
+    async fn subscribe_subs(&self, _: &str) -> Result<(), TwitchError> {
+        Err(self.0.clone())
+    }
+}
+
+#[tokio::test]
+async fn les_subs_arrivent_par_le_flux_une_seule_fois_et_sans_gener_le_tchat() {
+    let (l, url) = bind().await;
+    tokio::spawn(async move {
+        let mut ws = accept(&l).await;
+        send(&mut ws, welcome("S", 10)).await;
+        send(&mut ws, sub_notification("a", "channel.subscribe", doc_subscribe(false))).await;
+        // Même identifiant de notification renvoyé (rejeu) : une seule alerte.
+        send(&mut ws, sub_notification("a", "channel.subscribe", doc_subscribe(false))).await;
+        send(&mut ws, chat_notification("m1", "salut")).await;
+        send(&mut ws, sub_notification("b", "channel.subscribe", doc_subscribe(true))).await;
+        until_closed(&mut ws).await;
+    });
+    let sub = RecSub::new();
+    let mut stream = ChatStream::connect_with_config(url, sub.clone(), fast());
+    assert_eq!(next_sub(&mut stream).await, SubSignal::Feed(SubFeed::Active));
+    match next_sub(&mut stream).await {
+        SubSignal::Notice(n) => assert_eq!(n.kind, SubKind::New),
+        autre => panic!("{autre:?}"),
+    }
+    assert_eq!(next_msg(&mut stream).await.text, "salut");
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), stream.next_sub()).await.is_err(),
+        "un sub en double ou offert a été livré"
+    );
+    assert_eq!(sub.sub_calls(), vec!["S".to_string()]);
+}
+
+#[tokio::test]
+async fn un_scope_manquant_signale_la_reconnexion_requise_sans_couper_le_tchat() {
+    for err in [TwitchError::Unauthorized, TwitchError::Other("HTTP 403 : subscription missing proper authorization".into())] {
+        let (l, url) = bind().await;
+        tokio::spawn(async move {
+            let mut ws = accept(&l).await;
+            send(&mut ws, welcome("S", 10)).await;
+            send(&mut ws, chat_notification("m1", "toujours là")).await;
+            until_closed(&mut ws).await;
+        });
+        let mut stream = ChatStream::connect_with_config(url, Arc::new(SubsRefuses(err)), fast());
+        assert_eq!(next_sub(&mut stream).await, SubSignal::Feed(SubFeed::ReconnectRequired));
+        assert_eq!(next_msg(&mut stream).await.text, "toujours là");
+    }
+}
+
+#[tokio::test]
+async fn une_autre_panne_des_subs_est_signalee_comme_echec_simple() {
+    let (l, url) = bind().await;
+    tokio::spawn(async move {
+        let mut ws = accept(&l).await;
+        send(&mut ws, welcome("S", 10)).await;
+        until_closed(&mut ws).await;
+    });
+    let mut stream =
+        ChatStream::connect_with_config(url, Arc::new(SubsRefuses(TwitchError::Other("HTTP 500 : oups".into()))), fast());
+    assert_eq!(next_sub(&mut stream).await, SubSignal::Feed(SubFeed::Failed));
+}
+
+#[tokio::test]
+async fn apres_une_reconnexion_a_twitch_les_subs_sont_reabonnes_sans_attendre_une_coupure() {
+    // Premier essai refusé (scope absent), le suivant réussit : l'utilisateur s'est reconnecté entre-temps.
+    struct SeReconnecte(Mutex<u32>);
+    #[async_trait]
+    impl ChatSubscriber for SeReconnecte {
+        async fn subscribe_chat(&self, _: &str) -> Result<(), TwitchError> {
+            Ok(())
+        }
+        async fn subscribe_subs(&self, _: &str) -> Result<(), TwitchError> {
+            let mut n = self.0.lock().unwrap();
+            *n += 1;
+            if *n == 1 { Err(TwitchError::Unauthorized) } else { Ok(()) }
+        }
+    }
+    let (l, url) = bind().await;
+    tokio::spawn(async move {
+        let mut ws = accept(&l).await;
+        send(&mut ws, welcome("S", 10)).await;
+        until_closed(&mut ws).await;
+    });
+    let cfg = StreamConfig { sub_retry: Duration::from_millis(150), ..fast() };
+    let mut stream = ChatStream::connect_with_config(url, Arc::new(SeReconnecte(Mutex::new(0))), cfg);
+    assert_eq!(next_sub(&mut stream).await, SubSignal::Feed(SubFeed::ReconnectRequired));
+    assert_eq!(next_sub(&mut stream).await, SubSignal::Feed(SubFeed::Active));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(600), stream.next_sub()).await.is_err(),
+        "une fois actif, plus aucun nouvel essai"
+    );
+}
+
+#[tokio::test]
+async fn un_nouvel_essai_apres_un_echec_partiel_ne_prend_pas_un_abonnement_existant_pour_une_erreur() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/helix/eventsub/subscriptions"))
+        .respond_with(ResponseTemplate::new(409).set_body_json(json!({"status": 409, "message": "subscription already exists"})))
+        .mount(&server)
+        .await;
+    twitch(&server).subscribe_subs("SESS").await.unwrap();
 }

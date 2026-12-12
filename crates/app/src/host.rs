@@ -340,6 +340,7 @@ impl AppHost {
         drop(core.spawn_countdown_tick(Duration::from_secs(1)));
         drop(core.spawn_transition_tick(Duration::from_millis(20)));
         drop(core.spawn_alert_tick(Duration::from_millis(20)));
+        drop(core.spawn_sub_alerts());
         drop(core.spawn_chat_overlay());
         drop(core.spawn_profile_sender());
         drop(core.spawn_chat_load_poll(crate::chat_load::POLL_EVERY));

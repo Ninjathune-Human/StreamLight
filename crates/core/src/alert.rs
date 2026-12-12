@@ -237,6 +237,41 @@ pub fn display_mention(text: &str) -> String {
     keep_table(text).trim().chars().take(MAX_MENTION_CHARS).collect()
 }
 
+/// Nature d'un sub annoncé par Twitch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubKind {
+    /// Nouvel abonné (hors cadeau : le cadeau est annoncé une fois, par son donateur).
+    New,
+    /// Réabonnement avec message : nombre de mois cumulés.
+    Resub { months: u32 },
+    /// Subs offerts : nombre de subs de ce don ; `anonymous` si le donateur est masqué.
+    Gift { total: u32, anonymous: bool },
+}
+
+/// Un sub reçu de Twitch, avant mise en forme : noms bruts (vides si inconnus).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubNotice {
+    pub display_name: String,
+    pub login: String,
+    pub kind: SubKind,
+}
+
+impl SubNotice {
+    /// Pseudo et mention prêts pour le dessin : `NOUVEAU SUB`, `RESUB n MOIS`, `n SUBS OFFERTS` (`1 SUB OFFERT`).
+    /// Un donateur anonyme (ou sans nom) devient `ANONYME`.
+    pub fn request(&self) -> Request {
+        let anonymous = matches!(self.kind, SubKind::Gift { anonymous: true, .. });
+        let nick = if anonymous { "ANONYME".to_string() } else { display_nick(&self.display_name, &self.login) };
+        let mention = match self.kind {
+            SubKind::New => "NOUVEAU SUB".to_string(),
+            SubKind::Resub { months } => format!("RESUB {months} MOIS"),
+            SubKind::Gift { total: 1, .. } => "1 SUB OFFERT".to_string(),
+            SubKind::Gift { total, .. } => format!("{total} SUBS OFFERTS"),
+        };
+        Request { nick, mention: display_mention(&mention) }
+    }
+}
+
 /// Gros pixels par point du pseudo : 3 jusqu'à 9 caractères, 2 jusqu'à 14, 1 au-delà.
 pub fn nick_scale(chars: usize) -> u32 {
     match chars {

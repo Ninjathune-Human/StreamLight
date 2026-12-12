@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use studio_core::bots::BotFilter;
 use studio_core::chat::{ChatMessage, ChatRemoval};
-use studio_twitch::{TwitchApi, TwitchError};
+use studio_twitch::{SubFeed, SubSignal, TwitchApi, TwitchError};
 use subtle::ConstantTimeEq;
 use tokio::sync::broadcast::{self, error::RecvError};
 
@@ -44,6 +44,8 @@ pub struct AppState {
     api: Arc<dyn TwitchApi>,
     tx: broadcast::Sender<ChatMessage>,
     removals: broadcast::Sender<ChatRemoval>,
+    subs: broadcast::Sender<SubSignal>,
+    sub_feed: Arc<Mutex<Option<SubFeed>>>,
     filter: Arc<Mutex<BotFilter>>,
     hidden: Arc<Mutex<HashSet<String>>>,
     badges: Arc<RwLock<HashMap<String, String>>>,
@@ -58,10 +60,13 @@ impl AppState {
     pub fn new(api: Arc<dyn TwitchApi>, filter: Arc<Mutex<BotFilter>>) -> Self {
         let (tx, _) = broadcast::channel(BROADCAST_CAPACITY);
         let (removals, _) = broadcast::channel(BROADCAST_CAPACITY);
+        let (subs, _) = broadcast::channel(BROADCAST_CAPACITY);
         Self {
             api,
             tx,
             removals,
+            subs,
+            sub_feed: Arc::new(Mutex::new(None)),
             filter,
             hidden: Arc::new(Mutex::new(HashSet::new())),
             badges: Arc::new(RwLock::new(HashMap::new())),
@@ -81,6 +86,16 @@ impl AppState {
     /// Abonnement aux retraits de messages signalés par Twitch (suppression, bannissement, tchat vidé).
     pub fn subscribe_removals(&self) -> broadcast::Receiver<ChatRemoval> {
         self.removals.subscribe()
+    }
+
+    /// Abonnement aux subs (annonces et état de leur réception) : sert à l'alerte de sub.
+    pub fn subscribe_subs(&self) -> broadcast::Receiver<SubSignal> {
+        self.subs.subscribe()
+    }
+
+    /// Dernier état connu de la réception des subs ; `None` tant que le flux n'a pas tenté de s'abonner.
+    pub fn sub_feed(&self) -> Option<SubFeed> {
+        *lock(&self.sub_feed)
     }
 
     /// Nombre de clients WebSocket actuellement abonnés à la diffusion.
@@ -108,6 +123,14 @@ pub fn publish_removal(state: &AppState, removal: ChatRemoval) {
     let _ = state.removals.send(removal);
 }
 
+/// Diffuse un sub ou l'état de leur réception (celui-ci est aussi mémorisé).
+pub fn publish_sub(state: &AppState, signal: SubSignal) {
+    if let SubSignal::Feed(feed) = &signal {
+        *lock(&state.sub_feed) = Some(*feed);
+    }
+    let _ = state.subs.send(signal);
+}
+
 /// Lit le flux du tchat jusqu'à sa fermeture et publie chaque message visible, ainsi que les retraits.
 pub async fn pump(mut stream: studio_twitch::ChatStream, state: AppState) {
     while let Some(event) = stream.next_event().await {
@@ -116,6 +139,7 @@ pub async fn pump(mut stream: studio_twitch::ChatStream, state: AppState) {
                 publish(&state, msg);
             }
             studio_twitch::ChatEvent::Removal(r) => publish_removal(&state, r),
+            studio_twitch::ChatEvent::Sub(signal) => publish_sub(&state, signal),
         }
     }
 }
