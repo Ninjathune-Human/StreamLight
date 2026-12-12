@@ -244,6 +244,8 @@ function main(): void {
     ['path', { d: 'M12 10v4.2l2.6 1.6M9.5 3h5' }],
   ];
   const TCHAT: Forme[] = [['path', { d: 'M3.5 5h17v11.5H10.5L6 20.5v-4H3.5z' }]];
+  /** Deux flèches en cercle : se reconnecter (même trait que les autres pictogrammes). */
+  const RECONNECTER: Forme[] = [['path', { d: 'M19.5 12a7.5 7.5 0 1 1-2.2-5.3' }], ['path', { d: 'M19.5 4.5v4.5H15' }]];
   /** Une cloche : l'alerte de sub. */
   const ALERTE: Forme[] = [['path', { d: 'M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z' }], ['path', { d: 'M10 20.5a2 2 0 0 0 4 0' }]];
   /** Pictogrammes du socle : ce que contient la scène (musique, compte à rebours) et le tchat tant qu'il est affiché. */
@@ -762,7 +764,20 @@ function main(): void {
 
   /** Pastille « Tester » de la ligne Alerte de sub : joue l'alerte avec un pseudo fictif. Inactive quand l'alerte est coupée. */
   function pastilleTester(): HTMLElement {
-    const ancre = el('div', 'ancre ancre-pastille');
+    const ancre = el('div', 'ancre ancre-pastille ancre-alerte');
+    // Reconnexion requise : une pastille d'action, avant « Tester » qui garde sa place contre l'interrupteur.
+    if (subAlert.available && subAlert.reconnectRequired) {
+      const r = el('button', 'btn pastille-bouton pastille-reconnecter');
+      r.type = 'button';
+      r.dataset.variant = 'secondaire';
+      r.id = 'alerte-reconnecter';
+      const texte = 'Reconnecter Twitch pour recevoir les subs';
+      r.setAttribute('aria-label', texte);
+      r.title = texte;
+      r.append(pictogramme(RECONNECTER), el('span', 'calque-detail', 'Reconnecter'));
+      r.addEventListener('click', () => demanderReconnexion(() => void rafraichirAlerte()));
+      ancre.append(r);
+    }
     const b = el('button', 'btn pastille-bouton');
     b.type = 'button';
     b.dataset.variant = 'secondaire';
@@ -777,6 +792,16 @@ function main(): void {
     ancre.append(b);
     return ancre;
   }
+
+  /** « Reconnecter » garde son libellé tant que le nom de la ligne tient ; sinon il se réduit à son icône. */
+  function ajusterReconnecter(): void {
+    const b = document.getElementById('alerte-reconnecter');
+    const nom = calquesListe.querySelector<HTMLElement>('.calque-alerte .calque-nom');
+    if (!b || !nom) return;
+    b.removeAttribute('data-compacte');
+    if (nom.scrollWidth > nom.clientWidth + 1) b.setAttribute('data-compacte', '');
+  }
+  new ResizeObserver(() => ajusterReconnecter()).observe(calquesListe);
 
   /** Relit l'état de l'alerte ; la ligne n'est redessinée que si l'état de la reconnexion a changé. */
   async function rafraichirAlerte(): Promise<void> {
@@ -844,17 +869,15 @@ function main(): void {
       classe: 'calque-alerte',
       cle: 'alerte',
       icone: ALERTE,
-      nom: subAlert.available && subAlert.reconnectRequired ? 'Reconnexion' : 'Alerte de sub',
+      nom: 'Alerte de sub',
       etat: subAlert.available && subAlert.reconnectRequired ? 'reconnexion-requise' : undefined,
       libelle: !subAlert.available
         ? 'Alerte de sub : non installée'
         : subAlert.reconnectRequired
-          ? 'Alerte de sub : reconnexion requise. Se reconnecter à Twitch'
+          ? 'Alerte de sub : reconnexion requise'
           : 'Alerte de sub : toutes les scènes',
       depliable: false,
-      // Reconnexion requise : le nom devient le bouton qui rouvre la connexion Twitch ; « Tester » reste là.
-      bouton: subAlert.available && subAlert.reconnectRequired,
-      onChoisir: () => demanderReconnexion(() => void rafraichirAlerte()),
+      bouton: false,
       pastille: pastilleTester(),
       interrupteur: commutateur({ on: subAlert.enabled, libelle: "Activer l'alerte de sub", inactif: !subAlert.available, onBascule: basculerAlerte }),
       masque: !subAlert.enabled,
@@ -924,6 +947,7 @@ function main(): void {
     syncCalques();
     // La liste garde sa position de défilement : redessiner n'est pas défiler.
     calquesListe.scrollTop = defilement;
+    ajusterReconnecter();
     if (focus) {
       const li = [...calquesListe.children].find((c) => (c as HTMLElement).dataset.cle === focus!.cle);
       const cible = li?.querySelector<HTMLElement>(focus.part);

@@ -407,6 +407,17 @@ h1, h2, p, dl, dd { margin: 0; }
 /* Pastille : le réglage le plus courant du calque, un menu à encoche, modifiable sans déplier la ligne */
 .ancre-pastille { min-inline-size: 0; min-block-size: 0; block-size: var(--pastille-h); justify-content: flex-end; }
 .calque-ligne .pastille-bouton.btn { --btn-h: var(--pastille-h); min-inline-size: 0; max-inline-size: 9.5rem; gap: 4px; padding-inline: 10px; font-size: .8125rem; font-variant-numeric: tabular-nums; }
+/* « Reconnecter » (ligne Alerte de sub) : teinte de danger de la ligne d'état des profils ; sur écran étroit, l'icône seule, avec une zone de clic de 44 px */
+.ancre-alerte { gap: 6px; }
+.calque-ligne .pastille-reconnecter.btn { --btn-fg: var(--danger-texte); box-shadow: inset 0 0 0 1px var(--danger); position: relative; flex: none; }
+.pastille-reconnecter > svg { inline-size: 16px; block-size: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8px; stroke-linecap: round; stroke-linejoin: round; display: none; }
+/* Étroit (le script le pose quand le nom serait coupé) : l'icône seule, de la hauteur des pastilles ; la zone de 44 px est celle de .btn::before */
+.pastille-reconnecter[data-compacte] > svg { display: block; }
+.pastille-reconnecter[data-compacte] > .calque-detail { display: none; }
+/* 28 px de large (le nom de la ligne tient à 360 px) ; la zone de 44 px s'étend vers le nom, jamais vers « Tester » */
+.calque-ligne .pastille-reconnecter[data-compacte].btn { inline-size: 28px; padding-inline: 0; justify-content: center; }
+.pastille-reconnecter[data-compacte]::before { inset-inline-start: -16px; inset-inline-end: 0; }
+}
 .pastille-bouton > .calque-detail { padding: 0; color: inherit; overflow: hidden; text-overflow: ellipsis; min-inline-size: 0; }
 .pastille-bouton > .encoche { inline-size: 12px; block-size: 12px; }
 .calque-interrupteur-vide { inline-size: 44px; }
