@@ -594,6 +594,8 @@ export interface MockOptions {
   sceneRequest?: string;
   /** Fichiers du dossier des musiques (défaut : trois exemples ; liste vide : dossier vide). */
   musicFiles?: string[];
+  /** Noms volontairement longs (musique, thème importé, catégorie « Tom… ») pour vérifier que rien ne déborde. */
+  longNames?: boolean;
   /** Sortie Vocal déjà choisie au démarrage (la tranche Vocal est affichée). */
   voiceOutput?: string;
   /** Tchat à l'antenne déjà affiché au démarrage. */
@@ -766,6 +768,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   let voiceChoice: string | null = o.voiceOutput ?? null;
   let pauseMute = false;
   const mockThemes: ThemeInfo[] = clone(MOCK_THEMES);
+  if (o.longNames) mockThemes.push({ id: 'long', name: 'Un fond importé au nom vraiment très long pour la pastille', posters: { starting: MOCK_POSTER, pause: MOCK_POSTER, ending: MOCK_POSTER } });
   const mode = o.updateMode ?? 'aucune';
   let upd: UpdateInfo = {
     current: mode === 'installee' ? '0.1.22' : '0.1.21',
@@ -781,7 +784,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   const subAlert: SubAlert = { enabled: o.subAlert !== 'coupee', available: o.subAlert !== 'absente', reconnectRequired: o.subAlert === 'reconnexion' };
   const muted: Record<Channel, boolean> = { Mic: false, Desktop: false, Music: false, Voice: false };
   let mockLevels: { available: boolean; mic: number; desktop: number; music: number; voice: number; voiceAvailable: boolean } = { available: true, mic: 0.5, desktop: 0.25, music: 0.4, voice: 0.3, voiceAvailable: true };
-  const musicFiles = o.musicFiles ?? ['Attente douce.mp3', 'Ambiance.ogg', 'Générique de fin.wav'];
+  const musicFiles = o.musicFiles ?? (o.longNames ? ['Full[120] A Emulation 1.wav', 'Attente douce.mp3', 'Ambiance.ogg'] : ['Attente douce.mp3', 'Ambiance.ogg', 'Générique de fin.wav']);
   let webcamChoice: string | null = null;
   const webcamImages = new Map<string, WebcamImage>();
   const calls: MockCall[] = [];
@@ -890,7 +893,8 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       if (o.profileSend === 'reconnexion' && !reconnected) throw new ApiError('Reconnexion à Twitch requise pour chercher une catégorie.', 'reconnexion_requise');
       const q = query.trim().toLowerCase();
       if (q === '') return [];
-      return MOCK_CATEGORIES.filter((c) => c.name.toLowerCase().includes(q)).slice(0, 8).map((c) => ({ ...c }));
+      const pool = o.longNames ? [...MOCK_CATEGORIES, { id: '99', name: "Tom Clancy's Rainbow Six Siege X", boxArtUrl: '' }] : MOCK_CATEGORIES;
+      return pool.filter((c) => c.name.toLowerCase().includes(q)).slice(0, 8).map((c) => ({ ...c }));
     },
     async getBoxArt(url) {
       log('get_box_art', { url });
@@ -906,7 +910,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     },
     async listMicrophones() {
       log('list_microphones');
-      return { devices: ['Microphone (Realtek Audio)', 'Microphone (NVIDIA Broadcast)'], selected: micChoice };
+      return { devices: o.longNames ? ['Microphone (2- Elgato Wave:3 Stream Mix, périphérique virtuel au nom très long)', 'Microphone (NVIDIA Broadcast)'] : ['Microphone (Realtek Audio)', 'Microphone (NVIDIA Broadcast)'], selected: micChoice };
     },
     async setMicrophone(name) {
       log('set_microphone', { name });
@@ -1237,6 +1241,7 @@ export function selectApi(): Api | null {
       sceneCount: q.get('scenes') ? Number(q.get('scenes')) : undefined,
       sceneRequest: q.get('demande') ?? undefined,
       musicFiles: q.get('musiques') === 'aucune' ? [] : undefined,
+      longNames: q.get('long') === '1',
       voiceOutput: q.get('vocal') === 'oui' ? 'Casque pour téléphone (2- JBL Quantum 600 Chat)' : undefined,
       chatShown: q.get('tchat') === '1',
       subAlert: ((m) => (m === 'coupee' || m === 'absente' || m === 'reconnexion' ? m : undefined) as MockOptions['subAlert'])(q.get('alerte')),

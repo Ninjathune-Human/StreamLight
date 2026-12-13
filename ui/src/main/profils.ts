@@ -665,9 +665,22 @@ export function initProfils(ctx: ProfilsContext): Profils {
     if (categorieOuverte() && !catMenu.contains(t) && !catBouton.contains(t)) fermerCategorie();
   });
 
-  $('pf-defile')?.addEventListener('scroll', () => {
+  // Fondus de bord du panneau (pas d'ascenseur) : seulement du côté où du contenu est caché.
+  const defile = $('pf-defile');
+  function majFonduDefile(): void {
+    if (!defile) return;
+    defile.dataset.fonduHaut = String(defile.scrollTop > 1);
+    defile.dataset.fonduBas = String(defile.scrollTop + defile.clientHeight < defile.scrollHeight - 1);
+  }
+  defile?.addEventListener('scroll', () => {
+    majFonduDefile();
     if (categorieOuverte()) limiterCategorie();
-  });
+  }, { passive: true });
+  if (defile) {
+    new ResizeObserver(majFonduDefile).observe(defile);
+    new MutationObserver(majFonduDefile).observe(defile, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
+  }
+  window.addEventListener('resize', majFonduDefile);
   let sondage: number | undefined;
   window.addEventListener('resize', () => {
     if (ctx.ouvert()) {

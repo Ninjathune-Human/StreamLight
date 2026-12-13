@@ -887,6 +887,7 @@ function main(): void {
     const fichier = mi >= 0 && items[mi]!.kind.type === 'Music' ? (items[mi]!.kind as { file: string }).file : 'Aucune';
     $('musique-nom').textContent = fichier;
     $('musique-bouton').setAttribute('aria-label', `Fichier de la musique : ${fichier}`);
+    $('musique-bouton').title = fichier;
     calquesListe.append(ligne({
       classe: mi >= 0 ? 'calque-musique' : 'calque-musique calque-musique-vide',
       cle: 'musique',
@@ -904,6 +905,7 @@ function main(): void {
     const trans = transitionNom(currentScene(state)?.transition);
     $('transition-nom').textContent = trans;
     $('transition-bouton').setAttribute('aria-label', `Transition de la scène : ${trans}`);
+    $('transition-bouton').title = trans;
     calquesListe.append(ligne({
       classe: 'calque-transition',
       cle: 'transition',
@@ -925,6 +927,7 @@ function main(): void {
         const nomTheme = themes.find((t) => t.id === theme)?.name ?? theme;
         $('theme-nom').textContent = nomTheme;
         $('theme-bouton').setAttribute('aria-label', `Thème du fond : ${nomTheme}`);
+        $('theme-bouton').title = nomTheme;
         pastille = $('theme-ancre');
       }
       calquesListe.append(ligne({
@@ -2954,10 +2957,12 @@ function main(): void {
   const muteButtons: Record<Channel, HTMLElement> = { Mic: $('muet-mic'), Desktop: $('muet-bureau'), Voice: $('muet-vocal'), Music: $('muet-musique') };
   const meterEls: Record<Channel, HTMLElement> = { Mic: $('niveau-mic'), Desktop: $('niveau-bureau'), Voice: $('niveau-vocal'), Music: $('niveau-musique') };
   const muteState: Record<Channel, boolean> = { Mic: false, Desktop: false, Voice: false, Music: false };
+  const NOMS_TRANCHE: Record<Channel, string> = { Mic: 'Micro', Desktop: 'Jeu', Voice: 'Vocal', Music: 'Musique' };
   function paintMute(channel: Channel): void {
     const b = muteButtons[channel];
     b.setAttribute('aria-pressed', String(muteState[channel]));
-    (b.querySelector('span') as HTMLElement).textContent = muteState[channel] ? 'Coupé' : 'Actif';
+    b.setAttribute('aria-label', `${NOMS_TRANCHE[channel]} : ${muteState[channel] ? 'coupé' : 'activé'}`);
+    (b.querySelector('span') as HTMLElement).textContent = muteState[channel] ? 'Off' : 'On';
   }
   for (const channel of CANAUX) {
     muteButtons[channel].addEventListener('click', () => {

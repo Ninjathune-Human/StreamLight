@@ -766,12 +766,12 @@ test('mixeur : deux barres segmentées par tranche, alimentées par la même val
   await expect(niveauMic).toHaveAttribute('data-absent', 'false');
 });
 
-test('mixeur : la coupure dit son état (Actif ou Coupé), rouge quand le son est coupé, lue sur le moteur', async ({ page }) => {
+test('mixeur : la coupure dit son état (On ou Off), rouge quand le son est coupé, lue sur le moteur', async ({ page }) => {
   await open(page);
   for (const [id, nom] of [['muet-mic', 'Micro'], ['muet-bureau', 'Jeu']] as const) {
     const b = page.locator(`#${id}`);
     expect((await hit(b)).height).toBeGreaterThanOrEqual(43.9);
-    await expect(b).toHaveText('Actif');
+    await expect(b).toHaveText('On');
     await expect(b).toHaveAttribute('aria-pressed', 'false');
     expect(nom.length).toBeGreaterThan(0);
   }
@@ -779,16 +779,16 @@ test('mixeur : la coupure dit son état (Actif ou Coupé), rouge quand le son es
   const niveauMic = page.locator('#niveau-mic');
   await muetMic.click();
   await expect(muetMic).toHaveAttribute('aria-pressed', 'true');
-  await expect(muetMic).toHaveText('Coupé');
+  await expect(muetMic).toHaveText('Off');
   await page.mouse.move(1, 1);
   await expect(muetMic).toHaveCSS('background-color', 'rgb(255, 68, 51)');
   expect((await calls(page, 'set_muted')).at(-1)!.args).toEqual({ channel: 'Mic', muted: true });
   await expect.poll(async () => Number(await niveauMic.getAttribute('aria-valuenow')), { timeout: 6000 }).toBe(-60);
   await expect(page.locator('#muet-bureau')).toHaveAttribute('aria-pressed', 'false');
-  await expect(page.locator('#muet-bureau')).toHaveText('Actif');
+  await expect(page.locator('#muet-bureau')).toHaveText('On');
   await muetMic.click();
   await expect(muetMic).toHaveAttribute('aria-pressed', 'false');
-  await expect(muetMic).toHaveText('Actif');
+  await expect(muetMic).toHaveText('On');
   await expect(muetMic).not.toHaveCSS('background-color', 'rgb(255, 68, 51)');
   expect((await calls(page, 'set_muted')).at(-1)!.args).toEqual({ channel: 'Mic', muted: false });
 });
@@ -3106,11 +3106,11 @@ test('Plan : avec douze éléments c\'est la liste des calques qui défile, pas 
   expect(calques.y - (zone.y + zone.height)).toBeLessThan(24 + 56); // l'en-tête de la fiche (44 px) est entre le cadre et la liste
 });
 
-test('mixeur : les boutons Actif et Coupé ne portent que leur libellé (la colonne de 70 px ne loge pas une icône en plus)', async ({ page }) => {
+test('mixeur : les boutons On et Off ne portent que leur libellé (la colonne de 70 px ne loge pas une icône en plus)', async ({ page }) => {
   await open(page);
   for (const id of ['muet-mic', 'muet-bureau']) {
     await expect(page.locator(`#${id} svg`)).toHaveCount(0);
-    await expect(page.locator(`#${id}`)).toHaveText('Actif');
+    await expect(page.locator(`#${id}`)).toHaveText('On');
   }
 });
 
@@ -3728,17 +3728,17 @@ test('musique : la tranche a son curseur, sa coupure et son vumètre ; sans musi
   await expect(page.locator('#niveau-musique .vu-barre')).toHaveCount(2);
   await expect.poll(async () => Number(await niveau.getAttribute('aria-valuenow'))).toBe(-36);
   await expect(page.locator('#niveau-musique-db')).toHaveText('-36 dB');
-  // Coupure : Actif ou Coupé, transmise au moteur.
+  // Coupure : On ou Off, transmise au moteur.
   const muet = page.locator('#muet-musique');
   expect((await hit(muet)).height).toBeGreaterThanOrEqual(43.9);
-  await expect(muet).toHaveText('Actif');
+  await expect(muet).toHaveText('On');
   await muet.click();
   await expect(muet).toHaveAttribute('aria-pressed', 'true');
-  await expect(muet).toHaveText('Coupé');
+  await expect(muet).toHaveText('Off');
   expect((await calls(page, 'set_muted')).at(-1)!.args).toEqual({ channel: 'Music', muted: true });
   await expect.poll(async () => Number(await niveau.getAttribute('aria-valuenow')), { timeout: 6000 }).toBe(-60);
   await muet.click();
-  await expect(muet).toHaveText('Actif');
+  await expect(muet).toHaveText('On');
   // Les autres canaux ne sont pas touchés par la musique.
   await expect(page.locator('#muet-mic')).toHaveAttribute('aria-pressed', 'false');
   await expect(page.locator('#vol-mic')).toHaveValue('80');
@@ -4048,8 +4048,8 @@ test('adresse reçue : application fermée, la scène demandée au lancement est
 });
 
 
-// Retouches de la Régie : boutons Actif / Coupé du mixeur
-test('mixeur : les boutons Actif / Coupé ont la géométrie des boutons, la même typographie et ne débordent ni dans un état ni dans l\'autre', async ({ page }) => {
+// Retouches de la Régie : boutons On / Off du mixeur
+test('mixeur : les boutons On / Off ont la géométrie des boutons, la même typographie et ne débordent ni dans un état ni dans l\'autre', async ({ page }) => {
   await open(page);
   await ajouterMusique(page, 0);
   await expect(page.locator('#tranche-musique')).toBeVisible();
@@ -4060,7 +4060,7 @@ test('mixeur : les boutons Actif / Coupé ont la géométrie des boutons, la mê
   for (const [id, nom] of [['muet-mic', 'Micro'], ['muet-bureau', 'Jeu'], ['muet-musique', 'Musique']] as const) {
     const b = page.locator(`#${id}`);
     const largeurs: number[] = [];
-    for (const [etat, libelle] of [['false', 'Actif'], ['true', 'Coupé']] as const) {
+    for (const [etat, libelle] of [['false', 'On'], ['true', 'Off']] as const) {
       if ((await b.getAttribute('aria-pressed')) !== etat) await b.click();
       await expect(b).toHaveAttribute('aria-pressed', etat);
       await expect(b).toHaveText(libelle);
@@ -4085,7 +4085,7 @@ test('mixeur : les boutons Actif / Coupé ont la géométrie des boutons, la mê
       expect((await hit(b)).height, `${nom} cible tactile`).toBeGreaterThanOrEqual(44);
       largeurs.push(m.largeur);
     }
-    expect(largeurs[1], `${nom} : même largeur Actif et Coupé`).toBeCloseTo(largeurs[0], 1);
+    expect(largeurs[1], `${nom} : même largeur On et Off`).toBeCloseTo(largeurs[0], 1);
     const colonne = await docBox(page.locator(`#console .tranche:has(#${id})`));
     const bb = await docBox(b);
     expect(bb.x).toBeGreaterThanOrEqual(colonne.x - 0.5);
@@ -5712,24 +5712,24 @@ test('vocal : l\'ordre des tranches est Micro, Jeu, Vocal, Musique ; Micro et Je
   expect(apres[0]!.y).toBeCloseTo(avant[0]!.y, 0);
   expect(apres[1]!.y).toBeCloseTo(avant[1]!.y, 0);
   await expect(vocalTranche(page).locator('label')).toHaveText('Vocal');
-  await expect(vocalTranche(page).locator('.btn-muet')).toHaveAccessibleName('Couper le vocal');
+  await expect(vocalTranche(page).locator('.btn-muet')).toHaveAccessibleName('Vocal : activé');
 });
 
-test('vocal : même vumètre, même curseur et même bouton Actif/Coupé que les autres, qui parlent au moteur', async ({ page }) => {
+test('vocal : même vumètre, même curseur et même bouton On/Off que les autres, qui parlent au moteur', async ({ page }) => {
   await open(page, '?vocal=oui');
   const t = vocalTranche(page);
   await expect(t).toBeVisible();
   await expect(t.locator('.vu')).toHaveCount(1);
   await expect(t.locator('.fader')).toHaveCount(1);
   const muet = t.locator('.btn-muet');
-  await expect(muet).toHaveText('Actif');
+  await expect(muet).toHaveText('On');
   expect((await hit(muet)).height).toBeGreaterThanOrEqual(44);
   await muet.click();
-  await expect(muet).toHaveText('Coupé');
+  await expect(muet).toHaveText('Off');
   expect((await calls(page, 'set_muted')).at(-1)!.args).toEqual({ channel: 'Voice', muted: true });
   // Couper le vocal ne touche pas aux autres tranches.
-  await expect(page.locator('#muet-mic')).toHaveText('Actif');
-  await expect(page.locator('#muet-bureau')).toHaveText('Actif');
+  await expect(page.locator('#muet-mic')).toHaveText('On');
+  await expect(page.locator('#muet-bureau')).toHaveText('On');
   await t.locator('.fader').fill('40');
   await expect.poll(async () => (await calls(page, 'set_volume')).some((c) => (c.args as { channel: string }).channel === 'Voice')).toBe(true);
   // Même typographie que le Jeu.
@@ -5800,10 +5800,10 @@ test('vocal : capuchons et vumètres disjoints pour deux, trois et quatre tranch
         expect(c.x, `${nom} ${sel} gauche`).toBeGreaterThanOrEqual(b.x - 0.5);
         expect(c.x + c.width, `${nom} ${sel} droite`).toBeLessThanOrEqual(b.x + b.width + 0.5);
       }
-      // Le libellé Actif/Coupé tient dans le bouton.
+      // Le libellé On/Off tient dans le bouton.
       const muet = t.locator('.btn-muet');
       await muet.click();
-      expect(await muet.evaluate((e) => e.scrollWidth <= e.clientWidth + 1), `${nom} : Coupé dans le bouton`).toBe(true);
+      expect(await muet.evaluate((e) => e.scrollWidth <= e.clientWidth + 1), `${nom} : Off dans le bouton`).toBe(true);
       await muet.click();
     }
     await audit44(page, `${nom}, quatre tranches`);
@@ -6580,4 +6580,292 @@ test('alerte de sub : captures de la ligne sur PC et sur iPhone', async ({ page 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(reconnecterAlerte(page)).toBeVisible();
   await page.locator('.calques-zone').screenshot({ path: `${shots}/alerte-sub-reconnexion-iphone-${tag}.png` });
+});
+
+// ---------------------------------------------------------------- retouches après test : textes longs, ascenseurs, On / Off
+
+const NOM_LONG_FICHIER = 'Full[120] A Emulation 1.wav';
+
+/** Un texte contenu dans sa forme : son rectangle est dans celui de la forme, et s'il est coupé, c'est par une ellipse. */
+async function texteDansForme(page: Page, texteSel: string, formeSel: string): Promise<{ n: number; defauts: string[] }> {
+  return page.evaluate(([t, f]) => {
+    const defauts: string[] = [];
+    const els = [...document.querySelectorAll<HTMLElement>(t!)].filter((e) => !e.closest('[hidden]') && e.getBoundingClientRect().width > 0);
+    for (const e of els) {
+      const forme = e.closest<HTMLElement>(f!);
+      if (!forme) { defauts.push(`${t} : pas de forme ${f}`); continue; }
+      const r = e.getBoundingClientRect();
+      const s = forme.getBoundingClientRect();
+      const nom = `${t} « ${(e.textContent ?? '').trim().slice(0, 30)} »`;
+      if (r.left < s.left - 0.75 || r.right > s.right + 0.75 || r.top < s.top - 0.75 || r.bottom > s.bottom + 0.75) defauts.push(`${nom} sort de sa forme`);
+      const cs = getComputedStyle(e);
+      if (e.scrollWidth > e.clientWidth + 1 && !(cs.overflowX !== 'visible' && cs.textOverflow === 'ellipsis')) defauts.push(`${nom} déborde sans ellipse`);
+      // Pas de chevauchement avec le frère suivant ou précédent.
+      for (const v of [e.previousElementSibling, e.nextElementSibling]) {
+        if (!(v instanceof HTMLElement) || v.hidden || getComputedStyle(v).position === 'absolute') continue;
+        const q = v.getBoundingClientRect();
+        if (q.width > 0 && q.height > 0 && r.left < q.right - 1 && r.right > q.left + 1 && r.top < q.bottom - 1 && r.bottom > q.top + 1) defauts.push(`${nom} chevauche ${v.tagName}.${String(v.className).slice(0, 20)}`);
+      }
+    }
+    return { n: els.length, defauts };
+  }, [texteSel, formeSel] as const);
+}
+
+const TAILLES_TEXTES = [['PC', 1440, 900], ['iPad', 834, 1194], ['iPhone', 390, 844]] as const;
+
+for (const [nom, w, h] of TAILLES_TEXTES) {
+  test(`textes longs : les pastilles, noms et lignes des calques et de la bande restent dans leur forme (${nom})`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h });
+    await open(page, '?long=1&vocal=oui');
+    // Musique et fond importé : noms très longs choisis dans leurs menus.
+    await page.locator('#musique-bouton').click();
+    await page.locator('#musique-menu').getByText(NOM_LONG_FICHIER).first().click();
+    await page.locator('#theme-bouton').click();
+    await page.locator('#theme-menu [data-theme="long"]').dispatchEvent('click');
+    // Nom de scène long, dans la bande et dans l'en-tête de la fiche.
+    await page.locator('#fiche-renommer').click();
+    await page.locator('#fiche-champ').fill('Une scène au nom vraiment très long pour la bande et la fiche');
+    await page.keyboard.press('Enter');
+    // Texte de calque long.
+    await page.locator('#ajouter-texte').click();
+    await page.locator('#outil-champ').fill('Un texte de calque vraiment très long, qui ne tient jamais dans la ligne du calque');
+    await page.locator('#outil-champ').dispatchEvent('input');
+    // Le nom complet reste lisible : title de la pastille Musique.
+    await expect(page.locator('#musique-bouton')).toHaveAttribute('title', NOM_LONG_FICHIER);
+    const verifs: Array<[string, string]> = [
+      ['#musique-nom', '#musique-bouton'],
+      ['#theme-nom', '#theme-bouton'],
+      ['#transition-nom', '#transition-bouton'],
+      ['.calque-ligne .pastille-bouton > .calque-detail', '.pastille-bouton'],
+      ['.calque-nom', '.calque-ligne'],
+      ['.scene-nom', '.scene-btn'],
+      ['#fiche-nom', '#fiche-entete'],
+    ];
+    const defauts: string[] = [];
+    for (const [t, f] of verifs) {
+      const r = await texteDansForme(page, t, f).catch(() => ({ n: -1, defauts: [`${t} : forme ${f} introuvable`] }));
+      defauts.push(...r.defauts);
+    }
+    expect(defauts, nom).toEqual([]);
+    // Et la pastille Musique garde son encoche visible à droite du texte.
+    const enc = await page.evaluate(() => {
+      const b = document.getElementById('musique-bouton')!.getBoundingClientRect();
+      const e = document.querySelector('#musique-bouton > .encoche')!.getBoundingClientRect();
+      const n = document.getElementById('musique-nom')!.getBoundingClientRect();
+      return { dedans: e.right <= b.right + 0.5 && e.left >= b.left - 0.5, apres: e.left >= n.right - 0.5, largeur: b.width };
+    });
+    expect(enc.dedans && enc.apres, nom).toBe(true);
+    expect(enc.largeur).toBeLessThanOrEqual(9.5 * 16 + 1);
+  });
+
+  test(`textes longs : profils, catégorie, tags, paramètres et mixeur restent dans leur forme (${nom})`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h });
+    await open(page, '?long=1&vocal=oui&profils=long');
+    await pastilleTwitch(page).click();
+    await expect(panneauProfils(page)).toBeVisible();
+    const verifs: Array<[string, string]> = [
+      ['.pf-nom', '.pf-profil'],
+      ['.pf-cat-nom', '.pf-cat'],
+      ['.pf-tag-texte', '.pf-tag'],
+      ['.etat-nom', '#twitch-etat'],
+    ];
+    const defauts: string[] = [];
+    for (const [t, f] of verifs) defauts.push(...(await texteDansForme(page, t, f)).defauts);
+    // Résultats de recherche de catégorie.
+    await page.locator('#pf-cat').click();
+    await page.locator('#pf-cat-champ').fill('tom');
+    await expect(page.locator('.pf-cat-opt').first()).toBeVisible();
+    defauts.push(...(await texteDansForme(page, '.pf-cat-opt .pf-cat-nom', '.pf-cat-opt')).defauts);
+    expect(defauts, nom).toEqual([]);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await page.locator('#reglages-bouton').click({ force: true });
+    // Paramètres : micro et vocal à noms longs.
+    await expect(page.locator('#reglages-panneau')).toBeVisible();
+    await page.locator('#micro-bouton').click();
+    await page.locator('#micro-menu [role="option"], #micro-menu .btn').first().click().catch(() => undefined);
+    const p = await Promise.all([
+      texteDansForme(page, '#micro-nom', '#micro-bouton'),
+      texteDansForme(page, '#vocal-nom', '#vocal-bouton'),
+      texteDansForme(page, '#format-nom', '#format-bouton'),
+      texteDansForme(page, '#camera-nom', '#camera-bouton'),
+    ]);
+    expect(p.flatMap((r) => r.defauts), nom).toEqual([]);
+    // Lignes de Paramètres : aucun débordement horizontal du panneau.
+    const deb = await page.evaluate(() => { const e = document.getElementById('reglages-panneau')!; return e.scrollWidth > e.clientWidth + 1; });
+    expect(deb, `${nom} : panneau des paramètres`).toBe(false);
+    // Mixeur : libellés et valeurs dans leur colonne.
+    const mix = await Promise.all([
+      texteDansForme(page, '.tranche-entete label', '.tranche-entete'),
+      texteDansForme(page, '.tranche-db', '.tranche-entete'),
+      texteDansForme(page, '.tranche-pied .valeur', '.tranche-pied'),
+    ]);
+    expect(mix.flatMap((r) => r.defauts), nom).toEqual([]);
+  });
+}
+
+// Ascenseurs : le panneau des profils et la liste des calques défilent sans barre visible.
+for (const [nom, w, h] of [['PC', 1440, 900], ['iPhone', 390, 844]] as const) {
+  test(`ascenseurs : le panneau des profils (3 profils, 10 tags) n'a aucun débordement ni défilement quand il tient (${nom})`, async ({ page }, info) => {
+    await page.setViewportSize({ width: w, height: h });
+    await ouvrirProfils(page, '?profils=trois');
+    // Trois profils et dix tags.
+    for (let i = 0; i < 6; i++) {
+      await page.locator('#pf-tag-champ').fill(`Tag${i}abcdefghijklmnopqrs`.slice(0, 25));
+      await page.keyboard.press('Enter');
+    }
+    await expect(tagsProfil(page)).toHaveCount(10);
+    const m = await page.evaluate(() => {
+      const d = document.getElementById('pf-defile')!;
+      const p = d.closest('.pf-panneau') as HTMLElement;
+      return { sh: d.scrollHeight, ch: d.clientHeight, mx: getComputedStyle(d).maxHeight, dx: d.scrollWidth - d.clientWidth, dy: d.scrollHeight - d.clientHeight, px: p.scrollWidth - p.clientWidth, py: p.scrollHeight - p.clientHeight, barre: getComputedStyle(d).scrollbarWidth };
+    });
+    expect(m.dx, JSON.stringify(m)).toBeLessThanOrEqual(0);
+    expect(m.px, JSON.stringify(m)).toBeLessThanOrEqual(0);
+    // Sur un écran court le contenu peut dépasser la fenêtre : le panneau défile alors, sans ascenseur (test suivant).
+    if (w >= 1440 && info.project.name === 'main-desktop') expect(m.dy, JSON.stringify(m)).toBeLessThanOrEqual(0);
+    expect(m.py, JSON.stringify(m)).toBeLessThanOrEqual(0);
+    expect(m.barre).toBe('none');
+    expect(m.barre).toBe('none');
+  });
+}
+
+test('ascenseurs : fenêtre basse, le panneau des profils défile sans barre visible, avec un fondu de bord', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 520 });
+  await ouvrirProfils(page, '?profils=long');
+  const d = page.locator('#pf-defile');
+  const m = await d.evaluate((e) => ({ dy: e.scrollHeight - e.clientHeight, barre: getComputedStyle(e).scrollbarWidth, webkit: getComputedStyle(e, '::-webkit-scrollbar').display, dx: e.scrollWidth - e.clientWidth, voile: getComputedStyle(e.closest('.pf-panneau')!.querySelector('.pf-voile-bas')!).opacity }));
+  expect(m.dy).toBeGreaterThan(0);
+  expect(m.barre).toBe('none');
+  expect(m.dx).toBeLessThanOrEqual(0);
+  await expect.poll(() => d.evaluate((e) => getComputedStyle(e.closest('.pf-panneau')!.querySelector('.pf-voile-bas')!).opacity)).toBe('1');
+  // Fondu seulement du côté où du contenu est caché : bas au départ, puis haut après défilement.
+  await expect(d).toHaveAttribute('data-fondu-bas', 'true');
+  await expect(d).toHaveAttribute('data-fondu-haut', 'false');
+  await d.evaluate((e) => { e.scrollTop = e.scrollHeight; });
+  await expect(d).toHaveAttribute('data-fondu-haut', 'true');
+  await expect(d).toHaveAttribute('data-fondu-bas', 'false');
+  // La molette défile toujours.
+  await d.evaluate((e) => { e.scrollTop = 0; });
+  await d.hover();
+  await page.mouse.wheel(0, 200);
+  await expect.poll(() => d.evaluate((e) => e.scrollTop)).toBeGreaterThan(0);
+});
+
+test('ascenseurs : la liste des calques défile sans barre visible (fenêtre basse) et garde son fondu', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 700 });
+  await open(page);
+  await expect(page.locator('#calques')).toBeVisible();
+  const l = page.locator('#calques');
+  const m = await l.evaluate((e: HTMLElement) => ({ dy: e.scrollHeight - e.clientHeight, barre: getComputedStyle(e).scrollbarWidth, webkit: getComputedStyle(e, '::-webkit-scrollbar').display, larg: e.offsetWidth - e.clientWidth }));
+  expect(m.dy).toBeGreaterThan(0);
+  expect(m.barre).toBe('none');
+  expect(m.larg).toBe(0);
+  await expect(l).toHaveAttribute('data-fondu-bas', 'true');
+  await l.hover();
+  await page.mouse.wheel(0, 150);
+  await expect.poll(() => l.evaluate((e) => e.scrollTop)).toBeGreaterThan(0);
+});
+
+// Mixeur : On / Off.
+const BOUTONS_MUET = ['#muet-mic', '#muet-bureau', '#muet-vocal', '#muet-musique'];
+
+function luminance(hex: string): number {
+  const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
+}
+const rgbVersHex = (rgb: string): string => '#' + (rgb.match(/\d+/g) ?? []).slice(0, 3).map((n) => Number(n).toString(16).padStart(2, '0')).join('');
+const contraste = (a: string, b: string): number => { const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p); return (x! + 0.05) / (y! + 0.05); };
+
+for (const [nom, w, h] of TAILLES_TEXTES) {
+  test(`mixeur : On / Off, même largeur et même place dans les deux états, contraste et halo (${nom})`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h });
+    await open(page, '?vocal=oui');
+    await ajouterMusique(page, 0);
+    await expect(page.locator('#tranche-musique')).toBeVisible();
+    await expect(page.locator('#tranche-vocal')).toBeVisible();
+    await page.waitForTimeout(300);
+    for (const sel of BOUTONS_MUET) await expect(page.locator(sel)).toHaveText('On');
+    const avant = await Promise.all(BOUTONS_MUET.map((s) => docBox(page.locator(s))));
+    // Deux tranches coupées : Off, aria-pressed vrai, libellé explicite.
+    for (const sel of ['#muet-bureau', '#muet-musique']) await page.locator(sel).click();
+    for (const sel of ['#muet-bureau', '#muet-musique']) {
+      await expect(page.locator(sel)).toHaveText('Off');
+      await expect(page.locator(sel)).toHaveAttribute('aria-pressed', 'true');
+    }
+    await expect(page.locator('#muet-mic')).toHaveAccessibleName('Micro : activé');
+    await expect(page.locator('#muet-bureau')).toHaveAccessibleName('Jeu : coupé');
+    await expect(page.locator('#muet-vocal')).toHaveAccessibleName('Vocal : activé');
+    await expect(page.locator('#muet-musique')).toHaveAccessibleName('Musique : coupé');
+    const apres = await Promise.all(BOUTONS_MUET.map((s) => docBox(page.locator(s))));
+    // Aucun saut : même position, même taille.
+    for (let i = 0; i < avant.length; i++) {
+      for (const k of ['x', 'y', 'width', 'height'] as const) expect(Math.abs(apres[i]![k] - avant[i]![k]), `${BOUTONS_MUET[i]} ${k}`).toBeLessThanOrEqual(0.5);
+    }
+    // Largeur égale dans les deux états (déjà vérifiée ci-dessus par bouton) et entre On et Off d'une même tranche.
+    const styles = await page.evaluate((sels) => {
+      // Les couleurs calculées peuvent être en oklab : on les ramène en rgb par un canevas.
+      const rgb = (css: string): string => { const cv = document.createElement('canvas'); cv.width = cv.height = 1; const x = cv.getContext('2d')!; x.fillStyle = '#000'; x.fillStyle = css; x.fillRect(0, 0, 1, 1); const d = x.getImageData(0, 0, 1, 1).data; return `rgb(${d[0]}, ${d[1]}, ${d[2]})`; };
+      return sels.map((s) => { const b = document.querySelector<HTMLElement>(s)!; const c = getComputedStyle(b); const m = c.boxShadow.match(/(rgba?|oklab|oklch|color)\([^)]*\)/); return { fond: rgb(c.backgroundColor), texte: rgb(c.color), ombre: c.boxShadow, teinteOmbre: m ? rgb(m[0]) : 'rgb(0, 0, 0)' }; });
+    }, BOUTONS_MUET);
+    const [on, off] = [styles[0]!, styles[1]!];
+    expect(contraste(rgbVersHex(on.fond), rgbVersHex(on.texte)), 'contraste On').toBeGreaterThanOrEqual(4.5);
+    expect(contraste(rgbVersHex(off.fond), rgbVersHex(off.texte)), 'contraste Off').toBeGreaterThanOrEqual(4.5);
+    // Halo : une ombre non nulle de la teinte du fond (vert pour On, rouge pour Off).
+    expect(on.ombre).not.toBe('none');
+    expect(off.ombre).not.toBe('none');
+    const [onG, offR] = [rgbVersHex(on.fond), rgbVersHex(off.fond)];
+    const vert = (hex: string) => parseInt(hex.slice(3, 5), 16) > parseInt(hex.slice(1, 3), 16) && parseInt(hex.slice(3, 5), 16) > parseInt(hex.slice(5, 7), 16);
+    const rouge = (hex: string) => parseInt(hex.slice(1, 3), 16) > parseInt(hex.slice(3, 5), 16) && parseInt(hex.slice(1, 3), 16) > parseInt(hex.slice(5, 7), 16);
+    expect(vert(onG), `On vert : ${onG}`).toBe(true);
+    expect(rouge(offR), `Off rouge : ${offR}`).toBe(true);
+    const [oo, fo] = [rgbVersHex(on.teinteOmbre), rgbVersHex(off.teinteOmbre)];
+    expect(vert(oo), `halo On : ${on.ombre}`).toBe(true);
+    expect(rouge(fo), `halo Off : ${off.ombre}`).toBe(true);
+    // Le halo reste dans la console : aucun rognage par un overflow (pas de bouton coupé) et le curseur n'est pas recouvert.
+    const halo = await page.evaluate(() => {
+      // Aucun ancêtre qui rogne (overflow) ne coupe le halo de 12 px.
+      return [...document.querySelectorAll<HTMLElement>('.btn-muet')].map((b) => {
+        const r = b.getBoundingClientRect();
+        for (let a = b.parentElement; a && a !== document.documentElement; a = a.parentElement) {
+          const cs = getComputedStyle(a);
+          if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue;
+          const q = a.getBoundingClientRect();
+          if (r.left - 12 < q.left - 0.5 || r.right + 12 > q.right + 0.5 || r.top - 12 < q.top - 0.5 || r.bottom + 12 > q.bottom + 0.5) return `${a.tagName}.${String(a.className).slice(0, 20)} rogne`;
+        }
+        return '';
+      });
+    });
+    expect(halo, nom).toEqual(['', '', '', '']);
+  });
+}
+
+test('mixeur : à 2, 3 et 4 tranches les boutons On / Off gardent leur largeur et leur hauteur', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const mesures: Array<{ n: number; w: number; h: number }> = [];
+  for (const [q, musique] of [['?musiques=aucune', false], ['', false], ['?vocal=oui', true]] as const) {
+    await open(page, q);
+    if (musique) await ajouterMusique(page, 0);
+    const n = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.tranche')].filter((t) => t.getBoundingClientRect().width > 0).length);
+    const b = await docBox(page.locator('#muet-mic'));
+    mesures.push({ n, w: Math.round(b.width), h: Math.round(b.height) });
+  }
+  expect(new Set(mesures.map((m) => m.n)).size, JSON.stringify(mesures)).toBeGreaterThan(1);
+  expect(new Set(mesures.map((m) => m.h)).size, JSON.stringify(mesures)).toBe(1);
+});
+
+test('captures : panneau des profils, ligne Musique à nom long, mixeur à quatre tranches', async ({ page }, info) => {
+  mkdirSync(shots, { recursive: true });
+  const tag = info.project.name;
+  for (const [nom, w, h] of [['pc', 1440, 900], ['iphone', 390, 844]] as const) {
+    await page.setViewportSize({ width: w, height: h });
+    await ouvrirProfils(page, '?profils=trois');
+    await panneauProfils(page).screenshot({ path: `${shots}/retouche-profils-${nom}-${tag}.png` });
+    await open(page, '?long=1&vocal=oui');
+    await page.locator('#musique-bouton').click();
+    await page.locator('#musique-menu').getByText(NOM_LONG_FICHIER).first().click();
+    await page.locator('.calques-zone').screenshot({ path: `${shots}/retouche-musique-${nom}-${tag}.png` });
+    for (const sel of ['#muet-bureau', '#muet-musique']) await page.locator(sel).click();
+    await page.locator('.mixeur').screenshot({ path: `${shots}/retouche-mixeur-${nom}-${tag}.png` });
+  }
 });

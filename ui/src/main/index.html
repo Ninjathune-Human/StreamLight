@@ -18,6 +18,7 @@
     <div class="ancre ancre-twitch">
       <button id="twitch-etat" class="btn etat-twitch" data-variant="discret" type="button" aria-expanded="false" aria-controls="twitch-menu" hidden><span class="pastille" aria-hidden="true"></span><span id="twitch-nom" class="etat-nom">Twitch connecté</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
       <section id="twitch-menu" class="popover popover-droite pf-panneau" hidden aria-label="Profils de stream">
+        <span class="pf-voile pf-voile-haut" aria-hidden="true"></span>
         <div id="pf-defile" class="pf-defile">
           <div class="pf-bloc pf-bloc-profils">
             <div class="pf-rub"><span id="pf-profils-titre">Profils</span></div>
@@ -53,6 +54,7 @@
           <div class="pf-sep"></div>
           <div class="pf-pied"><span class="pf-pied-etat">Twitch connecté</span><button id="modifier-id" class="btn" data-variant="discret" type="button"><span>Modifier l'identifiant</span></button></div>
         </div>
+        <span class="pf-voile pf-voile-bas" aria-hidden="true"></span>
       </section>
       <button id="connexion-bouton" class="btn" data-variant="discret" type="button" aria-expanded="false" aria-controls="connexion-panneau" hidden><span>Se connecter à Twitch</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
       <section id="connexion-panneau" class="popover popover-droite" hidden aria-label="Connexion à Twitch">
@@ -249,7 +251,7 @@
           </div>
           <div class="tranche-pied">
             <output id="vol-mic-val" for="vol-mic" class="valeur">0</output>
-            <button id="muet-mic" class="btn btn-muet" data-variant="secondaire" type="button" aria-pressed="false" aria-label="Couper le micro"><span>Actif</span></button>
+            <button id="muet-mic" class="btn btn-muet" data-variant="secondaire" type="button" aria-pressed="false" aria-label="Micro : activé"><span>On</span></button>
           </div>
         </div>
         <div class="tranche" data-canal="Desktop">
@@ -263,7 +265,7 @@
           </div>
           <div class="tranche-pied">
             <output id="vol-bureau-val" for="vol-bureau" class="valeur">0</output>
-            <button id="muet-bureau" class="btn btn-muet" data-variant="secondaire" type="button" aria-pressed="false" aria-label="Couper le son du jeu"><span>Actif</span></button>
+            <button id="muet-bureau" class="btn btn-muet" data-variant="secondaire" type="button" aria-pressed="false" aria-label="Jeu : activé"><span>On</span></button>
           </div>
         </div>
         <div class="tranche" data-canal="Voice" id="tranche-vocal" hidden>
@@ -277,7 +279,7 @@
           </div>
           <div class="tranche-pied">
             <output id="vol-vocal-val" for="vol-vocal" class="valeur">0</output>
-            <button id="muet-vocal" class="btn btn-muet" data-variant="secondaire" type="button" aria-pressed="false" aria-label="Couper le vocal"><span>Actif</span></button>
+            <button id="muet-vocal" class="btn btn-muet" data-variant="secondaire" type="button" aria-pressed="false" aria-label="Vocal : activé"><span>On</span></button>
           </div>
         </div>
         <div class="tranche" data-canal="Music" id="tranche-musique" hidden>
@@ -291,7 +293,7 @@
           </div>
           <div class="tranche-pied">
             <output id="vol-musique-val" for="vol-musique" class="valeur">0</output>
-            <button id="muet-musique" class="btn btn-muet" data-variant="secondaire" type="button" aria-pressed="false" aria-label="Couper la musique"><span>Actif</span></button>
+            <button id="muet-musique" class="btn btn-muet" data-variant="secondaire" type="button" aria-pressed="false" aria-label="Musique : activé"><span>On</span></button>
           </div>
         </div>
         </div>
