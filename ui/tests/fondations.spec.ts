@@ -89,6 +89,8 @@ test('8. hauteurs des boutons, pastilles, lignes et options : 28 ou 36 a la sour
   const fautes = new Set<string>();
   let vus = 0;
   const visite = async () => {
+    // Menus et panneaux grandissent de .97 a 1 a l'ouverture (C2) : mesure apres la fin des transitions.
+    await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => undefined))).then(() => undefined));
     const mesures = await page.evaluate((sels) => {
       const out: { nom: string; h: number }[] = [];
       for (const e of document.querySelectorAll<HTMLElement>(sels.join(','))) {

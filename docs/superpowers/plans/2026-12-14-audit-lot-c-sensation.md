@@ -1,0 +1,12 @@
+# Plan : audit UI-UX, lot C (sensation et stabilité)
+
+Spec : `docs/superpowers/specs/2026-12-13-audit-ui-ux-design.md` (règles communes, « Corrections en tête du lot C », lot C1 à C10). Un commit, une version. Pas de Rust, pas de `obs.rs` ni de `src-tauri`, pas de bibliothèque, pas de nouveau mécanisme de build.
+
+1. Captures « avant » : `/tmp/lot-c/capture.mjs` (PC 1440 x 900, iPad 1024 x 1366, iPhone 390 x 844 ; fiche avec Webcam dépliée et Image ouverte, menu d'une pastille, Paramètres, console à deux, trois puis quatre tranches, page de tchat claire et sombre avec la feuille de modération ouverte), rejouée à l'identique en « après » dans `/tmp/lot-c/apres/`, comparée par vue.
+2. Tests d'abord : `ui/tests/sensation.spec.ts` (projets `main-desktop` et `main-ipad` : corrections, appui, menus, clavier, glisser des calques, tranches, champs), `ui/tests/sensation-statique.spec.ts` (projet `unit` : `:hover`, socle tactile, jetons de feuille) et `ui/tests/sensation-tchat.spec.ts` (projet `ipad-portrait` : feuille, champs, `theme-color`). Les constater en échec, puis les faire passer.
+3. Corrections : capuchon des curseurs d'Image tourné d'un quart de tour (22 x 40, bande de prise verticale, centré sur la piste) ; marge droite de la ligne de calque rétablie au toucher (5 px, comme à la souris) autour de l'interrupteur de 48 px.
+4. C1 appui (`:active`) ; C2 menus par transition (`@starting-style`, `display` discret, `[hidden]` reste l'état logique, `pointer-events: none` dès la fermeture, ouverture clavier sans animation par la modalité de saisie posée sur la racine) ; C3 fondu du dépliage ; C4 résistance aux extrémités ; C5 feuille de modération par transition, geste bas d'écran ; C6 séparateur sous `hover: hover` ; C7 quatre colonnes fixes ; C8 champs à 16 px au toucher ; C9 socle tactile ; C10 deux `theme-color`.
+5. Captures « après », différence chiffrée par vue, tableau des écarts voulus, vidéos (menu ouvert puis fermé interrompu, geste de fermeture de la feuille sur iPhone) dans `/tmp/lot-c/videos/`.
+6. Livraison : critère C63, point humain 46, décisions (dont la prise en charge CSS consultée), `orchestrator/run-checks.sh` vert en tâche de fond, un commit, push, CI complète, version publiée vérifiée en ligne.
+
+Limites connues : la sensation des appuis, la vitesse des menus, la résistance du glisser et le geste de la feuille ne se valident pas sur capture ; l'effet de `:active` sur Safari d'iOS et l'animation d'entrée des menus (`@starting-style`) sous WebView2 et Safari iOS ne se vérifient que sur appareil.

@@ -87,7 +87,7 @@ for (const nom of Object.keys(FEUILLES) as (keyof typeof FEUILLES)[]) {
       const TOILE = ['.bloc-texte', '.bloc[data-type="text"] .bloc-texte', '.texte', '.chrono'];
       const JAQUETTE = /(^|\s)\.pf-jaq\b/;
       const taille = (d: Decl): string | null => {
-        if (d.prop === 'font-size') return d.val;
+        if (d.prop === 'font-size') return d.val.replace(/\s*!important$/, '');
         if (d.prop !== 'font' || d.val === 'inherit') return null;
         const parts = decouper(d.val, /\s/);
         const avecLigne = parts.find((p) => decouper(p, /\//).length === 2);
@@ -127,7 +127,8 @@ for (const nom of Object.keys(FEUILLES) as (keyof typeof FEUILLES)[]) {
         if (!/^transition/.test(d.prop) || val === 'none') continue;
         for (const part of decouper(val, /,/)) {
           const p = part.trim();
-          const ok = /var\(--dur-(appui|etat|surface)\)/.test(p) && /var\(--ease-(out|in-out)\)/.test(p) && !/(^|\s)all(\s|$)/.test(p) && !/\bease-in\b(?!-out)/.test(p.replace(/var\(--ease-in-out\)/g, ''));
+          // Exception du cahier (lot C, C5) : la courbe et les durees de la feuille de moderation ont leurs jetons nommes (--ease-feuille, --dur-feuille-entree, --dur-feuille-sortie).
+          const ok = /var\(--dur-(appui|etat|surface|feuille-entree|feuille-sortie)\)/.test(p) && /var\(--ease-(out|in-out|feuille)\)/.test(p) && !/(^|\s)all(\s|$)/.test(p) && !/\bease-in\b(?!-out)/.test(p.replace(/var\(--ease-in-out\)/g, ''));
           if (!ok) fautes.push(`${d.sel} { ${d.prop}: ${d.val} } -> ${p}`);
         }
       }

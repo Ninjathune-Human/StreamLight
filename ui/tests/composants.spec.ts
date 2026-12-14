@@ -130,7 +130,7 @@ for (const pointeur of ['souris', 'toucher'] as const) {
     // Meme transition des deux cotes : piste en fond, bouton en deplacement et fond, duree --dur-etat, courbe --ease-out.
     expect(c.off.piste.transition).toBe(a.off.piste.transition);
     expect(c.off.bouton.transition).toBe(a.off.bouton.transition);
-    expect(a.off.bouton.transition).toMatch(/^translate, background-color \| 0\.15s, 0\.15s \| cubic-bezier\(0\.23, 1, 0\.32, 1\)/);
+    expect(a.off.bouton.transition).toMatch(/^translate, background-color, scale \| 0\.15s, 0\.15s, 0\.1s \| cubic-bezier\(0\.23, 1, 0\.32, 1\)/);
     await ctxApp.close();
     await ctxChat.close();
     await be.stop();
@@ -194,7 +194,9 @@ test('2. Parametres : Camera, Micro et Vocal ont la meme hauteur, le meme rayon 
 test('3. surfaces flottantes : fond, filet, ombre et rayon identiques sur chaque menu ouvert ; marge de 4 px et options de rayon 8 pour un menu d\'options, 16 px pour un panneau', async ({ page }) => {
   const vus: string[] = [];
   const lire = async (sel: string, nom: string, genre: 'options' | 'panneau') => {
-    const r = await page.evaluate((sel) => {
+    const r = await page.evaluate(async (sel) => {
+      // Un menu qui s'ouvre grandit de .97 a 1 (C2) : on lit les hauteurs une fois la transition terminee.
+      await Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => undefined)));
       const m = document.querySelector<HTMLElement>(sel)!;
       const c = getComputedStyle(m);
       const sonde = (jeton: string) => { const d = document.createElement('div'); d.style.background = `var(${jeton})`; document.body.append(d); const v = getComputedStyle(d).backgroundColor; d.remove(); return v; };
@@ -312,11 +314,20 @@ test('4. curseurs : le capuchon et la piste de l\'Image de la webcam sont ceux d
   expect(image.apparence, 'curseur natif sans apparence systeme').toBe(mixeur.apparence);
   expect(mixeur.regles.length, 'une regle de capuchon').toBeGreaterThan(0);
   expect(mixeur.regles.length, 'une seule regle de capuchon pour le mixeur').toBe(1);
-  expect(image.regles, 'Image porte la regle de capuchon du mixeur').toEqual(expect.arrayContaining(mixeur.regles));
-  expect(mixeur.regles[0].fond, 'le capuchon porte le degrade du mixeur').toContain('linear-gradient');
-  expect(image.capuchon, 'meme largeur de capuchon').toBe(mixeur.capuchon);
+  // Correction en tete du lot C : le capuchon d'Image est celui du mixeur tourne d'un quart de tour (22 de large sur 40 de haut, bande de prise verticale),
+  // avec les memes jetons (fond, ombre, rayon) ; la regle d'Image n'est donc plus la regle du mixeur mais son pendant.
+  expect(image.regles.length, 'une regle de capuchon pour Image').toBe(1);
+  const [rm] = mixeur.regles;
+  const [ri] = image.regles;
+  expect(rm.fond, 'le capuchon porte le degrade du mixeur').toContain('linear-gradient');
+  expect(ri.fond, 'le capuchon d\'Image porte le meme degrade, tourne').toBe(rm.fond.replace('linear-gradient(', 'linear-gradient(to right,'));
+  expect(ri.ombre, 'meme ombre').toBe(rm.ombre);
+  expect(ri.rayon, 'meme rayon').toBe(rm.rayon);
+  expect(image.capuchon, 'meme longueur de capuchon').toBe(mixeur.capuchon);
   expect(image.capuchon).toBe('40px');
-  expect(mixeur.regles[0].h).toBe('22px');
+  expect(rm.h).toBe('22px');
+  expect(ri.w, 'largeur 22 sur le curseur horizontal').toBe('22px');
+  expect(ri.h, 'hauteur 40 sur le curseur horizontal').toBe('var(--capuchon-l)');
   expect(image.piste, 'meme piste').toEqual(mixeur.piste);
   // Anneau de focus : le meme que celui du curseur du mixeur.
   await page.keyboard.press('Shift');

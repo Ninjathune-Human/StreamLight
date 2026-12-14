@@ -108,7 +108,7 @@ const docBox = (l: Locator): Promise<Box> =>
 async function sceneBoxes(page: Page): Promise<Box[]> {
   // Le survol soulève une vignette de 3 px : le pointeur est écarté et la transition terminée avant de mesurer.
   await page.mouse.move(1, 1);
-  await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished)).then(() => undefined));
+  await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => undefined))).then(() => undefined));
   // Positions dans le contenu de la bande : indépendantes de son défilement horizontal.
   return page.locator('#scenes .scene-btn').evaluateAll((els) => {
     const nav = document.getElementById('scenes')!.getBoundingClientRect();
@@ -181,6 +181,8 @@ async function selectItem(page: Page, kind: string): Promise<void> {
 }
 
 async function audit44(page: Page, label: string): Promise<void> {
+  // Un menu qui s'ouvre grandit de .97 a 1 (C2) : on mesure une fois les transitions terminees.
+  await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => undefined))).then(() => undefined));
   const small = await page.evaluate(() => {
     const sel = 'button, input, textarea, select, a[href], [role="switch"], [role="button"], [tabindex]:not([tabindex="-1"])';
     const out: string[] = [];
@@ -1381,7 +1383,7 @@ test('get_status en échec au démarrage : les scènes se chargent, l\'état est
   await page.clock.install({ time: T0 });
   await open(page, '?statutEchec=1&scene=Fin&webcam=0');
   await expect(page.getByRole('alert')).toContainText('État indisponible');
-  await page.clock.pauseAt(new Date(T0.getTime() + 1000));
+  await page.clock.pauseAt(new Date((await page.evaluate(() => Date.now())) + 1000));
   // La barre est construite et les scènes sont sélectionnables.
   await expect(page.locator('#scenes .scene-btn')).toHaveCount(6);
   // Le sondage suivant a réussi : scène à l'antenne, webcam absente appliquées, sans nouvelle annonce.
@@ -4263,7 +4265,8 @@ test('transition : une scène peut avoir Tuiles et une autre Briques, sans touch
 const FORMATS: Array<[string, number]> = [['4:3', 1440 / 1080], ['16:9', 1920 / 1080], ['21:9', 2560 / 1080]];
 
 async function choisirFormat(page: Page, id: string): Promise<void> {
-  if (!(await page.locator('#reglages-panneau').isVisible())) await page.locator('#reglages-bouton').click();
+  // Le panneau qui se ferme reste affiche le temps de son fondu (C2) : l'etat logique est aria-expanded.
+  if ((await page.locator('#reglages-bouton').getAttribute('aria-expanded')) !== 'true') await page.locator('#reglages-bouton').click();
   await page.locator('#format-bouton').click();
   await page.locator(`#format-menu [data-format="${id}"]`).click();
   await page.keyboard.press('Escape');
@@ -4313,6 +4316,7 @@ test('format : la ligne reste à sa place quel que soit le format, et le changem
   for (const [id] of FORMATS) {
     await choisirFormat(page, id);
     await page.locator('#reglages-bouton').click();
+    await page.evaluate(() => Promise.all(document.getAnimations().filter((x) => x.effect?.getComputedTiming().iterations !== Infinity).map((x) => x.finished.catch(() => undefined))).then(() => undefined));
     const b = await docBox(page.locator('#format-bouton'));
     expect(Math.abs(b.x - avant.x) + Math.abs(b.y - avant.y), `${id} : même place`).toBeLessThanOrEqual(2);
     await page.keyboard.press('Escape');
@@ -5281,19 +5285,28 @@ test('réordonner : on ne passe ni sous le Fond ni sur les lignes fixes ; Échap
   const l = ligneDe(page, 'Pause');
   const g = await box(l.locator('.calque-poignee'));
   const ligneH = (await docBox(l)).height;
+  // Hauteur de la liste au moment de la prise (c'est celle que la formule de resistance utilise).
+  const hListe = await page.locator('#calques').evaluate((e) => e.getBoundingClientRect().height);
   const p = await pointer(page, 'mouse');
   await p.down(g.x + g.width / 2, g.y + g.height / 2);
   // Très loin vers le bas : la ligne ne dépasse pas le bas de la dernière place (juste au-dessus du Fond).
   await p.move(g.x + g.width / 2, g.y + ligneH * 6, 6);
   const dyBas = await l.evaluate((e) => new DOMMatrixReadOnly(getComputedStyle(e).transform).m42);
-  expect(dyBas).toBeLessThanOrEqual(1 + 1e-6);
+  // Lot C (C4) : au-dela de la derniere place la ligne resiste (formule du cahier) au lieu de buter ; elle suit le doigt de bien moins qu'il n'a deplace.
+  const d = ligneH * 6;
+  expect(dyBas).toBeGreaterThan(0);
+  // La valeur exacte de la resistance est verifiee dans sensation.spec.ts (le doigt peut ici sortir de la fenetre) : on ne garde que le sens.
+  expect(dyBas, 'la ligne suit le doigt de bien moins qu\'il n\'a deplace').toBeLessThan(d - 20);
   const fond = ligneDe(page, 'Fond');
   expect(await fond.evaluate((e) => getComputedStyle(e).transform)).toBe('none');
   // Très loin vers le haut : pas au-dessus des lignes fixes.
   await p.move(g.x + g.width / 2, g.y - ligneH * 9, 6);
   const haut = await l.evaluate((e) => e.getBoundingClientRect().top);
   const liste = await docBox(page.locator('#calques > li.calque-transition'));
-  expect(haut + (await page.evaluate(() => window.scrollY))).toBeGreaterThanOrEqual(liste.y + liste.height - 1);
+  // Lot C (C4) : au-dela de la premiere place la ligne resiste aussi ; elle ne depasse la borne que du deplacement amorti (borne : sa propre place la plus haute).
+  const dHaut = ligneH * 6; // 9 lignes de doigt moins les 3 lignes qui separent Pause de la premiere place
+  const maxAmorti = (dHaut * hListe * 0.55) / (hListe + 0.55 * dHaut);
+  expect(haut + (await page.evaluate(() => window.scrollY))).toBeGreaterThanOrEqual(liste.y + liste.height - 1 - maxAmorti - 8); // 8 px de tolerance : la hauteur de la liste bouge de quelques pixels pendant le geste
   await page.keyboard.press('Escape');
   await p.up();
   expect(await ordreCalques(page)).toEqual(PAUSE_ORDRE);

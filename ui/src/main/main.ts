@@ -1808,13 +1808,16 @@ function main(): void {
     cible: number;
     dy: number;
     hauteur: number;
+    liste: number;
   }
   let reordre: Reordre | null = null;
 
   function placerReordre(r: Reordre, dy: number): void {
     const min = r.tops[0]! - r.tops[r.p]!;
     const max = r.tops[r.tops.length - 1]! - r.tops[r.p]!;
-    r.dy = Math.min(max, Math.max(min, dy));
+    // Au-delà d'une borne la ligne tenue résiste au lieu de buter (C4) : d * h * .55 / (h + .55 * |d|), h la hauteur de la liste.
+    const resiste = (d: number) => (d * r.liste * 0.55) / (r.liste + 0.55 * d);
+    r.dy = dy < min ? min - resiste(min - dy) : dy > max ? max + resiste(dy - max) : dy;
     // La place visée est celle dont le haut est le plus proche du haut de la ligne soulevée.
     const top = r.tops[r.p]! + r.dy;
     let q = 0;
@@ -1865,7 +1868,7 @@ function main(): void {
     li.dataset.leve = 'true';
     calquesListe.dataset.glisse = 'true';
     const tops = rangs.map((r) => r.getBoundingClientRect().top);
-    reordre = { li, poignee, id: ev.pointerId, sy: ev.clientY, rangs, p, tops, cible: p, dy: 0, hauteur: li.getBoundingClientRect().height };
+    reordre = { li, poignee, id: ev.pointerId, sy: ev.clientY, rangs, p, tops, cible: p, dy: 0, hauteur: li.getBoundingClientRect().height, liste: calquesListe.getBoundingClientRect().height };
     poignee.setPointerCapture(ev.pointerId);
     poignee.addEventListener('pointermove', mouvementReordre);
     poignee.addEventListener('pointerup', leverReordre);
@@ -1956,6 +1959,9 @@ function main(): void {
     flottant?: boolean;
   }
   const menus: Menu[] = [];
+  // Modalité de saisie (C2) : un menu ouvert au clavier s'affiche sans animation ; main.css lit ce repère sur la racine (menus d'ici et du panneau des profils).
+  document.addEventListener('keydown', () => { document.documentElement.dataset.saisie = 'clavier'; }, true);
+  document.addEventListener('pointerdown', () => { document.documentElement.dataset.saisie = 'pointeur'; }, true);
   function isOpen(m: Menu): boolean {
     return m.button.getAttribute('aria-expanded') === 'true';
   }

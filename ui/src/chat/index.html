@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f5f4f1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)">
 <meta name="referrer" content="no-referrer">
 <title>Tchat</title>
 <style>/*__CSS__*/</style>
@@ -39,9 +41,12 @@
 </div>
 <div id="feuille-fond" class="feuille-fond" hidden>
   <div id="feuille" class="feuille" role="dialog" aria-modal="true" aria-labelledby="feuille-titre">
-    <div class="feuille-tete">
-      <h2 id="feuille-titre" class="feuille-titre"></h2>
-      <p id="feuille-sous-titre" class="feuille-sous-titre"></p>
+    <div id="feuille-prise" class="feuille-prise">
+      <span class="feuille-poignee" aria-hidden="true"></span>
+      <div class="feuille-tete">
+        <h2 id="feuille-titre" class="feuille-titre"></h2>
+        <p id="feuille-sous-titre" class="feuille-sous-titre"></p>
+      </div>
     </div>
     <div id="feuille-resultat" class="feuille-resultat" role="status"></div>
     <div class="feuille-actions">

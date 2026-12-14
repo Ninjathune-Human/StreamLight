@@ -1,1 +1,1 @@
-default-src 'none'; script-src 'sha256-2DnTVCZnyOXcU7MQxN6mJ4e/kQ7/cHHrwQOCOhI+Aas='; style-src 'sha256-S3X0RW8FhnFBE28gMK26/n0NnIOYlzS/AMcGOq0RtTQ='; img-src https://static-cdn.jtvnw.net data:; font-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+default-src 'none'; script-src 'sha256-WJ2w/uQejWVltwsCvuWUKY4QBFgeh4S4Aou+dV2WVUI='; style-src 'sha256-2ppV8XuYZA0fkq7hSs+CUonudcdawuL1So0Ss2l4P9Y='; img-src https://static-cdn.jtvnw.net data:; font-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'

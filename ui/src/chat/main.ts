@@ -242,9 +242,63 @@ function main(): void {
     }
   }
 
+  // Geste de fermeture (C5), en bas d'écran seulement : la poignée et l'en-tête tirent la feuille vers le bas, suivi 1:1 par écriture directe de `transform`.
+  const prise = $('feuille-prise');
+  const carte = window.matchMedia('(min-width: 700px)');
+  const SEUIL_DISTANCE = 0.4;
+  const SEUIL_VITESSE = 0.11; // px/ms
+  let geste: { id: number; y0: number; h: number; py: number; points: Array<{ t: number; y: number }> } | null = null;
+  /** Termine le geste : rend la prise du pointeur et retire les styles écrits pendant le contact. `retour` : la feuille revient en place par la transition rapide. */
+  function finGeste(retour: boolean): void {
+    if (!geste) return;
+    const id = geste.id;
+    geste = null;
+    if (prise.hasPointerCapture(id)) prise.releasePointerCapture(id);
+    if (retour) {
+      fond.dataset.retour = 'true';
+      window.setTimeout(() => delete fond.dataset.retour, 300);
+    }
+    feuille.style.transform = '';
+    feuille.style.transition = '';
+    fond.style.opacity = '';
+    fond.style.transition = '';
+  }
+  const resiste = (d: number, h: number) => (d * h * 0.55) / (h + 0.55 * d);
+  prise.addEventListener('pointerdown', (e) => {
+    if (carte.matches || geste || fond.hidden || !e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    delete fond.dataset.retour;
+    geste = { id: e.pointerId, y0: e.clientY, h: feuille.getBoundingClientRect().height, py: 0, points: [{ t: performance.now(), y: e.clientY }] };
+    // Aucune transition pendant le contact : la feuille suit le doigt, le fond dérive de sa position.
+    feuille.style.transition = 'none';
+    fond.style.transition = 'none';
+    prise.setPointerCapture(e.pointerId);
+  });
+  prise.addEventListener('pointermove', (e) => {
+    if (!geste || e.pointerId !== geste.id) return;
+    const d = e.clientY - geste.y0;
+    // Vers le haut la feuille résiste (même formule que la liste des calques).
+    geste.py = d >= 0 ? d : -resiste(-d, geste.h);
+    geste.points.push({ t: performance.now(), y: e.clientY });
+    feuille.style.transform = `translateY(${geste.py}px)`;
+    fond.style.opacity = String(Math.max(0, Math.min(1, 1 - geste.py / geste.h)));
+  });
+  prise.addEventListener('pointerup', (e) => {
+    if (!geste || e.pointerId !== geste.id) return;
+    // Vitesse des 100 dernières ms ; un doigt arrêté avant de lâcher n'a pas de vitesse.
+    const maintenant = performance.now();
+    const recents = geste.points.filter((p) => maintenant - p.t <= 100);
+    const v = recents.length >= 2 ? (recents[recents.length - 1]!.y - recents[0]!.y) / Math.max(1, recents[recents.length - 1]!.t - recents[0]!.t) : 0;
+    const ferme = geste.py > SEUIL_DISTANCE * geste.h || v > SEUIL_VITESSE;
+    finGeste(!ferme);
+    if (ferme) closeSheet();
+  });
+  prise.addEventListener('pointercancel', () => finGeste(true));
+  prise.addEventListener('lostpointercapture', () => finGeste(true));
+
   function openSheet(row: HTMLElement): void {
     if (cible === row && !fond.hidden) return;
     closeSheet(false);
+    finGeste(false);
     cible = row;
     row.dataset.actif = 'true';
     retourFocus = document.activeElement instanceof HTMLElement ? document.activeElement : row;
@@ -258,6 +312,7 @@ function main(): void {
   }
   function closeSheet(restoreFocus = true): void {
     if (fond.hidden) return;
+    finGeste(false);
     fond.hidden = true;
     if (cible) delete cible.dataset.actif;
     cible = null;
