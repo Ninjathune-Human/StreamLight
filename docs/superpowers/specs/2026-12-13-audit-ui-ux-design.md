@@ -258,3 +258,9 @@ La sensation des appuis, la vitesse des menus, la résistance du glisser et le g
 - La technique d'animation d'entrée des menus, dans les contraintes de C2.
 - La largeur exacte d'une tranche, dans les contraintes de C7.
 - L'ordre des modifications à l'intérieur d'un lot.
+
+## Décisions de l'utilisateur après le lot A (2026-12-14, v0.1.90)
+
+- Le texte des messages de la page de tchat reste à 16 px (`--t-5`). Pas de taille de lecture à part.
+- Le texte courant de l'application reste à 14 px (`--t-4`).
+- Ajout au lot B : vérifier que le titre « StreamLight » de l'en-tête iPhone tient dans sa boîte (il dépassait de 17 px avant le lot A) ; s'il dépasse encore, le contenir sans changer sa taille ni déplacer les commandes voisines.
