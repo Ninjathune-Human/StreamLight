@@ -196,6 +196,7 @@ test('3. surfaces flottantes : fond, filet, ombre et rayon identiques sur chaque
   const lire = async (sel: string, nom: string, genre: 'options' | 'panneau') => {
     const r = await page.evaluate(async (sel) => {
       // Un menu qui s'ouvre grandit de .97 a 1 (C2) : on lit les hauteurs une fois la transition terminee.
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); 
       await Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => undefined)));
       const m = document.querySelector<HTMLElement>(sel)!;
       const c = getComputedStyle(m);

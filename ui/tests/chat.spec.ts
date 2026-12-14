@@ -372,7 +372,7 @@ test('chaque cible interactive fait au moins 44 px @paysage', async ({ page }) =
   await pushAll(page, [msg('alice', 'salut'), msg('bob', 'coucou')]);
   const audit = async (label: string) => {
     // La feuille grandit de .97 a 1 a l'ouverture (C5) : on mesure une fois les transitions terminees.
-    await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => undefined))).then(() => undefined));
+    await page.evaluate(async () => { await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); await Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => undefined))); });
     const small = await page.evaluate(() => {
       const sel = 'button, input, textarea, select, a[href], [role="switch"], [tabindex]:not([tabindex="-1"])';
       const out: string[] = [];

@@ -108,7 +108,7 @@ const docBox = (l: Locator): Promise<Box> =>
 async function sceneBoxes(page: Page): Promise<Box[]> {
   // Le survol soulève une vignette de 3 px : le pointeur est écarté et la transition terminée avant de mesurer.
   await page.mouse.move(1, 1);
-  await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => undefined))).then(() => undefined));
+  await page.evaluate(async () => { await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); await Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => undefined))); });
   // Positions dans le contenu de la bande : indépendantes de son défilement horizontal.
   return page.locator('#scenes .scene-btn').evaluateAll((els) => {
     const nav = document.getElementById('scenes')!.getBoundingClientRect();
@@ -181,8 +181,8 @@ async function selectItem(page: Page, kind: string): Promise<void> {
 }
 
 async function audit44(page: Page, label: string): Promise<void> {
-  // Un menu qui s'ouvre grandit de .97 a 1 (C2) : on mesure une fois les transitions terminees.
-  await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => undefined))).then(() => undefined));
+  // Un menu qui s'ouvre grandit de .97 a 1 (C2) : on mesure une fois les transitions terminees (sans attente d'image : certains tests figent l'horloge, ou requestAnimationFrame ne repart pas).
+  await page.evaluate(async () => { await Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => undefined))); });
   const small = await page.evaluate(() => {
     const sel = 'button, input, textarea, select, a[href], [role="switch"], [role="button"], [tabindex]:not([tabindex="-1"])';
     const out: string[] = [];
@@ -4310,13 +4310,14 @@ test('format : le Plan, les vignettes et le cadre du Résultat prennent le rappo
 test('format : la ligne reste à sa place quel que soit le format, et le changement garde la mise en page des scènes', async ({ page }) => {
   await open(page);
   await page.locator('#reglages-bouton').click();
+  await page.evaluate(async () => { await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); await Promise.all(document.getAnimations().filter((x) => x.effect?.getComputedTiming().iterations !== Infinity).map((x) => x.finished.catch(() => undefined))); });
   const avant = await docBox(page.locator('#format-bouton'));
   const blocs = await page.locator('#cadre .item').evaluateAll((els) => els.map((e) => (e as HTMLElement).style.cssText));
   await page.keyboard.press('Escape');
   for (const [id] of FORMATS) {
     await choisirFormat(page, id);
     await page.locator('#reglages-bouton').click();
-    await page.evaluate(() => Promise.all(document.getAnimations().filter((x) => x.effect?.getComputedTiming().iterations !== Infinity).map((x) => x.finished.catch(() => undefined))).then(() => undefined));
+    await page.evaluate(async () => { await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); await Promise.all(document.getAnimations().filter((x) => x.effect?.getComputedTiming().iterations !== Infinity).map((x) => x.finished.catch(() => undefined))); });
     const b = await docBox(page.locator('#format-bouton'));
     expect(Math.abs(b.x - avant.x) + Math.abs(b.y - avant.y), `${id} : même place`).toBeLessThanOrEqual(2);
     await page.keyboard.press('Escape');
@@ -5863,6 +5864,8 @@ test('vocal : les noms réels des sorties tiennent dans Paramètres sur une lign
     const option = menu.locator('[role="option"]', { hasText: 'Casque pour téléphone' });
     await expect(option.locator('span')).toHaveText(long);
     expect(await option.locator('span').evaluate((e) => e.scrollWidth <= e.clientWidth + 1), `${nom} : nom entier dans la liste`).toBe(true);
+    // Le menu grandit de .97 a 1 a l'ouverture (C2) : mesure apres la fin de la transition.
+    await page.evaluate(async () => { await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); await Promise.all(document.getAnimations().filter((x) => x.effect?.getComputedTiming().iterations !== Infinity).map((x) => x.finished.catch(() => undefined))); });
     const mb = await docBox(menu);
     expect(mb.x).toBeGreaterThanOrEqual(-0.5);
     expect(mb.x + mb.width).toBeLessThanOrEqual(page.viewportSize()!.width + 0.5);
