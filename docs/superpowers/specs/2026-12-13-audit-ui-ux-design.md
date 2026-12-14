@@ -264,3 +264,8 @@ La sensation des appuis, la vitesse des menus, la résistance du glisser et le g
 - Le texte des messages de la page de tchat reste à 16 px (`--t-5`). Pas de taille de lecture à part.
 - Le texte courant de l'application reste à 14 px (`--t-4`).
 - Ajout au lot B : vérifier que le titre « StreamLight » de l'en-tête iPhone tient dans sa boîte (il dépassait de 17 px avant le lot A) ; s'il dépasse encore, le contenir sans changer sa taille ni déplacer les commandes voisines.
+
+## Corrections en tête du lot C (relecture du lot B, v0.1.91)
+
+- Curseurs d'Image : le capuchon est posé dans le sens de la course (40 x 22, bande de prise horizontale). Sur un curseur horizontal, il se tourne d'un quart de tour : 22 de large sur 40 de haut, bande de prise verticale, centré sur la piste, mêmes jetons que le mixeur. Le curseur reste un `input type="range"` natif.
+- Ligne de calque au toucher (iPad) : l'interrupteur de 48 px touche le bord droit du fond de la ligne. Rétablir la même marge à droite qu'à la souris, sans réduire l'interrupteur ni sa zone de clic de 44 x 44.
