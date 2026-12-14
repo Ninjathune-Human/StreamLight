@@ -62,14 +62,21 @@ h1, h2, p { margin: 0; }
 .options { padding: 4px var(--gouttiere); border-bottom: 1px solid var(--line); background: var(--surface); }
 .interrupteur {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
-  inline-size: 100%; min-block-size: var(--h); padding: 0; border: 0; background: none;
+  position: relative; inline-size: 100%; min-block-size: var(--h); padding: 0; border: 0; background: none;
   color: var(--text); font: inherit; text-align: start; cursor: pointer;
   touch-action: manipulation; -webkit-tap-highlight-color: transparent;
 }
-.piste { position: relative; flex: none; inline-size: 52px; block-size: 32px; border-radius: var(--r-pilule); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); transition: background-color var(--dur-etat) var(--ease-out); }
-.bouton-piste { position: absolute; inset-block-start: 4px; inset-inline-start: 4px; inline-size: 24px; block-size: 24px; border-radius: 50%; background: var(--text-2); transition: translate var(--dur-etat) var(--ease-out), background-color var(--dur-etat) var(--ease-out); }
-.interrupteur[aria-checked="true"] .piste { background: var(--accent); box-shadow: none; }
-.interrupteur[aria-checked="true"] .bouton-piste { translate: 20px 0; background: var(--on-accent); }
+/* Interrupteur (B2) : le dessin de l'application (main.css) ; zone de clic d'au moins 44 x 44 */
+.interrupteur::before { content: ""; position: absolute; inset-inline: 0; inset-block: min(0px, calc((100% - 44px) / 2)); }
+.piste { position: relative; flex: none; inline-size: 34px; block-size: 20px; border-radius: var(--r-pilule); background: var(--line); transition: background-color var(--dur-etat) var(--ease-out); }
+.bouton-piste { position: absolute; inset-block-start: 2px; inset-inline-start: 2px; inline-size: 16px; block-size: 16px; border-radius: 50%; background: var(--text-2); transition: translate var(--dur-etat) var(--ease-out), background-color var(--dur-etat) var(--ease-out); }
+.interrupteur[aria-checked="true"] .piste { background: var(--accent); }
+.interrupteur[aria-checked="true"] .bouton-piste { translate: 14px 0; background: var(--on-accent); }
+@media (pointer: coarse) {
+  .piste { inline-size: 48px; block-size: 28px; }
+  .bouton-piste { inline-size: 24px; block-size: 24px; }
+  .interrupteur[aria-checked="true"] .bouton-piste { translate: 20px 0; }
+}
 .interrupteur:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-2); }
 
 /* Fil des messages */

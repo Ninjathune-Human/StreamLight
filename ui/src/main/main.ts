@@ -1683,6 +1683,11 @@ function main(): void {
     toggle(format);
   });
 
+  /** Nom du choix dans sa pastille : l'ellipse coupe un nom long, le nom complet se lit dans title. */
+  function poserNom(bouton: HTMLElement, nom: HTMLElement, texte: string): void {
+    nom.textContent = texte;
+    bouton.title = texte;
+  }
   // Choix de la caméra (global, enregistré par le backend) : uniquement dans le panneau de la webcam.
   const cameraBouton = $('camera-bouton');
   const cameraMenu = $('camera-menu');
@@ -1693,7 +1698,7 @@ function main(): void {
     try {
       const w = await api.listWebcams();
       cameraEtat.selected = w.selected;
-      cameraNom.textContent = w.selected ?? 'automatique';
+      poserNom(cameraBouton, cameraNom, w.selected ?? 'automatique');
       const choices: Array<[string | null, string]> = [[null, 'Automatique (caméra physique)'], ...w.devices.map((d): [string, string] => [d, d])];
       cameraMenu.replaceChildren(...choices.map(([value, label]) => {
         const b = document.createElement('button');
@@ -1708,7 +1713,7 @@ function main(): void {
           closeMenu(camera, true);
           api.setWebcam(value).then(() => {
             cameraEtat.selected = value;
-            cameraNom.textContent = value ?? 'automatique';
+            poserNom(cameraBouton, cameraNom, value ?? 'automatique');
             return refreshStatus();
           }).catch((e: unknown) => showError(e));
         });
@@ -3092,7 +3097,7 @@ function main(): void {
   async function fillMicrophones(): Promise<void> {
     try {
       const w = await api.listMicrophones();
-      microNom.textContent = microLabel(w.selected);
+      poserNom(microBouton, microNom, microLabel(w.selected));
       const choices: Array<[string | null, string]> = [[null, 'Automatique (micro par défaut)'], ...w.devices.map((d): [string, string] => [d, d])];
       microMenu.replaceChildren(...choices.map(([value, label]) => {
         const b = document.createElement('button');
@@ -3105,7 +3110,7 @@ function main(): void {
         b.addEventListener('click', () => {
           closeMenu(micro, true);
           api.setMicrophone(value).then(() => {
-            microNom.textContent = microLabel(value);
+            poserNom(microBouton, microNom, microLabel(value));
             return refreshStatus();
           }).catch((e: unknown) => showError(e));
         });
@@ -3125,7 +3130,7 @@ function main(): void {
   async function fillVoiceOutputs(): Promise<void> {
     try {
       const w = await api.listVoiceOutputs();
-      vocalNom.textContent = w.selected ?? 'Aucun';
+      poserNom(vocalBouton, vocalNom, w.selected ?? 'Aucun');
       const choices: Array<[string | null, string]> = [[null, 'Aucun'], ...w.devices.map((d): [string, string] => [d, d])];
       const note = el('p', 'menu-note', 'Sortie Windows où jouent les voix de vos coéquipiers. Ne choisissez pas la sortie par défaut de Windows, le jeu serait doublé.');
       vocalMenu.replaceChildren(...choices.map(([value, label]) => {
@@ -3139,7 +3144,7 @@ function main(): void {
         b.addEventListener('click', () => {
           closeMenu(vocal, true);
           api.setVoiceOutput(value).then(() => {
-            vocalNom.textContent = value ?? 'Aucun';
+            poserNom(vocalBouton, vocalNom, value ?? 'Aucun');
             voiceChosen = value !== null;
             syncMusicTranche();
             return refreshStatus();
@@ -3513,13 +3518,13 @@ function main(): void {
     startResultFrame();
     startLevels();
     api.listWebcams().then((w) => {
-      cameraNom.textContent = w.selected ?? 'automatique';
+      poserNom(cameraBouton, cameraNom, w.selected ?? 'automatique');
     }).catch(() => undefined);
     api.listMicrophones().then((w) => {
-      microNom.textContent = microLabel(w.selected);
+      poserNom(microBouton, microNom, microLabel(w.selected));
     }).catch(() => undefined);
     api.listVoiceOutputs().then((w) => {
-      vocalNom.textContent = w.selected ?? 'Aucun';
+      poserNom(vocalBouton, vocalNom, w.selected ?? 'Aucun');
     }).catch(() => undefined);
     api.getPauseMute().then(showPauseMute).catch(() => undefined);
   }

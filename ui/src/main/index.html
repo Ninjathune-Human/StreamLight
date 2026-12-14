@@ -73,19 +73,19 @@
         <button id="maj-ligne" class="btn maj-ligne" type="button" hidden><span id="maj-libelle"></span></button>
         <dl class="stats-liste reglages-liste">
           <div><dt>Caméra</dt><dd><div class="ancre ancre-reglage">
-            <button id="camera-bouton" class="btn" data-variant="discret" type="button" aria-expanded="false" aria-controls="camera-menu"><span id="camera-nom">automatique</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+            <button id="camera-bouton" class="btn pastille-bouton" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="camera-menu"><span id="camera-nom" class="calque-detail">automatique</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
             <div id="camera-menu" class="popover" role="listbox" aria-label="Choix de la caméra" hidden></div>
           </div></dd></div>
           <div><dt>Micro</dt><dd><div class="ancre ancre-reglage">
-            <button id="micro-bouton" class="btn" data-variant="discret" type="button" aria-expanded="false" aria-controls="micro-menu"><span id="micro-nom">automatique</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+            <button id="micro-bouton" class="btn pastille-bouton" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="micro-menu"><span id="micro-nom" class="calque-detail">automatique</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
             <div id="micro-menu" class="popover" role="listbox" aria-label="Choix du micro" hidden></div>
           </div></dd></div>
           <div><dt>Vocal</dt><dd><div class="ancre ancre-reglage">
-            <button id="vocal-bouton" class="btn" data-variant="discret" type="button" aria-expanded="false" aria-controls="vocal-menu"><span id="vocal-nom">Aucun</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+            <button id="vocal-bouton" class="btn pastille-bouton" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="vocal-menu"><span id="vocal-nom" class="calque-detail">Aucun</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
             <div id="vocal-menu" class="popover" role="listbox" aria-label="Choix de la sortie du vocal" hidden></div>
           </div></dd></div>
           <div><dt>Format</dt><dd><div class="ancre ancre-reglage">
-            <button id="format-bouton" class="btn" data-variant="discret" type="button" aria-expanded="false" aria-controls="format-menu" aria-describedby="format-raison"><span id="format-nom">16:9</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+            <button id="format-bouton" class="btn pastille-bouton" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="format-menu" aria-describedby="format-raison"><span id="format-nom" class="calque-detail">16:9</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
             <div id="format-menu" class="popover" role="listbox" aria-label="Format de l'image diffusée" hidden></div>
           </div><p id="format-raison" class="legende" hidden>Impossible pendant un direct : arrêtez-le d'abord.</p></dd></div>
           <div><dt>Pause</dt><dd><button id="pause-muet" class="btn" data-variant="discret" type="button" aria-pressed="false"><span>Couper le micro en Pause</span></button></dd></div>
@@ -181,8 +181,8 @@
                 <div id="image-panneau" class="image-panneau" role="group" aria-label="Image de la webcam" hidden></div>
               </div>
               <div class="actions-ligne">
-                <button id="outil-monter" class="btn btn-icone" data-variant="discret" type="button" aria-label="Monter le calque" title="Monter le calque"><svg class="trait" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 12l5-5 5 5"/></svg></button>
-                <button id="outil-descendre" class="btn btn-icone" data-variant="discret" type="button" aria-label="Descendre le calque" title="Descendre le calque"><svg class="trait" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+                <button id="outil-monter" class="btn btn-icone" data-variant="discret" type="button" aria-label="Monter le calque" title="Monter le calque"><svg class="trait" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4M5 9l5-5 5 5"/></svg></button>
+                <button id="outil-descendre" class="btn btn-icone" data-variant="discret" type="button" aria-label="Descendre le calque" title="Descendre le calque"><svg class="trait" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M5 11l5 5 5-5"/></svg></button>
                 <button id="outil-supprimer" class="btn btn-supprimer" data-variant="discret" type="button"><span>Supprimer</span></button>
               </div>
             </div>

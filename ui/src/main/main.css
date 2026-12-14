@@ -179,7 +179,7 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .btn.pf-ico[aria-expanded="true"] { --btn-bg: var(--surface); --btn-fg: var(--text); }
 .pf-ico circle { fill: currentColor; stroke: none; }
 .btn.pf-nouveau { --btn-h: var(--pf-rang); --btn-icon: 18px; justify-self: start; gap: 8px; padding-inline: 11px 12px; color: var(--text-2); font-size: var(--t-4); font-weight: 400; }
-.pf-menu { position: absolute; z-index: 30; display: grid; gap: 2px; padding: 4px; background: var(--surface); border-radius: var(--r-3); box-shadow: 0 0 0 1px var(--line), var(--ombre-flottante); min-inline-size: 0; }
+.pf-menu { position: absolute; z-index: 30; display: grid; gap: 2px; padding: 4px; min-inline-size: 0; }
 .pf-menu > .btn { --btn-h: var(--pf-rang); justify-content: flex-start; border-radius: var(--r-2); }
 .pf-menu > .btn[data-etat="arme"] { --btn-bg: var(--danger); --btn-fg: var(--on-danger); }
 .pf-menu > #pf-supprimer { --btn-fg: var(--danger-texte); }
@@ -232,13 +232,14 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 #twitch-menu[data-etroit]::before { inset-inline-end: auto; inset-inline-start: var(--pf-fleche, 22px); }
 .popover {
   position: absolute; z-index: 20; inset-block-start: calc(100% + 8px); inset-inline-start: 0;
-  display: grid; gap: 4px; min-inline-size: 100%; padding: 8px;
-  background: var(--surface); color: var(--text); border-radius: var(--r-3);
-  box-shadow: 0 0 0 1px var(--line), var(--ombre-flottante);
+  display: grid; gap: 2px; min-inline-size: 100%; padding: 4px;
+  color: var(--text);
 }
-/* Concentricite (A1) : rayon des options = rayon du menu (12) moins sa marge (8) */
-.popover:not(.popover-droite) .btn { border-radius: var(--r-1); }
-.popover-droite { inset-inline-start: auto; inset-inline-end: 0; inline-size: min(22rem, calc(100vw - 24px)); padding: 16px 20px; gap: 6px; }
+/* Surface flottante (B4) : une seule construction pour les menus d'options et les panneaux ; fond, filet, ombre et rayon sont ici et nulle part ailleurs */
+.popover, .pf-menu { background: var(--surface); border-radius: var(--r-3); box-shadow: 0 0 0 1px var(--line), var(--ombre-flottante); }
+/* Concentricite (A1, B4) : rayon des options = rayon du menu (12) moins sa marge (4) */
+.popover:not(.popover-droite) .btn { border-radius: var(--r-2); }
+.popover-droite { inset-inline-start: auto; inset-inline-end: 0; inline-size: min(22rem, calc(100vw - 24px)); padding: 16px; gap: 6px; }
 .legende { font-size: var(--t-4); color: var(--text-2); }
 .lien { display: inline-flex; align-items: center; min-block-size: 44px; font: 500 var(--t-6)/1.2 var(--sans); color: var(--text); text-underline-offset: 4px; overflow-wrap: anywhere; }
 .code { font: 500 var(--t-7)/1.2 var(--sans); letter-spacing: .12em; font-variant-numeric: tabular-nums; user-select: all; -webkit-user-select: all; }
@@ -318,7 +319,7 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .calque-interrupteur:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .interrupteur-piste { position: relative; inline-size: 34px; block-size: 20px; border-radius: var(--r-pilule); background: var(--line); transition: background-color var(--dur-etat) var(--ease-out); }
 .interrupteur-piste::after { content: ""; position: absolute; inset-block-start: 2px; inset-inline-start: 2px; inline-size: 16px; block-size: 16px; border-radius: 50%; background: var(--text-2); transition: translate var(--dur-etat) var(--ease-out), background-color var(--dur-etat) var(--ease-out); }
-.calque-interrupteur[aria-checked="true"] .interrupteur-piste { background: var(--selection); }
+.calque-interrupteur[aria-checked="true"] .interrupteur-piste { background: var(--accent); }
 .calque-interrupteur[aria-checked="true"] .interrupteur-piste::after { translate: 14px 0; background: var(--blanc); }
 .calque[data-masque="true"] .calque-ligne > :not(.calque-interrupteur):not(.ancre-pastille), .calque[data-masque="true"] .calque-detail { opacity: .5; }
 .item[data-masque="true"] { opacity: .35; }
@@ -439,7 +440,7 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .calque-detail { font-size: var(--t-3); color: var(--text-2); white-space: nowrap; }
 /* Pastille : le réglage le plus courant du calque, un menu à encoche, modifiable sans déplier la ligne */
 .ancre-pastille { min-inline-size: 0; min-block-size: 0; block-size: var(--pastille-h); justify-content: flex-end; }
-.calque-ligne .pastille-bouton.btn { --btn-h: var(--pastille-h); min-inline-size: 0; max-inline-size: 9.5rem; gap: 4px; padding-inline: 10px; font-size: var(--t-3); font-variant-numeric: tabular-nums; }
+.calque-ligne .pastille-bouton.btn, .reglages-liste .pastille-bouton.btn { --btn-h: var(--pastille-h, var(--h-compact)); min-inline-size: 0; max-inline-size: 9.5rem; gap: 4px; padding-inline: 10px; font-size: var(--t-3); font-variant-numeric: tabular-nums; }
 /* « Reconnecter » (ligne Alerte de sub) : teinte de danger de la ligne d'état des profils ; sur écran étroit, l'icône seule, avec une zone de clic de 44 px */
 .ancre-alerte { gap: 6px; }
 .calque-ligne .pastille-reconnecter.btn { --btn-fg: var(--danger-texte); box-shadow: inset 0 0 0 1px var(--danger); position: relative; flex: none; }
@@ -454,6 +455,14 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .pastille-bouton > .encoche { inline-size: 12px; block-size: 12px; }
 .calque-interrupteur-vide { inline-size: 44px; }
 .calque-interrupteur[aria-disabled="true"] { cursor: default; opacity: .55; }
+/* Interrupteur au tactile (B2) : 48 x 28, bouton rond de 24 ; la colonne de la ligne s'élargit de 44 à 48 px pour le contenir */
+@media (pointer: coarse) {
+  .calque-ligne { grid-template-columns: 20px 20px minmax(0, 1fr) auto 28px 48px; }
+  .calque-interrupteur, .calque-interrupteur-vide { inline-size: 48px; }
+  .interrupteur-piste { inline-size: 48px; block-size: 28px; }
+  .interrupteur-piste::after { inline-size: 24px; block-size: 24px; }
+  .calque-interrupteur[aria-checked="true"] .interrupteur-piste::after { translate: 20px 0; }
+}
 .calque-panneau { padding: 2px 8px 10px 30px; }
 .calque-panneau[hidden] { display: none; }
 /* Ajouter : en bas de la liste, en pastilles (Fond ne s'y offre que si la scène n'en a pas, sa place reste réservée) */
@@ -545,13 +554,13 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
   background: linear-gradient(var(--creux), var(--creux)) center / 4px 100% no-repeat; border-radius: var(--r-pilule); cursor: ns-resize; touch-action: none; -webkit-tap-highlight-color: transparent;
 }
 .fader::-webkit-slider-runnable-track { width: 44px; background: transparent; }
-.fader::-webkit-slider-thumb {
+.fader::-webkit-slider-thumb, .image-curseur::-webkit-slider-thumb {
   -webkit-appearance: none; appearance: none; width: var(--capuchon-l); height: 22px; border: 0; border-radius: var(--r-1);
   background: linear-gradient(var(--capuchon) 0 45%, var(--capuchon-ombre) 45% 55%, var(--capuchon-2) 55%); box-shadow: 0 0 0 1px var(--creux), var(--ombre-capuchon);
 }
-.fader::-moz-range-track { background: transparent; }
-.fader::-moz-range-thumb { width: var(--capuchon-l); height: 22px; border: 0; border-radius: var(--r-1); background: linear-gradient(var(--capuchon) 0 45%, var(--capuchon-ombre) 45% 55%, var(--capuchon-2) 55%); box-shadow: 0 0 0 1px var(--creux), var(--ombre-capuchon); }
-.fader:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.fader::-moz-range-track, .image-curseur::-moz-range-track { background: transparent; }
+.fader::-moz-range-thumb, .image-curseur::-moz-range-thumb { width: var(--capuchon-l); height: 22px; border: 0; border-radius: var(--r-1); background: linear-gradient(var(--capuchon) 0 45%, var(--capuchon-ombre) 45% 55%, var(--capuchon-2) 55%); box-shadow: 0 0 0 1px var(--creux), var(--ombre-capuchon); }
+.fader:focus-visible, .image-curseur:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .tranche-pied { display: flex; flex-direction: column; align-items: stretch; gap: 4px; min-inline-size: 0; }
 .tranche-pied .valeur { text-align: center; }
 .valeur { font-variant-numeric: tabular-nums; color: var(--text-2); font-size: var(--t-4); min-inline-size: 2ch; }
@@ -659,7 +668,7 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 @media (max-width: 640px) {
   /* En-tête : mêmes trois éléments, dans le même ordre et à la même place que sur PC et iPad. */
   .duree { font-size: var(--t-6); }
-  .titre { font-size: var(--t-5); white-space: nowrap; }
+  .titre { font-size: var(--t-5); white-space: nowrap; min-inline-size: max-content; }
   .btn-direct { inline-size: 11rem; }
   /* État Twitch : une pastille à la place du texte (le texte reste lu par les lecteurs d'écran). */
   .etat-twitch, .etat-twitch[data-profil] { font-size: 0; gap: .25rem; min-inline-size: 44px; justify-content: center; }
@@ -791,7 +800,10 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .image-ligne { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 12px; }
 .image-ligne > label { color: var(--text-2); font-size: var(--t-4); }
 .image-ligne > output { font-variant-numeric: tabular-nums; min-inline-size: 3ch; text-align: end; font-weight: 500; }
-.image-curseur { grid-column: 1 / -1; inline-size: 100%; block-size: 44px; margin: 0; accent-color: var(--selection); touch-action: pan-y; }
+/* Curseur horizontal (B5) : le capuchon et la piste du mixeur (règles du curseur vertical, plus haut), zone de prise de 44 px ; le geste vertical défile toujours la liste */
+.image-curseur { --capuchon-l: 40px; grid-column: 1 / -1; inline-size: 100%; block-size: 44px; margin: 0; padding: 0; -webkit-appearance: none; appearance: none; background: linear-gradient(var(--creux), var(--creux)) center / 100% 4px no-repeat; border-radius: var(--r-pilule); cursor: pointer; touch-action: pan-y; -webkit-tap-highlight-color: transparent; }
+.image-curseur::-webkit-slider-runnable-track { block-size: 44px; background: transparent; }
+.image-curseur::-webkit-slider-thumb { margin-block-start: calc((44px - 22px) / 2); }
 #image-reinit { justify-self: end; --btn-h: var(--rang-h); }
 .vignette-musique { position: absolute; inset-inline-start: 4px; inset-block-end: 4px; inline-size: 22px; block-size: 22px; display: grid; place-items: center; border-radius: var(--r-1); background: color-mix(in srgb, var(--creux) 72%, transparent); pointer-events: none; }
 .vignette-musique > svg { inline-size: 16px; block-size: 16px; fill: none; stroke-linecap: round; stroke-linejoin: round; }
