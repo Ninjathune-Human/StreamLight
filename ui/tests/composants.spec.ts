@@ -283,9 +283,7 @@ test('3. surfaces flottantes : fond, filet, ombre et rayon identiques sur chaque
 
 test('4. curseurs : le capuchon et la piste de l\'Image de la webcam sont ceux du mixeur ; les fleches du clavier changent toujours la valeur', async ({ page }) => {
   await open(page);
-  await scene(page, 'Jeu + Webcam').click();
-  await ligneDe(page, 'Webcam').locator('.calque-bouton').click();
-  await ligneDe(page, 'Webcam').locator('#image-bouton').click();
+  // Retouches v0.1.93 (points 4 et 5) : les curseurs sont dans la section Video du volet de droite.
   await expect(page.locator('#image-panneau')).toBeVisible();
   // Chromium ne resout pas le style calcule d'un pseudo-element de curseur : le capuchon se verifie par ses regles (une seule regle
   // pour le mixeur et pour Image) et par la largeur --capuchon-l qui s'y applique, la piste par le style calcule de l'element.
@@ -315,7 +313,7 @@ test('4. curseurs : le capuchon et la piste de l\'Image de la webcam sont ceux d
   expect(image.apparence, 'curseur natif sans apparence systeme').toBe(mixeur.apparence);
   expect(mixeur.regles.length, 'une regle de capuchon').toBeGreaterThan(0);
   expect(mixeur.regles.length, 'une seule regle de capuchon pour le mixeur').toBe(1);
-  // Correction en tete du lot C : le capuchon d'Image est celui du mixeur tourne d'un quart de tour (22 de large sur 40 de haut, bande de prise verticale),
+  // Correction en tete du lot C : le capuchon d'Image est celui du mixeur tourne d'un quart de tour (reduit a 0,6 par les retouches v0.1.93 : 13 de large sur 24 de haut),
   // avec les memes jetons (fond, ombre, rayon) ; la regle d'Image n'est donc plus la regle du mixeur mais son pendant.
   expect(image.regles.length, 'une regle de capuchon pour Image').toBe(1);
   const [rm] = mixeur.regles;
@@ -324,10 +322,9 @@ test('4. curseurs : le capuchon et la piste de l\'Image de la webcam sont ceux d
   expect(ri.fond, 'le capuchon d\'Image porte le meme degrade, tourne').toBe(rm.fond.replace('linear-gradient(', 'linear-gradient(to right,'));
   expect(ri.ombre, 'meme ombre').toBe(rm.ombre);
   expect(ri.rayon, 'meme rayon').toBe(rm.rayon);
-  expect(image.capuchon, 'meme longueur de capuchon').toBe(mixeur.capuchon);
-  expect(image.capuchon).toBe('40px');
+  expect(image.capuchon, 'capuchon d\'Image a 0,6 de 40').toBe('24px');
   expect(rm.h).toBe('22px');
-  expect(ri.w, 'largeur 22 sur le curseur horizontal').toBe('22px');
+  expect(ri.w, 'largeur 13 sur le curseur horizontal').toBe('13px');
   expect(ri.h, 'hauteur 40 sur le curseur horizontal').toBe('var(--capuchon-l)');
   expect(image.piste, 'meme piste').toEqual(mixeur.piste);
   // Anneau de focus : le meme que celui du curseur du mixeur.
@@ -351,37 +348,7 @@ test('4. curseurs : le capuchon et la piste de l\'Image de la webcam sont ceux d
   expect(b!.height).toBeGreaterThanOrEqual(44);
 });
 
-// ---- 5. Monter et Descendre -------------------------------------------------------------------------------------
-
-test('5. Monter et Descendre : fleches droites (trait et pointe), plus le chevron de l\'encoche ; etat eteint aux extremites conserve', async ({ page }) => {
-  await open(page);
-  await scene(page, 'Jeu + Webcam').click();
-  await ligneDe(page, 'Webcam').locator('.calque-bouton').click();
-  const forme = (sel: string) =>
-    page.locator(sel).evaluate((e) => {
-      const p = e.querySelector('svg path')!;
-      const b = (p as SVGGraphicsElement).getBBox();
-      return { d: p.getAttribute('d')!, w: b.width, h: b.height, viewBox: e.querySelector('svg')!.getAttribute('viewBox') };
-    });
-  const encoche = await page.locator('#reglages-bouton .encoche path').getAttribute('d');
-  const monter = await forme('#outil-monter');
-  const descendre = await forme('#outil-descendre');
-  for (const [nom, f] of [['Monter', monter], ['Descendre', descendre]] as const) {
-    expect(f.viewBox, `${nom} : meme boite que les icones`).toBe('0 0 20 20');
-    expect(f.d, `${nom} : plus le trace de l'encoche`).not.toBe(encoche);
-    expect(f.d, `${nom} : plus un chevron`).not.toMatch(/^M5 (8l5 5 5-5|12l5-5 5 5)$/);
-    expect(f.d, `${nom} : un trait vertical`).toMatch(/[Vv]/);
-    expect(f.h, `${nom} : plus haute que large (trait et pointe)`).toBeGreaterThan(f.w);
-  }
-  // Deux fleches opposees : Monter pointe vers le haut, Descendre vers le bas.
-  expect(monter.d).not.toBe(descendre.d);
-  // Extremites : la ligne du haut ne peut pas monter, celle du bas ne peut pas descendre.
-  await expect(page.locator('#outil-monter')).toBeDisabled();
-  await expect(page.locator('#outil-descendre')).toBeEnabled();
-  await ligneDe(page, 'Écran').locator('.calque-bouton').click();
-  await expect(page.locator('#outil-monter')).toBeEnabled();
-  await expect(page.locator('#outil-descendre')).toBeDisabled();
-});
+// ---- 5. Monter et Descendre : supprimes (retouches v0.1.93, point 3 : la poignee suffit, voir retouches.spec.ts) ---------------
 
 // ---- Ajout au lot B : le titre de l'en-tete iPhone -----------------------------------------------------------------
 

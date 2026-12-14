@@ -176,13 +176,7 @@
                 <span class="reglage-lib" id="outil-miroir-lib">Miroir</span>
                 <button id="outil-miroir" class="calque-interrupteur" type="button" role="switch" aria-checked="false" aria-labelledby="outil-miroir-lib"><span class="interrupteur-piste" aria-hidden="true"></span></button>
               </div>
-              <div id="image-ancre" class="image-ancre" hidden>
-                <button id="image-bouton" class="sous-rangee" type="button" aria-expanded="false" aria-controls="image-panneau"><span>Image</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
-                <div id="image-panneau" class="image-panneau" role="group" aria-label="Image de la webcam" hidden></div>
-              </div>
               <div class="actions-ligne">
-                <button id="outil-monter" class="btn btn-icone" data-variant="discret" type="button" aria-label="Monter le calque" title="Monter le calque"><svg class="trait" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4M5 9l5-5 5 5"/></svg></button>
-                <button id="outil-descendre" class="btn btn-icone" data-variant="discret" type="button" aria-label="Descendre le calque" title="Descendre le calque"><svg class="trait" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M5 11l5 5 5-5"/></svg></button>
                 <button id="outil-supprimer" class="btn btn-supprimer" data-variant="discret" type="button"><span>Supprimer</span></button>
               </div>
             </div>
@@ -237,7 +231,7 @@
     </main>
     <aside id="console" class="lateral">
       <section class="mixeur" aria-labelledby="mixeur-titre">
-        <h2 id="mixeur-titre" class="rubrique">Mixeur</h2>
+        <h2 id="mixeur-titre" class="rubrique">Audio</h2>
         <div class="tranches">
           <div class="tranche-echelle" aria-hidden="true"><span class="e0">0</span><span class="e6">6</span><span class="e12">12</span><span class="e24">24</span><span class="e48">48</span></div>
         <div class="tranche" data-canal="Mic">
@@ -297,6 +291,10 @@
           </div>
         </div>
         </div>
+      </section>
+      <section class="video" aria-labelledby="video-titre">
+        <h2 id="video-titre" class="rubrique">Vidéo</h2>
+        <div id="image-panneau" class="image-panneau" role="group" aria-label="Image de la webcam"></div>
       </section>
     </aside>
   </div>

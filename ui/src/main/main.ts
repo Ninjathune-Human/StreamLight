@@ -74,6 +74,8 @@ function main(): void {
   /** Alerte de sub : interrupteur (actif par défaut) et présence de l'alerte livrée. */
   let subAlert: SubAlert = { enabled: true, available: true, reconnectRequired: false };
   let chatSelected = false;
+  /** Ligne fixe choisie (Alerte de sub, Musique, Transition) : surlignée comme Tchat, sans élément sur le Plan. */
+  let ligneChoisie: string | null = null;
   const TRANSITIONS: { id: string | null; name: string }[] = [
     { id: null, name: 'Aucune' },
     { id: 'tuiles', name: 'Tuiles' },
@@ -682,9 +684,17 @@ function main(): void {
     }
     const poignee = spec.poignee ? el('span', 'calque-poignee') : el('span', 'calque-poignee-vide');
     if (spec.poignee) {
-      poignee.setAttribute('aria-hidden', 'true');
+      poignee.setAttribute('role', 'button');
+      poignee.tabIndex = 0;
+      poignee.setAttribute('aria-label', `Déplacer « ${spec.nom} » (flèches haut et bas)`);
       poignee.append(GRIP());
       poignee.addEventListener('pointerdown', (ev) => debutReordre(ev, li));
+      // Au clavier, les flèches haut et bas déplacent le calque : le même geste que le glisser.
+      poignee.addEventListener('keydown', (ev) => {
+        if ((ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown') || ev.altKey || ev.ctrlKey || ev.metaKey || reordre) return;
+        ev.preventDefault();
+        deplacerAuClavier(Number(li.dataset.index), ev.key === 'ArrowUp');
+      });
     }
     rang.append(poignee, icone, nom);
     if (spec.detail !== undefined) rang.append(el('span', 'calque-detail', spec.detail));
@@ -877,7 +887,8 @@ function main(): void {
           ? 'Alerte de sub : reconnexion requise'
           : 'Alerte de sub : toutes les scènes',
       depliable: false,
-      bouton: false,
+      bouton: true,
+      onChoisir: () => choisirFixe('alerte'),
       pastille: pastilleTester(),
       interrupteur: commutateur({ on: subAlert.enabled, libelle: "Activer l'alerte de sub", inactif: !subAlert.available, onBascule: basculerAlerte }),
       masque: !subAlert.enabled,
@@ -895,7 +906,8 @@ function main(): void {
       nom: 'Musique',
       libelle: 'Musique',
       depliable: false,
-      bouton: false,
+      bouton: true,
+      onChoisir: () => choisirFixe('musique'),
       index: mi >= 0 ? mi : undefined,
       pastille: $('musique-ancre'),
       interrupteur: mi >= 0 ? interrupteur(mi, items[mi]!) : commutateur({ on: false, libelle: 'Afficher « Musique »', inactif: true, onBascule: () => undefined }),
@@ -913,7 +925,8 @@ function main(): void {
       nom: 'Transition',
       libelle: 'Transition',
       depliable: false,
-      bouton: false,
+      bouton: true,
+      onChoisir: () => choisirFixe('transition'),
       pastille: $('transition-ancre'),
       interrupteur: null,
     }));
@@ -1135,11 +1148,24 @@ function main(): void {
     }
   });
 
+  /** Lignes toujours là, qui se choisissent comme Tchat sans se déplier. */
+  const LIGNES_FIXES = ['alerte', 'musique', 'transition'];
+  function choisirFixe(cle: string): void {
+    if (ligneChoisie === cle) {
+      select(null);
+      return;
+    }
+    select(null);
+    ligneChoisie = cle;
+    syncCalques();
+  }
+
   /** Rang sélectionné et déplié : suit la sélection du Plan sans recréer la liste (le focus clavier reste en place). */
   function syncCalques(): void {
     let ouvert: HTMLElement | null = null;
     for (const li of calquesListe.querySelectorAll<HTMLElement>(':scope > li')) {
-      const sel = li.classList.contains('calque-tchat') ? chatSelected : li.dataset.index !== undefined && Number(li.dataset.index) === state.selected;
+      const fixe = LIGNES_FIXES.includes(li.dataset.cle ?? '');
+      const sel = li.classList.contains('calque-tchat') ? chatSelected : fixe ? li.dataset.cle === ligneChoisie : li.dataset.index !== undefined && Number(li.dataset.index) === state.selected;
       if (sel) li.setAttribute('aria-current', 'true');
       else li.removeAttribute('aria-current');
       const bouton = li.querySelector<HTMLElement>('button.calque-bouton');
@@ -1237,6 +1263,7 @@ function main(): void {
   function select(index: number | null): void {
     flushText();
     chatSelected = false;
+    ligneChoisie = null;
     dispatch({ type: 'selectItem', index });
     syncChatSelection();
     syncSelection();
@@ -1307,7 +1334,7 @@ function main(): void {
     if (target.closest('.tchat-boite')) return;
     const itemEl = target.closest<HTMLElement>('.item');
     if (!itemEl) {
-      if (state.selected !== null || chatSelected) select(null);
+      if (state.selected !== null || chatSelected || ligneChoisie !== null) select(null);
       return;
     }
     const index = Number(itemEl.dataset.index);
@@ -1330,7 +1357,7 @@ function main(): void {
   // Toucher le tapis autour du cadre désélectionne (le cadre peut être entièrement recouvert).
   const sceneZone = $('scene-zone');
   sceneZone.addEventListener('pointerdown', (ev) => {
-    if (ev.target === sceneZone && (state.selected !== null || chatSelected)) {
+    if (ev.target === sceneZone && (state.selected !== null || chatSelected || ligneChoisie !== null)) {
       abortDrag();
       select(null);
     }
@@ -1601,9 +1628,6 @@ function main(): void {
   const outilChamp = $<HTMLInputElement>('outil-champ');
   const outilSupprimer = $('outil-supprimer');
   const outilMiroir = $('outil-miroir');
-  const outilMonter = $('outil-monter');
-  const outilDescendre = $('outil-descendre');
-  const imageAncre = $('image-ancre');
 
   function selectedItem(): SceneItem | undefined {
     return state.selected === null ? undefined : currentScene(state)?.items[state.selected];
@@ -1612,9 +1636,6 @@ function main(): void {
   /** `refill` : recopie la valeur du champ (changement de sélection) ; sinon on ne touche pas à la saisie en cours. */
   function renderTools(refill: boolean): void {
     const it = selectedItem();
-    // Image : réglage de la caméra, proposé avec le calque Webcam seulement (même place que Miroir).
-    imageAncre.hidden = it?.kind.type !== 'Webcam';
-    if (imageAncre.hidden) ouvrirImage(false);
     if (!it) return;
     const k = it.kind;
     const editable = k.type === 'Text';
@@ -1623,14 +1644,6 @@ function main(): void {
     // Miroir : propre à l'élément Webcam de la scène (la source est partagée entre les scènes).
     $('reglage-miroir').hidden = k.type !== 'Webcam';
     outilMiroir.setAttribute('aria-checked', String(it.mirror === true));
-    // Monter / Descendre : toute ligne d'empilement, sauf le Fond ; éteints aux extrémités.
-    const mobile = k.type !== 'Background' && k.type !== 'Music';
-    outilMonter.hidden = !mobile;
-    outilDescendre.hidden = !mobile;
-    if (mobile && state.selected !== null) {
-      (outilMonter as HTMLButtonElement).disabled = voisinPile(state.selected, true) === null;
-      (outilDescendre as HTMLButtonElement).disabled = voisinPile(state.selected, false) === null;
-    }
     outilLabel.textContent = 'Texte';
     if (k.type === 'Text') {
       outilChamp.inputMode = 'text';
@@ -1714,6 +1727,7 @@ function main(): void {
           api.setWebcam(value).then(() => {
             cameraEtat.selected = value;
             poserNom(cameraBouton, cameraNom, value ?? 'automatique');
+            void fillImage();
             return refreshStatus();
           }).catch((e: unknown) => showError(e));
         });
@@ -1786,15 +1800,12 @@ function main(): void {
     return null;
   }
 
-  function deplacerSelection(haut: boolean, bouton: HTMLElement): void {
-    const index = state.selected;
-    if (index === null) return;
+  /** Déplace d'une place le calque `index` (flèches de sa poignée) ; le focus reste sur sa poignée, à sa nouvelle place. */
+  function deplacerAuClavier(index: number, haut: boolean): void {
     const to = voisinPile(index, haut);
     if (to === null) return;
     deplacer(index, to);
-    // Les réglages ont changé de ligne (donc de parent) : le focus revient sur la commande, ou sur l'autre si elle vient de s'éteindre.
-    const cible = bouton instanceof HTMLButtonElement && !bouton.disabled ? bouton : haut ? outilDescendre : outilMonter;
-    cible.focus({ preventScroll: true });
+    calquesListe.querySelector<HTMLElement>(`:scope > li[data-index="${to}"] .calque-poignee`)?.focus({ preventScroll: true });
   }
 
   interface Reordre {
@@ -1928,8 +1939,6 @@ function main(): void {
     persist();
   }
   outilSupprimer.addEventListener('click', deleteSelected);
-  outilMonter.addEventListener('click', () => deplacerSelection(true, outilMonter));
-  outilDescendre.addEventListener('click', () => deplacerSelection(false, outilDescendre));
   outilMiroir.addEventListener('click', () => {
     const it = selectedItem();
     if (state.selected === null || it?.kind.type !== 'Webcam') return;
@@ -2053,7 +2062,7 @@ function main(): void {
     if (open) {
       ev.preventDefault();
       closeMenu(open, true);
-    } else if (state.selected !== null || chatSelected) {
+    } else if (state.selected !== null || chatSelected || ligneChoisie !== null) {
       // Échap désélectionne partout : utile quand un élément plein cadre recouvre l'aperçu.
       ev.preventDefault();
       abortDrag();
@@ -2187,19 +2196,8 @@ function main(): void {
     { cle: 'contrast', nom: 'Contraste' },
     { cle: 'warmth', nom: 'Balance des blancs' },
   ];
-  // Image : une sous-rangée repliable de la ligne dépliée (plus de panneau flottant).
-  const imageBouton = $('image-bouton');
+  // Image : les trois réglages de la webcam sont dans la section Vidéo du volet de droite (réglage unique, toujours visible).
   const imagePanneau = $('image-panneau');
-  function ouvrirImage(ouvert: boolean): void {
-    imageBouton.setAttribute('aria-expanded', String(ouvert));
-    imagePanneau.hidden = !ouvert;
-    if (ouvert) {
-      void fillImage();
-      const li = imagePanneau.closest<HTMLElement>('li.calque');
-      if (li) faireVoir(li);
-    }
-  }
-  imageBouton.addEventListener('click', () => ouvrirImage(imageBouton.getAttribute('aria-expanded') !== 'true'));
   const imageValeurs: WebcamImage = { brightness: 0, contrast: 0, warmth: 0 };
   const imageCurseurs = new Map<keyof WebcamImage, HTMLInputElement>();
   let imageEnvoi: ReturnType<typeof setTimeout> | null = null;
@@ -3525,6 +3523,7 @@ function main(): void {
     startLevels();
     api.listWebcams().then((w) => {
       poserNom(cameraBouton, cameraNom, w.selected ?? 'automatique');
+      for (const { cle } of IMAGE_REGLAGES) poserImage(cle, w.image[cle]);
     }).catch(() => undefined);
     api.listMicrophones().then((w) => {
       poserNom(microBouton, microNom, microLabel(w.selected));

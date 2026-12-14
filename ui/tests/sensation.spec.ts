@@ -52,13 +52,11 @@ const tactile = (page: Page) => page.evaluate(() => matchMedia('(pointer: coarse
 
 // ---- Corrections en tete du lot C -----------------------------------------------------------------------------
 
-test('correction 1 : le capuchon du curseur d\'Image est tourne d\'un quart de tour (22 de large, 40 de haut, bande de prise verticale), centre sur la piste', async ({ page }) => {
+test('correction 1 : le capuchon du curseur d\'Image est tourne d\'un quart de tour (13 de large, 24 de haut a 0,6 de la v0.1.93 : 22 x 40, bande de prise verticale), centre sur la piste', async ({ page }) => {
   await open(page);
-  await scene(page, 'Jeu + Webcam').click();
-  await ligneDe(page, 'Webcam').locator('.calque-bouton').click();
-  await ligneDe(page, 'Webcam').locator('#image-bouton').click();
+  // Retouches v0.1.93 (points 4 et 5) : les curseurs sont dans la section Video du volet de droite, a 0,6 de leur taille.
   await expect(page.locator('#image-panneau')).toBeVisible();
-  // Les regles : largeur 22, hauteur 40, degrade de gauche a droite, memes jetons que le mixeur.
+  // Les regles : largeur 13, hauteur 24 (--capuchon-l), degrade de gauche a droite, memes jetons que le mixeur.
   const regle = await page.evaluate(() => {
     const out: Array<{ sel: string; w: string; h: string; fond: string; ombre: string; rayon: string; marge: string }> = [];
     for (const f of document.styleSheets) {
@@ -72,8 +70,8 @@ test('correction 1 : le capuchon du curseur d\'Image est tourne d\'un quart de t
   });
   const propre = regle.filter((r) => !/fader/.test(r.sel));
   expect(propre.length, 'une regle de capuchon propre a Image').toBe(1);
-  expect(propre[0].w).toBe('22px');
-  expect(propre[0].h).toMatch(/^(40px|var\(--capuchon-l\))$/);
+  expect(propre[0].w).toBe('13px');
+  expect(propre[0].h).toMatch(/^(24px|var\(--capuchon-l\))$/);
   expect(propre[0].fond).toContain('to right');
   expect(propre[0].fond).toContain('var(--capuchon)');
   expect(propre[0].fond).toContain('var(--capuchon-ombre)');
@@ -83,8 +81,6 @@ test('correction 1 : le capuchon du curseur d\'Image est tourne d\'un quart de t
   const curseur = page.locator('#image-contrast');
   await curseur.evaluate((e: HTMLInputElement) => { e.value = '0'; e.dispatchEvent(new Event('input', { bubbles: true })); });
   await page.mouse.move(0, 0);
-  // Le fondu de bord de la liste attenue le bas du curseur sur la capture : on le coupe pour mesurer le capuchon (il n'a aucun effet sur sa geometrie).
-  await page.locator('#calques').evaluate((e) => { (e as HTMLElement).style.setProperty('-webkit-mask-image', 'none'); (e as HTMLElement).style.setProperty('mask-image', 'none'); });
   await curseur.scrollIntoViewIfNeeded();
   const b = (await curseur.boundingBox())!;
   const dpr = await page.evaluate(() => devicePixelRatio);
@@ -99,10 +95,10 @@ test('correction 1 : le capuchon du curseur d\'Image est tourne d\'un quart de t
   const m = { x0: x0 / dpr, x1: (x1 + 1) / dpr - 1, y0: y0 / dpr, y1: (y1 + 1) / dpr - 1, w: w / dpr, h: h / dpr };
   const largeur = m.x1 - m.x0 + 1;
   const hauteur = m.y1 - m.y0 + 1;
-  expect(largeur, `capuchon de 22 de large (mesure ${largeur})`).toBeGreaterThanOrEqual(21);
-  expect(largeur).toBeLessThanOrEqual(23);
-  expect(hauteur, `capuchon de 40 de haut (mesure ${hauteur})`).toBeGreaterThanOrEqual(39);
-  expect(hauteur).toBeLessThanOrEqual(41);
+  expect(largeur, `capuchon de 13 de large (mesure ${largeur})`).toBeGreaterThanOrEqual(12);
+  expect(largeur).toBeLessThanOrEqual(14);
+  expect(hauteur, `capuchon de 24 de haut (mesure ${hauteur})`).toBeGreaterThanOrEqual(23);
+  expect(hauteur).toBeLessThanOrEqual(25);
   // Centre sur la piste : milieu vertical du capuchon = milieu du curseur, a un pixel pres ; milieu horizontal = milieu de la course.
   expect(Math.abs((m.y0 + m.y1) / 2 - m.h / 2), 'centre sur la piste').toBeLessThanOrEqual(1.5);
   expect(Math.abs((m.x0 + m.x1) / 2 - m.w / 2), 'au milieu de la course').toBeLessThanOrEqual(2);

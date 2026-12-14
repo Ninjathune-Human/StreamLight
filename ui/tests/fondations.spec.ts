@@ -16,10 +16,9 @@ const ligneDe = (page: Page, nom: string | RegExp) => page.locator('#calques > l
 async function etats(page: Page, visite: () => Promise<void>): Promise<void> {
   await open(page, '?profils=trois&vocal=oui&alerte=reconnexion');
   await visite();
-  // Fiche de scene : Webcam depliee avec son panneau Image.
+  // Fiche de scene : Webcam depliee (ses curseurs Image sont dans la section Video du volet de droite, visibles dans tous les etats).
   await scene(page, 'Jeu + Webcam').click();
   await ligneDe(page, 'Webcam').locator('.calque-bouton').click();
-  await ligneDe(page, 'Webcam').locator('#image-bouton').click();
   await expect(page.locator('#image-panneau')).toBeVisible();
   await visite();
   await page.keyboard.press('Escape');
@@ -83,7 +82,8 @@ test('8. hauteurs des boutons, pastilles, lignes et options : 28 ou 36 a la sour
   // les en-tetes et bandeaux de structure : ils ne figurent simplement pas dans la liste ci-dessous. Le test du cahier mesure
   // « boutons, pastilles, lignes et options » : les champs de saisie (.champ) n'y sont pas, leur zone de clic de 44 px ne pouvant
   // pas venir d'un pseudo-element (test existant « chaque cible interactive fait au moins 44 px »).
-  const COMMANDES = ['.btn', '.pf-tag', '.pf-croix', '.pf-profil', '.pf-cat-opt', '.calque-ligne', '.flux-etat', '.pf-rech', '.pf-tag-champ'];
+  // Retouche v0.1.93 (point 6) : la touche On/Off (.btn-muet) mesure 0,80 x 36 et 0,80 x 44 (29 et 35), hors palier par demande de l'utilisateur.
+  const COMMANDES = ['.btn:not(.btn-muet)', '.pf-tag', '.pf-croix', '.pf-profil', '.pf-cat-opt', '.calque-ligne', '.flux-etat', '.pf-rech', '.pf-tag-champ'];
   const coarse = await tactile(page);
   const permis = coarse ? [36, 44] : [28, 36];
   const fautes = new Set<string>();
