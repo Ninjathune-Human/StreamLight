@@ -34,3 +34,21 @@ Le mixeur (hors touche On/Off), la page de tchat, les profils, l'alerte de sub e
 
 - Les tests existants qui vérifient l'ancien dessin (flèches Monter et Descendre, rubrique Image repliable, scène active toujours rouge, dimensions de la touche On/Off, dimensions des curseurs d'Image) sont mis à jour pour vérifier le nouveau dessin demandé par l'utilisateur, et seulement sur ces points. Chaque modification est listée dans DECISIONS.md avec la demande de l'utilisateur qui la justifie.
 - Nouveaux tests : aucun ascenseur visible et aucun débordement à 2560 x 1080 et 3440 x 1440 ; sélection identique pour chaque type de calque ; poignée sur chaque ligne sauf Fond, et déplacement au clavier ; réglages de la Webcam visibles dès le dépliage ; dimensions de la touche On/Off à 0,85 et 0,80 de l'ancienne, texte inchangé ; teinte du contour et du halo de la scène active hors direct et en direct.
+
+## Modification demandée en cours de lot (2026-12-14, 21:59, capture de l'utilisateur en 21:9)
+
+« Les 3 potards de réglage de webcam, les placer dans la barre latérale droite : ce sera la zone des réglages du stream (audio et vidéo), on peut y mettre aussi d'autres items. »
+
+Cela remplace les points 4 et 5 :
+
+- Le volet de droite devient la zone des réglages du stream. Il porte deux sections, « Audio » (le mixeur actuel, inchangé, dont l'intitulé « Mixeur » devient « Audio ») puis « Vidéo » en dessous.
+- « Vidéo » contient les trois réglages de la webcam (Luminosité, Contraste, Balance des blancs) et « Réinitialiser ». Ces réglages sont uniques pour la caméra (`webcam_image`, un seul réglage global) : ils sont toujours visibles, que la scène en cours contienne la webcam ou non.
+- Forme : curseurs horizontaux, libellé à gauche et valeur à droite sur une ligne, curseur pleine largeur dessous, réduits d'environ 40 % par rapport à la v0.1.93 (capuchon tourné et piste à environ 0,6), zone de prise d'au moins 44 px au doigt. Même commande, mêmes valeurs, même enregistrement qu'aujourd'hui : seul l'emplacement change.
+- Le calque Webcam ne garde que Miroir (et Supprimer) : plus de rubrique « Image » ni de curseurs dans la fiche de scène.
+- Sur iPad et iPhone, la section « Vidéo » suit le mixeur là où il est placé aujourd'hui, sous lui.
+- Tests : réglages présents dans le volet de droite et absents de la fiche ; une valeur changée dans le volet est appliquée et enregistrée comme avant ; mixeur identique au pixel près hors intitulé ; aucun débordement du volet à 1440 x 900, 2560 x 1080, 3440 x 1440, iPad et iPhone.
+
+## Lot suivant (hors de ce lot) : Tchat
+
+1. Calques > Tchat : réglage de la taille du texte du tchat à l'antenne (demande de l'utilisateur, 2026-12-14).
+2. Interrupteur du tchat pour le Stream Deck, conditionnel (plan à soumettre avant intégration).
