@@ -92,6 +92,6 @@ La liste complète des portes humaines est dans `orchestrator/human-gates.md`.
 
 ## Licence
 
-Les polices Inter et Fraunces (SIL Open Font License 1.1) sont décrites dans `THIRD-PARTY-NOTICES.md`, avec le texte de la licence.
+La police Archivo (SIL Open Font License 1.1) est décrite dans `THIRD-PARTY-NOTICES.md`, avec le texte de la licence.
 
 Le projet entier est sous GPL-3.0-only (fichier `LICENSE` à la racine, texte officiel de la GPL v3), choix de l'utilisateur (`orchestrator/human-gates.md`, porte 5). Tous les `Cargo.toml` et `ui/package.json` portent `GPL-3.0-only`.

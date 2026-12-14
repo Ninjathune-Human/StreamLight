@@ -153,35 +153,35 @@ function main(): void {
 
   const NS_SVG = 'http://www.w3.org/2000/svg';
   type Forme = [string, Record<string, string>];
-  // Pictogrammes au trait, dessinés à la main sur une grille de 24 : un moniteur sur son pied, une tête et des épaules.
+  // Pictogrammes au trait, dessinés à la main sur une grille de 20 : un moniteur sur son pied, une tête et des épaules.
   const MONITEUR: Forme[] = [
-    ['rect', { x: '3', y: '4.5', width: '18', height: '11.5', rx: '2' }],
-    ['path', { d: 'M9 20h6M12 16v4' }],
+    ['rect', { x: '2.5', y: '3.75', width: '15', height: '9.58', rx: '1.67' }],
+    ['path', { d: 'M7.5 16.67h5M10 13.33v3.33' }],
   ];
   const PERSONNE: Forme[] = [
-    ['circle', { cx: '12', cy: '8.5', r: '3.6' }],
-    ['path', { d: 'M4.5 20.5c0-4.2 3.3-6.8 7.5-6.8s7.5 2.6 7.5 6.8' }],
+    ['circle', { cx: '10', cy: '7.08', r: '3' }],
+    ['path', { d: 'M3.75 17.08c0 -3.5 2.75 -5.67 6.25 -5.67s6.25 2.17 6.25 5.67' }],
   ];
   const NOTE: Forme[] = [
-    ['path', { d: 'M9 18V5l11-2v13' }],
-    ['circle', { cx: '6.5', cy: '18', r: '2.5' }],
-    ['circle', { cx: '17.5', cy: '16', r: '2.5' }],
+    ['path', { d: 'M7.5 15V4.17l9.17 -1.67v10.83' }],
+    ['circle', { cx: '5.42', cy: '15', r: '2.08' }],
+    ['circle', { cx: '14.58', cy: '13.33', r: '2.08' }],
   ];
-  const TEXTE: Forme[] = [['path', { d: 'M5 6.5V5h14v1.5M12 5v14M9 19h6' }]];
+  const TEXTE: Forme[] = [['path', { d: 'M4.17 5.42V4.17h11.67v1.25M10 4.17v11.67M7.5 15.83h5' }]];
   const FOND: Forme[] = [
-    ['rect', { x: '3', y: '4.5', width: '18', height: '15', rx: '2' }],
-    ['circle', { cx: '8.5', cy: '9.5', r: '1.6' }],
-    ['path', { d: 'M3.5 17l5-4.5 4 3.5 3-2.5 5 4' }],
+    ['rect', { x: '2.5', y: '3.75', width: '15', height: '12.5', rx: '1.67' }],
+    ['circle', { cx: '7.08', cy: '7.92', r: '1.33' }],
+    ['path', { d: 'M2.92 14.17l4.17 -3.75 3.33 2.92 2.5 -2.08 4.17 3.33' }],
   ];
   const TRANSITION: Forme[] = [
-    ['rect', { x: '4', y: '4', width: '7', height: '7', rx: '1.2' }],
-    ['rect', { x: '13', y: '4', width: '7', height: '7', rx: '1.2' }],
-    ['rect', { x: '4', y: '13', width: '7', height: '7', rx: '1.2' }],
-    ['rect', { x: '13', y: '13', width: '7', height: '7', rx: '1.2' }],
+    ['rect', { x: '3.33', y: '3.33', width: '5.83', height: '5.83', rx: '1' }],
+    ['rect', { x: '10.83', y: '3.33', width: '5.83', height: '5.83', rx: '1' }],
+    ['rect', { x: '3.33', y: '10.83', width: '5.83', height: '5.83', rx: '1' }],
+    ['rect', { x: '10.83', y: '10.83', width: '5.83', height: '5.83', rx: '1' }],
   ];
   function pictogramme(formes: Forme[]): SVGSVGElement {
     const svg = document.createElementNS(NS_SVG, 'svg');
-    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('viewBox', '0 0 20 20');
     svg.setAttribute('aria-hidden', 'true');
     for (const [nom, attrs] of formes) {
       const f = document.createElementNS(NS_SVG, nom);
@@ -240,14 +240,14 @@ function main(): void {
   }
 
   const CHRONO: Forme[] = [
-    ['circle', { cx: '12', cy: '14', r: '7.5' }],
-    ['path', { d: 'M12 10v4.2l2.6 1.6M9.5 3h5' }],
+    ['circle', { cx: '10', cy: '11.67', r: '6.25' }],
+    ['path', { d: 'M10 8.33v3.5l2.17 1.33M7.92 2.5h4.17' }],
   ];
-  const TCHAT: Forme[] = [['path', { d: 'M3.5 5h17v11.5H10.5L6 20.5v-4H3.5z' }]];
+  const TCHAT: Forme[] = [['path', { d: 'M2.92 4.17h14.17v9.58H8.75L5 17.08v-3.33H2.92z' }]];
   /** Deux flèches en cercle : se reconnecter (même trait que les autres pictogrammes). */
-  const RECONNECTER: Forme[] = [['path', { d: 'M19.5 12a7.5 7.5 0 1 1-2.2-5.3' }], ['path', { d: 'M19.5 4.5v4.5H15' }]];
+  const RECONNECTER: Forme[] = [['path', { d: 'M16.25 10a6.25 6.25 0 1 1 -1.83 -4.42' }], ['path', { d: 'M16.25 3.75v3.75H12.5' }]];
   /** Une cloche : l'alerte de sub. */
-  const ALERTE: Forme[] = [['path', { d: 'M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z' }], ['path', { d: 'M10 20.5a2 2 0 0 0 4 0' }]];
+  const ALERTE: Forme[] = [['path', { d: 'M5 13.75V9.17a5 5 0 0 1 10 0v4.58l1.25 1.67h-12.5z' }], ['path', { d: 'M8.33 17.08a1.67 1.67 0 0 0 3.33 0' }]];
   /** Pictogrammes du socle : ce que contient la scène (musique, compte à rebours) et le tchat tant qu'il est affiché. */
   function paintPictos(b: HTMLElement, scene: Scene): void {
     const box = b.querySelector<HTMLElement>('.scene-pictos');
@@ -3009,7 +3009,7 @@ function main(): void {
       e.hidden = crete < 0.005;
       e.style.setProperty('bottom', `${(crete * 100).toFixed(2)}%`);
     }
-    vu.root.style.setProperty('--lueur', (niveau * 0.6).toFixed(2));
+    vu.root.style.setProperty('--lueur', `${Math.round(niveau * 60)}%`);
     vu.root.dataset.absent = String(!vu.disponible);
     const db = Math.round(Math.min(1, Math.max(0, niveau)) * 60 - 60);
     vu.root.setAttribute('aria-valuenow', String(vu.disponible ? db : -60));

@@ -47,6 +47,12 @@ async function open(page: Page, query = ''): Promise<void> {
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
 }
 
+/** Lot A : les teintes composees par color-mix() se serialisent en color(srgb ...) : on les relit en rgba() arrondi (memes valeurs). */
+const sRGB = (s: string): string => s.replace(/color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)(?: \/ ([\d.]+))?\)/g, (_m, r: string, g: string, b: string, a?: string) => {
+  const n = (v: string) => Math.round(parseFloat(v) * 255);
+  return a === undefined ? `rgb(${n(r)}, ${n(g)}, ${n(b)})` : `rgba(${n(r)}, ${n(g)}, ${n(b)}, ${parseFloat(a)})`;
+});
+
 const calls = (page: Page, cmd?: string): Promise<Call[]> =>
   page.evaluate((c) => {
     const all = (window as unknown as { __mock: { calls: Call[] } }).__mock.calls;
@@ -2596,8 +2602,8 @@ test('scènes : chaque scène est un moniteur (témoin, image au rapport de la s
   expect(st.fond).toBe('rgb(26, 27, 29)');
   expect(st.rogne).toBe('hidden');
   expect(st.nom).toBe('14px');
-  expect(st.graisse).toBe('600');
-  expect(st.touche).toBe('5px');
+  expect(st.graisse, 'nom d\'une scène non choisie : 500 (le nom de la scène choisie est à 650)').toBe('500');
+  expect(st.touche).toBe('4px');
   expect(st.toucheFond).toBe('rgb(46, 49, 54)');
   expect(st.chiffres).toContain('tabular-nums');
   await expect(sceneBtn(page, 'Démarrage').locator('img.vignette-affiche')).toHaveAttribute('src', /^data:image\/png;base64,/);
@@ -2629,7 +2635,7 @@ test('scènes : la scène choisie est en rouge (contour de 2 px, halo, touche à
   const avant = await boites();
   expect(await lis('Démarrage')).toContain(ROUGE);
   expect(await lis('Démarrage')).toBe(`${ROUGE} 2px 2px 2px 2px`);
-  expect(await sceneBtn(page, 'Démarrage').evaluate((e) => getComputedStyle(e).boxShadow)).toContain('rgba(255, 68, 51, 0.35)');
+  expect(sRGB(await sceneBtn(page, 'Démarrage').evaluate((e) => getComputedStyle(e).boxShadow))).toContain('rgba(255, 68, 51, 0.35)');
   expect(await touche('Démarrage')).toEqual({ fond: ROUGE, texte: 'rgb(255, 255, 255)' });
   expect(await texte('Démarrage')).toBe('rgb(255, 79, 62)');
   expect(await poids('Démarrage')).toBeGreaterThan(await poids('Jeu'));
@@ -2778,7 +2784,7 @@ test('scènes : la vignette est une miniature fidèle du Plan : textes réels, p
       return { couleur: c.color, graisse: c.fontWeight, famille: c.fontFamily, fond: getComputedStyle(e).backgroundColor, ombre: getComputedStyle(e).boxShadow, deborde: t.scrollWidth > t.clientWidth + 1 || t.scrollHeight > t.clientHeight + 1 };
     });
     expect(st.couleur).toBe('rgb(255, 255, 255)');
-    expect(st.graisse).toBe('600');
+    expect(st.graisse).toBe('650');
     expect(st.famille).toContain('Archivo');
     expect(st.fond).toBe('rgba(0, 0, 0, 0)');
     expect(st.ombre).toBe('none');
@@ -2794,7 +2800,7 @@ test('scènes : la vignette est une miniature fidèle du Plan : textes réels, p
   // Jeu : pavé #2e3136 avec un moniteur au trait.
   const ecran = sceneBtn(page, 'Jeu').locator('.bloc[data-type="screen"]');
   await expect(ecran.locator('svg')).toHaveCount(1);
-  expect(await ecran.evaluate((e) => getComputedStyle(e).backgroundColor)).toBe('rgba(46, 49, 54, 0.72)');
+  expect(sRGB(await ecran.evaluate((e) => getComputedStyle(e).backgroundColor))).toBe('rgba(46, 49, 54, 0.72)');
   const traitEcran = await ecran.locator('svg').evaluate((s) => {
     const forme = s.querySelector('rect, path')!;
     const c = getComputedStyle(forme);
@@ -2811,7 +2817,7 @@ test('scènes : la vignette est une miniature fidèle du Plan : textes réels, p
     const cam = sceneBtn(page, nom).locator('.bloc[data-type="webcam"]');
     await expect(cam.locator('svg')).toHaveCount(1);
     const st = await cam.evaluate((e) => ({ fond: getComputedStyle(e).backgroundColor, ombre: getComputedStyle(e).boxShadow }));
-    expect(st.fond).toBe('rgba(169, 139, 255, 0.16)');
+    expect(sRGB(st.fond)).toBe('rgba(169, 139, 255, 0.16)');
     // Plein cadre (scène Webcam) : le contour est celui de la vignette ; en médaillon, le bloc garde son liseré intérieur.
     if (nom === 'Webcam') expect(st.ombre).toBe('none');
     else {
@@ -2973,8 +2979,8 @@ test('calques : cliquer un rang sélectionne l\'élément du Plan et inversement
   await expect(page.locator('#cadre .item[data-selected="true"]')).toHaveCount(0);
   // Rang sélectionné : fond et contour d'accent.
   await rang(page, 3).locator('.calque-bouton').click();
-  await expect(rang(page, 3)).toHaveCSS('background-color', 'rgba(169, 139, 255, 0.14)');
-  await expect(rang(page, 3)).toHaveCSS('box-shadow', /rgba\(169, 139, 255, 0\.5\) 0px 0px 0px 1px inset/);
+  await expect.poll(async () => sRGB(await rang(page, 3).evaluate((e) => getComputedStyle(e).backgroundColor))).toBe('rgba(169, 139, 255, 0.14)');
+  await expect.poll(async () => sRGB(await rang(page, 3).evaluate((e) => getComputedStyle(e).boxShadow))).toMatch(/rgba\(169, 139, 255, 0\.5\) 0px 0px 0px 1px inset/);
   // Le focus clavier reste sur le rang cliqué.
   await expect(rang(page, 3).locator('.calque-bouton')).toBeFocused();
 });
@@ -4144,7 +4150,7 @@ test('vignettes : un bloc plein cadre n\'a ni liseré ni rayon propres, un bloc 
   const med = sceneBtn(page, 'Jeu + Webcam').locator('.bloc[data-type="webcam"]');
   const m = await med.evaluate((e) => ({ ombre: getComputedStyle(e).boxShadow, rayon: parseFloat(getComputedStyle(e).borderTopLeftRadius) }));
   expect(m.ombre).not.toBe('none');
-  expect(m.rayon).toBe(3);
+  expect(m.rayon, 'rayon des blocs : --r-1').toBe(4);
   const jeu = await sceneBtn(page, 'Jeu').locator('.bloc[data-type="screen"]').evaluate((e) => ({ ombre: getComputedStyle(e).boxShadow, rayon: getComputedStyle(e).borderTopLeftRadius }));
   expect(jeu.rayon).toBe('0px');
 });
@@ -4919,7 +4925,7 @@ test('fiche dépliable : une seule ligne dépliée à la fois, avec un chevron q
   await settled(ligneDe(page, 'Compte à rebours'));
   expect(await ligneDe(page, 'Compte à rebours').locator('.calque-chevron .encoche').evaluate((e) => getComputedStyle(e).rotate)).toBe('180deg');
   expect((await docBox(ligneDe(page, 'Compte à rebours').locator('.calque-ligne'))).height).toBe(hauteurRepliee);
-  await expect(ligneDe(page, 'Compte à rebours')).toHaveCSS('box-shadow', /rgba\(169, 139, 255, 0\.5\) 0px 0px 0px 1px inset/);
+  await expect.poll(async () => sRGB(await ligneDe(page, 'Compte à rebours').evaluate((e) => getComputedStyle(e).boxShadow))).toMatch(/rgba\(169, 139, 255, 0\.5\) 0px 0px 0px 1px inset/);
   // Les réglages sont dans la ligne dépliée, sous son nom.
   const l = ligneDe(page, 'Compte à rebours');
   await expect(l.locator('#outil-supprimer')).toBeVisible();
@@ -5365,7 +5371,7 @@ test('réordonner : captures de la fiche pendant un glisser (PC, iPad portrait e
 // Retouche de la fiche : grille unique, densité, pastilles, gabarit de la ligne dépliée, rien ne déborde, défilement à fondu
 
 const hauteurLigne = (info: { project: { name: string } }) => (info.project.name === 'main-desktop' ? 36 : 44);
-const hauteurPastille = (info: { project: { name: string } }) => (info.project.name === 'main-desktop' ? 28 : 32);
+const hauteurPastille = (info: { project: { name: string } }) => (info.project.name === 'main-desktop' ? 28 : 36);
 const croise = (a: Box, b: Box) => a.x < b.x + b.width - 0.5 && b.x < a.x + a.width - 0.5 && a.y < b.y + b.height - 0.5 && b.y < a.y + a.height - 0.5;
 
 test('retouche de la fiche : mêmes abscisses, au pixel, des interrupteurs, des chevrons et du bord droit des pastilles sur toutes les lignes des six scènes @paysage', async ({ page }) => {
@@ -5416,7 +5422,7 @@ test('retouche de la fiche : la hauteur d\'une ligne repliée est constante dans
   await mesure('Image ouverte');
 });
 
-test('retouche de la fiche : pastilles de 28 px (32 px au pointeur grossier) avec au moins 4 px d\'air, sans jamais se toucher ni mordre sur une ligne voisine', async ({ page }, info) => {
+test('retouche de la fiche : pastilles de 28 px (36 px au pointeur grossier) avec au moins 4 px d\'air, sans jamais se toucher ni mordre sur une ligne voisine', async ({ page }, info) => {
   await open(page, '?scene=Pause');
   const hp = hauteurPastille(info);
   const pastilles = page.locator('#calques .pastille-bouton');
@@ -6158,7 +6164,7 @@ test('profils : fermer le panneau pendant la reconnexion rend la pastille', asyn
   await expect(pastilleTwitch(page)).toBeVisible();
 });
 
-test('profils : la liste, le titre, la catégorie et les tags sont rangés sur une grille (rangs 36 / 44 px, pastilles 28 / 32 px)', async ({ page }, info) => {
+test('profils : la liste, le titre, la catégorie et les tags sont rangés sur une grille (rangs 36 / 44 px, pastilles 28 / 36 px)', async ({ page }, info) => {
   await ouvrirProfils(page);
   const rang = hauteurLigne(info);
   for (const r of await page.locator('#pf-liste .pf-profil').all()) expect((await box(r)).height).toBe(rang);

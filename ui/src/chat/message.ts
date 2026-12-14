@@ -126,7 +126,8 @@ export function renderMessage(
   }
   const nom = el('span', 'nom');
   nom.textContent = m.displayName;
-  nom.style.setProperty('--teinte', String(hue(m.login)));
+  // La teinte vient du pseudo ; saturation et luminosite sont des jetons de la feuille (clair et sombre) : aucune couleur litterale dans le CSS (cahier A3).
+  nom.style.setProperty('--nom', `hsl(${hue(m.login)} var(--nom-s) var(--nom-l))`);
   root.append(nom);
 
   for (const f of m.fragments) {

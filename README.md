@@ -26,7 +26,7 @@ Stream Deck : glissez une vignette de scène hors de la bande des scènes vers u
 
 ### Licences
 
-Projet sous GPL-3.0 (voir `LICENSE`). Polices Inter et Fraunces : SIL OFL 1.1 (voir `THIRD-PARTY-NOTICES.md`).
+Projet sous GPL-3.0 (voir `LICENSE`). Police Archivo : SIL OFL 1.1 (voir `THIRD-PARTY-NOTICES.md`).
 
 Développement, construction, état du projet : [`docs/DEVELOPPEMENT.md`](docs/DEVELOPPEMENT.md).
 
@@ -54,6 +54,6 @@ Stream Deck: drag a scene thumbnail out of the scene strip onto a Stream Deck Ne
 
 ### License
 
-Project under GPL-3.0 (see `LICENSE`). Fonts Inter and Fraunces: SIL OFL 1.1 (see `THIRD-PARTY-NOTICES.md`).
+Project under GPL-3.0 (see `LICENSE`). Font Archivo: SIL OFL 1.1 (see `THIRD-PARTY-NOTICES.md`).
 
 Development, build, project status: [`docs/DEVELOPPEMENT.md`](docs/DEVELOPPEMENT.md) (in French).

@@ -56,8 +56,8 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
 }
 
 const SVG = {
-  crayon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4L16.500 4.500a2 2 0 0 1 3 3L8 19z M14.500 6.500l3 3"/></svg>',
-  points: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.500" cy="12" r="1.200"/><circle cx="12" cy="12" r="1.200"/><circle cx="18.500" cy="12" r="1.200"/></svg>',
+  crayon: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.33 16.67l.83 -3.33L13.75 3.75a1.67 1.67 0 0 1 2.5 2.5L6.67 15.83zM12.08 5.42l2.5 2.5"/></svg>',
+  points: '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="4.58" cy="10" r="1"/><circle cx="10" cy="10" r="1"/><circle cx="15.42" cy="10" r="1"/></svg>',
   croix: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 6l8 8M14 6l-8 8"/></svg>',
 };
 

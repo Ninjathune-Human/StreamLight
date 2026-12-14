@@ -14,11 +14,10 @@ const outDir = resolve(root, '../crates/chat-server/src');
 const outHtml = resolve(outDir, 'page.html');
 const outCsp = resolve(outDir, 'page.csp');
 
-// Polices : Inter (texte, 400 et 500) et Fraunces (titres, 400), sous-ensemble latin, licence OFL-1.1.
+// Police : Archivo variable (graisse 100 a 900), sous-ensemble latin, licence OFL-1.1, la meme famille que la fenetre principale (cahier A7).
+// Axe de graisse seul (fichier wght) : la page n'a pas besoin de l'axe de largeur de la fenetre principale.
 const fonts = [
-  { family: 'Inter', weight: 400, pkg: '@fontsource/inter', file: 'inter-latin-400-normal.woff2' },
-  { family: 'Inter', weight: 500, pkg: '@fontsource/inter', file: 'inter-latin-500-normal.woff2' },
-  { family: 'Fraunces', weight: 400, pkg: '@fontsource/fraunces', file: 'fraunces-latin-400-normal.woff2' },
+  { family: 'Archivo', weight: '100 900', pkg: '@fontsource-variable/archivo', file: 'archivo-latin-wght-normal.woff2' },
 ];
 
 function fontFaces() {

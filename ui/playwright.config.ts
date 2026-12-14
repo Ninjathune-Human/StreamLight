@@ -56,10 +56,10 @@ export default defineConfig({
     { name: 'ipad-portrait', testMatch: /chat\.spec\.ts/, use: ipad('iPad Pro 11') },
     { name: 'ipad-paysage', testMatch: /chat\.spec\.ts/, use: ipad('iPad Pro 11 landscape'), grep: /@paysage/ },
     // Fenêtre principale (tâche 11b)
-    { name: 'main-desktop', testMatch: /(^|\/)main\.spec\.ts$/, use: desktop() },
-    { name: 'main-ipad', testMatch: /(^|\/)main\.spec\.ts$/, use: ipad('iPad Pro 11') },
+    { name: 'main-desktop', testMatch: /(^|\/)(main|fondations)\.spec\.ts$/, use: desktop() },
+    { name: 'main-ipad', testMatch: /(^|\/)(main|fondations)\.spec\.ts$/, use: ipad('iPad Pro 11') },
     { name: 'main-ipad-paysage', testMatch: /(^|\/)main\.spec\.ts$/, use: ipad('iPad Pro 11 landscape'), grep: /@paysage/ },
     // Logique pure
-    { name: 'unit', testMatch: /unit-main\.spec\.ts/ },
+    { name: 'unit', testMatch: /(unit-main|fondations-statique)\.spec\.ts/ },
   ],
 });

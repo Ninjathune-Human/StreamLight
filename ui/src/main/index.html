@@ -23,7 +23,7 @@
           <div class="pf-bloc pf-bloc-profils">
             <div class="pf-rub"><span id="pf-profils-titre">Profils</span></div>
             <div id="pf-liste" class="pf-liste" role="radiogroup" aria-labelledby="pf-profils-titre"></div>
-            <button id="pf-nouveau" class="btn pf-nouveau" data-variant="discret" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Nouveau profil</span></button>
+            <button id="pf-nouveau" class="btn pf-nouveau" data-variant="discret" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.17v11.67M4.17 10h11.67"/></svg><span>Nouveau profil</span></button>
             <div id="pf-menu" class="pf-menu" role="group" aria-label="Options du profil" hidden>
               <button id="pf-dupliquer" class="btn" data-variant="discret" type="button"><span>Dupliquer</span></button>
               <button id="pf-supprimer" class="btn" data-variant="discret" type="button"><span>Supprimer</span></button>
@@ -40,7 +40,7 @@
               <div class="pf-rub"><span id="pf-cat-titre">Catégorie</span></div>
               <button id="pf-cat" class="pf-cat" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="pf-cat-menu" aria-labelledby="pf-cat-titre pf-cat-nom"><span id="pf-cat-jaq" class="pf-jaq" aria-hidden="true"></span><span id="pf-cat-nom" class="pf-cat-nom">Choisir une catégorie</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
               <div id="pf-cat-menu" class="pf-menu pf-menu-cat" hidden>
-                <label class="pf-rech"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.500"/><path d="M16 16l4 4"/></svg><input id="pf-cat-champ" type="text" role="combobox" aria-expanded="false" aria-controls="pf-cat-liste" aria-autocomplete="list" aria-label="Chercher une catégorie" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="100" placeholder="Chercher une catégorie"></label>
+                <label class="pf-rech"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9.17" cy="9.17" r="5.42"/><path d="M13.33 13.33l3.33 3.33"/></svg><input id="pf-cat-champ" type="text" role="combobox" aria-expanded="false" aria-controls="pf-cat-liste" aria-autocomplete="list" aria-label="Chercher une catégorie" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="100" placeholder="Chercher une catégorie"></label>
                 <div id="pf-cat-liste" class="pf-cat-liste" role="listbox" aria-label="Catégories trouvées"></div>
                 <p id="pf-cat-etat" class="pf-cat-etat" role="status" hidden></p>
               </div>
@@ -147,9 +147,9 @@
               <span class="fiche-touche" aria-hidden="true"></span>
               <span id="fiche-nom" class="fiche-nom"></span>
               <input id="fiche-champ" class="champ" type="text" autocomplete="off" spellcheck="false" maxlength="100" aria-label="Nom de la scène" hidden>
-              <button id="fiche-renommer" class="btn fiche-icone" data-variant="discret" type="button" aria-label="Renommer la scène"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4L16.500 4.500a2 2 0 0 1 3 3L8 19z M14.500 6.500l3 3"/></svg></button>
+              <button id="fiche-renommer" class="btn fiche-icone" data-variant="discret" type="button" aria-label="Renommer la scène"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.33 16.67l.83 -3.33L13.75 3.75a1.67 1.67 0 0 1 2.5 2.5L6.67 15.83zM12.08 5.42l2.5 2.5"/></svg></button>
               <div class="ancre">
-                <button id="fiche-menu-bouton" class="btn fiche-icone" data-variant="discret" type="button" aria-label="Options de la scène" aria-expanded="false" aria-controls="fiche-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.500" cy="12" r="1.200"/><circle cx="12" cy="12" r="1.200"/><circle cx="18.500" cy="12" r="1.200"/></svg><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+                <button id="fiche-menu-bouton" class="btn fiche-icone" data-variant="discret" type="button" aria-label="Options de la scène" aria-expanded="false" aria-controls="fiche-menu"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="4.58" cy="10" r="1"/><circle cx="10" cy="10" r="1"/><circle cx="15.42" cy="10" r="1"/></svg><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
                 <div id="fiche-menu" class="popover" role="group" aria-label="Options de la scène" hidden>
                   <button id="fiche-dupliquer" class="btn" data-variant="discret" type="button"><span>Dupliquer la scène</span></button>
                   <button id="fiche-supprimer" class="btn" data-variant="discret" type="button"><span>Supprimer la scène</span></button>
@@ -160,11 +160,11 @@
             <h3 id="calques-titre" class="rubrique">Calques</h3>
             <ul id="calques" class="calques" aria-labelledby="calques-titre"></ul>
             <div id="ajouter" class="ajouter" role="group" aria-label="Ajouter un calque">
-              <button id="ajouter-ecran" class="btn" data-variant="secondaire" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Écran</span></button>
-              <button id="ajouter-webcam" class="btn" data-variant="secondaire" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Webcam</span></button>
-              <button id="ajouter-texte" class="btn" data-variant="secondaire" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Texte</span></button>
-              <button id="ajouter-chrono" class="btn" data-variant="secondaire" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Compte à rebours</span></button>
-              <button id="ajouter-fond" class="btn" data-variant="secondaire" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Fond</span></button>
+              <button id="ajouter-ecran" class="btn" data-variant="secondaire" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.17v11.67M4.17 10h11.67"/></svg><span>Écran</span></button>
+              <button id="ajouter-webcam" class="btn" data-variant="secondaire" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.17v11.67M4.17 10h11.67"/></svg><span>Webcam</span></button>
+              <button id="ajouter-texte" class="btn" data-variant="secondaire" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.17v11.67M4.17 10h11.67"/></svg><span>Texte</span></button>
+              <button id="ajouter-chrono" class="btn" data-variant="secondaire" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.17v11.67M4.17 10h11.67"/></svg><span>Compte à rebours</span></button>
+              <button id="ajouter-fond" class="btn" data-variant="secondaire" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.17v11.67M4.17 10h11.67"/></svg><span>Fond</span></button>
             </div>
           </div>
           <!-- Réserve : les réglages d'un calque et les pastilles vivent ici tant qu'aucune ligne ne les accueille ; renderCalques et syncCalques les posent dans leur ligne. -->
