@@ -269,3 +269,8 @@ La sensation des appuis, la vitesse des menus, la résistance du glisser et le g
 
 - Curseurs d'Image : le capuchon est posé dans le sens de la course (40 x 22, bande de prise horizontale). Sur un curseur horizontal, il se tourne d'un quart de tour : 22 de large sur 40 de haut, bande de prise verticale, centré sur la piste, mêmes jetons que le mixeur. Le curseur reste un `input type="range"` natif.
 - Ligne de calque au toucher (iPad) : l'interrupteur de 48 px touche le bord droit du fond de la ligne. Rétablir la même marge à droite qu'à la souris, sans réduire l'interrupteur ni sa zone de clic de 44 x 44.
+
+## Décisions de l'utilisateur sur le lot C (2026-12-14)
+
+- C7 abandonné. Fixer la largeur des tranches imposait la disposition compacte du mixeur à deux et trois tranches sur PC (capuchons réduits, sous-titres coupés, vide à droite). L'utilisateur préfère l'allure validée : les tranches gardent leur largeur fluide d'avant le lot C et se resserrent quand Musique apparaît.
+- Le test existant « get_status en échec au démarrage » peut être corrigé : son horloge simulée part de l'instant d'installation et dépasse la seconde attendue quand la machine est chargée. La pause se cale sur l'instant courant de la page (`Date.now()` + 1 s) ; les assertions ne changent pas. Fragilité du banc de test, consignée comme telle.
