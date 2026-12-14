@@ -17,7 +17,7 @@ Date : 2026-12-14. Demandes de l'utilisateur après essai sous Windows, plein é
    Le calque Webcam déplié montre directement ses réglages d'image (luminosité, contraste, balance des blancs, miroir, Réinitialiser), sans la rubrique repliable « Image » intermédiaire ni son encoche.
 
 5. « Diminuer les potentiomètres, ils sont bien trop grands. »
-   Lecture retenue : les curseurs d'image de la Webcam. Piste et capuchon plus fins, proportionnés à la fiche ; le capuchon reste tourné (étroit dans le sens de la course), zone de prise d'au moins 44 px au doigt. Les curseurs du mixeur ne changent pas, sauf indication contraire de l'utilisateur.
+   Confirmé par l'utilisateur : les trois curseurs de réglage de la Webcam (luminosité, contraste, balance des blancs), « réduction de 40 % environ ». Le capuchon (largeur et hauteur) et l'épaisseur de la piste passent à environ 0,6 fois leur taille de la v0.1.93 ; le capuchon reste tourné (étroit dans le sens de la course) ; la zone de prise reste d'au moins 44 px au doigt par pseudo-élément. Les curseurs du mixeur ne changent pas.
 
 6. « Réduire de 15 % en largeur et de 20 % en hauteur la taille des boutons On/Off, sans changer la taille des textes. »
    Mesurer la largeur et la hauteur actuelles de la touche On/Off à la souris et au toucher, appliquer exactement 0,85 et 0,80, arrondis au demi-pixel. Taille du texte inchangée. Largeur toujours égale en On et en Off, halo vert ou rouge conservé, zone de clic d'au moins 44 x 44 par pseudo-élément.
