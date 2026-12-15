@@ -23,3 +23,14 @@ Date : 2026-12-15. Demande de l'utilisateur : « intégrer dans Calques > Tchat 
 ## Hors périmètre
 
 La touche Stream Deck du tchat (plan à valider par l'utilisateur), la page de tchat de l'iPad, la boîte du tchat.
+
+## Ajout validé par l'utilisateur (2026-12-15, 06:39) : touche Stream Deck du tchat
+
+Le tchat à l'antenne est commun à toutes les scènes : la touche fait exactement ce que fait l'interrupteur de la ligne Tchat.
+
+- **Créer la touche** : on appuie sur la ligne Tchat des calques (souris ou stylet) et on la glisse hors du volet des calques ; au-delà de 8 px hors du volet, le glisser natif d'un fichier `Tchat.url` part, comme pour une scène glissée hors de la bande (`dragSceneOut`, même seuil, même commande de glisser natif, généralisée sans dupliquer le code). Possible que le tchat soit affiché ou masqué. Au doigt, rien ne part (la liste défile).
+- **Adresse** : `streamlight://tchat`, analysée dans `crates/app/src/shortcuts.rs` à côté de `parse_scene_url` (schéma sans tenir compte de la casse, barre finale tolérée, tout le reste refusé). Fichier `Tchat.url` dans le dossier des raccourcis, icône de bulle (même tracé que l'icône Tchat de l'interface, dessinée en PNG 256 px puis enveloppée en ICO comme les scènes).
+- **Réception** : quand l'adresse arrive pendant que StreamLight tourne (second lancement, comme les scènes), l'interface appelle la même fonction que l'interrupteur de la ligne Tchat (`basculerTchat`) : même enregistrement, même glissement latéral, même état de l'interrupteur et des pictogrammes. Un seul chemin de code.
+- **StreamLight fermé** : la touche l'ouvre sans rien basculer.
+- **Tests** : analyse de l'adresse (cas valides et refusés) ; contenu du fichier `.url` ; à l'interface, le glisser hors du volet appelle la création du raccourci du tchat puis le glisser natif ; une adresse reçue bascule l'interrupteur comme un clic (affiché vers masqué, puis l'inverse) ; une adresse présente au lancement ne bascule rien ; une adresse de scène continue de choisir sa scène.
+- Hors périmètre : touches allumées selon l'état (étape 2 du Stream Deck, non décidée).
