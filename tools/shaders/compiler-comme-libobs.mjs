@@ -26,7 +26,8 @@ function remplacerJetons(texte) {
 }
 
 /** Textes HLSL du vertex shader et du pixel shader, comme les construit libobs pour la technique Draw. */
-export function textesLibobs(effet = effetComplet()) {
+export function textesLibobs(texte = effetComplet()) {
+  const effet = texte.replace(/\r\n/g, '\n'); // extraction Windows en CRLF
   const technique = effet.match(/technique\s+Draw\s*\{[\s\S]*\}\s*$/);
   if (!technique) throw new Error('technique Draw introuvable');
   const vs = technique[0].match(/vertex_shader\s*=\s*(\w+)\(v_in\)/)[1];
