@@ -30,10 +30,7 @@ VertData VSDefault(VertData v_in)
 float4 PSDraw(VertData v_in) : TARGET
 {
 	float2 res = float2(res_x, res_y);
-	if (mode > 2.5) {
-		return fz_volet(v_in.uv, res, progress);
-	}
-	return fz_ecran(v_in.uv, res, mode, phase, tighten, sweep);
+	return fz_dessin(v_in.uv, res, mode, phase, tighten, sweep, progress);
 }
 
 technique Draw

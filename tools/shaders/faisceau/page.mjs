@@ -38,11 +38,7 @@ out vec4 sortie;
 const FIN = `
 void main() {
   vec2 uv = vec2(gl_FragCoord.x / u_res.x, 1.0 - gl_FragCoord.y / u_res.y);
-  if (u_mode > 2.5) {
-    sortie = fz_volet(uv, u_res, u_progress);
-  } else {
-    sortie = fz_ecran(uv, u_res, u_mode, u_phase, u_tighten, u_sweep);
-  }
+  sortie = fz_dessin(uv, u_res, u_mode, u_phase, u_tighten, u_sweep, u_progress);
 }
 `;
 

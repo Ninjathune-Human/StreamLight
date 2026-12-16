@@ -656,13 +656,13 @@ float4 fz_geantes(float2 pl, float p, float px, float secousse, float ws)
 
 // Volet de transition (1200 ms, coupe a 570 ms) : bandes geantes, puis eclair bref et nuage de poussiere a l'impact.
 // Hors des bandes, transparent.
-float4 fz_volet(float2 uv, float2 res, float progress)
+float4 fz_volet(float2 uv, float2 res, float progress, float4 geo)
 {
     if (progress < 0.0) { return float4(0.0, 0.0, 0.0, 0.0); }
     float sc = 1080.0 / res.y;
     float2 pl = float2((uv.x - 0.5) * res.x * sc + 960.0, uv.y * 1080.0);
     float p = progress * 1.2;
-    float4 acc = fz_geantes(pl, p, sc, 1.0, fz_echelle(res, sc));
+    float4 acc = geo;
     float dd = p - 0.43;
     if (dd > 0.0)
     {
@@ -682,7 +682,7 @@ float4 fz_volet(float2 uv, float2 res, float progress)
 }
 
 // Ecran d'attente complet (opaque).
-float4 fz_ecran(float2 uv, float2 res, float mode, float phase, float tighten, float sweep)
+float4 fz_ecran(float2 uv, float2 res, float mode, float phase, float tighten, float sweep, float4 geo)
 {
     float sc = 1080.0 / res.y;
     float2 p = float2((uv.x - 0.5) * res.x * sc + 960.0, uv.y * 1080.0);
@@ -775,11 +775,37 @@ float4 fz_ecran(float2 uv, float2 res, float mode, float phase, float tighten, f
     }
     col = fz_brume(col, p, tl * 1.5, T, 0.07);
 
-    // Passage unique des bandes geantes au zero du compte a rebours.
+    // Passage unique des bandes geantes au zero du compte a rebours (dessinees par fz_dessin).
     if (sweep >= 0.0)
     {
-        float4 sw = fz_geantes(p, sweep * 1.2, sc, 0.0, fz_echelle(res, sc));
-        col = lerp(col, sw.xyz, sw.w);
+        col = lerp(col, geo.xyz, geo.w);
     }
     return float4(saturate(col), 1.0);
+}
+
+// Point d'entree : une seule copie de fz_geantes pour le volet (mode 3) et pour le passage du zero du compte a rebours
+// (autres modes), ce qui garde D3DCompile rapide.
+float4 fz_dessin(float2 uv, float2 res, float mode, float phase, float tighten, float sweep, float progress)
+{
+    float sc = 1080.0 / res.y;
+    float2 pl = float2((uv.x - 0.5) * res.x * sc + 960.0, uv.y * 1080.0);
+    float gp = -1.0;
+    float secousse = 0.0;
+    if (mode > 2.5)
+    {
+        gp = progress * 1.2;
+        secousse = 1.0;
+    }
+    else
+    {
+        gp = sweep * 1.2;
+    }
+    float4 geo = float4(0.0, 0.0, 0.0, 0.0);
+    if (mode > 2.5)
+    {
+        if (progress >= 0.0) { geo = fz_geantes(pl, gp, sc, secousse, fz_echelle(res, sc)); }
+        return fz_volet(uv, res, progress, geo);
+    }
+    if (sweep >= 0.0) { geo = fz_geantes(pl, gp, sc, secousse, fz_echelle(res, sc)); }
+    return fz_ecran(uv, res, mode, phase, tighten, sweep, geo);
 }
