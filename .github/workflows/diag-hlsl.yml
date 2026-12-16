@@ -1,0 +1,14 @@
+name: Diagnostic HLSL (temporaire)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  diag:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+      - run: node tools/shaders/diag-bisect.mjs
