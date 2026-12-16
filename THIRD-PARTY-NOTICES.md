@@ -1,5 +1,21 @@
 # Notices de composants tiers
 
+Le code de StreamLight est sous licence MIT (fichier `LICENSE`). L'application distribuée embarque les composants ci-dessous, qui gardent leur propre licence. Parce qu'elle contient des bibliothèques sous GPL-3.0, l'application installée, prise dans son ensemble, est distribuée selon les termes de la GPL-3.0.
+
+## OBS Studio (GNU GPL, version 2 ou ultérieure)
+
+L'installateur embarque les binaires officiels d'OBS Studio 32.1.2 (`obs.dll`, ses greffons et les bibliothèques livrées avec eux, dont FFmpeg), copiés sans modification depuis la publication officielle par `cargo obs-build`, dans le dossier `obs-runtime` de l'application.
+
+- Source : https://github.com/obsproject/obs-studio/tree/32.1.2
+- Licence : GNU General Public License, version 2 ou (au choix) toute version ultérieure ; texte dans `licences/GPL-2.0.txt`. Les bibliothèques livrées avec OBS ont leur licence indiquée dans les sources d'OBS et de ses dépendances (https://github.com/obsproject/obs-deps).
+
+## Bibliothèques libobs pour Rust (GNU GPL, version 3)
+
+L'exécutable de StreamLight contient, compilées, les crates `libobs` 6.0.1+32.1.0, `libobs-simple` 9.0.1+32.1.0 et `libobs-wrapper` 10.0.2+32.1.0.
+
+- Source : https://github.com/libobs-rs/libobs-rs et https://crates.io/crates/libobs-wrapper
+- Licence : GNU General Public License, version 3 ; texte dans `licences/GPL-3.0.txt`.
+
 ## Polices (SIL Open Font License 1.1)
 
 La page de tchat de l'iPad embarque, en base64 dans `crates/chat-server/src/page.html`, un sous-ensemble latin d'Archivo (police variable, graisses 100 à 900), et la fenêtre principale le charge depuis le même paquet. Le paquet npm `@fontsource-variable/archivo` (version 5.3.1, licence `OFL-1.1`) fournit les fichiers. Inter et Fraunces ne sont plus embarquées dans l'interface (Fraunces reste un outil de développement des bannières et des thèmes).

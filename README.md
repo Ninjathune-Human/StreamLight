@@ -26,7 +26,7 @@ Stream Deck : glissez une vignette de scène hors de la bande des scènes vers u
 
 ### Licences
 
-Projet sous license MIT (voir `LICENSE`). Police Archivo : SIL OFL 1.1 (voir `THIRD-PARTY-NOTICES.md`).
+Projet sous licence MIT (voir `LICENSE`). Composants embarqués, sous leur propre licence : OBS Studio (GPL-2.0 ou ultérieure), bibliothèques libobs (GPL-3.0), police Archivo (SIL OFL 1.1). Détail dans `THIRD-PARTY-NOTICES.md`.
 
 Développement, construction, état du projet : [`docs/DEVELOPPEMENT.md`](docs/DEVELOPPEMENT.md).
 
@@ -54,6 +54,6 @@ Stream Deck: drag a scene thumbnail out of the scene strip onto a Stream Deck Ne
 
 ### License
 
-Project under MIT License (see `LICENSE`). Font Archivo: SIL OFL 1.1 (see `THIRD-PARTY-NOTICES.md`).
+Project under MIT License (see `LICENSE`). Bundled components keep their own license: OBS Studio (GPL-2.0 or later), libobs libraries (GPL-3.0), Archivo font (SIL OFL 1.1). Details in `THIRD-PARTY-NOTICES.md`.
 
 Development, build, project status: [`docs/DEVELOPPEMENT.md`](docs/DEVELOPPEMENT.md) (in French).
