@@ -137,6 +137,11 @@ jobs:
           node-version: lts/*
           cache: npm
           cache-dependency-path: ui/package-lock.json
+      # Compilation de l'effet Faisceau comme le fait libobs (ps_4_0 / vs_4_0, optimisation niveau 3, voir
+      # tools/shaders/compiler-comme-libobs.mjs) avec fxc.exe du SDK Windows. Échoue si elle échoue ou dépasse 3 s : un
+      # effet trop lourd à compiler bloque le fil graphique de libobs et l'application ne démarre plus.
+      - name: Compilation HLSL de l'effet Faisceau, comme libobs (durée limitée à 3 s)
+        run: node tools/shaders/compiler-comme-libobs.mjs --max-s 3 --timeout-s 900
       - name: Chaîne d'outils Rust
         run: rustup toolchain install stable --profile minimal && rustup default stable
       - name: Dépendances de l'interface
