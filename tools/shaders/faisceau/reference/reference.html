@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Référence du thème Faisceau (version sable), validée le 16/12/2026</title>
+<style>
+/* Polices d'aperçu seulement (les textes sont des calques dans StreamLight) : Archivo livrée avec le dépôt. */
+@font-face { font-family: 'Titre'; src: url(../../../../crates/chat-render/fonts/Archivo-SemiBold.ttf); }
+@font-face { font-family: 'Tech'; font-weight: 700; src: url(../../../../crates/chat-render/fonts/Archivo-SemiBold.ttf); }
+@font-face { font-family: 'Mono'; font-weight: 800; src: url(../../../../crates/chat-render/fonts/Archivo-SemiBold.ttf); }
+html, body { margin: 0; background: #000; }
+canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="c" width="1280" height="720"></canvas>
+<span style="font-family:Titre;position:absolute;opacity:0">A</span>
+<span style="font-family:Tech;font-weight:700;position:absolute;opacity:0">A</span>
+<span style="font-family:Mono;font-weight:800;position:absolute;opacity:0">0</span>
+<script>
+'use strict';
+// Repère logique 1920 x 1080, rendu en 1280 x 720.
+const W = 1920, H = 1080;
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+const K = cv.width / W;
+
+// Couleurs du logo, dans l'ordre des bandes : bleu, vert, jaune, rouge.
+const BANDES = ['#00c8ff', '#18ff4a', '#ffe600', '#ff1f3a'];
+const COEURS = ['#b5f2ff', '#b8ffc8', '#fff8b8', '#ffb3bd'];
+const BLEU = 0;
+
+// ---------- utilitaires déterministes ----------
+function rnd(i) { let t = (Math.imul(i | 0, 0x9E3779B1) + 0x6D2B79F5) | 0; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth = (t) => t * t * (3 - 2 * t);
+const easeInOut = (t) => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+const easeOut = (t) => 1 - Math.pow(1 - t, 3);
+const easeIn = (t) => t * t * t;
+
+// ---------- décor de sable, calculé une fois ----------
+function noiseTile(w, h, cell, seed) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d'); const img = g.createImageData(w, h);
+  const gw = w / cell, gh = h / cell;
+  const v = (x, y) => rnd(seed + ((x % gw + gw) % gw) * 131 + ((y % gh + gh) % gh) * 7907);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const fx = x / cell, fy = y / cell, ix = Math.floor(fx), iy = Math.floor(fy);
+    const tx = smooth(fx - ix), ty = smooth(fy - iy);
+    const a = lerp(v(ix, iy), v(ix + 1, iy), tx), b = lerp(v(ix, iy + 1), v(ix + 1, iy + 1), tx);
+    const n = lerp(a, b, ty);
+    const i = (y * w + x) * 4;
+    const fv = Math.pow(Math.sin(Math.PI * y / h), 1.6);
+    img.data[i] = 222; img.data[i + 1] = 178; img.data[i + 2] = 120; img.data[i + 3] = Math.round(255 * Math.pow(n, 2.2) * fv);
+  }
+  g.putImageData(img, 0, 0); return c;
+}
+const brume1 = noiseTile(512, 256, 64, 101);
+const brume2 = noiseTile(512, 256, 32, 202);
+
+const grains = [0, 1, 2, 3].map((k) => {
+  const c = document.createElement('canvas'); c.width = 640; c.height = 360;
+  const g = c.getContext('2d'); const img = g.createImageData(640, 360);
+  for (let i = 0; i < 640 * 360; i++) { const v = rnd(i + k * 999331) * 255; img.data[i * 4] = v; img.data[i * 4 + 1] = v; img.data[i * 4 + 2] = v; img.data[i * 4 + 3] = 255; }
+  g.putImageData(img, 0, 0); return c;
+});
+
+const fond = (() => {
+  const c = document.createElement('canvas'); c.width = 2112; c.height = 1188; // 10 % de marge pour la parallaxe
+  const g = c.getContext('2d');
+  g.translate(96, 54);
+  const ciel = g.createLinearGradient(0, -54, 0, 1134);
+  ciel.addColorStop(0, '#0a0705'); ciel.addColorStop(0.42, '#25180e'); ciel.addColorStop(0.6, '#5c3b1f');
+  ciel.addColorStop(0.66, '#3e2915'); ciel.addColorStop(1, '#0c0805');
+  g.fillStyle = ciel; g.fillRect(-96, -54, 2112, 1188);
+  // soleil voilé
+  const sx = 1380, sy = 600;
+  let r = g.createRadialGradient(sx, sy, 0, sx, sy, 520);
+  r.addColorStop(0, 'rgba(255,214,150,0.6)'); r.addColorStop(0.08, 'rgba(230,170,100,0.32)'); r.addColorStop(0.35, 'rgba(170,110,55,0.1)'); r.addColorStop(1, 'rgba(214,150,84,0)');
+  g.fillStyle = r; g.fillRect(-96, -54, 2112, 1188);
+  // ruines lointaines : pylônes et tours brisées
+  g.fillStyle = 'rgba(30,20,12,0.6)';
+  const ruines = [[180, 120, 26], [420, 200, 40], [560, 90, 18], [980, 260, 54], [1100, 140, 22], [1620, 180, 34], [1760, 110, 20]];
+  for (const [x, h, w] of ruines) {
+    g.beginPath(); g.moveTo(x, 700); g.lineTo(x + w * 0.2, 700 - h); g.lineTo(x + w * 0.55, 700 - h * 0.86); g.lineTo(x + w * 0.8, 700 - h * 0.95); g.lineTo(x + w, 700); g.fill();
+  }
+  // grande arche effondrée
+  g.strokeStyle = 'rgba(30,20,12,0.55)'; g.lineWidth = 16;
+  g.beginPath(); g.arc(760, 740, 260, Math.PI * 1.05, Math.PI * 1.62); g.stroke();
+  // dunes en trois plans
+  const dune = (base, amp, f, ph, col) => {
+    g.fillStyle = col; g.beginPath(); g.moveTo(-96, 1134);
+    for (let x = -96; x <= 2016; x += 16) g.lineTo(x, base + Math.sin(x * f + ph) * amp + Math.sin(x * f * 2.7 + ph * 1.7) * amp * 0.35);
+    g.lineTo(2016, 1134); g.fill();
+  };
+  dune(720, 26, 0.004, 0.5, '#2f1f12');
+  dune(800, 40, 0.0031, 2.1, '#1f150c');
+  dune(920, 56, 0.0024, 4.0, '#120c07');
+  return c;
+})();
+
+// grains de sable portés par le vent : périodiques sur la durée de boucle
+function sable(t, periode, n, devant) {
+  for (let i = 0; i < n; i++) {
+    const seed = i + (devant ? 50000 : 0);
+    const tours = 1 + Math.floor(rnd(seed) * 3);
+    const v = tours * (W + 400) / periode;
+    const x = ((rnd(seed + 1) * (W + 400) - v * t) % (W + 400) + (W + 400)) % (W + 400) - 200;
+    const y = rnd(seed + 2) * H + Math.sin(t * 2 + i) * 8;
+    const l = (devant ? 30 : 10) + rnd(seed + 3) * (devant ? 90 : 30);
+    ctx.globalAlpha = (devant ? 0.18 : 0.28) + rnd(seed + 4) * 0.3;
+    ctx.fillStyle = rnd(seed + 5) > 0.5 ? '#e8c28a' : '#c99a62';
+    ctx.fillRect(x, y, l, devant ? 2.2 : 1.6);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function brume(t, periode, alpha) {
+  const off = (t / periode) * W;
+  ctx.globalAlpha = alpha;
+  for (const [img, k, y, h] of [[brume1, 1, 380, 520], [brume2, 2, 520, 600]]) {
+    const o = (off * k) % W;
+    ctx.drawImage(img, -o, y, W, h); ctx.drawImage(img, W - o, y, W, h);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function grainEtVignette(frame) {
+  ctx.globalCompositeOperation = 'overlay'; ctx.globalAlpha = 0.1;
+  ctx.drawImage(grains[frame % 4], 0, 0, W, H);
+  ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+  const v = ctx.createRadialGradient(W / 2, H / 2, H * 0.35, W / 2, H / 2, H * 1.05);
+  v.addColorStop(0, 'rgba(10,6,3,0)'); v.addColorStop(1, 'rgba(10,6,3,0.82)');
+  ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
+}
+
+// ---------- tracé du ruban ----------
+// Chemin : suite de segments (droite, arc, Bézier), rééchantillonné à pas constant.
+function chemin(segments, pas = 6) {
+  const pts = [];
+  for (const s of segments) {
+    const N = 200;
+    for (let i = (pts.length ? 1 : 0); i <= N; i++) {
+      const u = i / N; let p;
+      if (s[0] === 'L') p = [lerp(s[1], s[3], u), lerp(s[2], s[4], u)];
+      else if (s[0] === 'A') { const a = lerp(s[4], s[5], u); p = [s[1] + Math.cos(a) * s[3], s[2] + Math.sin(a) * s[3]]; }
+      else { const [, x0, y0, x1, y1, x2, y2, x3, y3] = s; const v = 1 - u; p = [v * v * v * x0 + 3 * v * v * u * x1 + 3 * v * u * u * x2 + u * u * u * x3, v * v * v * y0 + 3 * v * v * u * y1 + 3 * v * u * u * y2 + u * u * u * y3]; }
+      pts.push(p);
+    }
+  }
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  const L = cum[cum.length - 1], out = []; let j = 0;
+  for (let d = 0; d <= L; d += pas) {
+    while (cum[j + 1] < d) j++;
+    const f = (d - cum[j]) / ((cum[j + 1] - cum[j]) || 1);
+    out.push([lerp(pts[j][0], pts[j + 1][0], f), lerp(pts[j][1], pts[j + 1][1], f)]);
+  }
+  return out;
+}
+
+// Normales et ondulation lente de l'ensemble du ruban.
+function ossature(pts, t, periode, amp) {
+  const n = pts.length, res = [];
+  for (let i = 0; i < n; i++) {
+    const a = pts[Math.max(0, i - 2)], b = pts[Math.min(n - 1, i + 2)];
+    let nx = -(b[1] - a[1]), ny = b[0] - a[0]; const l = Math.hypot(nx, ny) || 1; nx /= l; ny /= l;
+    const s = i / (n - 1);
+    const o = amp * Math.sin(2 * Math.PI * (s * 1.6 - 2 * t / periode)) * Math.sin(Math.PI * s);
+    res.push([pts[i][0] + nx * o, pts[i][1] + ny * o, nx, ny]);
+  }
+  return res;
+}
+
+// Progression de dessin : les bandes partent l'une après l'autre ; le bleu part de l'autre bout.
+function visiblesA(t, debut, fin, retard, duree, bleuEntree = 4.6, bleuSortie = 1.0) {
+  const v = [];
+  const ordre = [3, 0, 1, 2]; // rang de départ : vert, jaune, rouge ; le bleu part une fois la caméra reculée
+  for (let k = 0; k < 4; k++) {
+    const r = ordre[k] * retard;
+    const re = k === BLEU ? bleuEntree : r, rs = k === BLEU ? bleuSortie : r, dk = k === BLEU ? duree * 1.25 : duree;
+    const b = easeInOut(clamp((t - debut - re) / dk, 0, 1));
+    const a = easeInOut(clamp((t - fin - rs) / dk, 0, 1));
+    v.push(k === BLEU ? [1 - b, 1 - a] : [a, b]);
+  }
+  return v;
+}
+
+const tampon = document.createElement('canvas'); tampon.width = 480; tampon.height = 270;
+const tg = tampon.getContext('2d');
+
+// ---------- écrans ----------
+const ECRANS = {
+  debut: {
+    periode: 20,
+    chemin: chemin([['B', -320, 1240, 380, 1060, 760, 930, 1120, 760], ['B', 1120, 760, 1480, 590, 1580, 330, 2260, -260]]),
+    larg: 58, ecart: 10, amp: 16, focus: [1150, 640],
+    bleu: { type: 'virage', s0: 0.4, s1: 0.62, angle: -0.75 },
+  },
+  pause: {
+    periode: 24,
+    // droite montante, cercle parcouru sur 269 degrés, sortie vers le bas qui recoupe l'entrée
+    chemin: chemin([
+      ['L', -200, 1057, 1362, 713],
+      ['A', 1300, 430, 290, 77.6 * Math.PI / 180, -191.5 * Math.PI / 180],
+      ['L', 1016, 488, 1182, 1300],
+    ]),
+    larg: 54, ecart: 10, amp: 6, focus: [1200, 600], passages: [0.62, 1],
+  },
+  // Fin A : escalier rétro, virages à angle droit arrondis
+  finA: {
+    periode: 16,
+    chemin: chemin([
+      ['L', -300, 250, 900, 250],
+      ['A', 900, 470, 220, -Math.PI / 2, 0],
+      ['L', 1120, 470, 1120, 560],
+      ['A', 1340, 560, 220, Math.PI, Math.PI / 2],
+      ['L', 1340, 780, 1480, 780],
+      ['A', 1480, 1000, 220, -Math.PI / 2, 0],
+      ['L', 1700, 1000, 1700, 1400],
+    ]),
+    larg: 58, ecart: 10, amp: 4, focus: [1000, 620],
+  },
+  // Fin B : le ruban plonge dans les dunes ; le bleu en ressort et remonte au ciel
+  finB: {
+    periode: 16,
+    chemin: chemin([['B', 2300, -260, 1600, 60, 860, 140, 560, 1180]]),
+    larg: 58, ecart: 10, amp: 10, focus: [1000, 560], dunePremierPlan: true, impact: true,
+  },
+};
+
+function texte(ecran, t, compte) {
+  ctx.textBaseline = 'alphabetic';
+  if (ecran === 'debut') {
+    scrim(80, 150, 900, 470);
+    ctx.fillStyle = '#f3e9d6'; ctx.font = '120px Titre';
+    ctx.fillText('LE DIRECT', 120, 300); ctx.fillText('COMMENCE', 120, 420); ctx.fillText('BIENTÔT', 120, 540);
+    ctx.font = '700 34px Tech'; ctx.fillStyle = '#d8b98a'; ctx.fillText('DÉBUT DANS', 126, 615);
+    ctx.font = '800 64px Mono'; ctx.fillStyle = '#f3e9d6'; ctx.fillText(compte, 360, 622);
+  } else if (ecran === 'pause') {
+    scrim(80, 300, 760, 420);
+    ctx.fillStyle = '#f3e9d6'; ctx.font = '170px Titre'; ctx.fillText('PAUSE', 110, 520);
+    ctx.font = '700 34px Tech'; ctx.fillStyle = '#d8b98a'; ctx.fillText('RETOUR DANS', 118, 600);
+    ctx.font = '800 64px Mono'; ctx.fillStyle = '#f3e9d6'; ctx.fillText(compte, 380, 607);
+  } else if (ecran === 'finA') {
+    scrim(80, 520, 760, 340);
+    ctx.fillStyle = '#f3e9d6'; ctx.font = '130px Titre';
+    ctx.fillText('FIN DU', 120, 640); ctx.fillText('STREAM', 120, 770);
+    ctx.font = '700 36px Tech'; ctx.fillStyle = '#d8b98a'; ctx.fillText('MERCI D\u2019ÊTRE PASSÉS', 126, 845);
+  } else {
+    ctx.textAlign = 'right';
+    scrim(1100, 600, 760, 320);
+    ctx.fillStyle = '#f3e9d6'; ctx.font = '130px Titre';
+    ctx.fillText('FIN DU', 1800, 700); ctx.fillText('STREAM', 1800, 830);
+    ctx.font = '700 36px Tech'; ctx.fillStyle = '#d8b98a'; ctx.fillText('MERCI D\u2019ÊTRE PASSÉS', 1796, 905);
+    ctx.textAlign = 'left';
+  }
+}
+function scrim(x, y, w, h) {
+  const g = ctx.createRadialGradient(x + w / 2, y + h / 2, 0, x + w / 2, y + h / 2, Math.max(w, h) * 0.7);
+  g.addColorStop(0, 'rgba(14,9,5,0.55)'); g.addColorStop(1, 'rgba(14,9,5,0)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+}
+
+function scene(ecran, t, compte, frame, secousse) {
+  const E = ECRANS[ecran], T = E.periode, tl = ((t % T) + T) % T;
+  ctx.setTransform(K, 0, 0, K, 0, 0);
+  if (secousse) ctx.translate(secousse[0], secousse[1]);
+  // fond avec légère parallaxe
+  const z = 1.0 + 0.02 * Math.sin(2 * Math.PI * tl / T);
+  ctx.drawImage(fond, -96 * z, -54 * z, 2112 * z, 1188 * z);
+  brume(tl, T, 0.18);
+  sable(tl, T, 140, false);
+  grainEtVignette(frame);
+  // ruban : caméra collée à la tête du tracé, puis recul ; même chose pendant l'effacement
+  const debut = 0.3, fin = T - 4.2, duree = 2.6, retard = 0.32;
+  const vis = visiblesA(tl, debut, fin, retard, duree);
+  let n, bord, camera;
+  if (E.perspective) {
+    // ruban posé au sol, qui file vers le soleil à l'horizon ; caméra rasante qui se relève
+    const P = solPerspective(tl, T, fin);
+    n = P.n; bord = P.bord; camera = (g, ech, dx, dy) => { g.translate(dx, dy); g.scale(ech, ech); };
+    
+  } else {
+    const os = ossature(E.chemin, tl, T, E.amp);
+    n = os.length - 1;
+    const tete = os[Math.round(vis[1][1] * n)], queue = os[Math.round(vis[1][0] * n)];
+    const proche = tl < fin ? 1 - easeInOut(clamp((tl - debut - 1.0) / 3.2, 0, 1)) : easeInOut(clamp((tl - fin - 0.5) / 3.0, 0, 1));
+    const cible = tl < fin ? tete : queue;
+    const zr = lerp(1.06 + 0.035 * Math.sin(2 * Math.PI * tl / T), 1.95, proche);
+    const ancre = [lerp(E.focus[0], W * 0.6, proche), lerp(E.focus[1], H * 0.56, proche)];
+    const vise = [lerp(E.focus[0], cible[0], proche), lerp(E.focus[1], cible[1], proche)];
+    camera = (g, ech, dx, dy) => { g.translate(ancre[0] * ech + dx, ancre[1] * ech + dy); g.scale(zr * ech, zr * ech); g.translate(-vise[0], -vise[1]); };
+    bord = (i, d) => { const p = os[i]; return [p[0] + p[2] * d, p[1] + p[3] * d]; };
+  }
+  const lanes = construireVoies(n, bord, E.larg, E.ecart, E.bleu);
+  // ombre portée (rubans plans seulement), dessinée opaque puis atténuée d'un bloc
+  if (!E.perspective) {
+    tg.setTransform(1, 0, 0, 1, 0, 0); tg.clearRect(0, 0, 480, 270);
+    camera(tg, 0.25, 7, 10);
+    dessinerRubanSur(tg, lanes, E.larg, E.ecart, vis, 'ombre', E.passages);
+    ctx.save(); ctx.globalAlpha = 0.5; ctx.filter = 'blur(3px)';
+    ctx.drawImage(tampon, 0, 0, W, H); ctx.filter = 'none'; ctx.restore();
+  }
+  ctx.save(); camera(ctx, 1, 0, 0);
+  dessinerRubanSur(ctx, lanes, E.larg, E.ecart, vis, null, E.passages);
+  ctx.restore();
+  if (E.perspective) {
+    const touche = Math.max(...vis.map((v, k) => k === BLEU ? (v[1] > v[0] ? 1 - v[0] : 0) : (v[1] > v[0] ? v[1] : 0)));
+    const eclat = Math.pow(clamp(touche, 0, 1), 6) * (0.75 + 0.25 * Math.sin(tl * 5));
+    const sg = ctx.createRadialGradient(1380, 600, 0, 1380, 600, 360);
+    sg.addColorStop(0, `rgba(255,235,190,${0.85 * eclat})`); sg.addColorStop(0.15, `rgba(255,190,110,${0.4 * eclat})`); sg.addColorStop(1, 'rgba(255,160,80,0)');
+    ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = sg; ctx.fillRect(0, 0, W, H); ctx.restore();
+  }
+  if (E.dunePremierPlan) {
+    ctx.fillStyle = '#0b0704'; ctx.beginPath(); ctx.moveTo(0, H);
+    for (let x = 0; x <= W; x += 16) ctx.lineTo(x, duneY(x));
+    ctx.lineTo(W, H); ctx.fill();
+  }
+  if (E.impact) {
+    // pour chaque bande : point où elle entre dans le sable, et âge de l'impact
+    lanes.forEach((lane, k) => {
+      const n2 = lane.c.length - 1;
+      let j = lane.c.findIndex((p) => p[1] > duneY(p[0]));
+      if (j < 0) return;
+      // les bandes s'enfoncent à cet endroit ; le bleu, tracé à rebours, en ressort
+      const seuil = k === BLEU ? 1 - j / n2 : j / n2;
+      const prog = (u) => { const v = visiblesA(u, debut, fin, retard, duree); return k === BLEU ? 1 - v[k][0] : v[k][1]; };
+      if (prog(tl) < seuil) return;
+      const t0 = instantDe(prog, seuil, tl);
+      gerbe(lane.c[j][0], duneY(lane.c[j][0]), tl - t0, k + 1, k === BLEU ? 1.3 : 1.0);
+    });
+  }
+  // sable au premier plan et voile de poussière sur le ruban
+  sable(tl, T, 60, true);
+  brume(tl * 1.5, T, 0.07);
+  texte(ecran, tl, compte);
+  ctx.setTransform(K, 0, 0, K, 0, 0);
+}
+
+// Chaque bande est un seul polygone par passage ; un ruban qui se croise est dessiné en deux passages,
+// le second par-dessus le premier. Les fractions visibles sont propres à chaque bande.
+function duneY(x) { return 985 + Math.sin(x * 0.0042 + 1.3) * 34 + Math.sin(x * 0.011) * 10; }
+// Instant où la progression d'une bande atteint la fraction s (recherche à rebours, pas de 1/60 s).
+function instantDe(fn, s, t) { for (let u = t; u >= 0; u -= 1 / 60) if (fn(u) < s) return u + 1 / 60; return 0; }
+function gerbe(x, y, age, graine, force) {
+  if (age < 0 || age > 1.8) return;
+  const vie = age / 1.8;
+  const nuage = ctx.createRadialGradient(x, y - 60 * vie, 0, x, y - 60 * vie, 160 + 340 * vie);
+  nuage.addColorStop(0, `rgba(205,155,98,${0.7 * (1 - vie) * force})`); nuage.addColorStop(1, 'rgba(200,150,95,0)');
+  ctx.fillStyle = nuage; ctx.fillRect(x - 560, y - 620, 1120, 1120);
+  for (let i = 0; i < 180; i++) {
+    const sd = graine * 1000 + i;
+    const ang = -Math.PI / 2 + (rnd(sd) - 0.5) * 2.6, v = (350 + rnd(sd + 1) * 1300) * force;
+    const px = x + Math.cos(ang) * v * age, py = y + Math.sin(ang) * v * age + 900 * age * age;
+    ctx.globalAlpha = clamp(1 - vie * 1.2, 0, 1) * (0.5 + rnd(sd + 2) * 0.5);
+    ctx.fillStyle = rnd(sd + 3) > 0.5 ? '#e9c690' : '#b98852';
+    const r = 2 + rnd(sd + 4) * 6; ctx.fillRect(px - r / 2, py - r / 2, r, r);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function dessinerRubanSur(g, lanes, larg, ecart, visibles, mode, passages = [1]) {
+  const nMain = lanes[1].c.length - 1;
+  const bande = (lane, ia, ib, f) => {
+    g.beginPath();
+    for (let i = ia; i <= ib; i++) { const c = lane.c[i], q = lane.nrm[i], o = lane.half[i] * f; g.lineTo(c[0] - q[0] * o, c[1] - q[1] * o); }
+    for (let i = ib; i >= ia; i--) { const c = lane.c[i], q = lane.nrm[i], o = lane.half[i] * f; g.lineTo(c[0] + q[0] * o, c[1] + q[1] * o); }
+    g.closePath();
+  };
+  const fond = 1 + 1.2 * ecart / larg;
+  let p0 = 0;
+  for (const p1 of passages) {
+    const plages = lanes.map((lane, k) => {
+      const n = lane.c.length - 1;
+      const j0 = Math.min(n, Math.round(p0 * nMain)), j1 = Math.min(n, Math.round(p1 * nMain));
+      const ia = Math.max(j0 - (p0 > 0 ? 1 : 0), Math.ceil(visibles[k][0] * n)), ib = Math.min(p1 >= 1 ? n : j1, Math.floor(visibles[k][1] * n));
+      return ib - ia < 1 ? null : [ia, ib];
+    });
+    if (!mode) plages.forEach((r, k) => { if (r) { bande(lanes[k], r[0], r[1], fond); g.fillStyle = '#0d0703'; g.fill(); } });
+    plages.forEach((r, k) => {
+      if (!r) return;
+      bande(lanes[k], r[0], r[1], 1);
+      g.fillStyle = mode === 'ombre' ? '#060302' : BANDES[k];
+      g.fill();
+    });
+    p0 = p1;
+  }
+}
+
+// Ruban au sol en perspective (écran de fin). Unités au sol ; point de fuite au soleil.
+function solPerspective(tl, T, fin) {
+  const VX = 1380, VY = 600, F = 900;
+  const hc = lerp(0.5, 1.45, easeInOut(clamp((tl - 0.6) / 6, 0, 1))) + 0.02 * Math.sin(tl * 1.3);
+  const N = 360, pts = [];
+  for (let i = 0; i <= N; i++) {
+    const u = i / N, Z = 3 * Math.pow(120 / 3, u);
+    const X = -12 * Math.exp(-Z / 6) * (1 + 0.04 * Math.sin(tl * 0.8));
+    pts.push([X, Z]);
+  }
+  const nor = pts.map((p, i) => {
+    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(N, i + 1)];
+    let dx = b[0] - a[0], dz = b[1] - a[1]; const l = Math.hypot(dx, dz) || 1; return [dz / l, -dx / l];
+  });
+  const ech = 0.03; // px logiques vers unités au sol pour les largeurs
+  const bord = (i, d) => {
+    const X = pts[i][0] + nor[i][0] * d * ech, Z = Math.max(0.2, pts[i][1] + nor[i][1] * d * ech);
+    return [VX + X * F / Z, VY + hc * F / Z];
+  };
+  return { n: N, bord };
+}
+
+
+// Construit les quatre bandes à partir de la fonction de bord commune, puis détache le bleu.
+function construireVoies(n, bord, larg, ecart, bleu) {
+  const voie = (k) => (k - 1.5) * (larg + ecart) - (k === BLEU && bleu && bleu.type === 'ecart' ? bleu.ecart : 0), h = larg / 2;
+  const lanes = [];
+  for (let k = 0; k < 4; k++) {
+    const c = [], nrm = [], half = [];
+    for (let i = 0; i <= n; i++) {
+      const L = bord(i, voie(k) - h), R = bord(i, voie(k) + h);
+      const dx = R[0] - L[0], dy = R[1] - L[1], l = Math.hypot(dx, dy) || 1;
+      c.push([(L[0] + R[0]) / 2, (L[1] + R[1]) / 2]); nrm.push([dx / l, dy / l]); half.push(l / 2);
+    }
+    lanes.push({ c, nrm, half });
+  }
+  if (bleu && bleu.type !== 'ecart') lanes[BLEU] = detacher(lanes[BLEU], n, bleu);
+  return lanes;
+}
+function normalesDe(c, sens) {
+  const n = c.length - 1;
+  return c.map((p, i) => {
+    const a = c[Math.max(0, i - 1)], b = c[Math.min(n, i + 1)];
+    const tx = b[0] - a[0], ty = b[1] - a[1], l = Math.hypot(tx, ty) || 1;
+    return [-ty / l * sens, tx / l * sens];
+  });
+}
+function reechantillonner(pts, m) {
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  const L = cum[cum.length - 1], out = []; let j = 0;
+  for (let q = 0; q <= m; q++) {
+    const d = L * q / m;
+    while (j < pts.length - 2 && cum[j + 1] < d) j++;
+    const f = (d - cum[j]) / ((cum[j + 1] - cum[j]) || 1);
+    out.push([lerp(pts[j][0], pts[j + 1][0], f), lerp(pts[j][1], pts[j + 1][1], f)]);
+  }
+  return out;
+}
+function detacher(lane, n, B) {
+  const i0 = Math.round(B.s0 * n);
+  const c0 = lane.c[i0];
+  // sens de la normale par rapport à la tangente, gardé tout du long
+  const t0 = [lane.c[i0 + 1][0] - lane.c[i0 - 1][0], lane.c[i0 + 1][1] - lane.c[i0 - 1][1]];
+  const sens = Math.sign(-t0[1] * lane.nrm[i0][0] + t0[0] * lane.nrm[i0][1]) || 1;
+  let c = lane.c.slice(0, i0 + 1), half = lane.half.slice(0, i0 + 1);
+  if (B.type === 'virage') {
+    // le bleu tourne plus que les autres et s'en écarte
+    const i1 = Math.round(B.s1 * n);
+    let p = c0.slice();
+    for (let i = i0 + 1; i <= n; i++) {
+      const a = lane.c[i - 1], b = lane.c[i];
+      const th = Math.atan2(b[1] - a[1], b[0] - a[0]) + B.angle * smooth(clamp((i - i0) / (i1 - i0), 0, 1));
+      const st = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      p = [p[0] + Math.cos(th) * st, p[1] + Math.sin(th) * st];
+      c.push(p); half.push(lane.half[i]);
+    }
+  } else if (B.type === 'spirale') {
+    // le bleu quitte le cercle vers l'intérieur et s'enroule jusqu'au centre
+    const [cx, cy] = B.centre;
+    const r0 = Math.hypot(c0[0] - cx, c0[1] - cy), a0 = Math.atan2(c0[1] - cy, c0[0] - cx);
+    const pts = [];
+    for (let q = 0; q <= 600; q++) {
+      const u = q / 600, a = a0 - u * B.tours * 2 * Math.PI;
+      const r = lerp(r0, B.r1, Math.pow(u, 0.9));
+      pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
+    }
+    let L = 0; for (let q = 1; q < pts.length; q++) L += Math.hypot(pts[q][0] - pts[q - 1][0], pts[q][1] - pts[q - 1][1]);
+    const pas = Math.hypot(lane.c[i0][0] - lane.c[i0 - 1][0], lane.c[i0][1] - lane.c[i0 - 1][1]) || 6;
+    const m = Math.max(2, Math.round(L / pas));
+    const rs = reechantillonner(pts, m);
+    for (let q = 1; q <= m; q++) { c.push(rs[q]); half.push(lane.half[i0]); }
+  } else if (B.type === 'ciel') {
+    // le bleu quitte la piste et monte dans le ciel en grand arc
+    const i1 = Math.round(B.s1 * n);
+    const P1 = c0, P2 = B.sommet, P3 = B.arrivee;
+    const ax = P1[0], ay = P1[1], bx = P2[0], by = P2[1], qx = P3[0], qy = P3[1];
+    const d = 2 * (ax * (by - qy) + bx * (qy - ay) + qx * (ay - by));
+    const ux = ((ax * ax + ay * ay) * (by - qy) + (bx * bx + by * by) * (qy - ay) + (qx * qx + qy * qy) * (ay - by)) / d;
+    const uy = ((ax * ax + ay * ay) * (qx - bx) + (bx * bx + by * by) * (ax - qx) + (qx * qx + qy * qy) * (bx - ax)) / d;
+    const R = Math.hypot(ax - ux, ay - uy);
+    let a1 = Math.atan2(ay - uy, ax - ux), a2 = Math.atan2(by - uy, bx - ux), a3 = Math.atan2(qy - uy, qx - ux);
+    // sens de parcours qui passe par le sommet
+    const norm = (x) => ((x % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+    let sweep = norm(a3 - a1); if (norm(a2 - a1) > sweep) sweep = sweep - 2 * Math.PI;
+    const m = n - i0, arc = [];
+    for (let q = 0; q <= m; q++) { const a = a1 + sweep * q / m; arc.push([ux + Math.cos(a) * R, uy + Math.sin(a) * R]); }
+    for (let i = i0 + 1; i <= n; i++) {
+      const w = smooth(clamp((i - i0) / (i1 - i0), 0, 1));
+      const sp = lane.c[i], ar = arc[i - i0];
+      c.push([lerp(sp[0], ar[0], w), lerp(sp[1], ar[1], w)]);
+      half.push(lerp(lane.half[i], B.demi, w));
+    }
+  }
+  return { c, nrm: normalesDe(c, sens), half };
+}
+
+// ---------- transition : 1,2 s, coupe à 0,57 s ----------
+// Quatre bandes géantes frappent l'écran en diagonale ; le bleu arrive à contre-sens.
+const ANGLE = -14 * Math.PI / 180;
+function transition(p, frame) {
+  // p en secondes depuis le début de la transition
+  ctx.setTransform(K, 0, 0, K, 0, 0);
+  const ep = 400, long = 3400;
+  const impact = 0.43;
+  // secousse après l'impact
+  let sx = 0, sy = 0;
+  if (p > impact) { const d = p - impact, a = 26 * Math.exp(-d * 7); sx = a * Math.sin(d * 90); sy = a * 0.6 * Math.cos(d * 73); }
+  ctx.save();
+  ctx.translate(W / 2 + sx, H / 2 + sy); ctx.rotate(ANGLE);
+  const ordre = [1, 0, 2, 3]; // retards : vert, bleu, jaune, rouge
+  for (let k = 0; k < 4; k++) {
+    const r = ordre[k] * 0.035;
+    const sens = k === BLEU ? -1 : 1;
+    // entrée en accélération, sortie en accélération dans la même direction
+    const ein = easeIn(clamp((p - r) / (impact - 0.03 * 3), 0, 1));
+    const eout = easeIn(clamp((p - 0.68 - r) / 0.44, 0, 1));
+    const x = sens * (lerp(-long - 900, -long / 2, ein) + eout * (long + 1400));
+    const y = (k - 1.5) * ep;
+    // traînées de vitesse derrière le bord d'attaque
+    if (ein > 0 && ein < 1) {
+      for (let g = 1; g <= 3; g++) {
+        ctx.globalAlpha = 0.18 / g; ctx.fillStyle = BANDES[k];
+        ctx.fillRect(sens > 0 ? x - g * 120 : x - long + g * 120, y - ep / 2, long, ep);
+      }
+      ctx.globalAlpha = 1;
+    }
+    const x0 = sens > 0 ? x : x - long;
+    ctx.fillStyle = '#140d08'; ctx.fillRect(x0, y - ep / 2 - 6, long, ep + 12);
+    ctx.fillStyle = BANDES[k]; ctx.fillRect(x0, y - ep / 2 + 6, long, ep - 12);
+    // gerbe de sable au bord d'attaque
+    const bord = sens > 0 ? x + long : x - long;
+    const vie = clamp((p - r) / 1.0, 0, 1);
+    if (vie > 0) for (let i = 0; i < 70; i++) {
+      const s = k * 1000 + i;
+      const dx = -sens * rnd(s) * 260 * (0.3 + vie), dy = (rnd(s + 1) - 0.5) * ep * 1.1;
+      ctx.globalAlpha = 0.35 * (1 - vie) + 0.1; ctx.fillStyle = rnd(s + 2) > 0.5 ? '#ecd09a' : '#c9995e';
+      ctx.fillRect(bord + dx, y + dy, 6 + rnd(s + 3) * 30, 2.5);
+    }
+    ctx.globalAlpha = 1;
+  }
+  ctx.restore();
+  // éclair bref et nuage de poussière à l'impact
+  if (p > impact) {
+    const d = p - impact;
+    ctx.globalAlpha = 0.75 * Math.exp(-d * 28); ctx.fillStyle = '#fff3dc'; ctx.fillRect(0, 0, W, H);
+    ctx.globalAlpha = 0.24 * Math.exp(-d * 4) * clamp(d * 20, 0, 1);
+    ctx.drawImage(brume1, -d * 400, 0, W * 1.3, H); ctx.drawImage(brume2, -200 + d * 300, 0, W * 1.3, H);
+    ctx.globalAlpha = 1;
+  }
+}
+
+// ---------- film d'aperçu ----------
+const PLAN = [
+  ['debut', 20], ['T', 1.2], ['pause', 24], ['T', 1.2], ['finA', 16], ['T', 1.2], ['ralenti', 3.6],
+];
+const DUREE = PLAN.reduce((s, x) => s + x[1], 0);
+function mmss(s) { s = Math.max(0, Math.ceil(s)); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); }
+const TRANS = { 1: [['debut', 20], ['pause', 0]], 3: [['pause', 24], ['finA', 0]], 5: [['finA', 16], ['debut', 0]], 6: [['debut', 12], ['pause', 0]] };
+function compteDe(ecran, t) { return ecran === 'debut' ? mmss(20 - t) : ecran === 'pause' ? mmss(300 - t) : ''; }
+window.film = function (t, frame) {
+  let t0 = 0, i = 0;
+  while (i < PLAN.length - 1 && t >= t0 + PLAN[i][1]) { t0 += PLAN[i][1]; i++; }
+  const [nom] = PLAN[i]; const u = t - t0;
+  if (nom === 'T' || nom === 'ralenti') {
+    const p = Math.min(nom === 'ralenti' ? u / 3 : u, 1.2);
+    const [[ea, ta], [eb, tb]] = TRANS[i];
+    const ec = p < 0.57 ? ea : eb, tt = p < 0.57 ? ta + p : tb + (p - 0.57);
+    scene(ec, tt, compteDe(ec, tt), frame);
+    transition(p, frame);
+    if (nom === 'ralenti') {
+      ctx.setTransform(K, 0, 0, K, 0, 0); ctx.font = '700 30px Tech'; ctx.fillStyle = 'rgba(255,240,215,0.85)';
+      ctx.fillText('TRANSITION AU RALENTI x3', 60, H - 50);
+    }
+  } else scene(nom, u, compteDe(nom, u), frame);
+};
+window.DUREE = DUREE;
+</script>
+</body>
+</html>
