@@ -43,6 +43,51 @@ async function lire(page: Page, entree: Entree) {
   }, o);
 }
 
+// Compte de pixels dont la couleur est (presque) exactement celle d'une des quatre bandes : cyan, vert, jaune, rouge.
+const COULEURS: [number, number, number][] = [[0, 200, 255], [24, 255, 74], [255, 230, 0], [255, 31, 58]];
+
+async function comptesCouleurs(page: Page, entree: Entree) {
+  const o = { largeur: 480, hauteur: 270, ...entree };
+  return page.evaluate(([o, cols]) => {
+    const f = (window as any).faisceau;
+    f.dessiner(o);
+    const c = document.getElementById('c') as HTMLCanvasElement;
+    const gl = c.getContext('webgl2') as WebGL2RenderingContext;
+    const buf = new Uint8Array(c.width * c.height * 4);
+    gl.readPixels(0, 0, c.width, c.height, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+    const n = (cols as number[][]).map(() => 0);
+    for (let i = 0; i < buf.length; i += 4) {
+      (cols as number[][]).forEach((k, j) => {
+        if (Math.abs(buf[i] - k[0]) <= 1 && Math.abs(buf[i + 1] - k[1]) <= 1 && Math.abs(buf[i + 2] - k[2]) <= 1) n[j]++;
+      });
+    }
+    return { total: c.width * c.height, n };
+  }, [o, COULEURS] as const);
+}
+
+// Image du shader (WebGL) et de la référence (canvas 2D, textes supprimés) réduites à 320x180 : écart moyen par canal.
+async function ouvrirReference(page: Page): Promise<Page> {
+  const r = await page.context().newPage();
+  await r.setViewportSize({ width: 1280, height: 720 });
+  await r.goto(pathToFileURL(join(racine, 'tools/shaders/faisceau/reference/reference.html')).href);
+  // Les textes de la page de référence ne servent qu'à l'aperçu : dans StreamLight ce sont des calques.
+  await r.evaluate(() => { (window as any).texte = () => {}; });
+  return r;
+}
+
+// Réduction d'un canevas à 320x180 (exécutée dans la page : le texte est évalué là-bas).
+const PETIT = `(src) => {
+  const s = document.createElement('canvas'); s.width = 320; s.height = 180;
+  const g = s.getContext('2d'); g.drawImage(src, 0, 0, 320, 180);
+  return Array.from(g.getImageData(0, 0, 320, 180).data);
+}`;
+
+function ecart(a: number[], b: number[]): number {
+  let somme = 0;
+  for (let i = 0; i < a.length; i += 4) somme += Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]);
+  return somme / (a.length / 4 * 3);
+}
+
 test.describe('corps commun du thème Faisceau', () => {
   for (const [nom, mode] of [['démarrage', 0], ['pause', 1], ['fin', 2]] as const) {
     test(`écran ${nom} : image opaque, non vide, avec du ruban`, async ({ page }) => {
@@ -55,45 +100,135 @@ test.describe('corps commun du thème Faisceau', () => {
     });
   }
 
-  test('le ruban entre et sort : hors de la boucle visible, il ne reste que le décor', async ({ page }) => {
+  test('le ruban se dessine après le départ du cycle : au tout début, il ne reste que le décor', async ({ page }) => {
     await ouvrir(page);
-    // Phase 0 : la tête n'est pas encore entrée (démarrage, fin) ; la pause garde son ruban qui circule.
-    for (const mode of [0, 2]) {
+    for (const mode of [0, 1, 2]) {
       const r = await lire(page, { mode, phase: 0 });
-      // Restent seulement le soulignement et la pastille de quatre couleurs, bien moins que le ruban.
-      expect(r.satures, `mode ${mode} à la phase 0`).toBeLessThan(r.total * 0.02);
+      expect(r.satures, `mode ${mode} à la phase 0`).toBeLessThan(r.total * 0.002);
     }
   });
 
-  test('déterminisme et boucles sans raccord : 24 s, 30 s et 15 s', async ({ page }) => {
+  test('chaque bande se dessine seule : vert, jaune, rouge, puis le cyan en dernier (démarrage)', async ({ page }) => {
     await ouvrir(page);
-    for (const [mode, periode] of [[0, 24], [1, 30], [2, 15]] as const) {
+    // Instants : le vert part à 0,3 s, le jaune 0,32 s après, le rouge 0,64 s après ; le cyan à 4,9 s.
+    const a = await comptesCouleurs(page, { mode: 0, phase: 0.8 });
+    expect(a.n[1], 'le vert est déjà tracé').toBeGreaterThan(30);
+    expect(a.n[3], 'le rouge n\'a pas encore démarré').toBe(0);
+    expect(a.n[0], 'pas de cyan avant 4,9 s').toBe(0);
+    const b = await comptesCouleurs(page, { mode: 0, phase: 3.5 });
+    for (const j of [1, 2, 3]) expect(b.n[j], `bande ${j} tracée à 3,5 s`).toBeGreaterThan(200);
+    expect(b.n[0], 'toujours pas de cyan à 3,5 s').toBe(0);
+    const c = await comptesCouleurs(page, { mode: 0, phase: 7 });
+    expect(c.n[0], 'le cyan se dessine depuis l\'autre extrémité').toBeGreaterThan(200);
+    const d = await comptesCouleurs(page, { mode: 0, phase: 10 });
+    expect(d.n[0], 'le cyan est entièrement tracé à 10 s').toBeGreaterThan(c.n[0]);
+  });
+
+  test('couleurs strictes des quatre bandes : cyan, vert, jaune, rouge exacts, sans néon', async ({ page }) => {
+    await ouvrir(page);
+    // Volet juste avant la coupe : les quatre bandes géantes sont pleines, sans éclair ni brume.
+    const v = await comptesCouleurs(page, { mode: 3, progress: 0.4 / 1.2 });
+    for (let j = 0; j < 4; j++) expect(v.n[j], `couleur ${j} exacte dans le volet`).toBeGreaterThan(v.total * 0.03);
+    // Pause : les quatre bandes sont visibles et gardent leur couleur exacte hors brume.
+    const p = await comptesCouleurs(page, { mode: 1, phase: 12 });
+    for (let j = 0; j < 4; j++) expect(p.n[j], `couleur ${j} exacte dans la pause`).toBeGreaterThan(p.total * 0.002);
+  });
+
+  test('déterminisme et boucles sans raccord : 20 s, 24 s et 16 s', async ({ page }) => {
+    await ouvrir(page);
+    for (const [mode, periode] of [[0, 20], [1, 24], [2, 16]] as const) {
       const a = await lire(page, { mode, phase: 7.3 });
       const b = await lire(page, { mode, phase: 7.3 });
       const c = await lire(page, { mode, phase: 7.3 + periode });
+      const d = await lire(page, { mode, phase: 7.3 + 240 });
       expect(b.empreinte, 'deux dessins identiques').toBe(a.empreinte);
       // Un tour de période plus tard : même image (aux arrondis flottants près, hors raccord visible).
-      expect(Math.abs(c.moyenne - a.moyenne), `période de ${periode} s`).toBeLessThan(0.05);
-      expect(Math.abs(c.satures - a.satures)).toBeLessThan(a.total * 0.001);
+      expect(Math.abs(c.moyenne - a.moyenne), `période de ${periode} s`).toBeLessThan(0.1);
+      expect(Math.abs(c.satures - a.satures)).toBeLessThan(a.total * 0.002);
+      expect(Math.abs(d.moyenne - a.moyenne), 'boucle de la phase (240 s)').toBeLessThan(0.1);
       const e = await lire(page, { mode, phase: 8.1 });
       expect(e.empreinte, 'le temps fait bouger l\'image').not.toBe(a.empreinte);
     }
   });
 
-  test('le resserrement réduit le ruban et le balayage dessine un mur de bandes', async ({ page }) => {
+  test('raccord de boucle : le ruban est absent au point de bouclage (fin de cycle et début de cycle)', async ({ page }) => {
     await ouvrir(page);
-    const normal = await lire(page, { mode: 0, phase: 11, tighten: 0 });
-    const serre = await lire(page, { mode: 0, phase: 11, tighten: 1 });
-    expect(serre.satures).toBeLessThan(normal.satures * 0.8);
-    expect(serre.satures).toBeGreaterThan(normal.satures * 0.3);
-    const sans = await lire(page, { mode: 0, phase: 0, sweep: -1 });
-    const balaye = await lire(page, { mode: 0, phase: 0, sweep: 0.5 });
-    expect(balaye.satures).toBeGreaterThan(sans.satures + balaye.total * 0.05);
-    const fini = await lire(page, { mode: 0, phase: 0, sweep: 1 });
-    expect(fini.satures, 'le balayage a quitté l\'écran').toBeLessThanOrEqual(sans.satures + balaye.total * 0.001);
-    const debut = await lire(page, { mode: 0, phase: 0, sweep: 0 });
-    expect(debut.satures, 'pas de mur avant le départ').toBeLessThanOrEqual(sans.satures + balaye.total * 0.001);
+    for (const [mode, periode] of [[0, 20], [1, 24], [2, 16]] as const) {
+      const fin = await lire(page, { mode, phase: periode - 0.02 });
+      const debut = await lire(page, { mode, phase: 0.02 });
+      expect(fin.satures, `fin de cycle, mode ${mode}`).toBeLessThan(fin.total * 0.002);
+      expect(debut.satures, `début de cycle, mode ${mode}`).toBeLessThan(debut.total * 0.002);
+      expect(Math.abs(fin.moyenne - debut.moyenne)).toBeLessThan(1.5);
+    }
   });
+
+  test('le compte à rebours : tighten intensifie le vent et pousse la caméra, sweep passe une seule fois', async ({ page }) => {
+    await ouvrir(page);
+    const normal = await lire(page, { mode: 0, phase: 9, tighten: 0 });
+    const serre = await lire(page, { mode: 0, phase: 9, tighten: 1 });
+    expect(serre.empreinte).not.toBe(normal.empreinte);
+    expect(serre.moyenne, 'plus de grains de sable').toBeGreaterThan(normal.moyenne);
+    expect(serre.satures, 'la caméra pousse de 6 % vers le ruban').toBeGreaterThan(normal.satures * 1.03);
+    const demi = await lire(page, { mode: 0, phase: 9, tighten: 0.5 });
+    expect(demi.satures).toBeGreaterThan(normal.satures);
+    expect(demi.satures).toBeLessThan(serre.satures);
+    const sans = await lire(page, { mode: 0, phase: 0, sweep: -1 });
+    const balaye = await lire(page, { mode: 0, phase: 0, sweep: 0.4 });
+    expect(balaye.satures, 'les bandes géantes recouvrent l\'écran').toBeGreaterThan(sans.satures + balaye.total * 0.3);
+    const fini = await lire(page, { mode: 0, phase: 0, sweep: 1 });
+    expect(fini.satures, 'le passage a quitté l\'écran').toBeLessThanOrEqual(sans.satures + balaye.total * 0.001);
+  });
+
+  test('le corps reste bon marché : aucune boucle de plus de 8 tours', async () => {
+    const corps = readFileSync(join(racine, 'shaders/faisceau/corps.hlsli'), 'ascii');
+    const boucles = [...corps.matchAll(/for \(int \w+ = (-?\d+); \w+ < (\d+);/g)];
+    expect(boucles.length).toBeGreaterThan(3);
+    for (const b of boucles) expect(Number(b[2]) - Number(b[1]), b[0]).toBeLessThanOrEqual(8);
+  });
+});
+
+test.describe('ressemblance avec la référence validée (images réduites à 320x180)', () => {
+  test.setTimeout(180_000);
+  const ECRANS = [
+    ['debut', 0, [2, 9, 18]], ['pause', 1, [4, 12, 22]], ['finA', 2, [3, 10, 15]],
+  ] as const;
+  for (const [nom, mode, temps] of ECRANS) {
+    for (const t of temps) {
+      test(`écran ${nom} à ${t} s`, async ({ page }) => {
+        await ouvrir(page, 1280, 720);
+        const ref = await ouvrirReference(page);
+        const a = await ref.evaluate(([e, t, f, src]) => {
+          (window as any).scene(e, t, '', f);
+          return eval(src)(document.getElementById('c'));
+        }, [nom, t, Math.round(t * 30), PETIT] as const);
+        const b = await page.evaluate(([o, src]) => {
+          (window as any).faisceau.dessiner(o);
+          return eval(src)(document.getElementById('c'));
+        }, [{ mode, phase: t, largeur: 1280, hauteur: 720 }, PETIT] as const);
+        expect(ecart(a as number[], b as number[]), `écart moyen par canal, ${nom} à ${t} s`).toBeLessThan(6);
+      });
+    }
+  }
+  for (const t of [0.3, 0.57, 0.9]) {
+    test(`transition à ${t} s (bandes géantes sur fond gris)`, async ({ page }) => {
+      await ouvrir(page, 1280, 720);
+      const ref = await ouvrirReference(page);
+      const a = await ref.evaluate(([t, src]) => {
+        const c = document.getElementById('c') as HTMLCanvasElement; const g = c.getContext('2d')!;
+        g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#403830'; g.fillRect(0, 0, c.width, c.height);
+        (window as any).transition(t, 0);
+        return eval(src)(c);
+      }, [t, PETIT] as const);
+      const b = await page.evaluate(([t, src]) => {
+        const out = document.getElementById('out') as HTMLCanvasElement; const g = out.getContext('2d')!;
+        out.width = 1280; out.height = 720; g.fillStyle = '#403830'; g.fillRect(0, 0, 1280, 720);
+        (window as any).faisceau.dessiner({ mode: 3, progress: t / 1.2, largeur: 1280, hauteur: 720 });
+        g.drawImage(document.getElementById('c') as HTMLCanvasElement, 0, 0);
+        return eval(src)(out);
+      }, [t, PETIT] as const);
+      expect(ecart(a as number[], b as number[]), `écart moyen par canal, transition à ${t} s`).toBeLessThan(4);
+    });
+  }
 });
 
 test.describe('volet de transition Faisceau', () => {
@@ -109,19 +244,21 @@ test.describe('volet de transition Faisceau', () => {
     });
   }
 
-  test('transparent au départ et à la fin, partiel entre les deux', async ({ page }) => {
+  test('transparent hors des bandes, partiel au début et à la fin, hors volet transparent', async ({ page }) => {
     await ouvrir(page);
-    const zero = await lire(page, { mode: 3, progress: 0 });
-    expect(zero.transparents).toBe(zero.total);
-    const fin = await lire(page, { mode: 3, progress: 0.9999 });
-    expect(fin.transparents).toBeGreaterThan(fin.total * 0.99);
     const hors = await lire(page, { mode: 3, progress: -1 });
     expect(hors.transparents).toBe(hors.total);
-    for (const ms of [250, 800]) {
+    // Le volet entre et sort : bandes partielles, le reste de l'image transparent.
+    for (const ms of [100, 250, 1000, 1100]) {
       const r = await lire(page, { mode: 3, progress: ms / 1200 });
-      expect(r.opaque, `à ${ms} ms l'image n'est ni vide ni totalement couverte`).toBeGreaterThan(r.total * 0.05);
-      expect(r.opaque).toBeLessThan(r.total * 0.98);
+      expect(r.opaque, `à ${ms} ms l'image est en partie couverte`).toBeGreaterThan(r.total * 0.02);
+      expect(r.opaque, `à ${ms} ms l'image n'est pas totalement couverte`).toBeLessThan(r.total * 0.98);
+      // Avant l'impact (430 ms) tout ce qui n'est pas une bande est transparent ; ensuite un voile de poussière s'y ajoute.
+      if (ms < 430) expect(r.transparents, `à ${ms} ms une partie de l'image reste transparente`).toBeGreaterThan(r.total * 0.02);
     }
+    // Fin : les bandes sont sorties, il ne reste qu'un voile de poussière presque invisible.
+    const fin = await lire(page, { mode: 3, progress: 0.9999 });
+    expect(fin.opaque).toBe(0);
   });
 });
 

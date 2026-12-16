@@ -137,7 +137,8 @@ unsafe_files=$(grep -rl 'unsafe' crates/engine/src crates/app/src 2>/dev/null | 
 
 # Thème et transition Faisceau (shader) : fichiers livrés, et ressources de l'installateur qui les embarquent
 for f in shaders/faisceau/faisceau.effect shaders/faisceau/corps.hlsli themes/faisceau/theme.json themes/faisceau/starting.jpg \
-  themes/faisceau/pause.jpg themes/faisceau/ending.jpg transitions/faisceau/transition.json transitions/faisceau/poster.png; do
+  themes/faisceau/pause.jpg themes/faisceau/ending.jpg transitions/faisceau/transition.json transitions/faisceau/poster.png \
+  tools/shaders/faisceau/reference/reference.html tools/shaders/faisceau/reference/capturer.mjs tools/shaders/comparaison.mjs; do
   [ -f "$f" ] || fail "fichier du thème Faisceau manquant: $f"
 done
 for r in '"../shaders": "shaders"' '"../themes/faisceau": "themes/faisceau"' '"../transitions/faisceau": "transitions/faisceau"'; do

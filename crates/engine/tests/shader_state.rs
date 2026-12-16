@@ -17,14 +17,14 @@ fn sans_compte_a_rebours_le_temps_seul_avance() {
 }
 
 #[test]
-fn la_phase_boucle_sur_cent_vingt_secondes_sans_saut() {
+fn la_phase_boucle_sur_deux_cent_quarante_secondes_sans_saut() {
     let s = ShaderState::new();
     let b = s.base();
     let a = s.frame(b + Duration::from_secs_f64(LOOP_SECONDS - 0.001), wall(0)).phase;
     let c = s.frame(b + Duration::from_secs_f64(LOOP_SECONDS + 0.001), wall(0)).phase;
     assert!(a > LOOP_SECONDS as f32 - 0.01 && c < 0.01, "{a} {c}");
-    // 24, 30 et 15 s divisent la période : le raccord est invisible pour les trois écrans.
-    for p in [24.0, 30.0, 15.0] {
+    // 20, 24 et 16 s divisent la période : le raccord est invisible pour les trois écrans.
+    for p in [20.0, 24.0, 16.0] {
         assert_eq!(LOOP_SECONDS % p, 0.0);
     }
 }
@@ -38,7 +38,8 @@ fn le_compte_a_rebours_agit_dans_les_dix_dernieres_secondes() {
     assert_eq!((loin.tighten, loin.sweep), (0.0, -1.0));
     let pres = s.frame(b + Duration::from_secs(1), wall(1055));
     assert!((pres.tighten - 0.5).abs() < 1e-5, "{pres:?}");
-    assert!(pres.phase > 1.0 + 1.0, "la phase est avancée : {pres:?}");
+    // Le cycle de dessin garde sa vitesse : le compte à rebours n'avance plus la phase (seuls `tighten` et `sweep` agissent).
+    assert!((pres.phase - 1.0).abs() < 1e-4, "la phase n'est pas avancée : {pres:?}");
     let zero = s.frame(b + Duration::from_secs(1), wall(1060));
     assert!(zero.sweep.abs() < 1e-5, "{zero:?}");
 }

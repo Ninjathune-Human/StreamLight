@@ -1,5 +1,5 @@
-// Video d'apercu du theme Faisceau, rendue par la page WebGL (le meme corps que l'effet libobs) : les trois ecrans
-// (environ 12 s chacun, compte a rebours simule sur l'ecran de demarrage) puis deux transitions.
+// Video d'apercu du theme Faisceau (version sable), rendue par la page WebGL (le meme corps que l'effet libobs) : les
+// trois ecrans (environ 12 s chacun, compte a rebours simule sur l'ecran de demarrage) puis deux transitions.
 //   node tools/shaders/apercu.mjs <fichier.mp4> [--captures <dossier>] [--largeur 1280]
 // Prerequis : cd ui && npm ci && npx playwright install chromium ; ffmpeg dans le PATH.
 import { spawn } from 'node:child_process';
@@ -29,13 +29,13 @@ function ecran(nom, t) {
   if (nom === 'starting') {
     const e = entreesCompte(DUREE_COMPTE, t);
     return {
-      fond: { mode: 0, phase: t + e.phaseOffset, tighten: e.tighten, sweep: e.sweep },
+      fond: { mode: 0, phase: t, tighten: e.tighten, sweep: e.sweep },
       textes: [
         { texte: 'Le direct commence bientôt', zone: ZONES.titre, poids: 700 },
         { texte: mmss(DUREE_COMPTE - t), zone: ZONES.centre, poids: 700, couleur: e.sweep >= 0 || DUREE_COMPTE - t <= 10 ? ACCENT : '#f2efe9' },
         { texte: 'Bienvenue', zone: ZONES.sous },
       ],
-      legende: 'Démarrage : compte à rebours simulé de 11 s (accélération dans les 10 dernières secondes, balayage au zéro)',
+      legende: 'Démarrage : compte à rebours simulé de 11 s (vent et caméra qui poussent dans les 10 dernières secondes, bandes géantes au zéro)',
     };
   }
   if (nom === 'pause') {
@@ -44,12 +44,12 @@ function ecran(nom, t) {
       { texte: 'Je reviens dans quelques minutes', zone: ZONES.pauseSous },
       { texte: 'Retour dans', zone: ZONES.pauseRetour },
       { texte: '05:00', zone: ZONES.pauseCompte, poids: 700 },
-    ], legende: 'Pause : un segment de ruban circule calmement' };
+    ], legende: 'Pause : le ruban dessine un cercle et se recoupe' };
   }
   return { fond: { mode: 2, phase: t }, textes: [
     { texte: 'Merci d\'avoir regardé', zone: ZONES.titre, poids: 700 },
     { texte: 'À bientôt pour le prochain direct', zone: ZONES.sous },
-  ], legende: 'Fin : le ruban encadre l\'écran puis se dénoue' };
+  ], legende: 'Fin : le ruban descend en escalier puis s\'efface' };
 }
 
 const ff = spawn('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(FPS), '-c:v', 'mjpeg', '-i', '-',
@@ -82,7 +82,7 @@ console.log(`${images} images, ${(images / FPS).toFixed(1)} s, ${L}x${H}`);
 if (dossierCaptures) {
   mkdirSync(dossierCaptures, { recursive: true });
   await p.setViewportSize({ width: 1920, height: 1080 });
-  const captures = [['Faisceau demarrage', 'starting', 5.5], ['Faisceau pause', 'pause', 9], ['Faisceau fin', 'ending', 6.5]];
+  const captures = [['Faisceau demarrage', 'starting', 9], ['Faisceau pause', 'pause', 12], ['Faisceau fin', 'ending', 10]];
   for (const [nom, e, t] of captures) {
     const o = ecran(e, t);
     // Demarrage : capture hors des 10 dernieres secondes pour montrer le ruban au repos.

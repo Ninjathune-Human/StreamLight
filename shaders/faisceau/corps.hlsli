@@ -1,19 +1,24 @@
-// Corps de dessin du theme Faisceau. Ecrit UNE fois : inclus par l'effet libobs (faisceau.effect, langage proche
-// du HLSL) et par la page WebGL d'outillage (tools/shaders/), qui definit quelques equivalents (float2 pour vec2,
-// lerp pour mix, frac pour fract, atan2 pour atan, saturate).
+// Corps de dessin du theme Faisceau, version sable. Ecrit UNE fois : inclus par l'effet libobs (faisceau.effect,
+// langage proche du HLSL) et par la page WebGL d'outillage (tools/shaders/), qui definit quelques equivalents
+// (float2 pour vec2, lerp pour mix, frac pour fract, atan2 pour atan, saturate).
+//
+// Reference visuelle : tools/shaders/faisceau/reference/reference.html (canvas 2D) ; les valeurs ci-dessous (couleurs,
+// largeurs, ecarts, temps, camera, fond) en sont reprises. Le shader ne dessine aucun texte.
 //
 // Regles d'ecriture pour rester valable des deux cotes : litteraux toujours flottants (1.0, jamais 1), pas de
-// tableaux, pas de constructeurs a un seul scalaire, pas d'operateur ternaire sur des vecteurs, pas de mot
-// reserve de l'un des deux langages.
+// tableaux, pas de constructeurs a un seul scalaire, pas d'operateur ternaire, aucun mot reserve de l'un des deux
+// langages (long, smooth, pass, line, sample, half, shadow...).
 //
-// Tout est une fonction du temps et des entrees : aucune valeur aleatoire par image. Le repere est celui de
-// l'image, origine en haut a gauche, unite = hauteur de l'image (la largeur vaut `asp`).
+// Tout est une fonction du temps et des entrees : aucune valeur aleatoire par image. Repere logique : 1920 x 1080
+// (la hauteur de l'image vaut 1080 ; la largeur suit le canevas, centree).
 //
-// Cout : aucune boucle de pixels couteuse : un ruban est une suite d'au plus 10 segments (droites et arcs de
-// cercle) dont la distance est calculee en forme fermee, sans bruit ni marche de rayons.
-
-// Entrees communes : res (taille en pixels), mode (0 demarrage, 1 pause, 2 fin, 3 volet de transition),
-// phase (secondes d'animation), tighten (0 a 1), sweep (-1 ou 0 a 1), progress (-1 ou 0 a 1).
+// Cout : aucune boucle sur des centaines d'echantillons. Un ruban est une suite d'au plus 8 segments (droites et arcs
+// de cercle) dont la distance est calculee en forme fermee ; les grains de sable et la brume sont des motifs de
+// cellules (quelques tirages par pixel).
+//
+// Entrees communes : res (taille en pixels), mode (0 demarrage, 1 pause, 2 fin, 3 volet de transition), phase
+// (secondes d'animation, la boucle de chaque ecran vaut 20, 24 et 16 s), tighten (0 a 1 : intensite du compte a
+// rebours), sweep (-1 ou 0 a 1 : passage unique des bandes geantes), progress (-1 ou 0 a 1 : volet).
 
 float fz_pi() { return 3.14159265; }
 
@@ -23,336 +28,685 @@ float fz_ease(float x)
     return t * t * (3.0 - 2.0 * t);
 }
 
+float fz_eio(float x)
+{
+    float t = saturate(x);
+    if (t < 0.5) { return 4.0 * t * t * t; }
+    float u = -2.0 * t + 2.0;
+    return 1.0 - u * u * u * 0.5;
+}
+
+float fz_ein(float x)
+{
+    float t = saturate(x);
+    return t * t * t;
+}
+
 float fz_hash(float2 q)
 {
     return frac(sin(dot(q, float2(12.9898, 78.233))) * 43758.5453);
 }
 
-float3 fz_fond() { return float3(0.0510, 0.0549, 0.0706); }
-float3 fz_creme() { return float3(0.949, 0.937, 0.914); }
-
-float3 fz_bande(float i)
+// Couleurs des quatre bandes : cyan, vert, jaune, rouge (strictes). Le filet est un brun tres sombre.
+float3 fz_bande(float k)
 {
-    if (i < 0.5) { return float3(0.902, 0.224, 0.275); }
-    if (i < 1.5) { return float3(0.969, 0.498, 0.0); }
-    if (i < 2.5) { return float3(0.988, 0.749, 0.286); }
-    return float3(0.0, 0.706, 0.847);
+    if (k < 0.5) { return float3(0.0, 0.7843, 1.0); }
+    if (k < 1.5) { return float3(0.0941, 1.0, 0.2902); }
+    if (k < 2.5) { return float3(1.0, 0.9020, 0.0); }
+    return float3(1.0, 0.1216, 0.2275);
 }
-
-// Couleur de la bande qui contient t4 (position en bandes, de 0 a 4), fondu d'un pixel aux jointures.
-float3 fz_bandes(float t4, float aa)
-{
-    float c = clamp(t4, 0.0, 3.999);
-    float i = floor(c);
-    float f = c - i;
-    float3 col = fz_bande(i);
-    if (i > 0.5) { col = lerp(fz_bande(i - 1.0), col, saturate(f / aa * 0.5 + 0.5)); }
-    if (i < 2.5) { col = lerp(col, fz_bande(i + 1.0), saturate((f - 1.0) / aa * 0.5 + 0.5)); }
-    return col;
-}
-
-// Chemin du ruban : depart (x, y, cap) puis au plus 10 segments (longueur, courbure signee ; 0 de longueur = inutilise).
-float3 fz_depart(float mode, float asp)
-{
-    if (mode < 0.5) { return float3(-0.35, 0.90, 0.0); }
-    if (mode < 1.5) { return float3(0.22, 0.72, 0.0); }
-    return float3(-0.35, 0.93, 0.0);
-}
-
-float2 fz_seg(float mode, float i, float asp)
-{
-    float pi = fz_pi();
-    float q = pi * 0.5;
-    if (mode < 0.5)
-    {
-        // Demarrage : voie du bas, montee a droite, boucle, sortie par le haut vers la droite.
-        if (i < 0.5) { return float2(asp * 0.62 + 0.35, 0.0); }
-        if (i < 1.5) { return float2(0.22 * q, -1.0 / 0.22); }
-        if (i < 2.5) { return float2(0.12, 0.0); }
-        if (i < 3.5) { return float2(0.17 * 2.0 * pi, 1.0 / 0.17); }
-        if (i < 4.5) { return float2(0.20, 0.0); }
-        if (i < 5.5) { return float2(0.20 * q, 1.0 / 0.20); }
-        if (i < 6.5) { return float2(asp - 0.60 + 0.5, 0.0); }
-        return float2(0.0, 0.0);
-    }
-    if (mode < 1.5)
-    {
-        // Pause : un stade (deux droites, deux demi-cercles), parcouru en continu.
-        if (i < 0.5) { return float2(asp - 0.44, 0.0); }
-        if (i < 1.5) { return float2(0.10 * pi, 1.0 / 0.10); }
-        if (i < 2.5) { return float2(asp - 0.44, 0.0); }
-        if (i < 3.5) { return float2(0.10 * pi, 1.0 / 0.10); }
-        return float2(0.0, 0.0);
-    }
-    // Fin : le ruban longe le cadre de l'ecran par le bas, la droite, le haut et la gauche, puis se denoue.
-    if (i < 0.5) { return float2(asp - 0.21 + 0.35, 0.0); }
-    if (i < 1.5) { return float2(0.14 * q, -1.0 / 0.14); }
-    if (i < 2.5) { return float2(0.58, 0.0); }
-    if (i < 3.5) { return float2(0.14 * q, -1.0 / 0.14); }
-    if (i < 4.5) { return float2(asp - 0.42, 0.0); }
-    if (i < 5.5) { return float2(0.14 * q, -1.0 / 0.14); }
-    if (i < 6.5) { return float2(0.40, 0.0); }
-    if (i < 7.5) { return float2(0.20 * q, 1.0 / 0.20); }
-    if (i < 8.5) { return float2(0.5, 0.0); }
-    return float2(0.0, 0.0);
-}
-
-float fz_longueur_ruban(float mode, float asp)
-{
-    if (mode < 0.5) { return 1.5; }
-    if (mode < 1.5) { return 1.2; }
-    return 1.7;
-}
+float3 fz_filet() { return float3(0.0510, 0.0275, 0.0118); }
+float3 fz_sable() { return float3(0.8706, 0.6980, 0.4706); }
 
 float fz_periode(float mode)
 {
-    if (mode < 0.5) { return 24.0; }
-    if (mode < 1.5) { return 30.0; }
-    return 15.0;
+    if (mode < 0.5) { return 20.0; }
+    if (mode < 1.5) { return 24.0; }
+    return 16.0;
 }
 
-float fz_longueur_chemin(float mode, float asp)
+// ---------------------------------------------------------------------------------------------------------------
+// Chemins : suites de segments (x0, y0, cap, longueur) et courbures (0 = droite). Les Bezier du dessin de reference
+// sont approchees par des arcs (tools/shaders/faisceau/ajuster.mjs, ecart maximal 0,7 px) ; la pause et la fin sont
+// exactes. Chemin 0 : debut (centre) ; 1 : debut, bande cyan ; 2 : pause ; 3 : fin.
+float4 fz_g0(float i)
 {
-    float total = 0.0;
-    for (int i = 0; i < 10; i++) { total += fz_seg(mode, float(i), asp).x; }
-    return total;
+    if (i < 0.5) { return float4(-320.2, 1239.3, -0.24332, 894.0); }
+    else if (i < 1.5) { return float4(538.7, 992.1, -0.31923, 672.0); }
+    else if (i < 2.5) { return float4(1161.1, 740.0, -0.49010, 360.0); }
+    else if (i < 3.5) { return float4(1450.3, 527.5, -0.77668, 372.0); }
+    else if (i < 4.5) { return float4(1710.5, 261.7, -0.80549, 756.0); }
+    return float4(0.0, 0.0, 0.0, 0.0);
+}
+float fz_k0(float i)
+{
+    if (i < 0.5) { return -0.000080; }
+    else if (i < 1.5) { return -0.000194; }
+    else if (i < 2.5) { return -0.000814; }
+    else if (i < 3.5) { return -0.000116; }
+    else if (i < 4.5) { return 0.000122; }
+    return 0.0;
 }
 
-// Ruban : rgb et couverture (anticrenelage d'un pixel, `px`) au point p. Les deux couches du dessus se melent
-// (croisement de la boucle : la tete passe sur la queue).
-float4 fz_ruban(float2 p, float px, float mode, float phase, float bw, float asp)
+float4 fz_g1(float i)
 {
-    float hw = bw * 2.0;
-    float lr = fz_longueur_ruban(mode, asp);
-    float ptot = fz_longueur_chemin(mode, asp);
-    float closed = 0.0;
-    float head = 0.0;
-    float u = frac(phase / fz_periode(mode));
-    if (mode < 1.5 && mode > 0.5)
-    {
-        closed = 1.0;
-        head = u * ptot;
-    }
-    else
-    {
-        head = u * (ptot + lr);
-    }
-    float3 d0 = fz_depart(mode, asp);
-    float2 pos = float2(d0.x, d0.y);
-    float th = d0.z;
+    if (i < 0.5) { return float4(-345.6, 1140.6, -0.24327, 886.5); }
+    else if (i < 1.5) { return float4(506.2, 895.5, -0.31847, 412.3); }
+    else if (i < 2.5) { return float4(891.3, 748.7, -0.40874, 243.9); }
+    else if (i < 3.5) { return float4(1088.6, 608.5, -0.89081, 229.8); }
+    else if (i < 4.5) { return float4(1177.1, 399.4, -1.46357, 295.1); }
+    else if (i < 5.5) { return float4(1193.4, 104.7, -1.56924, 671.9); }
+    else if (i < 6.5) { return float4(1218.1, -566.6, -1.49498, 267.0); }
+    return float4(0.0, 0.0, 0.0, 0.0);
+}
+float fz_k1(float i)
+{
+    if (i < 0.5) { return -0.000081; }
+    else if (i < 1.5) { return -0.000207; }
+    else if (i < 2.5) { return -0.001706; }
+    else if (i < 3.5) { return -0.002485; }
+    else if (i < 4.5) { return -0.000384; }
+    else if (i < 5.5) { return 0.000104; }
+    else if (i < 6.5) { return 0.000114; }
+    return 0.0;
+}
+
+float4 fz_g2(float i)
+{
+    if (i < 0.5) { return float4(-200.0, 1057.0, -0.21677, 1599.4); }
+    else if (i < 1.5) { return float4(1362.3, 713.2, -0.21642, 1362.0); }
+    else if (i < 2.5) { return float4(1015.8, 487.8, 1.37008, 828.8); }
+    return float4(0.0, 0.0, 0.0, 0.0);
+}
+float fz_k2(float i)
+{
+    if (i < 0.5) { return 0.000000; }
+    else if (i < 1.5) { return -0.003448; }
+    else if (i < 2.5) { return 0.000000; }
+    return 0.0;
+}
+
+float4 fz_g3(float i)
+{
+    if (i < 0.5) { return float4(-300.0, 250.0, 0.00000, 1200.0); }
+    else if (i < 1.5) { return float4(900.0, 250.0, 0.00000, 345.6); }
+    else if (i < 2.5) { return float4(1120.0, 470.0, 1.57080, 90.0); }
+    else if (i < 3.5) { return float4(1120.0, 560.0, 1.57080, 345.6); }
+    else if (i < 4.5) { return float4(1340.0, 780.0, 0.00000, 140.0); }
+    else if (i < 5.5) { return float4(1480.0, 780.0, 0.00000, 345.6); }
+    else if (i < 6.5) { return float4(1700.0, 1000.0, 1.57080, 400.0); }
+    return float4(0.0, 0.0, 0.0, 0.0);
+}
+float fz_k3(float i)
+{
+    if (i < 0.5) { return 0.000000; }
+    else if (i < 1.5) { return 0.004545; }
+    else if (i < 2.5) { return 0.000000; }
+    else if (i < 3.5) { return -0.004545; }
+    else if (i < 4.5) { return 0.000000; }
+    else if (i < 5.5) { return 0.004545; }
+    else if (i < 6.5) { return 0.000000; }
+    return 0.0;
+}
+
+
+float4 fz_seg(float c, float i)
+{
+    if (c < 0.5) { return fz_g0(i); }
+    if (c < 1.5) { return fz_g1(i); }
+    if (c < 2.5) { return fz_g2(i); }
+    return fz_g3(i);
+}
+
+float fz_cour(float c, float i)
+{
+    if (c < 0.5) { return fz_k0(i); }
+    if (c < 1.5) { return fz_k1(i); }
+    if (c < 2.5) { return fz_k2(i); }
+    return fz_k3(i);
+}
+
+float fz_tot(float c)
+{
+    if (c < 0.5) { return 3054.0; }
+    if (c < 1.5) { return 3006.5; }
+    if (c < 2.5) { return 3790.2; }
+    return 2866.8;
+}
+
+// Point le plus proche du chemin c dont l'abscisse curviligne est dans [smin, smax] : (abscisse, ecart signe, 1) ou
+// (0, 0, 0) s'il n'y en a pas. Les segments sont prolonges de 4 unites pour ne laisser aucune fissure aux jointures.
+float3 fz_proj(float c, float2 p, float smin, float smax)
+{
+    float best = 1.0e9;
+    float3 res = float3(0.0, 0.0, 0.0);
     float s0 = 0.0;
-    float relA = -1.0e9;
-    float4 cA = float4(0.0, 0.0, 0.0, 0.0);
-    float relB = -1.0e9;
-    float4 cB = float4(0.0, 0.0, 0.0, 0.0);
-    for (int i = 0; i < 10; i++)
+    for (int i = 0; i < 8; i++)
     {
-        float2 sg = fz_seg(mode, float(i), asp);
-        float len = sg.x;
-        float k = sg.y;
+        float4 g = fz_seg(c, float(i));
+        float len = g.w;
         if (len > 0.0)
         {
+            float k = fz_cour(c, float(i));
+            float th = g.z;
             float2 d = float2(cos(th), sin(th));
             float2 n = float2(-d.y, d.x);
-            float2 v = p - pos;
+            float2 v = p - g.xy;
             float s = 0.0;
             float off = 0.0;
-            float2 fin = pos;
-            if (abs(k) < 0.0001)
+            if (abs(k) < 0.00002)
             {
                 s = dot(v, d);
                 off = dot(v, n);
-                fin = pos + d * len;
             }
             else
             {
                 float r = 1.0 / k;
-                float sgn = sign(k);
-                float2 c = pos + n * r;
-                float2 w = p - c;
-                float alpha = atan2(sgn * w.x, -sgn * w.y);
-                float dl = (alpha - th) * sgn;
+                float sg = sign(k);
+                float2 w = p - (g.xy + n * r);
+                float al = atan2(sg * w.x, -sg * w.y);
+                float dl = (al - th) * sg;
                 dl = dl - 6.2831853 * floor(dl / 6.2831853);
+                if (dl > 6.2831853 - 4.0 * abs(k)) { dl = dl - 6.2831853; }
                 s = dl / abs(k);
-                off = sgn * (abs(r) - length(w));
-                float th2 = th + k * len;
-                fin = c + r * float2(sin(th2), -cos(th2));
+                off = sg * (abs(r) - length(w));
             }
-            if (s >= 0.0 && s <= len)
+            if (s >= -4.0 && s <= len + 4.0)
             {
-                float rel = s0 + s - head;
-                if (closed > 0.5) { rel = rel - ptot * ceil(rel / ptot); }
-                float cov = saturate(0.5 + (hw - abs(off)) / px) * saturate(0.5 + (rel + lr) / px) * saturate(0.5 - rel / px);
-                if (cov > 0.002)
+                float sa = s0 + s;
+                if (sa >= smin && sa <= smax && abs(off) < best)
                 {
-                    float4 cand = float4(fz_bandes((off + hw) / bw, px / bw), cov);
-                    if (rel > relA)
-                    {
-                        relB = relA;
-                        cB = cA;
-                        relA = rel;
-                        cA = cand;
-                    }
-                    else if (rel > relB)
-                    {
-                        relB = rel;
-                        cB = cand;
-                    }
+                    best = abs(off);
+                    res = float3(sa, off, 1.0);
                 }
             }
-            pos = fin;
-            th = th + k * len;
-            s0 = s0 + len;
+        }
+        s0 = s0 + len;
+    }
+    return res;
+}
+
+// Position (x, y) et normale (nx, ny) du chemin c a l'abscisse d.
+float4 fz_pos(float c, float d)
+{
+    float s0 = 0.0;
+    float4 res = float4(0.0, 0.0, 0.0, 1.0);
+    float done = 0.0;
+    float dd = clamp(d, 0.0, fz_tot(c) - 0.01);
+    for (int i = 0; i < 8; i++)
+    {
+        float4 g = fz_seg(c, float(i));
+        if (g.w > 0.0 && done < 0.5 && dd <= s0 + g.w)
+        {
+            float k = fz_cour(c, float(i));
+            float u = dd - s0;
+            float th = g.z + k * u;
+            float2 pos = g.xy + float2(cos(g.z), sin(g.z)) * u;
+            if (abs(k) >= 0.00002)
+            {
+                float r = 1.0 / k;
+                float2 ce = g.xy + float2(-sin(g.z), cos(g.z)) * r;
+                pos = ce + float2(sin(th), -cos(th)) * r;
+            }
+            res = float4(pos.x, pos.y, -sin(th), cos(th));
+            done = 1.0;
+        }
+        s0 = s0 + g.w;
+    }
+    return res;
+}
+
+float2 fz_vis(float4 va, float4 vb, float k)
+{
+    if (k < 0.5) { return va.xy; }
+    if (k < 1.5) { return va.zw; }
+    if (k < 2.5) { return vb.xy; }
+    return vb.zw;
+}
+
+// Ondulation lente de l'ensemble du ruban, le long de la normale.
+float fz_onde(float f, float tl, float T, float amp)
+{
+    return amp * sin(2.0 * fz_pi() * (f * 1.6 - 2.0 * tl / T)) * sin(fz_pi() * f);
+}
+
+// Voies d'un chemin dans une couche (abscisses relatives de lo a hi) : filet noir puis couleurs, composes sur col.
+// Retourne (rgb, silhouette). px : largeur de l'anticrenelage (ou du flou, pour l'ombre). vflag : 1 pour les quatre
+// voies cote a cote, 0 pour la voie seule d'un chemin qui lui est propre. kmin..kmax : voies tracees.
+float4 fz_couche(float3 col, float2 p, float px, float c, float kmin, float kmax, float vflag, float lo, float hi,
+                 float4 va, float4 vb, float tl, float tper, float larg, float ecart, float amp)
+{
+    float lt = fz_tot(c);
+    float3 pr = fz_proj(c, p, lo * lt, hi * lt);
+    if (pr.z < 0.5) { return float4(col, 0.0); }
+    float f = pr.x / lt;
+    float off = pr.y - fz_onde(f, tl, tper, amp);
+    float pxs = px / lt;
+    float pitch = larg + ecart;
+    float hw = larg * 0.5;
+    float hwo = hw * (1.0 + 1.2 * ecart / larg);
+    float oc = 0.0;
+    float sil = 0.0;
+    float3 cc = float3(0.0, 0.0, 0.0);
+    float cw = 0.0;
+    for (int ki = 0; ki < 4; ki++)
+    {
+        float k = float(ki);
+        if (k > kmin - 0.5 && k < kmax + 0.5)
+        {
+            float d = abs(off - (k - 1.5) * pitch * vflag);
+            float2 v = fz_vis(va, vb, k);
+            float cs = saturate(0.5 + (f - max(v.x, lo)) / pxs) * saturate(0.5 + (min(v.y, hi) - f) / pxs);
+            if ((min(v.y, hi) - max(v.x, lo)) * lt < 6.0) { cs = 0.0; }
+            float cb = saturate(0.5 + (hw - d) / px) * cs;
+            float co = saturate(0.5 + (hwo - d) / px) * cs;
+            float cl = saturate(0.5 + (hw + 0.5 * ecart - d) / px) * cs;
+            oc = max(oc, co);
+            sil = max(sil, cl);
+            cc = cc + fz_bande(k) * cb;
+            cw = cw + cb;
         }
     }
-    float a = cA.w + cB.w * (1.0 - cA.w);
-    float3 rgb = float3(0.0, 0.0, 0.0);
-    if (a > 0.0001) { rgb = (cA.xyz * cA.w + cB.xyz * cB.w * (1.0 - cA.w)) / a; }
-    return float4(rgb, a);
+    float3 res = lerp(col, fz_filet(), oc);
+    if (cw > 0.0005) { res = lerp(res, cc / cw, saturate(cw)); }
+    return float4(res, sil);
 }
 
-// Mur de quatre bandes qui traverse l'ecran en biais (balayage du zero du compte a rebours).
-float4 fz_balayage(float2 p, float px, float prog, float asp)
+// Ruban complet d'un ecran : (rgb, silhouette). Debut : trois voies sur le chemin 0, la voie cyan sur le chemin 1
+// (elle s'en detache). Pause : un seul chemin qui se recoupe, le second passage dessine par-dessus le premier
+// (passages 0 a 62 % puis 62 a 100 %). Fin : un seul chemin en escalier.
+float4 fz_ruban(float3 col, float2 p, float px, float mode, float tl, float4 va, float4 vb)
 {
-    float2 m = float2(0.9511, 0.3090);
-    float q = dot(p, m);
-    float qmax = asp * m.x + m.y;
-    float epais = 0.60;
-    float tete = lerp(-0.05, qmax + epais + 0.05, fz_ease(prog));
-    float rel = q - (tete - epais);
-    float cov = saturate(0.5 + rel / px) * saturate(0.5 + (epais - rel) / px);
-    return float4(fz_bandes(rel / epais * 4.0, px * 4.0 / epais), cov);
+    float tper = fz_periode(mode);
+    if (mode < 0.5)
+    {
+        float4 r1 = fz_couche(col, p, px, 0.0, 1.0, 3.0, 1.0, -1.0, 2.0, va, vb, tl, tper, 58.0, 10.0, 16.0);
+        float4 r2 = fz_couche(r1.xyz, p, px, 1.0, 0.0, 0.0, 0.0, -1.0, 2.0, va, vb, tl, tper, 58.0, 10.0, 16.0);
+        return float4(r2.xyz, max(r1.w, r2.w));
+    }
+    if (mode < 1.5)
+    {
+        float4 r1 = fz_couche(col, p, px, 2.0, 0.0, 3.0, 1.0, -1.0, 0.62 + 2.0 / 3790.0, va, vb, tl, tper, 54.0, 10.0, 6.0);
+        float4 r2 = fz_couche(r1.xyz, p, px, 2.0, 0.0, 3.0, 1.0, 0.62, 2.0, va, vb, tl, tper, 54.0, 10.0, 6.0);
+        return float4(r2.xyz, max(r1.w, r2.w));
+    }
+    return fz_couche(col, p, px, 3.0, 0.0, 3.0, 1.0, -1.0, 2.0, va, vb, tl, tper, 58.0, 10.0, 4.0);
 }
 
-float4 fz_rect(float2 p, float2 a, float2 b, float px)
+// ---------------------------------------------------------------------------------------------------------------
+// Decor : ciel de tempete de sable, soleil voile, ruines, arche, trois plans de dunes (coordonnees locales du fond).
+float fz_rc(float v, float a, float b, float px)
 {
-    float2 c = (a + b) * 0.5;
-    float2 h = (b - a) * 0.5;
-    float2 q = abs(p - c) - h;
-    float dd = max(q.x, q.y);
-    return float4(0.0, 0.0, 0.0, saturate(0.5 - dd / px));
+    return saturate(0.5 + (v - a) / px) * saturate(0.5 + (b - v) / px);
 }
 
-float3 fz_sur(float3 dest, float3 col, float cov)
+float fz_ruine(float2 x, float x0, float h, float w, float px)
 {
-    return lerp(dest, col, saturate(cov));
+    float u = (x.x - x0) / w;
+    if (u < 0.0 || u > 1.0) { return 0.0; }
+    float top = 0.0;
+    if (u < 0.2) { top = h * u / 0.2; }
+    else if (u < 0.55) { top = lerp(h, 0.86 * h, (u - 0.2) / 0.35); }
+    else if (u < 0.8) { top = lerp(0.86 * h, 0.95 * h, (u - 0.55) / 0.25); }
+    else { top = lerp(0.95 * h, 0.0, (u - 0.8) / 0.2); }
+    return fz_rc(x.y, 700.0 - top, 700.0, px);
+}
+
+float fz_dune(float2 x, float base, float amp, float f, float ph, float px)
+{
+    float y = base + sin(x.x * f + ph) * amp + sin(x.x * f * 2.7 + ph * 1.7) * amp * 0.35;
+    return saturate(0.5 + (x.y - y) / px);
+}
+
+float3 fz_decor(float2 x, float px)
+{
+    float ty = saturate((x.y + 54.0) / 1188.0);
+    float3 c0 = float3(0.0392, 0.0275, 0.0196);
+    float3 c1 = float3(0.1451, 0.0941, 0.0549);
+    float3 c2 = float3(0.3608, 0.2314, 0.1216);
+    float3 c3 = float3(0.2431, 0.1608, 0.0824);
+    float3 c4 = float3(0.0471, 0.0314, 0.0196);
+    float3 col = c4;
+    if (ty < 0.42) { col = lerp(c0, c1, ty / 0.42); }
+    else if (ty < 0.6) { col = lerp(c1, c2, (ty - 0.42) / 0.18); }
+    else if (ty < 0.66) { col = lerp(c2, c3, (ty - 0.6) / 0.06); }
+    else { col = lerp(c3, c4, (ty - 0.66) / 0.34); }
+    // soleil voile
+    float ds = length(x - float2(1380.0, 600.0)) / 520.0;
+    float3 sc = float3(0.8392, 0.5882, 0.3294);
+    float sa = 0.0;
+    if (ds < 0.08) { sc = lerp(float3(1.0, 0.8392, 0.5882), float3(0.9020, 0.6667, 0.3922), ds / 0.08); sa = lerp(0.6, 0.32, ds / 0.08); }
+    else if (ds < 0.35) { sc = lerp(float3(0.9020, 0.6667, 0.3922), float3(0.6667, 0.4314, 0.2157), (ds - 0.08) / 0.27); sa = lerp(0.32, 0.1, (ds - 0.08) / 0.27); }
+    else if (ds < 1.0) { sc = lerp(float3(0.6667, 0.4314, 0.2157), float3(0.8392, 0.5882, 0.3294), (ds - 0.35) / 0.65); sa = lerp(0.1, 0.0, (ds - 0.35) / 0.65); }
+    col = lerp(col, sc, sa);
+    // ruines lointaines
+    float ru = 0.0;
+    ru = max(ru, fz_ruine(x, 180.0, 120.0, 26.0, px));
+    ru = max(ru, fz_ruine(x, 420.0, 200.0, 40.0, px));
+    ru = max(ru, fz_ruine(x, 560.0, 90.0, 18.0, px));
+    ru = max(ru, fz_ruine(x, 980.0, 260.0, 54.0, px));
+    ru = max(ru, fz_ruine(x, 1100.0, 140.0, 22.0, px));
+    ru = max(ru, fz_ruine(x, 1620.0, 180.0, 34.0, px));
+    ru = max(ru, fz_ruine(x, 1760.0, 110.0, 20.0, px));
+    col = lerp(col, float3(0.1176, 0.0784, 0.0471), 0.6 * ru);
+    // grande arche effondree
+    float2 wa = x - float2(760.0, 740.0);
+    float an = atan2(wa.y, wa.x);
+    if (an < 0.0) { an = an + 2.0 * fz_pi(); }
+    float ca = fz_rc(length(wa), 252.0, 268.0, px) * fz_rc(an * 260.0, 1.05 * fz_pi() * 260.0, 1.62 * fz_pi() * 260.0, px);
+    col = lerp(col, float3(0.1176, 0.0784, 0.0471), 0.55 * ca);
+    // dunes en trois plans
+    col = lerp(col, float3(0.1843, 0.1216, 0.0706), fz_dune(x, 720.0, 26.0, 0.004, 0.5, px));
+    col = lerp(col, float3(0.1216, 0.0824, 0.0471), fz_dune(x, 800.0, 40.0, 0.0031, 2.1, px));
+    col = lerp(col, float3(0.0706, 0.0471, 0.0275), fz_dune(x, 920.0, 56.0, 0.0024, 4.0, px));
+    return col;
+}
+
+// Bruit de valeur a mailles periodiques (gw x gh), lissage cubique.
+float fz_maille(float ix, float iy, float gw, float gh, float seed)
+{
+    float x = ix - gw * floor(ix / gw);
+    float y = iy - gh * floor(iy / gh);
+    return fz_hash(float2(seed + x * 1.31, y * 7.9 + seed * 0.37));
+}
+
+float fz_vn(float2 q, float gw, float gh, float seed)
+{
+    float ix = floor(q.x);
+    float iy = floor(q.y);
+    float fx = q.x - ix;
+    float fy = q.y - iy;
+    float tx = fx * fx * (3.0 - 2.0 * fx);
+    float ty = fy * fy * (3.0 - 2.0 * fy);
+    float a = lerp(fz_maille(ix, iy, gw, gh, seed), fz_maille(ix + 1.0, iy, gw, gh, seed), tx);
+    float b = lerp(fz_maille(ix, iy + 1.0, gw, gh, seed), fz_maille(ix + 1.0, iy + 1.0, gw, gh, seed), tx);
+    return lerp(a, b, ty);
+}
+
+// Couverture d'une bande de brume qui defile (periodique sur la boucle).
+float fz_bruit(float2 p, float off, float y0, float h, float gw, float gh, float seed)
+{
+    float v = (p.y - y0) / h;
+    if (v <= 0.0 || v >= 1.0) { return 0.0; }
+    float o = off - 1920.0 * floor(off / 1920.0);
+    float xt = (p.x + o) / 1920.0;
+    float u = (xt - floor(xt)) * gw;
+    float n = fz_vn(float2(u, v * gh), gw, gh, seed);
+    return pow(n, 2.2) * pow(max(sin(fz_pi() * v), 0.0), 1.6);
+}
+
+float3 fz_brume(float3 col, float2 p, float t, float T, float alpha)
+{
+    float off = t / T * 1920.0;
+    float3 res = lerp(col, fz_sable(), alpha * fz_bruit(p, off, 380.0, 520.0, 8.0, 4.0, 101.0));
+    return lerp(res, fz_sable(), alpha * fz_bruit(p, off * 2.0, 520.0, 600.0, 16.0, 8.0, 202.0));
+}
+
+// Tirage pseudo-aleatoire d'une cellule.
+float fz_tir(float a, float b, float seed, float n)
+{
+    return fz_hash(float2(a * 1.37 + seed * 3.1 + n * 17.3, b * 3.11 + n * 5.2 + seed));
+}
+
+// Grains de sable portes par le vent : une trainee par cellule, lignes qui defilent a leur propre vitesse (entiere
+// en tours par boucle, donc sans raccord). Retourne (rgb, opacite).
+float4 fz_grains(float2 p, float tl, float T, float nr, float nc, float lmin, float lrng, float ep, float a0, float arng,
+                 float seed, float vmul, float px)
+{
+    float rh = 1080.0 / nr;
+    float cw = 2320.0 / nc;
+    float j = floor(p.y / rh);
+    if (j < 0.0 || j >= nr) { return float4(0.0, 0.0, 0.0, 0.0); }
+    float tours = 1.0 + floor(fz_tir(j, 0.0, seed, 1.0) * 3.0);
+    float v = tours * vmul * 2320.0 / T;
+    float u = p.x + 200.0 + v * tl;
+    u = u - 2320.0 * floor(u / 2320.0);
+    float ci = floor(u / cw);
+    float4 best = float4(0.0, 0.0, 0.0, 0.0);
+    for (int i = 0; i < 2; i++)
+    {
+        float cc = ci - float(i);
+        float cx = cc * cw + fz_tir(cc, j, seed, 2.0) * cw;
+        float len = lmin + fz_tir(cc, j, seed, 3.0) * lrng;
+        float yc = j * rh + 8.0 + fz_tir(cc, j, seed, 4.0) * (rh - 16.0) + sin(2.0 * tl * 6.2831853 / T * 3.0 + cc) * 5.0;
+        float a = (a0 + fz_tir(cc, j, seed, 5.0) * arng) * fz_rc(u, cx, cx + len, px) * saturate(0.5 + (0.5 * ep - abs(p.y - yc)) / px);
+        if (a > best.w)
+        {
+            float3 col = float3(0.9098, 0.7608, 0.5412);
+            if (fz_tir(cc, j, seed, 6.0) > 0.5) { col = float3(0.7882, 0.6039, 0.3843); }
+            best = float4(col, a);
+        }
+    }
+    return best;
+}
+
+// Grain de pellicule (superposition a 10 %, quatre motifs) et vignette : appliques au fond seulement.
+float fz_ov(float b, float g)
+{
+    if (b < 0.5) { return 2.0 * b * g; }
+    return 1.0 - 2.0 * (1.0 - b) * (1.0 - g);
+}
+
+float3 fz_pellicule(float3 col, float2 p, float phase)
+{
+    float fr = floor(phase * 30.0);
+    fr = fr - 4.0 * floor(fr / 4.0);
+    float g = fz_hash(floor(p / 3.0) + float2(fr * 37.0, fr * 11.0));
+    float3 o = float3(fz_ov(col.x, g), fz_ov(col.y, g), fz_ov(col.z, g));
+    col = lerp(col, o, 0.1);
+    float t = saturate((length(p - float2(960.0, 540.0)) - 378.0) / 756.0);
+    return lerp(col, float3(0.0392, 0.0235, 0.0118), 0.82 * t);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Bandes geantes de la transition (et du passage du zero du compte a rebours). p : secondes depuis le depart.
+// Echelle de leur epaisseur : 1 en 16/9 (et plus etroit), plus grande sur un canevas plus large, pour que quatre
+// bandes inclinees de 14 degres couvrent toujours tout le cadre a la coupe.
+float fz_echelle(float2 res, float sc)
+{
+    float ext = res.x * sc * 0.5 * 0.24192 + 540.0 * 0.97030;
+    return max(1.0, ext / 756.0);
+}
+
+float4 fz_over(float4 dst, float3 c, float a)
+{
+    float ao = a + dst.w * (1.0 - a);
+    float3 rgb = dst.xyz;
+    if (ao > 0.00001) { rgb = (c * a + dst.xyz * dst.w * (1.0 - a)) / ao; }
+    return float4(rgb, ao);
+}
+
+float4 fz_geantes(float2 pl, float p, float px, float secousse, float ws)
+{
+    float impact = 0.43;
+    float sx = 0.0;
+    float sy = 0.0;
+    if (p > impact)
+    {
+        float dd = p - impact;
+        float am = 26.0 * exp(-dd * 7.0) * secousse;
+        sx = am * sin(dd * 90.0);
+        sy = am * 0.6 * cos(dd * 73.0);
+    }
+    float2 q = pl - float2(960.0 + sx, 540.0 + sy);
+    float ca = 0.97030;
+    float sa = -0.24192;
+    float xl = ca * q.x + sa * q.y;
+    float yl = -sa * q.x + ca * q.y;
+    float4 acc = float4(0.0, 0.0, 0.0, 0.0);
+    for (int ki = 0; ki < 4; ki++)
+    {
+        float k = float(ki);
+        float ordre = 3.0;
+        if (k < 0.5) { ordre = 1.0; }
+        else if (k < 1.5) { ordre = 0.0; }
+        else if (k < 2.5) { ordre = 2.0; }
+        float r = ordre * 0.035;
+        float sens = 1.0;
+        if (k < 0.5) { sens = -1.0; }
+        float ein = fz_ein((p - r) / 0.34);
+        float eout = fz_ein((p - 0.68 - r) / 0.44);
+        float x = sens * (lerp(-4300.0, -1700.0, ein) + eout * 4800.0);
+        float yc = (k - 1.5) * 400.0 * ws;
+        float hb = 200.0 * ws;
+        float x0 = x;
+        if (sens < 0.0) { x0 = x - 3400.0; }
+        float3 bc = fz_bande(k);
+        // trainees de vitesse derriere le bord d'attaque
+        if (ein > 0.0 && ein < 1.0)
+        {
+            float cy = fz_rc(yl, yc - hb, yc + hb, px);
+            for (int gi = 1; gi < 4; gi++)
+            {
+                float g = float(gi);
+                float xs = x0 - sens * g * 120.0;
+                acc = fz_over(acc, bc, 0.18 / g * fz_rc(xl, xs, xs + 3400.0, px) * cy);
+            }
+        }
+        float cx = fz_rc(xl, x0, x0 + 3400.0, px);
+        acc = fz_over(acc, float3(0.0784, 0.0510, 0.0314), cx * fz_rc(yl, yc - hb - 6.0, yc + hb + 6.0, px));
+        acc = fz_over(acc, bc, cx * fz_rc(yl, yc - hb + 6.0, yc + hb - 6.0, px));
+        // gerbe de sable au bord d'attaque
+        float vie = saturate((p - r) / 1.0);
+        float bord = x0;
+        if (sens > 0.0) { bord = x0 + 3400.0; }
+        float u = -sens * (xl - bord);
+        if (vie > 0.0 && abs(yl - yc) < 225.0 && u > -45.0 && u < 260.0 * (0.3 + vie) + 45.0)
+        {
+            float ci = floor(u / 32.0);
+            float rj = floor((yl - yc + 220.0) / 40.0);
+            float sa2 = 0.0;
+            float3 sc2 = float3(0.9255, 0.8157, 0.6039);
+            for (int ii = -2; ii < 3; ii++)
+            {
+                float cc = ci + float(ii);
+                float sd = k * 31.0 + 5.0;
+                float u0 = (cc + fz_tir(cc, rj, sd, 1.0)) * 32.0;
+                float y0 = (rj + 0.1 + 0.8 * fz_tir(cc, rj, sd, 2.0)) * 40.0 - 220.0;
+                float w = 6.0 + fz_tir(cc, rj, sd, 3.0) * 30.0;
+                float lo = u0;
+                if (sens > 0.0) { lo = u0 - w; }
+                float ex = 0.0;
+                if (fz_tir(cc, rj, sd, 5.0) < 0.85 && u0 >= 0.0 && u0 <= 260.0 * (0.3 + vie)) { ex = 1.0; }
+                float a = ex * fz_rc(u, lo, lo + w, px) * fz_rc(yl - yc, y0, y0 + 2.5, px);
+                if (a > sa2)
+                {
+                    sa2 = a;
+                    sc2 = float3(0.9255, 0.8157, 0.6039);
+                    if (fz_tir(cc, rj, sd, 4.0) < 0.5) { sc2 = float3(0.7882, 0.6, 0.3686); }
+                }
+            }
+            acc = fz_over(acc, sc2, sa2 * (0.35 * (1.0 - vie) + 0.1));
+        }
+    }
+    return acc;
+}
+
+// Volet de transition (1200 ms, coupe a 570 ms) : bandes geantes, puis eclair bref et nuage de poussiere a l'impact.
+// Hors des bandes, transparent.
+float4 fz_volet(float2 uv, float2 res, float progress)
+{
+    if (progress < 0.0) { return float4(0.0, 0.0, 0.0, 0.0); }
+    float sc = 1080.0 / res.y;
+    float2 pl = float2((uv.x - 0.5) * res.x * sc + 960.0, uv.y * 1080.0);
+    float p = progress * 1.2;
+    float4 acc = fz_geantes(pl, p, sc, 1.0, fz_echelle(res, sc));
+    float dd = p - 0.43;
+    if (dd > 0.0)
+    {
+        acc = fz_over(acc, float3(1.0, 0.9529, 0.8627), 0.75 * exp(-dd * 28.0));
+        float al = 0.24 * exp(-dd * 4.0) * saturate(dd * 20.0);
+        float v = pl.y / 1080.0;
+        if (v > 0.0 && v < 1.0)
+        {
+            float fv = pow(max(sin(fz_pi() * v), 0.0), 1.6);
+            float u1 = (pl.x + dd * 400.0) / 2496.0;
+            float u2 = (pl.x + 200.0 - dd * 300.0) / 2496.0;
+            if (u1 > 0.0 && u1 < 1.0) { acc = fz_over(acc, fz_sable(), al * pow(fz_vn(float2(u1 * 8.0, v * 4.0), 8.0, 4.0, 101.0), 2.2) * fv); }
+            if (u2 > 0.0 && u2 < 1.0) { acc = fz_over(acc, fz_sable(), al * pow(fz_vn(float2(u2 * 16.0, v * 8.0), 16.0, 8.0, 202.0), 2.2) * fv); }
+        }
+    }
+    return acc;
 }
 
 // Ecran d'attente complet (opaque).
 float4 fz_ecran(float2 uv, float2 res, float mode, float phase, float tighten, float sweep)
 {
-    float asp = res.x / res.y;
-    float2 p = float2(uv.x * asp, uv.y);
-    float px = 1.0 / res.y;
-    float3 col = fz_fond();
+    float sc = 1080.0 / res.y;
+    float2 p = float2((uv.x - 0.5) * res.x * sc + 960.0, uv.y * 1080.0);
+    float T = fz_periode(mode);
+    float tl = phase - T * floor(phase / T);
+    float ti = saturate(tighten);
 
-    // Grille fine, maille de 64 pixels a 1080p.
-    float cell = 64.0 / 1080.0;
-    float2 g = abs(frac(p / cell + 0.5) - 0.5) * cell;
-    float gl = 1.0 - saturate(min(g.x, g.y) / px);
-    col = fz_sur(col, fz_creme(), gl * 0.045);
-
-    // Ruban.
-    float bw = 0.025 * lerp(1.0, 0.55, saturate(tighten));
-    float4 r = fz_ruban(p, px, mode, phase, bw, asp);
-    col = fz_sur(col, r.xyz, r.w);
-
-    // Cadre du compte a rebours (ecran de demarrage), a l'emplacement par defaut du calque Compte a rebours.
-    if (mode < 0.5)
+    // Fond : ciel, brume, sable porte par le vent, grain de pellicule et vignette (le ruban garde ses couleurs).
+    float z = 1.0 + 0.02 * sin(2.0 * fz_pi() * tl / T);
+    float3 col = fz_decor(p / z, sc / z);
+    col = fz_brume(col, p, tl, T, 0.18);
+    float4 gr = fz_grains(p, tl, T, 12.0, 12.0, 10.0, 30.0, 1.6, 0.28, 0.3, 11.0, 1.0, sc);
+    col = lerp(col, gr.xyz, gr.w);
+    if (ti > 0.0)
     {
-        float2 a = float2(0.30 * asp, 0.42) - 0.014;
-        float2 b = float2(0.70 * asp, 0.58) + 0.014;
-        float4 pan = fz_rect(p, a, b, px);
-        col = fz_sur(col, fz_fond(), pan.w * 0.78);
-        float4 dedans = fz_rect(p, a + 0.003, b - 0.003, px);
-        col = fz_sur(col, fz_creme(), (pan.w - dedans.w) * 0.55);
-        // Pastille de quatre couleurs sur le bord haut gauche.
-        float bx = (p.x - a.x - 0.02) / 0.016;
-        float by = p.y - a.y;
-        if (bx >= 0.0 && bx < 4.0 && by > -0.012 && by < 0.012)
-        {
-            col = fz_bande(floor(bx));
-        }
+        float4 gv = fz_grains(p, tl, T, 12.0, 12.0, 10.0, 30.0, 1.6, 0.28, 0.3, 29.0, 2.0, sc);
+        col = lerp(col, gv.xyz, gv.w * ti);
     }
+    col = fz_pellicule(col, p, phase);
 
-    // Soulignement de quatre couleurs sous la zone de titre.
-    float ux = (uv.x - 0.30) / 0.40;
-    if (ux >= 0.0 && ux < 1.0 && abs(uv.y - 0.298) < 0.005)
+    // Visibilite des bandes : elles se dessinent une a une (vert, jaune, rouge), le cyan en dernier et en sens inverse.
+    float debut = 0.3;
+    float fin = T - 4.2;
+    float retard = 0.32;
+    float gb = fz_eio((tl - debut) / 2.6);
+    float ga = fz_eio((tl - fin) / 2.6);
+    float yb = fz_eio((tl - debut - retard) / 2.6);
+    float ya = fz_eio((tl - fin - retard) / 2.6);
+    float rb = fz_eio((tl - debut - 2.0 * retard) / 2.6);
+    float ra = fz_eio((tl - fin - 2.0 * retard) / 2.6);
+    float bb = fz_eio((tl - debut - 4.6) / 3.25);
+    float ba = fz_eio((tl - fin - 1.0) / 3.25);
+    float4 va = float4(1.0 - bb, 1.0 - ba, ga, gb);
+    float4 vb = float4(ya, yb, ra, rb);
+
+    // Camera collee a la tete du ruban, puis recul ; replongee sur la queue pendant l'effacement.
+    float mc = 0.0;
+    float2 focus = float2(1150.0, 640.0);
+    float amp = 16.0;
+    if (mode > 0.5 && mode < 1.5) { mc = 2.0; focus = float2(1200.0, 600.0); amp = 6.0; }
+    if (mode > 1.5) { mc = 3.0; focus = float2(1000.0, 620.0); amp = 4.0; }
+    float lt = fz_tot(mc);
+    float proche = fz_eio((tl - fin - 0.5) / 3.0);
+    float fc = ga;
+    if (tl < fin) { proche = 1.0 - fz_eio((tl - debut - 1.0) / 3.2); fc = gb; }
+    float4 pc = fz_pos(mc, fc * lt);
+    float oc = fz_onde(fc, tl, T, amp);
+    float2 cible = float2(pc.x + pc.z * oc, pc.y + pc.w * oc);
+    float zr = lerp(1.06 + 0.035 * sin(2.0 * fz_pi() * tl / T), 1.95, proche) * (1.0 + 0.06 * ti);
+    float2 ancre = lerp(focus, float2(1152.0, 604.8), proche);
+    float2 vise = lerp(focus, cible, proche);
+    float2 pw = vise + (p - ancre) / zr;
+
+    // Ombre portee douce, puis ruban.
+    float2 ps = pw - float2(28.0, 40.0) / zr;
+    float4 om = fz_ruban(col, ps, 13.0 / zr, mode, tl, va, vb);
+    float so = om.w * om.w * (3.0 - 2.0 * om.w);
+    col = lerp(col, float3(0.0235, 0.0118, 0.0078), 0.5 * so);
+    float4 rr = fz_ruban(col, pw, sc / zr, mode, tl, va, vb);
+    col = rr.xyz;
+
+    // Sable au premier plan et voile de poussiere sur le ruban.
+    float4 gf = fz_grains(p, tl, T, 8.0, 8.0, 30.0, 90.0, 2.2, 0.18, 0.3, 53.0, 1.0, sc);
+    col = lerp(col, gf.xyz, gf.w);
+    if (ti > 0.0)
     {
-        col = fz_bande(floor(ux * 4.0));
+        float4 gw = fz_grains(p, tl, T, 8.0, 8.0, 30.0, 90.0, 2.2, 0.18, 0.3, 71.0, 2.0, sc);
+        col = lerp(col, gw.xyz, gw.w * ti);
     }
+    col = fz_brume(col, p, tl * 1.5, T, 0.07);
 
-    // Cadres d'angle, facon viseur.
-    float2 qd = float2(min(p.x, asp - p.x), min(p.y, 1.0 - p.y));
-    float inset = 0.035;
-    float arm = 0.06;
-    float th = 0.0032;
-    float bx1 = saturate(0.5 + (th * 0.5 - abs(qd.x - inset)) / px) * saturate(0.5 + (arm + inset - qd.y) / px) * saturate(0.5 + (qd.y - inset + th * 0.5) / px);
-    float by1 = saturate(0.5 + (th * 0.5 - abs(qd.y - inset)) / px) * saturate(0.5 + (arm + inset - qd.x) / px) * saturate(0.5 + (qd.x - inset + th * 0.5) / px);
-    col = fz_sur(col, fz_creme(), max(bx1, by1) * 0.6);
-
-    // Balayage du zero.
+    // Passage unique des bandes geantes au zero du compte a rebours.
     if (sweep >= 0.0)
     {
-        float4 sw = fz_balayage(p, px, sweep, asp);
-        col = fz_sur(col, sw.xyz, sw.w);
+        float4 sw = fz_geantes(p, sweep * 1.2, sc, 0.0, fz_echelle(res, sc));
+        col = lerp(col, sw.xyz, sw.w);
     }
-
-    // Finitions : lignes de balayage, vignette, grain fixe.
-    float row = floor(uv.y * res.y);
-    float ln = floor(row - 3.0 * floor(row / 3.0));
-    if (ln < 1.0) { col = col * 0.93; }
-    float2 vc = (uv - 0.5) * float2(1.0, 0.85);
-    float vg = smoothstep(0.30, 0.78, length(vc));
-    col = col * (1.0 - 0.55 * vg);
-    float gr = fz_hash(floor(uv * res)) - 0.5;
-    col = col + gr * 0.024;
     return float4(saturate(col), 1.0);
-}
-
-// Volet de transition : quatre couleurs en bandes larges et inclinees qui couvrent l'image a 47,5 % de la duree
-// (570 ms sur 1200 ms), la gardent entierement couverte de 40 % a 55 %, puis se retirent dans le meme sens.
-float4 fz_volet(float2 uv, float2 res, float progress)
-{
-    if (progress < 0.0) { return float4(0.0, 0.0, 0.0, 0.0); }
-    float asp = res.x / res.y;
-    float2 p = float2(uv.x * asp, uv.y);
-    float px = 1.0 / res.y;
-    float2 m = float2(0.9511, 0.3090);
-    float2 nn = float2(-0.3090, 0.9511);
-    float q = dot(p, m);
-    float o = dot(p, nn);
-    float qmax = asp * m.x + m.y;
-    float larg = 0.19;
-    float omin = -asp * m.y;
-    float jf = (o - omin) / larg;
-    float j0 = floor(jf);
-    float fj = jf - j0;
-    // Bande voisine la plus proche (pour fondre la jointure entre deux bandes).
-    float jn = j0 - 1.0;
-    float wn = saturate(0.5 - fj * larg / px * 0.5);
-    if (fj > 0.5)
-    {
-        jn = j0 + 1.0;
-        wn = saturate(0.5 - (1.0 - fj) * larg / px * 0.5);
-    }
-    float4 ca = float4(0.0, 0.0, 0.0, 0.0);
-    float4 cb = float4(0.0, 0.0, 0.0, 0.0);
-    for (int n = 0; n < 2; n++)
-    {
-        float j = j0;
-        if (n > 0) { j = jn; }
-        float dly = frac(j * 0.381966) * 0.10;
-        float ent = fz_ease((progress - dly) / 0.30);
-        float sor = fz_ease((progress - 0.55 - dly) / 0.35);
-        float e1 = lerp(-0.06, qmax + 0.06, ent);
-        float e2 = lerp(-0.06, qmax + 0.06, sor);
-        float cov = saturate(0.5 + (e1 - q) / px) * saturate(0.5 + (q - e2) / px);
-        float4 c = float4(fz_bande(j - 4.0 * floor(j / 4.0)), cov);
-        if (n > 0) { cb = c; } else { ca = c; }
-    }
-    float aw = ca.w * (1.0 - wn) + cb.w * wn;
-    float3 rgb = fz_bande(0.0);
-    if (aw > 0.0001) { rgb = (ca.xyz * ca.w * (1.0 - wn) + cb.xyz * cb.w * wn) / aw; }
-    return float4(rgb, aw);
 }
