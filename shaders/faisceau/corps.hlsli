@@ -354,10 +354,35 @@ float4 fz_ruban(float3 col, float2 p, float px, float mode, float tl, float4 va,
         amp = 4.0;
         deux = 0.0;
     }
-    float4 r1 = fz_couche(col, p, px, c1, kmin1, kmax1, vf1, lo1, hi1, va, vb, tl, tper, larg, 10.0, amp);
-    if (deux < 0.5) { return r1; }
-    float4 r2 = fz_couche(r1.xyz, p, px, c2, kmin2, kmax2, vf2, lo2, hi2, va, vb, tl, tper, larg, 10.0, amp);
-    return float4(r2.xyz, max(r1.w, r2.w));
+    float3 acc = col;
+    float sil = 0.0;
+    [loop] for (int ci = 0; ci < 2; ci++)
+    {
+        float c = c1;
+        float kmin = kmin1;
+        float kmax = kmax1;
+        float vf = vf1;
+        float lo = lo1;
+        float hi = hi1;
+        float on = 1.0;
+        if (ci > 0)
+        {
+            c = c2;
+            kmin = kmin2;
+            kmax = kmax2;
+            vf = vf2;
+            lo = lo2;
+            hi = hi2;
+            on = deux;
+        }
+        if (on > 0.5)
+        {
+            float4 r = fz_couche(acc, p, px, c, kmin, kmax, vf, lo, hi, va, vb, tl, tper, larg, 10.0, amp);
+            acc = r.xyz;
+            sil = max(sil, r.w);
+        }
+    }
+    return float4(acc, sil);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -669,12 +694,17 @@ float4 fz_ecran(float2 uv, float2 res, float mode, float phase, float tighten, f
     float z = 1.0 + 0.02 * sin(2.0 * fz_pi() * tl / T);
     float3 col = fz_decor(p / z, sc / z);
     col = fz_brume(col, p, tl, T, 0.18);
-    float4 gr = fz_grains(p, tl, T, 12.0, 12.0, 10.0, 30.0, 1.6, 0.28, 0.3, 11.0, 1.0, sc);
-    col = lerp(col, gr.xyz, gr.w);
-    if (ti > 0.0)
+    [loop] for (int ig = 0; ig < 2; ig++)
     {
-        float4 gv = fz_grains(p, tl, T, 12.0, 12.0, 10.0, 30.0, 1.6, 0.28, 0.3, 29.0, 2.0, sc);
-        col = lerp(col, gv.xyz, gv.w * ti);
+        float seed = 11.0;
+        float vm = 1.0;
+        float poids = 1.0;
+        if (ig > 0) { seed = 29.0; vm = 2.0; poids = ti; }
+        if (ig == 0 || ti > 0.0)
+        {
+            float4 gg = fz_grains(p, tl, T, 12.0, 12.0, 10.0, 30.0, 1.6, 0.28, 0.3, seed, vm, sc);
+            col = lerp(col, gg.xyz, gg.w * poids);
+        }
     }
     col = fz_pellicule(col, p, phase);
 
@@ -713,19 +743,35 @@ float4 fz_ecran(float2 uv, float2 res, float mode, float phase, float tighten, f
 
     // Ombre portee douce, puis ruban.
     float2 ps = pw - float2(28.0, 40.0) / zr;
-    float4 om = fz_ruban(col, ps, 13.0 / zr, mode, tl, va, vb);
-    float so = om.w * om.w * (3.0 - 2.0 * om.w);
-    col = lerp(col, float3(0.0235, 0.0118, 0.0078), 0.5 * so);
-    float4 rr = fz_ruban(col, pw, sc / zr, mode, tl, va, vb);
-    col = rr.xyz;
+    [loop] for (int ip = 0; ip < 2; ip++)
+    {
+        float2 pp = ps;
+        float ppx = 13.0 / zr;
+        if (ip > 0) { pp = pw; ppx = sc / zr; }
+        float4 rr = fz_ruban(col, pp, ppx, mode, tl, va, vb);
+        if (ip == 0)
+        {
+            float so = rr.w * rr.w * (3.0 - 2.0 * rr.w);
+            col = lerp(col, float3(0.0235, 0.0118, 0.0078), 0.5 * so);
+        }
+        else
+        {
+            col = rr.xyz;
+        }
+    }
 
     // Sable au premier plan et voile de poussiere sur le ruban.
-    float4 gf = fz_grains(p, tl, T, 8.0, 8.0, 30.0, 90.0, 2.2, 0.18, 0.3, 53.0, 1.0, sc);
-    col = lerp(col, gf.xyz, gf.w);
-    if (ti > 0.0)
+    [loop] for (int ih = 0; ih < 2; ih++)
     {
-        float4 gw = fz_grains(p, tl, T, 8.0, 8.0, 30.0, 90.0, 2.2, 0.18, 0.3, 71.0, 2.0, sc);
-        col = lerp(col, gw.xyz, gw.w * ti);
+        float seed = 53.0;
+        float vm = 1.0;
+        float poids = 1.0;
+        if (ih > 0) { seed = 71.0; vm = 2.0; poids = ti; }
+        if (ih == 0 || ti > 0.0)
+        {
+            float4 gg = fz_grains(p, tl, T, 8.0, 8.0, 30.0, 90.0, 2.2, 0.18, 0.3, seed, vm, sc);
+            col = lerp(col, gg.xyz, gg.w * poids);
+        }
     }
     col = fz_brume(col, p, tl * 1.5, T, 0.07);
 

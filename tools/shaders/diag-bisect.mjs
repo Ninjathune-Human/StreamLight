@@ -29,9 +29,10 @@ function stub(texte, noms) {
 }
 const PSMAIN = (m) => `float4 main(VertData v_in) : SV_Target { return fz_ecran(v_in.uv, float2(res_x,res_y), ${m}, phase, tighten, sweep); }`;
 const variantes = {};
-const sets = { 'rien': [], '-ruban': ['ruban'], '-grains': ['grains'], '-decor': ['decor'], '-geantes': ['geantes'], '-brume': ['brume'], '-pellicule': ['pellicule'], '-pos': ['pos'], '-ruban-grains': ['ruban','grains'], 'tout sauf ruban': ['grains','decor','geantes','brume','pellicule','pos'], 'tout sauf grains': ['ruban','decor','geantes','brume','pellicule','pos'] };
+const sets = { 'rien': [], '-ruban': ['ruban'], '-grains': ['grains'], '-geantes': ['geantes'] };
 const ST = {};
-for (const m of ['0.0', '1.0']) for (const [k, v] of Object.entries(sets)) { variantes[`ecran m=${m} ${k}`] = PSMAIN(m); ST[`ecran m=${m} ${k}`] = v; }
+for (const m of ['0.0', '1.0', '2.0']) for (const [k, v] of Object.entries(sets)) { variantes[`ecran m=${m} ${k}`] = PSMAIN(m); ST[`ecran m=${m} ${k}`] = v; }
+variantes['volet'] = 'float4 main(VertData v_in) : SV_Target { return fz_volet(v_in.uv, float2(res_x,res_y), progress); }'; ST['volet'] = [];
 variantes['PSDraw complet'] = 'float4 main(VertData v_in) : SV_Target { return PSDraw(v_in); }';
 ST['PSDraw complet'] = [];
 if (process.env.DRY) { writeFileSync('/tmp/dry.hlsl', stub(baseBrute, ['ruban','geantes'])); process.exit(0); }
