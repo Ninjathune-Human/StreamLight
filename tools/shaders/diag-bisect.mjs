@@ -27,19 +27,24 @@ function stub(texte, noms) {
   }
   return texte;
 }
-const PSMAIN = (m) => `float4 main(VertData v_in) : SV_Target { return fz_ecran(v_in.uv, float2(res_x,res_y), ${m}, phase, tighten, sweep); }`;
-const variantes = {};
-const sets = { 'rien': [], '-ruban': ['ruban'], '-grains': ['grains'], '-geantes': ['geantes'] };
-const ST = {};
-for (const m of ['0.0', '1.0', '2.0']) for (const [k, v] of Object.entries(sets)) { variantes[`ecran m=${m} ${k}`] = PSMAIN(m); ST[`ecran m=${m} ${k}`] = v; }
-variantes['volet'] = 'float4 main(VertData v_in) : SV_Target { return fz_volet(v_in.uv, float2(res_x,res_y), progress); }'; ST['volet'] = [];
-variantes['PSDraw complet'] = 'float4 main(VertData v_in) : SV_Target { return PSDraw(v_in); }';
-ST['PSDraw complet'] = [];
-if (process.env.DRY) { writeFileSync('/tmp/dry.hlsl', stub(baseBrute, ['ruban','geantes'])); process.exit(0); }
+function tableaux(texte) {
+  const rep = (sig, corps) => {
+    const i = texte.indexOf(sig); const acc = texte.indexOf('{', i); const j = texte.indexOf('\n}\n', i);
+    texte = texte.slice(0, acc + 1) + '\n' + corps + '\n' + texte.slice(j + 1);
+  };
+  rep('float4 fz_seg(float c, float i)', 'return fz_G[int(c) * 8 + int(i)];');
+  rep('float fz_cour(float c, float i)', 'return fz_K[int(c) * 8 + int(i)].x;');
+  rep('float fz_tot(float c)', 'return fz_T[int(c)].x;');
+  return 'uniform float4 fz_G[32];\nuniform float4 fz_K[32];\nuniform float4 fz_T[4];\n' + texte;
+}
+const variantes = {}, ST = {};
+variantes['PSDraw complet (tableaux)'] = 'float4 main(VertData v_in) : SV_Target { return PSDraw(v_in); }';
+variantes['PSDraw complet (chaines)'] = variantes['PSDraw complet (tableaux)'];
+variantes['volet'] = 'float4 main(VertData v_in) : SV_Target { return fz_volet(v_in.uv, float2(res_x,res_y), progress); }';
 for (const [nom, main] of Object.entries(variantes)) {
   for (const opt of ['/O3']) {
     const f = join(dossier, 'v.hlsl');
-    writeFileSync(f, stub(baseBrute, ST[nom] || []) + '\n' + (nom === 'PSDraw complet' ? ps.slice(debut) : main) + '\n');
+    const complet = nom.startsWith('PSDraw'); let t = complet ? ps : baseBrute + '\n' + main + '\n'; if (nom.includes('tableaux')) t = tableaux(t); writeFileSync(f, t);
     const t0 = performance.now();
     const r = spawnSync(fxc, ['/nologo', '/T', 'ps_4_0', '/E', 'main', opt, '/Fc', join(dossier, 'v.asm'), f], { encoding: 'utf8', timeout: 120000 });
     const d = ((performance.now() - t0) / 1000).toFixed(2);
