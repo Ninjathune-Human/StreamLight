@@ -24,7 +24,7 @@ use std::fmt;
 
 use studio_core::scene::{Scene, Transform};
 
-pub use fake::{AlertRecord, ChatRecord, FakeEngine};
+pub use fake::{AlertRecord, ChatRecord, FakeEngine, SlideEvent};
 #[cfg(windows)]
 pub use obs::ObsEngine;
 pub use stats::{snapshot, StatsSnapshot};
@@ -238,6 +238,13 @@ pub trait StreamEngine {
     fn play_shader_transition(&mut self, _effect: &str, _duration_ms: u32) -> bool {
         false
     }
+    /// Glissement : place des éléments Écran et Webcam de la scène à l'antenne (rang dans ses éléments visibles) à des
+    /// rectangles en fractions du cadre, qui peuvent sortir du cadre (jamais bornés). Le miroir de l'élément est
+    /// conservé. Sans effet par défaut.
+    fn slide_frames(&mut self, _frames: &[studio_core::slide::Frame]) {}
+    /// Glissement : positions de DÉPART à appliquer à la prochaine scène mise à l'antenne, avant qu'elle n'apparaisse
+    /// (aucune image à sa position enregistrée). Liste vide : annule. Sans effet par défaut.
+    fn slide_prepare(&mut self, _frames: Vec<studio_core::slide::Frame>) {}
     /// Géométrie de l'alerte de sub, tirée de son manifeste : grille de gros pixels et rectangle du cartouche. L'alerte
     /// occupe un cadre de ce rapport, contenu et centré dans la sortie (jamais rogné). À donner avant la construction
     /// des scènes ; elle se recalcule à chaque reconstruction (changement de format).

@@ -80,6 +80,8 @@ function main(): void {
     { id: null, name: 'Aucune' },
     { id: 'tuiles', name: 'Tuiles' },
     { id: 'briques', name: 'Briques' },
+    { id: 'faisceau', name: 'Faisceau' },
+    { id: 'glissement', name: 'Glissement' },
   ];
   const transitionNom = (id: string | undefined): string => TRANSITIONS.find((t) => t.id === (id ?? null))?.name ?? 'Aucune';
 
@@ -2244,7 +2246,7 @@ function main(): void {
     return b;
   }
 
-  // Transition de la scène : trois choix fixes (Aucune, Tuiles, Briques), enregistrés avec la scène.
+  // Transition de la scène : cinq choix fixes (Aucune, Tuiles, Briques, Faisceau, Glissement), enregistrés avec la scène.
   const transitionMenu: Menu = { button: $('transition-bouton'), panel: $('transition-menu'), onOpen: () => fillTransitionMenu(), flottant: true };
   menus.push(transitionMenu);
   transitionMenu.button.addEventListener('click', () => toggle(transitionMenu));

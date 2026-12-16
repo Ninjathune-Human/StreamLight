@@ -124,6 +124,12 @@ struct Slot {
     alert_name: Option<SourceItem>,
     /// Vidéo de l'alerte de sub (source partagée, au-dessus du pseudo, sous le volet de transition).
     alert: Option<SourceItem>,
+    /// Éléments Écran et Webcam de la scène (rang parmi les éléments visibles, élément, miroir) : ce que le Glissement
+    /// déplace.
+    slide_items: Vec<(usize, SourceItem, bool)>,
+    /// Vrai quand le Glissement a déplacé des éléments : ils retrouvent leur place enregistrée à la prochaine mise à
+    /// l'antenne.
+    slid: bool,
     /// Élément du volet de transition (source partagée, tout en haut).
     transition: Option<SourceItem>,
     /// Élément du volet de transition dessiné par shader (source native partagée, tout en haut, transparente hors transition).
@@ -140,6 +146,10 @@ struct Slot {
 pub struct ObsEngine {
     context: ObsContext,
     slots: HashMap<String, Slot>,
+    /// Positions de départ du Glissement, appliquées à la prochaine scène mise à l'antenne avant qu'elle n'apparaisse.
+    slide_start: Vec<studio_core::slide::Frame>,
+    /// Une ligne de journal par glissement en cas d'échec d'un placement (le tick est de 20 ms).
+    slide_warned: bool,
     /// Clé du slot actuellement envoyé en sortie.
     current: Option<String>,
     output: Option<ObsOutputRef>,
@@ -287,6 +297,8 @@ impl ObsEngine {
         Ok(Self {
             context,
             slots: HashMap::new(),
+            slide_start: Vec::new(),
+            slide_warned: false,
             current: None,
             output: None,
             sampler: RefCell::new(OutputBitrateSampler::new()),
@@ -410,7 +422,13 @@ impl ObsEngine {
 
     /// Comme `place`, avec le mode de cadrage voulu (`Stretch` : l'image remplit la boîte, sans conserver ses proportions).
     fn place_bounded(&self, item: &SourceItem, t: &studio_core::scene::Transform, mirror: bool, bounds: ObsBoundsType) -> Result<(), EngineError> {
-        let (x, y, w, h) = to_canvas_rect(*t, self.canvas.0, self.canvas.1);
+        let rect = to_canvas_rect(*t, self.canvas.0, self.canvas.1);
+        self.place_rect(item, rect, mirror, bounds)
+    }
+
+    /// Place un élément à un rectangle en pixels du canevas, sans le borner (le Glissement sort du cadre).
+    fn place_rect(&self, item: &SourceItem, rect: (f32, f32, f32, f32), mirror: bool, bounds: ObsBoundsType) -> Result<(), EngineError> {
+        let (x, y, w, h) = rect;
         let info = ObsTransformInfoBuilder::new()
             .set_pos(Vec2::new(x, y))
             .set_scale({
@@ -424,6 +442,56 @@ impl ObsEngine {
             .set_alignment(ObsAlignment::LEFT | ObsAlignment::TOP)
             .build(self.canvas.0, self.canvas.1);
         item.set_transform_info(&info).map_err(backend)
+    }
+
+    /// Place les éléments Écran et Webcam du slot `key` aux rectangles donnés (fractions du cadre, non bornées).
+    fn slide_place(&mut self, key: &str, frames: &[studio_core::slide::Frame]) {
+        let (w, h) = (self.canvas.0 as f32, self.canvas.1 as f32);
+        let mut failed = None;
+        if let Some(slot) = self.slots.get(key) {
+            for f in frames {
+                let Some((_, item, mirror)) = slot.slide_items.iter().find(|(i, _, _)| *i == f.index) else { continue };
+                let r = f.rect;
+                let rect = ((r.x * w).round(), (r.y * h).round(), (r.w * w).round(), (r.h * h).round());
+                if let Err(e) = self.place_rect(item, rect, *mirror, ObsBoundsType::ScaleInner) {
+                    failed = Some(e);
+                }
+            }
+        }
+        if let Some(slot) = self.slots.get_mut(key) {
+            slot.slid = true;
+        }
+        if let Some(e) = failed {
+            if !self.slide_warned {
+                self.slide_warned = true;
+                diag::warn(&format!("glissement : placement d'un élément impossible : {e}"));
+            }
+        }
+    }
+
+    /// Avant la mise à l'antenne du slot `key` : applique les positions de départ du Glissement, ou rend leur place
+    /// enregistrée aux éléments qu'un glissement précédent avait déplacés.
+    fn apply_slide_start(&mut self, key: &str) {
+        let start = std::mem::take(&mut self.slide_start);
+        if !start.is_empty() {
+            self.slide_place(key, &start);
+            return;
+        }
+        let Some(slot) = self.slots.get(key) else { return };
+        if !slot.slid {
+            return;
+        }
+        let Some(def) = slot.def.as_ref() else { return };
+        // La scène donnée au moteur ne contient que des éléments visibles : le rang est celui de `def.items`.
+        let rest: Vec<studio_core::slide::Frame> = slot
+            .slide_items
+            .iter()
+            .filter_map(|(i, _, _)| def.items.get(*i).map(|it| studio_core::slide::Frame { index: *i, rect: it.transform.clamped() }))
+            .collect();
+        self.slide_place(key, &rest);
+        if let Some(slot) = self.slots.get_mut(key) {
+            slot.slid = false;
+        }
     }
 
     fn populate(&self, slot: &mut Slot, key: &str, s: &Scene) -> Result<(), EngineError> {
@@ -440,6 +508,8 @@ impl ObsEngine {
         slot.chat_emotes.clear();
         slot.countdowns.clear();
         slot.issues.clear();
+        slot.slide_items.clear();
+        slot.slid = false;
         diag::info(&format!("scène « {} » : construction ({} éléments)", s.name, s.items.len()));
         for (i, it) in s.items.iter().enumerate() {
             self.add_item(slot, key, i, it)?;
@@ -946,6 +1016,7 @@ impl ObsEngine {
                     .map_err(|e| self.failed("capture d'écran", e))?;
                 self.configure_screen(&item, &mut slot.issues)?;
                 self.place(&item, &it.transform, false)?;
+                slot.slide_items.push((index, item, false));
                 Ok(())
             }
             ItemKind::Webcam => {
@@ -987,6 +1058,7 @@ impl ObsEngine {
                     }
                 };
                 self.place(&item, &it.transform, it.mirror)?;
+                slot.slide_items.push((index, item, it.mirror));
                 Ok(())
             }
             ItemKind::Text(text) => {
@@ -1712,6 +1784,8 @@ impl StreamEngine for ObsEngine {
                     voice: None,
                     music: None,
                     chat: None,
+                    slide_items: Vec::new(),
+                    slid: false,
                     transition: None,
                     transition_shader: None,
                     alert_name: None,
@@ -1729,6 +1803,9 @@ impl StreamEngine for ObsEngine {
             self.slots.insert(key.clone(), slot);
             built?;
         }
+        // Glissement : positions de départ réglées AVANT que la scène n'apparaisse ; sans départ, des éléments laissés
+        // hors place par un glissement précédent retrouvent leur place enregistrée.
+        self.apply_slide_start(&key);
         let slot = self.slots.get(&key).ok_or_else(|| EngineError::Backend("scène introuvable".into()))?;
         slot.scene.set_to_channel(SCENE_CHANNEL).map_err(backend)?;
         self.current = Some(key.clone());
@@ -1737,6 +1814,16 @@ impl StreamEngine for ObsEngine {
         self.apply_chat_frame(Instant::now());
         self.sync_shader_countdown();
         Ok(())
+    }
+
+    fn slide_frames(&mut self, frames: &[studio_core::slide::Frame]) {
+        let Some(key) = self.current.clone() else { return };
+        self.slide_place(&key, frames);
+    }
+
+    fn slide_prepare(&mut self, frames: Vec<studio_core::slide::Frame>) {
+        self.slide_start = frames;
+        self.slide_warned = false;
     }
 
     fn start_stream(&mut self, cfg: StreamConfig) -> Result<(), EngineError> {

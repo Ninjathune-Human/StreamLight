@@ -271,6 +271,12 @@ impl StreamEngine for RecEngine {
     fn play_shader_transition(&mut self, effect: &str, duration_ms: u32) -> bool {
         self.inner.play_shader_transition(effect, duration_ms)
     }
+    fn slide_frames(&mut self, frames: &[studio_core::slide::Frame]) {
+        self.inner.slide_frames(frames)
+    }
+    fn slide_prepare(&mut self, frames: Vec<studio_core::slide::Frame>) {
+        self.inner.slide_prepare(frames)
+    }
     fn set_alert_layout(&mut self, grid: studio_core::alert::Grid, rect: studio_core::alert::GridRect) {
         self.inner.set_alert_layout(grid, rect)
     }
@@ -501,6 +507,7 @@ struct Env {
     chat: Arc<Mutex<studio_engine::ChatRecord>>,
     output: Arc<Mutex<Option<(u64, u64)>>>,
     plays: Arc<Mutex<Vec<PathBuf>>>,
+    slide: Arc<Mutex<Vec<studio_engine::SlideEvent>>>,
     alert: Arc<Mutex<studio_engine::AlertRecord>>,
     format: Arc<Mutex<studio_core::format::OutputFormat>>,
     images: Arc<Mutex<Vec<studio_core::webcam_image::WebcamImage>>>,
@@ -565,6 +572,7 @@ fn env_in(dir: PathBuf, o: Opts) -> Env {
     let chat_rec = inner.chat_handle();
     let output = inner.output_frames_handle();
     let plays = inner.transition_plays_handle();
+    let slide = inner.slide_log_handle();
     let alert = inner.alert_handle();
     let format = inner.output_format_handle();
     let images = inner.webcam_images_handle();
@@ -590,7 +598,7 @@ fn env_in(dir: PathBuf, o: Opts) -> Env {
     } else {
         vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../alertes")]
     };
-    Env { app: Arc::new(AppCore::new(deps)), twitch, store, clock, started, starts, ticks, texts, fonts, chat: chat_rec, output, plays, alert, format, images, dir }
+    Env { app: Arc::new(AppCore::new(deps)), twitch, store, clock, started, starts, ticks, texts, fonts, chat: chat_rec, output, plays, slide, alert, format, images, dir }
 }
 
 fn scene_dto(name: &str) -> SceneDto {
@@ -3552,4 +3560,141 @@ async fn le_theme_faisceau_est_propose_avec_ses_trois_affiches() {
     for clip in ["starting", "pause", "ending"] {
         assert!(t.posters.get(clip).is_some_and(|p| p.starts_with("data:image/jpeg;base64,")), "{clip}");
     }
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// Transition « Glissement » (intégrée au code : aucun volet, les éléments Écran et Webcam bougent)
+
+use studio_core::slide::Frame;
+use studio_engine::SlideEvent;
+
+fn slide_events(e: &Env) -> Vec<SlideEvent> {
+    std::mem::take(&mut *e.slide.lock().unwrap())
+}
+
+fn frames_in(events: &[SlideEvent]) -> Vec<Frame> {
+    events.iter().filter_map(|ev| if let SlideEvent::Frames(f) = ev { Some(f.clone()) } else { None }).flatten().collect()
+}
+
+const CAM: Transform = Transform { x: 0.72, y: 0.70, w: 0.26, h: 0.26 };
+
+#[tokio::test]
+async fn la_webcam_entre_en_glissant_de_jeu_vers_jeu_webcam() {
+    let e = env(Opts::default());
+    with_transition(&e, "Jeu + Webcam", Some("glissement"));
+    e.app.apply_scene("Jeu").unwrap();
+    slide_events(&e);
+    // Rien ne sort : la coupe est immédiate, sans volet vidéo ; les positions de départ précèdent la mise à l'antenne.
+    e.app.apply_scene("Jeu + Webcam").unwrap();
+    assert_eq!(on_air(&e).await.as_deref(), Some("Jeu + Webcam"));
+    assert!(e.plays.lock().unwrap().is_empty(), "aucun volet");
+    let ev = slide_events(&e);
+    let prepare = ev.iter().position(|x| matches!(x, SlideEvent::Prepare(f) if !f.is_empty())).expect("départ préparé");
+    let applied = ev.iter().position(|x| *x == SlideEvent::Applied("Jeu + Webcam".into())).expect("scène mise à l'antenne");
+    assert!(prepare < applied, "départ réglé AVANT la mise à l'antenne : {ev:?}");
+    if let SlideEvent::Prepare(start) = &ev[prepare] {
+        assert_eq!(start[0], Frame { index: 0, rect: Transform::FULL });
+        assert_eq!(start[1], Frame { index: 1, rect: Transform { x: 1.0, ..CAM } });
+    }
+    // Le tick de 20 ms fait avancer l'entrée de 350 ms ; la fin tombe exactement sur les positions enregistrées.
+    e.clock.advance(Duration::from_millis(20));
+    e.app.tick_transitions();
+    let mid = frames_in(&slide_events(&e));
+    assert!(mid.iter().any(|f| f.index == 1 && f.rect.x > CAM.x && f.rect.x < 1.0), "{mid:?}");
+    e.clock.advance(Duration::from_millis(400));
+    e.app.tick_transitions();
+    let end = frames_in(&slide_events(&e));
+    assert!(end.contains(&Frame { index: 1, rect: CAM }) && end.contains(&Frame { index: 0, rect: Transform::FULL }), "{end:?}");
+    e.clock.advance(Duration::from_millis(100));
+    e.app.tick_transitions();
+    assert!(slide_events(&e).is_empty(), "plus rien à envoyer une fois fini");
+}
+
+#[tokio::test]
+async fn la_webcam_sort_en_glissant_puis_la_scene_change_a_la_coupe() {
+    let e = env(Opts::default());
+    with_transition(&e, "Jeu", Some("glissement"));
+    e.app.apply_scene("Jeu + Webcam").unwrap();
+    slide_events(&e);
+    e.app.apply_scene("Jeu").unwrap();
+    assert_eq!(on_air(&e).await.as_deref(), Some("Jeu + Webcam"), "la scène change à la coupe, pas avant");
+    e.clock.advance(Duration::from_millis(125));
+    e.app.tick_transitions();
+    let out = frames_in(&slide_events(&e));
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].index, 1);
+    assert!(out[0].rect.x > CAM.x && out[0].rect.x < 1.0);
+    e.clock.advance(Duration::from_millis(125));
+    e.app.tick_transitions();
+    assert_eq!(on_air(&e).await.as_deref(), Some("Jeu"));
+    let ev = slide_events(&e);
+    assert!(ev.contains(&SlideEvent::Applied("Jeu".into())));
+    e.clock.advance(Duration::from_millis(400));
+    e.app.tick_transitions();
+    let end = frames_in(&slide_events(&e));
+    assert_eq!(end, vec![Frame { index: 0, rect: Transform::FULL }]);
+}
+
+#[tokio::test]
+async fn une_demande_pendant_le_glissement_repart_de_la_position_affichee() {
+    let e = env(Opts::default());
+    with_transition(&e, "Jeu", Some("glissement"));
+    with_transition(&e, "Jeu + Webcam", Some("glissement"));
+    e.app.apply_scene("Jeu + Webcam").unwrap();
+    e.app.apply_scene("Jeu").unwrap();
+    e.clock.advance(Duration::from_millis(150));
+    e.app.tick_transitions();
+    let shown = frames_in(&slide_events(&e)).pop().unwrap().rect;
+    // On revient à Jeu + Webcam avant la coupe : la webcam repart de là où elle est, sans saut.
+    e.app.apply_scene("Jeu + Webcam").unwrap();
+    assert_eq!(on_air(&e).await.as_deref(), Some("Jeu + Webcam"));
+    let ev = slide_events(&e);
+    let start = ev.iter().find_map(|x| if let SlideEvent::Prepare(f) = x { Some(f.clone()) } else { None }).unwrap();
+    assert!((start[1].rect.x - shown.x).abs() < 1e-6, "{:?} vs {shown:?}", start[1]);
+    e.clock.advance(Duration::from_millis(400));
+    e.app.tick_transitions();
+    assert!(frames_in(&slide_events(&e)).contains(&Frame { index: 1, rect: CAM }));
+}
+
+#[tokio::test]
+async fn une_autre_transition_pendant_un_glissement_remet_les_elements_en_place() {
+    let e = env(Opts::default());
+    with_transition(&e, "Jeu", Some("glissement"));
+    with_transition(&e, "Pause", Some("tuiles"));
+    e.app.apply_scene("Jeu + Webcam").unwrap();
+    e.app.apply_scene("Jeu").unwrap();
+    e.clock.advance(Duration::from_millis(100));
+    e.app.tick_transitions();
+    slide_events(&e);
+    e.app.apply_scene("Pause").unwrap();
+    let ev = slide_events(&e);
+    assert!(frames_in(&ev).contains(&Frame { index: 1, rect: CAM }), "la webcam retrouve sa place enregistrée : {ev:?}");
+    assert!(e.plays.lock().unwrap()[0].ends_with("tuiles/transition.webm"));
+    // Le glissement abandonné ne coupe pas vers Jeu.
+    e.clock.advance(Duration::from_millis(300));
+    e.app.tick_transitions();
+    assert_ne!(on_air(&e).await.as_deref(), Some("Jeu"));
+}
+
+#[tokio::test]
+async fn la_premiere_scene_et_la_meme_scene_ne_glissent_pas() {
+    let e = env(Opts::default());
+    with_transition(&e, "Jeu", Some("glissement"));
+    e.app.apply_scene("Jeu").unwrap();
+    assert!(!slide_events(&e).iter().any(|x| matches!(x, SlideEvent::Prepare(_) | SlideEvent::Frames(_))));
+    e.app.apply_scene("Jeu").unwrap();
+    assert!(!slide_events(&e).iter().any(|x| matches!(x, SlideEvent::Prepare(_) | SlideEvent::Frames(_))));
+}
+
+#[tokio::test]
+async fn un_echec_de_la_coupe_abandonne_le_glissement_sans_changer_de_scene() {
+    let e = env(Opts { webcam: false, ..Opts::default() });
+    with_transition(&e, "Jeu + Webcam", Some("glissement"));
+    e.app.apply_scene("Jeu").unwrap();
+    assert!(e.app.apply_scene("Jeu + Webcam").is_err());
+    assert_eq!(on_air(&e).await.as_deref(), Some("Jeu"));
+    e.clock.advance(Duration::from_millis(1000));
+    e.app.tick_transitions();
+    assert_eq!(on_air(&e).await.as_deref(), Some("Jeu"));
 }

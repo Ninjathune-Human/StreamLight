@@ -1977,7 +1977,7 @@ test('menu de pastille : encoche, panneau entièrement dans la fenêtre, entrée
   else expect(pos.bottom).toBeLessThan(0);
   // Entrées entièrement visibles (texte non coupé) et cliquables.
   const entrees = menu.locator('.btn:visible');
-  await expect(entrees).toHaveCount(3); // Aucune, Tuiles, Briques
+  await expect(entrees).toHaveCount(5); // Aucune, Tuiles, Briques, Faisceau, Glissement
   for (const e of await entrees.all()) {
     await insideViewport(page, e, 'entrée du menu');
     const fits = await e.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
@@ -4229,7 +4229,7 @@ test('transition : la pastille de la ligne propose Aucune, Tuiles, Briques ; le 
   await expect(page.locator('#transition-nom')).toHaveText('Aucune');
   await page.locator('#transition-bouton').click();
   const menu = page.locator('#transition-menu');
-  await expect(menu.locator('[role="option"]')).toHaveText(['Aucune', 'Tuiles', 'Briques']);
+  await expect(menu.locator('[role="option"]')).toHaveText(['Aucune', 'Tuiles', 'Briques', 'Faisceau', 'Glissement']);
   await insideViewport(page, menu, 'menu des transitions');
   for (const f of await menu.locator('.btn').all()) expect((await hit(f)).height).toBeGreaterThanOrEqual(44);
   await menu.locator('[data-transition="briques"]').click();
@@ -4250,6 +4250,24 @@ test('transition : la pastille de la ligne propose Aucune, Tuiles, Briques ; le 
   const sans = await lastSaved(page);
   expect('transition' in sans).toBe(false);
   await expect(ligneTransition(page).locator('.calque-detail')).toHaveText('Aucune');
+});
+
+test('transition : Faisceau et Glissement se choisissent dans le menu et sont enregistrés avec la scène', async ({ page }) => {
+  await open(page);
+  for (const [id, nom] of [['faisceau', 'Faisceau'], ['glissement', 'Glissement']] as const) {
+    await page.locator('#transition-bouton').click();
+    await page.locator(`#transition-menu [data-transition="${id}"]`).click();
+    const saved = await lastSaved(page);
+    expect(saved.name).toBe('Démarrage');
+    expect(saved.transition).toBe(id);
+    await expect(ligneTransition(page).locator('.calque-detail')).toHaveText(nom);
+    await expect(page.locator('#transition-bouton')).toContainText(nom);
+  }
+  // Relue : une autre scène garde la sienne (Aucune), et en revenant on retrouve Glissement.
+  await sceneBtn(page, 'Jeu').click();
+  await expect(ligneTransition(page).locator('.calque-detail')).toHaveText('Aucune');
+  await sceneBtn(page, 'Démarrage').click();
+  await expect(ligneTransition(page).locator('.calque-detail')).toHaveText('Glissement');
 });
 
 test('transition : une scène peut avoir Tuiles et une autre Briques, sans toucher à la musique ni aux éléments', async ({ page }) => {

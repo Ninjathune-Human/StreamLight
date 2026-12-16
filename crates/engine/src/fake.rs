@@ -8,6 +8,14 @@ use crate::chat_layer::{ChatFrame, ChatLayer};
 use crate::text::{font_size_for_transform, TEXT_FACE};
 use crate::{clamp_volume, AudioChannel, EngineError, EngineStats, StreamConfig, StreamEngine};
 
+/// Appel de glissement vu par le moteur factice.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SlideEvent {
+    Frames(Vec<studio_core::slide::Frame>),
+    Prepare(Vec<studio_core::slide::Frame>),
+    Applied(String),
+}
+
 /// Moteur factice pour les tests : aucun flux réel, état simplement enregistré.
 #[derive(Debug)]
 pub struct FakeEngine {
@@ -31,6 +39,7 @@ pub struct FakeEngine {
     music_on_air: bool,
     music_dir: Option<std::path::PathBuf>,
     transition_plays: Arc<Mutex<Vec<std::path::PathBuf>>>,
+    slide_log: Arc<Mutex<Vec<SlideEvent>>>,
     alert: Arc<Mutex<AlertRecord>>,
     format: Arc<Mutex<studio_core::format::OutputFormat>>,
     /// Filtre d'image de la webcam : `None` tant qu'aucune valeur non neutre n'est venue, ensuite toujours posé.
@@ -91,7 +100,7 @@ const FAKE_STATS: EngineStats = EngineStats {
 impl FakeEngine {
     /// Moteur avec webcam disponible.
     pub fn new() -> Self {
-        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, native_rect: None, mic_choice: None, voice_choice: None, voice_volume: 1.0, muted: [false; 4], music_volume: 1.0, music_on_air: false, music_dir: None, transition_plays: Arc::new(Mutex::new(Vec::new())), alert: Arc::default(), format: Arc::default(), webcam_filter: Arc::default(), webcam_images: Arc::default(), camera: Default::default(), shared: Default::default(), countdowns: Vec::new(), countdown_start: None, texts: Arc::default(), fonts: Arc::default(), chat_layer: ChatLayer::new(), chat: Arc::default(), chat_emotes: Vec::new(), output_frames: Arc::default() }
+        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, native_rect: None, mic_choice: None, voice_choice: None, voice_volume: 1.0, muted: [false; 4], music_volume: 1.0, music_on_air: false, music_dir: None, transition_plays: Arc::new(Mutex::new(Vec::new())), slide_log: Arc::default(), alert: Arc::default(), format: Arc::default(), webcam_filter: Arc::default(), webcam_images: Arc::default(), camera: Default::default(), shared: Default::default(), countdowns: Vec::new(), countdown_start: None, texts: Arc::default(), fonts: Arc::default(), chat_layer: ChatLayer::new(), chat: Arc::default(), chat_emotes: Vec::new(), output_frames: Arc::default() }
     }
 
     /// Moteur dont la scène à l'antenne signale ces problèmes de sources.
@@ -179,6 +188,11 @@ impl FakeEngine {
         self.alert.clone()
     }
 
+    /// Journal des appels de glissement (positions, départs préparés, scènes mises à l'antenne), dans l'ordre.
+    pub fn slide_log_handle(&self) -> Arc<Mutex<Vec<SlideEvent>>> {
+        self.slide_log.clone()
+    }
+
     pub fn transition_plays_handle(&self) -> Arc<Mutex<Vec<std::path::PathBuf>>> {
         self.transition_plays.clone()
     }
@@ -264,6 +278,7 @@ impl StreamEngine for FakeEngine {
                 }
             }
         }
+        self.slide_log.lock().unwrap().push(SlideEvent::Applied(s.name.clone()));
         self.scene = Some(s.name.clone());
         self.music_on_air = s.items.iter().any(|i| matches!(i.kind, ItemKind::Music { .. }));
         self.countdowns = s
@@ -403,6 +418,14 @@ impl StreamEngine for FakeEngine {
     fn play_transition(&mut self, video: &std::path::Path) -> bool {
         self.transition_plays.lock().unwrap().push(video.to_path_buf());
         true
+    }
+
+    fn slide_frames(&mut self, frames: &[studio_core::slide::Frame]) {
+        self.slide_log.lock().unwrap().push(SlideEvent::Frames(frames.to_vec()));
+    }
+
+    fn slide_prepare(&mut self, frames: Vec<studio_core::slide::Frame>) {
+        self.slide_log.lock().unwrap().push(SlideEvent::Prepare(frames));
     }
 
     fn play_shader_transition(&mut self, effect: &str, _duration_ms: u32) -> bool {

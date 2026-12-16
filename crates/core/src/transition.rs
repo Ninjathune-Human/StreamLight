@@ -31,11 +31,20 @@ pub struct TransitionDef {
 
 /// Préfixe réservé du champ `video` d'une transition shader.
 const SHADER_PREFIX: &str = "shader:";
+/// Valeur réservée du champ `video` de la transition intégrée « Glissement » (logique dans `slide`).
+const SLIDE_VIDEO: &str = "slide:glissement";
+/// Identifiant de la transition intégrée « Glissement ».
+pub const SLIDE_ID: &str = "glissement";
 
 impl TransitionDef {
     /// Identifiant de l'effet (dossier `shaders/<id>/`) qui dessine le volet ; `None` pour une transition vidéo.
     pub fn shader(&self) -> Option<&str> {
         self.video.to_str()?.strip_prefix(SHADER_PREFIX)
+    }
+
+    /// Vrai pour la transition intégrée « Glissement » (aucune vidéo ni effet : les éléments bougent).
+    pub fn is_slide(&self) -> bool {
+        self.video.to_str() == Some(SLIDE_VIDEO)
     }
 }
 
@@ -150,6 +159,26 @@ pub fn load_catalog(roots: &[PathBuf], log: &mut Vec<String>) -> Vec<TransitionD
         }
     }
     by_id.into_values().collect()
+}
+
+/// La transition intégrée « Glissement » : sortie 250 ms, coupe, entrée 350 ms (voir `slide`). Pas de dossier.
+pub fn builtin_slide() -> TransitionDef {
+    TransitionDef {
+        id: SLIDE_ID.to_string(),
+        name: "Glissement".to_string(),
+        duration_ms: (crate::slide::EXIT_MS + crate::slide::ENTER_MS) as u32,
+        cut_ms: crate::slide::EXIT_MS as u32,
+        video: PathBuf::from(SLIDE_VIDEO),
+        poster: None,
+    }
+}
+
+/// Ajoute les transitions intégrées au code au catalogue lu sur disque (une seule fois chacune).
+pub fn with_builtin(mut catalog: Vec<TransitionDef>) -> Vec<TransitionDef> {
+    if !catalog.iter().any(|t| t.id == SLIDE_ID) {
+        catalog.push(builtin_slide());
+    }
+    catalog
 }
 
 /// Réponse à une demande de changement de scène avec transition.

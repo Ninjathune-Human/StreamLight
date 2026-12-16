@@ -7,6 +7,7 @@ pub mod music;
 pub mod profiles;
 pub mod scene;
 pub mod shader;
+pub mod slide;
 pub mod theme;
 pub mod format;
 pub mod transition;

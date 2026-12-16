@@ -79,6 +79,10 @@ Le thème `faisceau` et la transition `faisceau` ne sont pas des vidéos : un ef
 
 Le même corps se teste sous Linux par une page WebGL : `cd ui && npx playwright test --project=shader`. Les affiches se refabriquent avec `node tools/shaders/generer.mjs` ; `node tools/shaders/apercu.mjs` produit une vidéo d'aperçu (ffmpeg requis). Si l'effet ne compile pas sous Windows, le fond reste uni et `obs-leger.log` porte la ligne d'erreur.
 
+## Transition Glissement
+
+La transition `glissement` est intégrée au code (pas de dossier dans `transitions/`, pas de vidéo, pas de shader) : elle déplace les éléments Écran et Webcam au lieu de recouvrir l'écran. Sortie de 250 ms (cubique entrante) des éléments de la scène quittée absents de la scène d'arrivée, vers le bord le plus proche ; coupe ; entrée de 350 ms (cubique sortante) : un élément commun se déforme (position et taille) de sa place dans A vers sa place dans B, un élément nouveau vient du bord le plus proche. La logique (phases, temps, correspondance, reprise en cours de mouvement) est pure dans `crates/core/src/slide.rs` ; `AppCore::tick_transitions` (20 ms) applique les `Step` par `StreamEngine::slide_frames` et `slide_prepare` (positions de départ réglées avant la mise à l'antenne). Le moteur libobs (`obs.rs`) met à jour la transformation des éléments (`place_rect`, sans borner au cadre) ; aucun `unsafe`.
+
 ## Banderole
 
 `banner.png` (1280 par 320) se refabrique avec `node tools/make-banner.mjs` (Chromium de Playwright, voir l'en-tête du script).

@@ -262,6 +262,8 @@ pub struct AppCore {
     /// Transitions livrées, lues au démarrage ; la séquence du volet en cours (un seul à la fois).
     transitions: Vec<studio_core::transition::TransitionDef>,
     sequencer: Mutex<studio_core::transition::Sequencer>,
+    /// Glissement en cours (positions des éléments Écran et Webcam, voir `studio_core::slide`).
+    slide: Mutex<studio_core::slide::Slide>,
     /// Alerte de sub : manifeste lu au démarrage (absent : pas d'alerte), séquence avec file d'attente, interrupteur
     /// enregistré (`alertes.json`), dossier et alternance des deux images du pseudo, image prête pour la pose.
     alert: Option<studio_core::alert::AlertDef>,
@@ -550,7 +552,7 @@ impl AppCore {
             .and_then(|v| v.get("muteInPause").and_then(serde_json::Value::as_bool))
             .unwrap_or(false);
         let mut transition_log = Vec::new();
-        let transitions = studio_core::transition::load_catalog(&deps.settings.builtin_transition_dirs, &mut transition_log);
+        let transitions = studio_core::transition::with_builtin(studio_core::transition::load_catalog(&deps.settings.builtin_transition_dirs, &mut transition_log));
         for line in &transition_log {
             studio_engine::diag::warn(line);
         }
@@ -707,6 +709,7 @@ impl AppCore {
             builtin_theme_dirs: deps.settings.builtin_theme_dirs.clone(),
             transitions,
             sequencer: Mutex::new(studio_core::transition::Sequencer::default()),
+            slide: Mutex::new(studio_core::slide::Slide::default()),
             alert,
             alert_seq: Mutex::new({
                 let mut seq = studio_core::alert::Sequencer::default();
@@ -820,6 +823,23 @@ impl AppCore {
         let current = lock(&self.book).current.clone();
         let def = scene.transition.as_ref().and_then(|id| self.transitions.iter().find(|t| &t.id == id)).cloned();
         let mut seq = lock(&self.sequencer);
+        // Glissement : les éléments Écran et Webcam bougent, aucun volet. Un volet vidéo ou shader en cours garde la main.
+        if let (Some(def), Some(current)) = (&def, &current) {
+            if def.is_slide() && !seq.is_active() {
+                let active = lock(&self.slide).is_active();
+                if current != name || active {
+                    drop(seq);
+                    let on_air = lock(&self.book).scenes.iter().find(|s| &s.name == current).cloned();
+                    if let Some(on_air) = on_air {
+                        let steps = lock(&self.slide).begin(&on_air, &scene, self.now());
+                        return self.run_slide_steps(steps);
+                    }
+                    return self.apply_scene_now(name);
+                }
+            }
+        }
+        // Une autre transition (ou une coupe franche) pendant un glissement : les éléments retrouvent leur place.
+        self.cancel_slide();
         match (def, current) {
             (Some(def), Some(current)) if current != name || seq.is_active() => {
                 match seq.request(name.to_string(), &def, self.now()) {
@@ -848,11 +868,54 @@ impl AppCore {
     /// Fait avancer le volet : à l'instant de la coupe la scène demandée en dernier est mise à l'antenne
     /// (musique et comptes à rebours partent alors), puis le volet se termine seul. Appelée toutes les 20 ms.
     pub fn tick_transitions(&self) {
+        let steps = lock(&self.slide).poll(self.now());
+        if !steps.is_empty() {
+            if let Err(e) = self.run_slide_steps(steps) {
+                studio_engine::diag::warn(&format!("glissement : la scène n'a pas pu être mise à l'antenne à la coupe : {}", e.message));
+            }
+        }
         let poll = lock(&self.sequencer).poll(self.now());
         if let studio_core::transition::Poll::Cut(name) = poll {
             if let Err(e) = self.apply_scene_now(&name) {
                 studio_engine::diag::warn(&format!("transition : la scène « {name} » n'a pas pu être mise à l'antenne à la coupe : {}", e.message));
             }
+        }
+    }
+
+    /// Applique les étapes d'un glissement : positions au moteur, ou coupe (positions de départ puis scène à
+    /// l'antenne). Aucun verrou du glissement n'est tenu pendant les appels au moteur. Un échec de la coupe abandonne
+    /// le glissement (la scène à l'antenne ne change pas).
+    fn run_slide_steps(&self, steps: Vec<studio_core::slide::Step>) -> Result<(), CommandError> {
+        for step in steps {
+            match step {
+                studio_core::slide::Step::Frames(frames) => lock(&self.engine).slide_frames(&frames),
+                studio_core::slide::Step::Cut { scene, start } => {
+                    lock(&self.engine).slide_prepare(start);
+                    let done = self.apply_scene_now(&scene);
+                    lock(&self.engine).slide_prepare(Vec::new());
+                    if let Err(e) = done {
+                        self.cancel_slide();
+                        return Err(e);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Abandonne un glissement en cours : la scène à l'antenne retrouve les positions enregistrées de ses éléments.
+    fn cancel_slide(&self) {
+        let current = lock(&self.book).current.clone();
+        let on_air = current.and_then(|c| lock(&self.book).scenes.iter().find(|s| s.name == c).cloned());
+        let frames = match on_air {
+            Some(scene) => lock(&self.slide).cancel(&scene),
+            None => {
+                *lock(&self.slide) = studio_core::slide::Slide::default();
+                Vec::new()
+            }
+        };
+        if !frames.is_empty() {
+            lock(&self.engine).slide_frames(&frames);
         }
     }
 
