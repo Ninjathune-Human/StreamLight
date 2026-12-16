@@ -130,9 +130,20 @@ for k in bad: print('ERREUR: workflow : ' + k)
 sys.exit(1 if bad else 0)
 PY
 
-# Code unsafe du moteur : isolé dans un seul module, celui de l'aperçu
+# Code unsafe du moteur : isolé dans deux modules, celui de l'aperçu et la source native des shaders (exception approuvée
+# par l'utilisateur le 2026-12-16 pour le thème Faisceau, voir orchestrator/DECISIONS.md)
 unsafe_files=$(grep -rl 'unsafe' crates/engine/src crates/app/src 2>/dev/null | sort | tr '\n' ' ')
-[ "$unsafe_files" = "crates/engine/src/preview_gpu.rs " ] || fail "unsafe hors de preview_gpu.rs : $unsafe_files"
+[ "$unsafe_files" = "crates/engine/src/preview_gpu.rs crates/engine/src/shader_source.rs " ] || fail "unsafe hors de preview_gpu.rs et shader_source.rs : $unsafe_files"
+
+# Thème et transition Faisceau (shader) : fichiers livrés, et ressources de l'installateur qui les embarquent
+for f in shaders/faisceau/faisceau.effect shaders/faisceau/corps.hlsli themes/faisceau/theme.json themes/faisceau/starting.jpg \
+  themes/faisceau/pause.jpg themes/faisceau/ending.jpg transitions/faisceau/transition.json transitions/faisceau/poster.png; do
+  [ -f "$f" ] || fail "fichier du thème Faisceau manquant: $f"
+done
+for r in '"../shaders": "shaders"' '"../themes/faisceau": "themes/faisceau"' '"../transitions/faisceau": "transitions/faisceau"'; do
+  grep -qF "$r" src-tauri/tauri.conf.json || fail "tauri.conf.json: ressource absente: $r"
+  grep -qF "$r" .github/workflows/build.yml || fail "build.yml: ressource de l'installateur absente: $r"
+done
 
 # Règles de style : ni tiret cadratin ni emoji dans les fichiers de la vitrine et de l'enveloppe
 python3 - <<'PY' || errors=$((errors + 1))

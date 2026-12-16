@@ -405,6 +405,12 @@ impl StreamEngine for FakeEngine {
         true
     }
 
+    fn play_shader_transition(&mut self, effect: &str, _duration_ms: u32) -> bool {
+        // Même journal que les volets vidéo, avec la valeur réservée des transitions shader (`shader:<effet>`).
+        self.transition_plays.lock().unwrap().push(std::path::PathBuf::from(format!("shader:{effect}")));
+        true
+    }
+
     fn set_webcam_image(&mut self, image: studio_core::webcam_image::WebcamImage) {
         self.webcam_images.lock().unwrap().push(image);
         let mut filter = self.webcam_filter.lock().unwrap();

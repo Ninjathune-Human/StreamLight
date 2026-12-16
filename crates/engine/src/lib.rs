@@ -14,6 +14,9 @@ mod obs;
 #[cfg(windows)]
 mod preview_gpu;
 pub mod select;
+pub mod shader_state;
+#[cfg(windows)]
+mod shader_source;
 mod stats;
 pub mod text;
 
@@ -228,6 +231,11 @@ pub trait StreamEngine {
     /// lecture repart du début. Vrai si le volet est lancé ; faux (moteur sans volet, fichier refusé) : l'appelant
     /// coupe sans transition. Le volet s'efface seul à la fin de la vidéo.
     fn play_transition(&mut self, _video: &std::path::Path) -> bool {
+        false
+    }
+    /// Joue le volet d'une transition rendue par shader (effet `effect`, `duration_ms` de durée) : même contrat que
+    /// `play_transition`, sans fichier. Vrai si le volet est lancé ; faux : l'appelant coupe sans transition.
+    fn play_shader_transition(&mut self, _effect: &str, _duration_ms: u32) -> bool {
         false
     }
     /// Géométrie de l'alerte de sub, tirée de son manifeste : grille de gros pixels et rectangle du cartouche. L'alerte

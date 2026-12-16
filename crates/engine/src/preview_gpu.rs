@@ -1,4 +1,4 @@
-//! Poignée de fenêtre pour l'affichage natif du programme. SEUL MODULE `unsafe` DU MOTEUR.
+//! Poignée de fenêtre pour l'affichage natif du programme. Premier des deux modules `unsafe` du moteur (l'autre est `shader_source.rs`, exception approuvée le 2026-12-16).
 //!
 //! Depuis l'aperçu intégré à la fenêtre, plus aucune image n'est lue du GPU : libobs dessine le
 //! programme lui-même dans une fenêtre enfant (voir `ObsEngine::native_preview_attach`). Il ne

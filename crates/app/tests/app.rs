@@ -268,6 +268,9 @@ impl StreamEngine for RecEngine {
     fn play_transition(&mut self, video: &std::path::Path) -> bool {
         self.inner.play_transition(video)
     }
+    fn play_shader_transition(&mut self, effect: &str, duration_ms: u32) -> bool {
+        self.inner.play_shader_transition(effect, duration_ms)
+    }
     fn set_alert_layout(&mut self, grid: studio_core::alert::Grid, rect: studio_core::alert::GridRect) {
         self.inner.set_alert_layout(grid, rect)
     }
@@ -3516,4 +3519,37 @@ async fn la_touche_du_tchat_passe_par_les_commandes_de_raccourci_avec_l_identifi
     assert!(e.app.scene_shortcut("jeu").unwrap().ends_with("Jeu.url"));
     e.app.save_scene(scene_dto("Course")).unwrap();
     assert!(path.is_file() && e.dir.join("raccourcis/.icones/tchat.ico").is_file());
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// Transition et thème Faisceau (rendus par shader)
+
+#[tokio::test]
+async fn la_transition_faisceau_est_livree_et_jouee_par_le_moteur_sans_fichier_video() {
+    let e = env(Opts::default());
+    with_transition(&e, "Jeu", Some("faisceau"));
+    e.app.apply_scene("Démarrage").unwrap();
+    e.app.apply_scene("Jeu").unwrap();
+    // Le moteur reçoit l'identifiant de l'effet, pas un chemin de vidéo.
+    assert_eq!(e.plays.lock().unwrap().as_slice(), [PathBuf::from("shader:faisceau")]);
+    assert_eq!(on_air(&e).await.as_deref(), Some("Démarrage"));
+    // Mêmes temps que les autres transitions : coupe à 570 ms.
+    e.clock.advance(Duration::from_millis(569));
+    e.app.tick_transitions();
+    assert_eq!(on_air(&e).await.as_deref(), Some("Démarrage"));
+    e.clock.advance(Duration::from_millis(1));
+    e.app.tick_transitions();
+    assert_eq!(on_air(&e).await.as_deref(), Some("Jeu"));
+}
+
+#[tokio::test]
+async fn le_theme_faisceau_est_propose_avec_ses_trois_affiches() {
+    let e = env(Opts::default());
+    let themes = e.app.list_themes();
+    let t = themes.iter().find(|t| t.id == "faisceau").expect("thème Faisceau livré");
+    assert_eq!(t.name, "Faisceau");
+    for clip in ["starting", "pause", "ending"] {
+        assert!(t.posters.get(clip).is_some_and(|p| p.starts_with("data:image/jpeg;base64,")), "{clip}");
+    }
 }

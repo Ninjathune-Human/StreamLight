@@ -30,6 +30,17 @@ function desktop() {
   };
 }
 
+// WebGL logiciel (SwiftShader) pour la page d'outillage du shader du thème Faisceau.
+function shader() {
+  const { defaultBrowserType: _ignored, ...device } = devices['Desktop Chrome'];
+  return {
+    ...device,
+    browserName: 'chromium' as const,
+    viewport: { width: 1280, height: 720 },
+    launchOptions: { executablePath, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] },
+  };
+}
+
 // Fenêtre principale : construite puis servie en statique (mock de l'API, aucun Tauri).
 const MAIN_PORT = 4391;
 
@@ -59,6 +70,8 @@ export default defineConfig({
     { name: 'main-desktop', testMatch: /(^|\/)(main|fondations|composants|sensation|retouches|tchat-taille)\.spec\.ts$/, use: desktop() },
     { name: 'main-ipad', testMatch: /(^|\/)(main|fondations|composants|sensation|retouches|tchat-taille)\.spec\.ts$/, use: ipad('iPad Pro 11') },
     { name: 'main-ipad-paysage', testMatch: /(^|\/)main\.spec\.ts$/, use: ipad('iPad Pro 11 landscape'), grep: /@paysage/ },
+    // Shader du thème Faisceau (page WebGL d'outillage, sans serveur)
+    { name: 'shader', testMatch: /shader-faisceau\.spec\.ts$/, use: shader() },
     // Logique pure
     { name: 'unit', testMatch: /(unit-main|fondations-statique|sensation-statique)\.spec\.ts/ },
   ],

@@ -48,6 +48,9 @@ pub struct Theme {
     pub dir: PathBuf,
     /// Thème créé par l'import d'un fichier libre : affiche facultative, borne de poids de 500 Mo.
     pub personal: bool,
+    /// Identifiant de l'effet (dossier `shaders/<id>/`) qui dessine les écrans du thème ; `None` pour un thème vidéo.
+    /// Dans un thème shader, le `video` de chaque boucle est un chemin vide : seule l'affiche existe.
+    pub shader: Option<String>,
     pub clips: BTreeMap<String, ThemeClip>,
 }
 
@@ -58,7 +61,8 @@ struct Names {
 
 #[derive(Deserialize)]
 struct ClipFiles {
-    video: String,
+    #[serde(default)]
+    video: Option<String>,
     #[serde(default)]
     poster: Option<String>,
 }
@@ -70,6 +74,12 @@ struct Manifest {
     name: Names,
     #[serde(default)]
     personal: bool,
+    /// `video` (par défaut) ou `shader`.
+    #[serde(default)]
+    render: Option<String>,
+    /// Identifiant de l'effet, exigé pour `render: shader`.
+    #[serde(default)]
+    effect: Option<String>,
     scenes: BTreeMap<String, ClipFiles>,
 }
 
@@ -105,6 +115,20 @@ pub fn load_theme(dir: &Path) -> Result<Theme, String> {
     if m.name.fr.trim().is_empty() || m.name.fr.chars().count() > 60 {
         return Err("nom français absent ou trop long".to_string());
     }
+    let shader = match m.render.as_deref() {
+        None | Some("video") => None,
+        Some("shader") => {
+            if m.personal {
+                return Err("un thème personnel ne peut pas être un thème shader".to_string());
+            }
+            let effect = m.effect.as_deref().ok_or_else(|| "effet du thème shader absent".to_string())?;
+            if !is_valid_id(effect) {
+                return Err(format!("effet « {effect} » invalide"));
+            }
+            Some(effect.to_string())
+        }
+        Some(other) => return Err(format!("mode de rendu « {other} » inconnu")),
+    };
     let mut clips = BTreeMap::new();
     for clip in CLIPS {
         let files = m.scenes.get(clip).ok_or_else(|| format!("boucle « {clip} » absente"))?;
@@ -112,7 +136,13 @@ pub fn load_theme(dir: &Path) -> Result<Theme, String> {
             return Err(format!("affiche de la boucle « {clip} » absente"));
         }
         let limit = if m.personal { MAX_PERSONAL_BYTES } else { MAX_FILE_BYTES };
-        for name in std::iter::once(&files.video).chain(files.poster.as_ref()) {
+        let video = match (&shader, &files.video) {
+            (Some(_), Some(_)) => return Err(format!("boucle « {clip} » : un thème shader n'a pas de vidéo")),
+            (Some(_), None) => None,
+            (None, Some(v)) => Some(v),
+            (None, None) => return Err(format!("vidéo de la boucle « {clip} » absente")),
+        };
+        for name in video.into_iter().chain(files.poster.as_ref()) {
             if !is_plain_file_name(name) {
                 return Err(format!("nom de fichier « {name} » refusé"));
             }
@@ -124,9 +154,12 @@ pub fn load_theme(dir: &Path) -> Result<Theme, String> {
                 return Err(format!("fichier « {name} » trop lourd ({} octets, maximum {limit})", meta.len()));
             }
         }
-        clips.insert(clip.to_string(), ThemeClip { video: dir.join(&files.video), poster: files.poster.as_ref().map(|p| dir.join(p)) });
+        clips.insert(
+            clip.to_string(),
+            ThemeClip { video: video.map(|v| dir.join(v)).unwrap_or_default(), poster: files.poster.as_ref().map(|p| dir.join(p)) },
+        );
     }
-    Ok(Theme { id: m.id, name: m.name.fr.trim().to_string(), dir: dir.to_path_buf(), personal: m.personal, clips })
+    Ok(Theme { id: m.id, name: m.name.fr.trim().to_string(), dir: dir.to_path_buf(), personal: m.personal, shader, clips })
 }
 
 /// Thèmes d'un dossier parent ; les invalides sont ignorés et décrits dans `log`.

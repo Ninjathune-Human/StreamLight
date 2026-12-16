@@ -824,7 +824,11 @@ impl AppCore {
             (Some(def), Some(current)) if current != name || seq.is_active() => {
                 match seq.request(name.to_string(), &def, self.now()) {
                     studio_core::transition::Request::Start => {
-                        if lock(&self.engine).play_transition(&def.video) {
+                        let played = match def.shader() {
+                            Some(effect) => lock(&self.engine).play_shader_transition(effect, def.duration_ms),
+                            None => lock(&self.engine).play_transition(&def.video),
+                        };
+                        if played {
                             return Ok(());
                         }
                         // Volet refusé par le moteur : coupe franche, une ligne de journal.

@@ -73,6 +73,12 @@ Pendant un direct, fermer la fenêtre demande confirmation (« Arrêter et quitt
 
 Réglage à faire une fois dans le dépôt : Settings, Pages, source « GitHub Actions ».
 
+## Thème Faisceau (shader)
+
+Le thème `faisceau` et la transition `faisceau` ne sont pas des vidéos : un effet libobs (`shaders/faisceau/faisceau.effect`, corps de dessin partagé dans `corps.hlsli`) les dessine en direct sur le GPU, par la source native `streamlight_faisceau` (`crates/engine/src/shader_source.rs`, Windows). Le ruban accélère dans les 10 dernières secondes du compte à rebours, balaie l'écran une fois au zéro, et la transition couvre l'image à la coupe (570 ms sur 1200 ms). Les règles du temps sont dans `crates/core/src/shader.rs`.
+
+Le même corps se teste sous Linux par une page WebGL : `cd ui && npx playwright test --project=shader`. Les affiches se refabriquent avec `node tools/shaders/generer.mjs` ; `node tools/shaders/apercu.mjs` produit une vidéo d'aperçu (ffmpeg requis). Si l'effet ne compile pas sous Windows, le fond reste uni et `obs-leger.log` porte la ligne d'erreur.
+
 ## Banderole
 
 `banner.png` (1280 par 320) se refabrique avec `node tools/make-banner.mjs` (Chromium de Playwright, voir l'en-tête du script).

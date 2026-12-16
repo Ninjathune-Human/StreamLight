@@ -16,11 +16,15 @@ cas oui ui/package-lock.json
 cas oui themes/nocturne/theme.json
 cas oui transitions/tuiles/transition.webm
 cas oui alertes/sub/alerte.webm
+cas oui shaders/faisceau/corps.hlsli
+cas oui transitions/faisceau/transition.json
+cas oui crates/engine/src/shader_source.rs
 cas oui Cargo.lock
 cas oui Cargo.toml
 cas oui docs/notes.md crates/app/src/update.rs
 cas non docs/superpowers/specs/x.md
 cas non orchestrator/STATE.md orchestrator/criteria.md
+cas non tools/shaders/faisceau/page.mjs
 cas non tools/themes/generer.mjs tools/release/decider.sh tools/alertes/generer.mjs
 cas non README.md index.html banner.png
 cas non .github/workflows/build.yml

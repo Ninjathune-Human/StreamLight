@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "id": "faisceau",
+  "name": { "fr": "Faisceau", "en": "Beam" },
+  "author": "Claude (Anthropic), pour StreamLight",
+  "licence": "MIT",
+  "render": "shader",
+  "effect": "faisceau",
+  "text_color": "#f2efe9",
+  "accent": "#f77f00",
+  "scenes": {
+    "starting": { "poster": "starting.jpg" },
+    "pause": { "poster": "pause.jpg" },
+    "ending": { "poster": "ending.jpg" }
+  }
+}

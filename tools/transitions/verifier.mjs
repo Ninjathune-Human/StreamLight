@@ -1,7 +1,7 @@
 // Contrôle une transition livrée : node tools/transitions/verifier.mjs transitions/<id>
 // Dimensions, cadence, durée, couche alpha, première et dernière images transparentes, écran entièrement opaque
 // pendant au moins 200 ms autour de l'instant de coupe, poids.
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, statSync, existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 
@@ -10,9 +10,19 @@ if (!dossier) { console.error('Usage : node tools/transitions/verifier.mjs trans
 let echecs = 0;
 const note = (ok, texte) => { console.log(`${ok ? 'ok  ' : 'ECHEC'} ${texte}`); if (!ok) echecs++; };
 const m = JSON.parse(readFileSync(join(dossier, 'transition.json'), 'utf8'));
-const video = join(dossier, m.video), L = 1920, H = 1080, MARGE_MS = 100, MAX = 2 * 1024 * 1024;
+const video = m.video ? join(dossier, m.video) : '', L = 1920, H = 1080, MARGE_MS = 100, MAX = 2 * 1024 * 1024;
 note(m.schema === 1 && /^[a-z0-9-]{1,64}$/.test(m.id) && dossier.replace(/\/$/, '').endsWith('/' + m.id), `manifeste : schéma 1, identifiant « ${m.id} » égal au nom du dossier`);
 note(m.cut_ms > MARGE_MS && m.cut_ms < m.duration_ms - MARGE_MS, `coupe à ${m.cut_ms} ms dans une durée de ${m.duration_ms} ms`);
+if (m.render === 'shader') {
+  // Transition dessinee par un shader : pas de video ; l'effet et l'affiche doivent exister, les temps sont ceux des autres.
+  note(m.duration_ms === 1200 && m.cut_ms === 570, 'duree 1200 ms et coupe a 570 ms');
+  note(/^[a-z0-9-]{1,64}$/.test(m.effect ?? '') && m.video === undefined, `effet "${m.effect}", aucune video`);
+  const racineDepot = join(dossier, '..', '..');
+  for (const f of ['faisceau.effect', 'corps.hlsli']) note(existsSync(join(racineDepot, 'shaders', m.effect ?? '?', f)), `shaders/${m.effect}/${f} present`);
+  note(existsSync(join(dossier, m.poster ?? '?')) && statSync(join(dossier, m.poster)).size > 0, 'affiche presente');
+  console.log(echecs ? `${echecs} controle(s) en echec` : 'transition shader conforme');
+  process.exit(echecs ? 1 : 0);
+}
 const sonde = JSON.parse(spawnSync('ffprobe', ['-v', 'error', '-count_frames', '-select_streams', 'v:0', '-show_entries',
   'stream=codec_name,width,height,r_frame_rate,nb_read_frames:stream_tags=alpha_mode', '-of', 'json', video], { encoding: 'utf8' }).stdout).streams[0];
 const attendu = Math.round(m.fps * m.duration_ms / 1000);

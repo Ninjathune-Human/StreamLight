@@ -16,8 +16,30 @@ let m;
 try { m = JSON.parse(readFileSync(join(dossier, 'theme.json'), 'utf8')); } catch (e) { console.error('theme.json illisible :', e.message); process.exit(1); }
 note(m.schema === 1, 'schema 1');
 note(/^[a-z0-9-]+$/.test(m.id ?? ''), `identifiant "${m.id}"`);
-note(Number.isInteger(m.fps) && m.fps > 0 && Number.isInteger(m.duration_s) && m.duration_s > 0, `fps ${m.fps}, durée ${m.duration_s} s`);
+if (m.render !== 'shader') note(Number.isInteger(m.fps) && m.fps > 0 && Number.isInteger(m.duration_s) && m.duration_s > 0, `fps ${m.fps}, durée ${m.duration_s} s`);
 note(typeof m.name?.fr === 'string' && typeof m.name?.en === 'string', 'noms fr et en');
+
+// Theme dessine par un shader : pas de video ; l'effet (shaders/<effet>/) et les affiches doivent exister.
+if (m.render === 'shader') {
+  note(/^[a-z0-9-]{1,64}$/.test(m.effect ?? ''), `effet "${m.effect}"`);
+  const racineDepot = join(dossier, '..', '..');
+  for (const f of ['faisceau.effect', 'corps.hlsli']) {
+    note(existsSync(join(racineDepot, 'shaders', m.effect ?? '?', f)), `shaders/${m.effect}/${f} present`);
+  }
+  note(/^#[0-9a-fA-F]{6}$/.test(m.text_color ?? '') && /^#[0-9a-fA-F]{6}$/.test(m.accent ?? ''), 'couleur de texte et accent');
+  let poids = 0;
+  for (const ecran of ['starting', 'pause', 'ending']) {
+    const f = m.scenes?.[ecran];
+    note(f !== undefined && f.video === undefined && typeof f.poster === 'string', `${ecran} : une affiche, aucune video`);
+    if (f?.poster && existsSync(join(dossier, f.poster))) {
+      const t = statSync(join(dossier, f.poster)).size; poids += t;
+      note(t > 0 && t <= MAX_FICHIER, `${ecran} : affiche ${(t / 1048576).toFixed(2)} Mo (max 8)`);
+    } else note(false, `${ecran} : affiche absente`);
+  }
+  if (defauts.length) { console.error(`\n${defauts.length} defaut(s).`); process.exit(1); }
+  console.log('\nTheme shader conforme.');
+  process.exit(0);
+}
 
 let total = 0;
 for (const [ecran, f] of Object.entries(m.scenes ?? {})) {

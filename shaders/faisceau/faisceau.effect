@@ -1,0 +1,46 @@
+// Effet du theme Faisceau pour libobs (langage proche du HLSL, compile par D3D11 sous Windows).
+// Le dessin est dans corps.hlsli, que StreamLight insere a la place de la ligne marquee ci-dessous avant de donner
+// le texte a gs_effect_create (aucune inclusion par fichier : le texte est assemble par le programme).
+
+uniform float4x4 ViewProj;
+
+uniform float res_x;
+uniform float res_y;
+uniform float mode;
+uniform float phase;
+uniform float tighten;
+uniform float sweep;
+uniform float progress;
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+//@CORPS
+
+float4 PSDraw(VertData v_in) : TARGET
+{
+	float2 res = float2(res_x, res_y);
+	if (mode > 2.5) {
+		return fz_volet(v_in.uv, res, progress);
+	}
+	return fz_ecran(v_in.uv, res, mode, phase, tighten, sweep);
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSDraw(v_in);
+	}
+}

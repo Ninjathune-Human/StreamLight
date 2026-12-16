@@ -23,8 +23,20 @@ pub struct TransitionDef {
     pub duration_ms: u32,
     /// Instant de la coupe de la scène, en millisecondes depuis le début de la vidéo.
     pub cut_ms: u32,
+    /// Vidéo du volet. Pour une transition rendue par shader : la valeur réservée `shader:<effet>` (le `:` ne peut
+    /// pas figurer dans un nom de fichier valide, voir `is_plain_file_name`) ; lire alors `shader()`.
     pub video: PathBuf,
     pub poster: Option<PathBuf>,
+}
+
+/// Préfixe réservé du champ `video` d'une transition shader.
+const SHADER_PREFIX: &str = "shader:";
+
+impl TransitionDef {
+    /// Identifiant de l'effet (dossier `shaders/<id>/`) qui dessine le volet ; `None` pour une transition vidéo.
+    pub fn shader(&self) -> Option<&str> {
+        self.video.to_str()?.strip_prefix(SHADER_PREFIX)
+    }
 }
 
 #[derive(Deserialize)]
@@ -39,9 +51,15 @@ struct Manifest {
     name: Names,
     duration_ms: u32,
     cut_ms: u32,
-    video: String,
+    #[serde(default)]
+    video: Option<String>,
     #[serde(default)]
     poster: Option<String>,
+    /// `video` (par défaut) ou `shader`.
+    #[serde(default)]
+    render: Option<String>,
+    #[serde(default)]
+    effect: Option<String>,
 }
 
 fn valid_id(id: &str) -> bool {
@@ -73,7 +91,26 @@ pub fn load_transition(dir: &Path) -> Result<TransitionDef, String> {
     if m.duration_ms == 0 || m.duration_ms > MAX_DURATION_MS || m.cut_ms == 0 || m.cut_ms >= m.duration_ms {
         return Err("durée ou instant de coupe hors bornes".to_string());
     }
-    for name in std::iter::once(&m.video).chain(m.poster.as_ref()) {
+    let shader = match m.render.as_deref() {
+        None | Some("video") => None,
+        Some("shader") => {
+            let effect = m.effect.as_deref().ok_or_else(|| "effet de la transition shader absent".to_string())?;
+            if !crate::theme::is_valid_id(effect) {
+                return Err(format!("effet « {effect} » invalide"));
+            }
+            if m.video.is_some() {
+                return Err("une transition shader n'a pas de vidéo".to_string());
+            }
+            Some(effect.to_string())
+        }
+        Some(other) => return Err(format!("mode de rendu « {other} » inconnu")),
+    };
+    let video = match (&shader, &m.video) {
+        (Some(_), _) => None,
+        (None, Some(v)) => Some(v),
+        (None, None) => return Err("vidéo absente".to_string()),
+    };
+    for name in video.into_iter().chain(m.poster.as_ref()) {
         if !is_plain_file_name(name) {
             return Err(format!("nom de fichier « {name} » refusé"));
         }
@@ -87,7 +124,10 @@ pub fn load_transition(dir: &Path) -> Result<TransitionDef, String> {
         name: m.name.fr.trim().to_string(),
         duration_ms: m.duration_ms,
         cut_ms: m.cut_ms,
-        video: dir.join(&m.video),
+        video: match (&shader, video) {
+            (Some(effect), _) => PathBuf::from(format!("{SHADER_PREFIX}{effect}")),
+            (None, v) => v.map(|v| dir.join(v)).unwrap_or_default(),
+        },
         poster: m.poster.as_ref().map(|p| dir.join(p)),
     })
 }
