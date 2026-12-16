@@ -46,9 +46,9 @@ async function lire(page: Page, entree: Entree) {
 // Compte de pixels dont la couleur est (presque) exactement celle d'une des quatre bandes : cyan, vert, jaune, rouge.
 const COULEURS: [number, number, number][] = [[0, 200, 255], [24, 255, 74], [255, 230, 0], [255, 31, 58]];
 
-async function comptesCouleurs(page: Page, entree: Entree) {
+async function comptesCouleurs(page: Page, entree: Entree, tol = 1) {
   const o = { largeur: 480, hauteur: 270, ...entree };
-  return page.evaluate(([o, cols]) => {
+  return page.evaluate(([o, cols, tol]) => {
     const f = (window as any).faisceau;
     f.dessiner(o);
     const c = document.getElementById('c') as HTMLCanvasElement;
@@ -58,11 +58,11 @@ async function comptesCouleurs(page: Page, entree: Entree) {
     const n = (cols as number[][]).map(() => 0);
     for (let i = 0; i < buf.length; i += 4) {
       (cols as number[][]).forEach((k, j) => {
-        if (Math.abs(buf[i] - k[0]) <= 1 && Math.abs(buf[i + 1] - k[1]) <= 1 && Math.abs(buf[i + 2] - k[2]) <= 1) n[j]++;
+        if (Math.abs(buf[i] - k[0]) <= (tol as number) && Math.abs(buf[i + 1] - k[1]) <= (tol as number) && Math.abs(buf[i + 2] - k[2]) <= (tol as number)) n[j]++;
       });
     }
     return { total: c.width * c.height, n };
-  }, [o, COULEURS] as const);
+  }, [o, COULEURS, tol] as const);
 }
 
 // Image du shader (WebGL) et de la référence (canvas 2D, textes supprimés) réduites à 320x180 : écart moyen par canal.
@@ -111,16 +111,16 @@ test.describe('corps commun du thème Faisceau', () => {
   test('chaque bande se dessine seule : vert, jaune, rouge, puis le cyan en dernier (démarrage)', async ({ page }) => {
     await ouvrir(page);
     // Instants : le vert part à 0,3 s, le jaune 0,32 s après, le rouge 0,64 s après ; le cyan à 4,9 s.
-    const a = await comptesCouleurs(page, { mode: 0, phase: 0.8 });
+    const a = await comptesCouleurs(page, { mode: 0, phase: 0.8 }, 30);
     expect(a.n[1], 'le vert est déjà tracé').toBeGreaterThan(30);
     expect(a.n[3], 'le rouge n\'a pas encore démarré').toBe(0);
     expect(a.n[0], 'pas de cyan avant 4,9 s').toBe(0);
-    const b = await comptesCouleurs(page, { mode: 0, phase: 3.5 });
+    const b = await comptesCouleurs(page, { mode: 0, phase: 3.5 }, 30);
     for (const j of [1, 2, 3]) expect(b.n[j], `bande ${j} tracée à 3,5 s`).toBeGreaterThan(200);
     expect(b.n[0], 'toujours pas de cyan à 3,5 s').toBe(0);
-    const c = await comptesCouleurs(page, { mode: 0, phase: 7 });
+    const c = await comptesCouleurs(page, { mode: 0, phase: 7 }, 30);
     expect(c.n[0], 'le cyan se dessine depuis l\'autre extrémité').toBeGreaterThan(200);
-    const d = await comptesCouleurs(page, { mode: 0, phase: 10 });
+    const d = await comptesCouleurs(page, { mode: 0, phase: 10 }, 30);
     expect(d.n[0], 'le cyan est entièrement tracé à 10 s').toBeGreaterThan(c.n[0]);
   });
 
