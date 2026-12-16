@@ -2,7 +2,8 @@
 //! et la persistance. L'enveloppe Tauri (tâche 12b) n'est qu'un appel à `AppCore`, une commande
 //! pour une méthode, avec les arguments et les sorties JSON de `dto`.
 //!
-//! Licence GPL-3.0-only : cette crate lie `studio-engine` (libobs).
+//! Licence MIT. Cette crate lie `studio-engine` et donc les crates libobs (GPL-3.0) : l'exécutable qui les contient
+//! relève de la GPL-3.0 dans son ensemble.
 
 pub mod boxart;
 pub mod chat;

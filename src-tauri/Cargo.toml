@@ -3,8 +3,9 @@ name = "obs-leger"
 version = "0.1.0"
 description = "StreamLight : écran, webcam et tchat Twitch sur l'iPad"
 edition = "2021"
-# Lie `studio-engine` (libobs, GPL-3.0) : ni MIT ni publiable. Voir orchestrator/human-gates.md, porte 5.
-license = "GPL-3.0-only"
+# Code de StreamLight sous MIT. Lie `studio-engine` et donc les crates libobs (GPL-3.0) : l'exécutable distribué relève de la
+# GPL-3.0 dans son ensemble. Non publiable. Voir orchestrator/human-gates.md, porte 5.
+license = "MIT"
 publish = false
 # tauri 2.13 exige Rust 1.92.
 rust-version = "1.92"

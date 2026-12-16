@@ -2,8 +2,9 @@
 name = "studio-app"
 version.workspace = true
 edition.workspace = true
-# Lie `studio-engine` (GPL-3.0-only, libobs) : la crate ne peut ni rester MIT ni être publiée.
-license = "GPL-3.0-only"
+# Code de StreamLight sous MIT. Lie `studio-engine` et donc les crates libobs (GPL-3.0) : l'exécutable qui les contient
+# relève de la GPL-3.0 dans son ensemble. Non publiée sur crates.io.
+license = "MIT"
 publish = false
 
 [lib]

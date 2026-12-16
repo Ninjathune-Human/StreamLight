@@ -94,4 +94,4 @@ La liste complète des portes humaines est dans `orchestrator/human-gates.md`.
 
 La police Archivo (SIL Open Font License 1.1) est décrite dans `THIRD-PARTY-NOTICES.md`, avec le texte de la licence.
 
-Le projet entier est sous GPL-3.0-only (fichier `LICENSE` à la racine, texte officiel de la GPL v3), choix de l'utilisateur (`orchestrator/human-gates.md`, porte 5). Tous les `Cargo.toml` et `ui/package.json` portent `GPL-3.0-only`.
+Le code de StreamLight est sous licence MIT (fichier `LICENSE` à la racine), choix de l'utilisateur du 2026-12-15 (`orchestrator/human-gates.md`, porte 5). Tous les `Cargo.toml` du projet, `ui/package.json` et les thèmes livrés portent `MIT`. Les composants tiers gardent leur licence : OBS Studio et les crates libobs (`libobs`, `libobs-simple`, `libobs-wrapper`) sont sous GPL ; l'exécutable distribué, qui contient ces crates, relève donc de la GPL-3.0 dans son ensemble.

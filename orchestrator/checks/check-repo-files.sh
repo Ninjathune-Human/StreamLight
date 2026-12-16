@@ -27,7 +27,7 @@ grep -q '<html lang="fr">' index.html 2>/dev/null || fail "index.html doit décl
 # Cargo de l'enveloppe
 if [ -f src-tauri/Cargo.toml ]; then
   grep -q '^\[workspace\]' src-tauri/Cargo.toml || fail "src-tauri/Cargo.toml: table [workspace] vide absente"
-  grep -q '^license = "GPL-3.0-only"' src-tauri/Cargo.toml || fail "src-tauri/Cargo.toml: licence GPL-3.0-only attendue"
+  grep -q '^license = "MIT"' src-tauri/Cargo.toml || fail "src-tauri/Cargo.toml: licence MIT attendue"
   grep -q '^publish = false' src-tauri/Cargo.toml || fail "src-tauri/Cargo.toml: publish = false attendu"
 fi
 
@@ -94,16 +94,15 @@ sys.exit(1 if bad else 0)
 PY
 fi
 
-# Licence du projet : GPL-3.0-only (porte 5), texte officiel dans LICENSE
-head -n 3 LICENSE 2>/dev/null | grep -q 'GNU GENERAL PUBLIC LICENSE' || fail "LICENSE absent ou ne commence pas par GNU GENERAL PUBLIC LICENSE"
-head -n 3 LICENSE 2>/dev/null | grep -q 'Version 3' || fail "LICENSE : Version 3 attendue"
+# Licence du projet : MIT (porte 5, décision de l'utilisateur du 2026-12-15), texte dans LICENSE
+head -n 1 LICENSE 2>/dev/null | grep -q '^MIT License' || fail "LICENSE absent ou ne commence pas par MIT License"
 for f in Cargo.toml crates/*/Cargo.toml src-tauri/Cargo.toml; do
   if grep -q '^license' "$f"; then
-    grep -Eq '^license(\.workspace = true| = "GPL-3\.0-only")$' "$f" || fail "$f : licence GPL-3.0-only attendue"
+    grep -Eq '^license(\.workspace = true| = "MIT")$' "$f" || fail "$f : licence MIT attendue"
   fi
 done
-grep -q '^license = "GPL-3.0-only"' Cargo.toml || fail "Cargo.toml racine : licence GPL-3.0-only attendue"
-grep -q '"license": "GPL-3.0-only"' ui/package.json || fail "ui/package.json : licence GPL-3.0-only attendue"
+grep -q '^license = "MIT"' Cargo.toml || fail "Cargo.toml racine : licence MIT attendue"
+grep -q '"license": "MIT"' ui/package.json || fail "ui/package.json : licence MIT attendue"
 
 # Installateur : binaires OBS embarqués, vérifiés dans le journal, et essais Windows bloquants
 if grep -q 'continue-on-error' .github/workflows/build.yml; then

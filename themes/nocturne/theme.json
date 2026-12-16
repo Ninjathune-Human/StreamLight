@@ -3,7 +3,7 @@
   "id": "nocturne",
   "name": { "fr": "Nocturne", "en": "Nocturne" },
   "author": "Claude (Anthropic), pour StreamLight",
-  "licence": "GPL-3.0-only",
+  "licence": "MIT",
   "fps": 60,
   "duration_s": 10,
   "crf": 18,

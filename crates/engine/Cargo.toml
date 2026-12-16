@@ -2,8 +2,9 @@
 name = "studio-engine"
 version.workspace = true
 edition.workspace = true
-# Les crates libobs sont sous GPL-3.0 : le moteur ne peut pas rester MIT ni être publié sur crates.io.
-license = "GPL-3.0-only"
+# Code de StreamLight sous MIT. Il lie les crates libobs (GPL-3.0) : l'exécutable qui les contient relève de la GPL-3.0
+# dans son ensemble. Non publié sur crates.io.
+license = "MIT"
 publish = false
 
 [lib]
