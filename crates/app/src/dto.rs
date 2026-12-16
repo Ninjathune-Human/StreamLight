@@ -537,6 +537,16 @@ impl ChatLayerDto {
     }
 }
 
+/// Ce que portent `get_chat_layer` et `set_chat_layer` : la boîte (aplatie, comme avant) et la taille du texte du tchat
+/// en pour cent. À l'envoi, `textScale` absent veut dire « inchangée » ; à la réponse il est toujours là.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, serde::Deserialize)]
+pub struct ChatLayerFullDto {
+    #[serde(flatten)]
+    pub layer: ChatLayerDto,
+    #[serde(rename = "textScale", default, skip_serializing_if = "Option::is_none")]
+    pub text_scale: Option<f64>,
+}
+
 /// `get_sub_alert` : l'alerte de sub, son interrupteur (actif par défaut) et si elle est installée.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

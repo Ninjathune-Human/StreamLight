@@ -34,6 +34,26 @@ pub struct ChatMessage {
     pub color: Option<String>,
 }
 
+/// Taille du texte du tchat à l'antenne, en pour cent : plus petite valeur permise.
+pub const TEXT_SCALE_MIN: u32 = 75;
+/// Plus grande valeur permise.
+pub const TEXT_SCALE_MAX: u32 = 200;
+/// Pas du réglage.
+pub const TEXT_SCALE_STEP: u32 = 5;
+/// Valeur par défaut, et celle d'un `tchat.json` qui n'a pas le champ.
+pub const TEXT_SCALE_DEFAULT: u32 = 100;
+
+/// Borne une taille de texte (pour cent) de 75 à 200 et la ramène au pas de 5 le plus proche ; `None` si ce n'est
+/// pas un nombre. Les infinis sont ramenés aux bornes.
+pub fn clamp_text_scale(percent: f64) -> Option<u32> {
+    if percent.is_nan() {
+        return None;
+    }
+    let step = f64::from(TEXT_SCALE_STEP);
+    let snapped = (percent / step).round() * step;
+    Some(snapped.clamp(f64::from(TEXT_SCALE_MIN), f64::from(TEXT_SCALE_MAX)) as u32)
+}
+
 /// Normalise la couleur d'un événement Twitch : `#RRGGBB` (hexadécimal, 7 caractères) en majuscules, sinon `None`.
 pub fn normalize_color(raw: &str) -> Option<String> {
     let t = raw.trim();

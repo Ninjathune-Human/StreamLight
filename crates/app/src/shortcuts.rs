@@ -40,6 +40,34 @@ pub fn parse_scene_url(url: &str) -> Option<String> {
     is_valid_scene_id(id).then(|| id.to_string())
 }
 
+const CHAT_HOST: &str = "tchat";
+/// Nom de l'icône du tchat, dans le sous-dossier des icônes (sans l'extension) ; jamais un identifiant de scène généré.
+const CHAT_ICON: &str = "tchat";
+/// Nom de base du fichier du tchat.
+const CHAT_FILE: &str = "Tchat";
+
+/// Adresse de la touche du tchat : `streamlight://tchat`.
+pub fn chat_url() -> String {
+    format!("{SCHEME}://{CHAT_HOST}")
+}
+
+/// Vrai pour `streamlight://tchat` exactement (schéma sans tenir compte de la casse, une barre finale tolérée) ;
+/// tout le reste est refusé.
+pub fn parse_chat_url(url: &str) -> bool {
+    let Some((scheme, rest)) = url.trim().split_once("://") else { return false };
+    scheme.eq_ignore_ascii_case(SCHEME) && (rest == CHAT_HOST || rest.strip_suffix('/') == Some(CHAT_HOST))
+}
+
+/// Vrai si un argument de la ligne de commande est l'adresse du tchat.
+pub fn chat_url_in_args(args: &[String]) -> bool {
+    args.iter().any(|a| parse_chat_url(a))
+}
+
+/// Contenu du fichier `Tchat.url` (fins de ligne Windows).
+pub fn chat_url_file_content(icon: &Path) -> String {
+    format!("[InternetShortcut]\r\nURL={}\r\nIconIndex=0\r\nIconFile={}\r\n", chat_url(), icon.display())
+}
+
 /// Premier argument de la ligne de commande qui est une adresse de scène valide.
 pub fn scene_url_in_args(args: &[String]) -> Option<String> {
     args.iter().find_map(|a| parse_scene_url(a))
@@ -99,9 +127,9 @@ fn ico_container(w: u8, h: u8, image: &[u8]) -> Vec<u8> {
     v
 }
 
-/// Pictogramme de secours (une scène sans vignette) : disque violet et triangle blanc sur fond sombre,
-/// 256 x 256, bitmap 32 bits de bas en haut suivi du masque ET (nul : l'alpha fait foi).
-pub fn pictogram_ico() -> Vec<u8> {
+/// Bitmap 32 bits de 256 x 256 (de bas en haut) suivi du masque ET (nul : l'alpha fait foi), en conteneur ICO ;
+/// `color(x, y)` donne le (r, g, b) du pixel.
+fn dib_ico(color: impl Fn(i32, i32) -> (u8, u8, u8)) -> Vec<u8> {
     const N: i32 = 256;
     let mut dib = Vec::with_capacity(40 + (N * N * 4 + N * 32) as usize);
     dib.extend_from_slice(&40u32.to_le_bytes());
@@ -112,22 +140,50 @@ pub fn pictogram_ico() -> Vec<u8> {
     dib.extend_from_slice(&[0u8; 24]); // compression, tailles, résolutions, palette
     for y in (0..N).rev() {
         for x in 0..N {
-            let (dx, dy) = (x - 128, y - 128);
-            let in_disc = dx * dx + dy * dy <= 110 * 110;
-            // Triangle (104,84) (104,172) (176,128) : à droite de x = 104 et sous les deux arêtes.
-            let in_triangle = x >= 104 && (y - 128).abs() * 72 <= (176 - x) * 44;
-            let (r, g, b) = if in_triangle {
-                (255, 255, 255)
-            } else if in_disc {
-                (0x7c, 0x5c, 0xff)
-            } else {
-                (0x1e, 0x22, 0x30)
-            };
+            let (r, g, b) = color(x, y);
             dib.extend_from_slice(&[b, g, r, 255]);
         }
     }
     dib.extend_from_slice(&vec![0u8; (N * 32) as usize]);
     ico_container(0, 0, &dib)
+}
+
+/// Pictogramme de secours (une scène sans vignette) : disque violet et triangle blanc sur fond sombre,
+/// 256 x 256, bitmap 32 bits de bas en haut suivi du masque ET (nul : l'alpha fait foi).
+pub fn pictogram_ico() -> Vec<u8> {
+    dib_ico(|x, y| {
+        let (dx, dy) = (x - 128, y - 128);
+        let in_disc = dx * dx + dy * dy <= 110 * 110;
+        // Triangle (104,84) (104,172) (176,128) : à droite de x = 104 et sous les deux arêtes.
+        let in_triangle = x >= 104 && (y - 128).abs() * 72 <= (176 - x) * 44;
+        if in_triangle {
+            (255, 255, 255)
+        } else if in_disc {
+            (0x7c, 0x5c, 0xff)
+        } else {
+            (0x1e, 0x22, 0x30)
+        }
+    })
+}
+
+/// Pictogramme de secours du tchat : bulle blanche à queue sur le disque violet, même fond que celui des scènes.
+pub fn chat_pictogram_ico() -> Vec<u8> {
+    dib_ico(|x, y| {
+        let (dx, dy) = (x - 128, y - 128);
+        let in_disc = dx * dx + dy * dy <= 110 * 110;
+        // Bulle : rectangle (70..186, 84..160) aux coins arrondis de 26 pixels.
+        let (cx, cy) = (x.clamp(96, 160), y.clamp(110, 134));
+        let in_bubble = (70..186).contains(&x) && (84..160).contains(&y) && (x - cx).pow(2) + (y - cy).pow(2) <= 26 * 26;
+        // Queue : triangle (92,150) (92,190) (130,150), sous le bord bas de la bulle.
+        let in_tail = (92..=130).contains(&x) && (150..=190).contains(&y) && (y - 150) * 38 <= (130 - x) * 40;
+        if in_bubble || in_tail {
+            (255, 255, 255)
+        } else if in_disc {
+            (0x7c, 0x5c, 0xff)
+        } else {
+            (0x1e, 0x22, 0x30)
+        }
+    })
 }
 
 /// Le dossier des raccourcis : synchronisé avec la liste des scènes, jamais plus.
@@ -157,6 +213,44 @@ impl Shortcuts {
         let ico = ico_from_png(png).ok_or("L'image de la vignette n'est pas un PNG de 256 pixels au plus.")?;
         fs::create_dir_all(self.dir.join(ICON_DIR)).map_err(|e| e.to_string())?;
         fs::write(self.icon_path(id), ico).map_err(|e| e.to_string())
+    }
+
+    fn chat_icon_path(&self) -> PathBuf {
+        self.dir.join(ICON_DIR).join(format!("{CHAT_ICON}.ico"))
+    }
+
+    /// Enregistre l'icône du tchat à partir d'un PNG (sa bulle).
+    pub fn set_chat_icon_png(&self, png: &[u8]) -> Result<(), String> {
+        let ico = ico_from_png(png).ok_or("L'image de l'icône n'est pas un PNG de 256 pixels au plus.")?;
+        fs::create_dir_all(self.dir.join(ICON_DIR)).map_err(|e| e.to_string())?;
+        fs::write(self.chat_icon_path(), ico).map_err(|e| e.to_string())
+    }
+
+    /// Écrit (ou met à jour) `Tchat.url` et rend son chemin. L'icône de bulle de secours n'est écrite que si aucune
+    /// icône n'existe. Un fichier du même nom qui n'est pas le nôtre (la scène « Tchat » par exemple) n'est jamais
+    /// écrasé : le raccourci prend « Tchat (2).url ».
+    pub fn chat_shortcut(&self) -> Result<PathBuf, String> {
+        let err = |e: std::io::Error| e.to_string();
+        fs::create_dir_all(self.dir.join(ICON_DIR)).map_err(err)?;
+        let icon = self.chat_icon_path();
+        if !icon.is_file() {
+            fs::write(&icon, chat_pictogram_ico()).map_err(err)?;
+        }
+        let mut n = 1;
+        let path = loop {
+            let file = if n == 1 { format!("{CHAT_FILE}.url") } else { format!("{CHAT_FILE} ({n}).url") };
+            let candidate = self.dir.join(file);
+            let ours = fs::read_to_string(&candidate).ok().is_some_and(|t| t.trim_start_matches('\u{feff}').lines().any(|l| l.trim().strip_prefix("URL=").is_some_and(parse_chat_url)));
+            if !candidate.exists() || ours {
+                break candidate;
+            }
+            n += 1;
+        };
+        let content = chat_url_file_content(&icon);
+        if fs::read_to_string(&path).ok().as_deref() != Some(content.as_str()) {
+            fs::write(&path, content).map_err(err)?;
+        }
+        Ok(path)
     }
 
     /// Met le dossier à jour et rend le raccourci courant de chaque scène (par identifiant).
@@ -195,7 +289,7 @@ impl Shortcuts {
             for entry in rd.filter_map(Result::ok) {
                 let file = entry.file_name().to_string_lossy().into_owned();
                 if let Some(id) = file.strip_suffix(".ico") {
-                    if !known.contains(id) {
+                    if id != CHAT_ICON && !known.contains(id) {
                         let _ = fs::remove_file(entry.path());
                     }
                 }

@@ -1,4 +1,4 @@
-import { DEFAULT_CHAT_LAYER, errorCode, errorMessage, selectApi, toError, type Api, type Channel, type ChatLayer, type SubAlert, type Config, type WebcamImage, type ResultFrame, type Scene, type SceneItem, type StatsSnapshot, type Status, type ThemeInfo, type UpdateInfo } from './api';
+import { DEFAULT_CHAT_LAYER, TEXT_SCALE_MAX, TEXT_SCALE_MIN, TEXT_SCALE_STEP, clampTextScale, errorCode, errorMessage, selectApi, toError, type Api, type Channel, type ChatLayer, type SubAlert, type Config, type WebcamImage, type ResultFrame, type Scene, type SceneItem, type StatsSnapshot, type Status, type ThemeInfo, type UpdateInfo } from './api';
 import { formatCountdown, formatDuration, minutesFromSeconds, secondsFromMinutes, DEFAULT_MINUTES } from './clock';
 import { ArmedConfirm } from './confirm';
 import { HANDLES, SNAP_PX, moveRect, resizeRect, snapMove, snapResize, type Handle, type Rect } from './geometry';
@@ -298,8 +298,10 @@ function main(): void {
       b.addEventListener('click', () => chooseScene(s.name));
       b.addEventListener('pointerdown', (ev) => {
         // Souris et stylet seulement : au doigt, la bande défile.
-        if (ev.button !== 0 || ev.pointerType === 'touch') return;
-        press = { name: s.name, started: false };
+        commencerAppui(ev, () => scenesNav, () => {
+          const scene = state.scenes.find((x) => x.name === s.name);
+          if (scene) void dragSceneOut(scene);
+        });
       });
       scenesNav.append(b);
     }
@@ -325,7 +327,13 @@ function main(): void {
     countdown: 'rgba(245, 158, 11, 0.85)',
   };
   /** Appui en cours sur une vignette (souris ou stylet) : le glisser natif part quand le pointeur quitte la bande. */
-  let press: { name: string; started: boolean } | null = null;
+  let press: { zone: () => HTMLElement; lancer: () => void; started: boolean } | null = null;
+
+  /** Début d'un appui à la souris ou au stylet (jamais au doigt : la liste défile) : `lancer` part quand le pointeur quitte `zone` de plus de `DRAG_OUT_PX`. */
+  function commencerAppui(ev: PointerEvent, zone: () => HTMLElement, lancer: () => void): void {
+    if (ev.button !== 0 || ev.pointerType === 'touch') return;
+    press = { zone, lancer, started: false };
+  }
 
   /** Icône du raccourci : la vignette de la scène (affiche, puis schéma des éléments) en PNG carré, sans le préfixe `data:`. */
   async function sceneIconPng(scene: Scene): Promise<string> {
@@ -359,12 +367,26 @@ function main(): void {
     return url.slice(url.indexOf(',') + 1);
   }
 
-  /** Prépare le raccourci de la scène (icône puis fichier) et lance le glisser natif de ce fichier. */
-  async function dragSceneOut(scene: Scene): Promise<void> {
-    const id = scene.id;
-    if (!id) return;
+  /** Icône de la touche du tchat : la bulle de la ligne Tchat (même tracé) en violet sur le fond sombre des icônes, en PNG carré sans le préfixe `data:`. */
+  function chatIconPng(): string {
+    const canvas = document.createElement('canvas');
+    canvas.width = ICON_PX;
+    canvas.height = ICON_PX;
+    const g = canvas.getContext('2d');
+    if (!g) throw new Error("L'icône du tchat n'a pas pu être dessinée.");
+    g.fillStyle = '#14161c';
+    g.fillRect(0, 0, ICON_PX, ICON_PX);
+    g.scale(ICON_PX / 20, ICON_PX / 20);
+    g.fillStyle = '#a98bff';
+    for (const [, attrs] of TCHAT) g.fill(new Path2D(attrs['d']));
+    const url = canvas.toDataURL('image/png');
+    return url.slice(url.indexOf(',') + 1);
+  }
+
+  /** Prépare le raccourci (icône puis fichier) et lance le glisser natif de ce fichier : le même chemin pour une scène et pour le tchat (`id` « tchat »). */
+  async function dragShortcutOut(id: string, icone: () => Promise<string> | string): Promise<void> {
     try {
-      const png = await sceneIconPng(scene);
+      const png = await icone();
       await api.setSceneIcon(id, png);
       const file = await api.sceneShortcut(id);
       await api.startSceneDrag(file, `data:image/png;base64,${png}`);
@@ -373,18 +395,24 @@ function main(): void {
     }
   }
 
+  /** Prépare le raccourci de la scène (icône puis fichier) et lance le glisser natif de ce fichier. */
+  async function dragSceneOut(scene: Scene): Promise<void> {
+    const id = scene.id;
+    if (!id) return;
+    await dragShortcutOut(id, () => sceneIconPng(scene));
+  }
+
   document.addEventListener('pointermove', (ev) => {
     if (!press || press.started) return;
     if ((ev.buttons & 1) === 0) {
       press = null;
       return;
     }
-    const r = scenesNav.getBoundingClientRect();
+    const r = press.zone().getBoundingClientRect();
     const dehors = ev.clientX < r.left - DRAG_OUT_PX || ev.clientX > r.right + DRAG_OUT_PX || ev.clientY < r.top - DRAG_OUT_PX || ev.clientY > r.bottom + DRAG_OUT_PX;
     if (!dehors) return;
     press.started = true;
-    const scene = state.scenes.find((s) => s.name === press!.name);
-    if (scene) void dragSceneOut(scene);
+    press.lancer();
   });
   for (const fin of ['pointerup', 'pointercancel'] as const) document.addEventListener(fin, () => { press = null; });
 
@@ -398,6 +426,8 @@ function main(): void {
     }
   }
   api.onSceneRequest(() => void takeSceneRequest());
+  // L'adresse du tchat (touche du Stream Deck) arrive : exactement l'interrupteur de la ligne Tchat, un seul chemin de code.
+  api.onChatRequest(() => basculerTchat());
   $('raccourcis-dossier').addEventListener('click', () => {
     api.openShortcutsFolder().catch((e: unknown) => showError(e));
   });
@@ -646,6 +676,8 @@ function main(): void {
     /** Le nom est un bouton qui choisit le rang ; sinon c'est une simple étiquette (la pastille porte l'action). */
     bouton: boolean;
     onChoisir?: () => void;
+    /** Appui sur le nom du rang (souris, stylet ou doigt) : le rang peut se tirer hors du volet (touche du Stream Deck). */
+    onAppui?: (ev: PointerEvent) => void;
     index?: number;
     detail?: string;
     pastille?: HTMLElement;
@@ -677,6 +709,7 @@ function main(): void {
       if (spec.depliable) b.setAttribute('aria-expanded', 'false');
       b.append(el('span', 'calque-nom', spec.nom));
       b.addEventListener('click', () => spec.onChoisir?.());
+      if (spec.onAppui) b.addEventListener('pointerdown', (ev) => spec.onAppui!(ev));
       nom = b;
     } else {
       nom = el('span', 'calque-bouton calque-etiquette');
@@ -863,13 +896,14 @@ function main(): void {
       icone: TCHAT,
       nom: 'Tchat',
       libelle: 'Tchat : toutes les scènes',
-      depliable: false,
+      depliable: true,
       bouton: true,
       onChoisir: () => {
         if (!chat.shown) return;
         if (chatSelected) select(null);
         else selectChat();
       },
+      onAppui: (ev) => commencerAppui(ev, () => calquesListe.parentElement ?? calquesListe, () => void dragShortcutOut('tchat', chatIconPng)),
       detail: 'toutes les scènes',
       interrupteur: commutateur({ on: chat.shown, libelle: 'Afficher le tchat', onBascule: basculerTchat }),
       masque: !chat.shown,
@@ -1172,15 +1206,26 @@ function main(): void {
       bouton?.setAttribute('aria-pressed', String(sel));
       const ouvre = sel && li.dataset.depliable === 'true';
       li.dataset.ouvert = String(ouvre);
-      if (bouton && li.dataset.depliable === 'true') bouton.setAttribute('aria-expanded', String(ouvre));
+      // La ligne Tchat ne se déplie que si le tchat est affiché : sinon elle n'annonce pas de dépliage.
+      if (bouton && li.dataset.depliable === 'true') {
+        if (li.classList.contains('calque-tchat') && !chat.shown) bouton.removeAttribute('aria-expanded');
+        else bouton.setAttribute('aria-expanded', String(ouvre));
+      }
       const panneau = li.querySelector<HTMLElement>(':scope > .calque-panneau');
       if (panneau) panneau.hidden = !ouvre;
+      // Taille du texte : le réglage de la ligne Tchat, construit à l'ouverture (et gardé tant qu'elle reste ouverte) et retiré à la fermeture.
+      if (panneau && li.classList.contains('calque-tchat')) {
+        if (!ouvre) panneau.replaceChildren();
+        else if (panneau.childElementCount === 0) panneau.append(curseurTaille());
+      }
       if (ouvre) ouvert = li;
     }
     // Les réglages du calque vivent dans sa ligne dépliée, et nulle part ailleurs.
-    const hote = ouvert?.querySelector<HTMLElement>(':scope > .calque-panneau') ?? reserve;
+    // La ligne Tchat porte son propre réglage (taille du texte) : ni champ, ni Miroir, ni Supprimer.
+    const outils = ouvert !== null && !ouvert.classList.contains('calque-tchat');
+    const hote = (outils ? ouvert?.querySelector<HTMLElement>(':scope > .calque-panneau') : null) ?? reserve;
     if (outilsActif.parentElement !== hote) hote.append(outilsActif);
-    outilsActif.hidden = ouvert === null;
+    outilsActif.hidden = !outils;
     if (ouvert) faireVoir(ouvert);
   }
 
@@ -1503,6 +1548,43 @@ function main(): void {
       renderMode();
       showError(e);
     }
+  }
+
+  // Taille du texte du tchat : un curseur dans la ligne Tchat dépliée, au dessin des réglages de la section Vidéo.
+  let tailleEnvoi: ReturnType<typeof setTimeout> | null = null;
+  function envoyerTaille(): void {
+    tailleEnvoi = null;
+    api.setChatLayer(chat).catch((e: unknown) => showError(e));
+  }
+  /** Envois limités en cadence (un par 80 ms au plus), le dernier valant toujours : le Résultat suit le geste. */
+  function planifierTaille(): void {
+    if (tailleEnvoi === null) tailleEnvoi = setTimeout(envoyerTaille, 80);
+  }
+  function curseurTaille(): HTMLElement {
+    const panneau = el('div', 'image-panneau');
+    const ligne = el('div', 'image-ligne');
+    const label = el('label', '', 'Taille du texte');
+    label.htmlFor = 'tchat-taille';
+    const sortie = el('output', '', `${chat.textScale} %`);
+    sortie.dataset.valeur = 'Taille du texte';
+    const c = document.createElement('input');
+    c.type = 'range';
+    c.id = 'tchat-taille';
+    c.className = 'image-curseur';
+    c.min = String(TEXT_SCALE_MIN);
+    c.max = String(TEXT_SCALE_MAX);
+    c.step = String(TEXT_SCALE_STEP);
+    c.value = String(chat.textScale);
+    c.setAttribute('aria-label', 'Taille du texte');
+    c.addEventListener('input', () => {
+      const v = clampTextScale(Number(c.value));
+      chat = { ...chat, textScale: v };
+      sortie.textContent = `${v} %`;
+      planifierTaille();
+    });
+    ligne.append(label, sortie, c);
+    panneau.append(ligne);
+    return panneau;
   }
 
   /** Interrupteur de la ligne Tchat : affiche ou masque le tchat à l'antenne (état commun à toutes les scènes). */

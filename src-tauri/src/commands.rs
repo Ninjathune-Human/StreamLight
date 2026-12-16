@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use studio_app::{
     AppHost, ChannelDto, ChatPairingDto, CommandError, ConfigDto, DeviceCodeDto, LevelsDto, LoginPollDto, MicrophonesDto, ProfilesDto, CategoryDto, VoiceOutputsDto,
-    ChatLayerDto, PauseMuteDto, PreviewWindowDto, SceneDto, StatsDto, StatusDto, SubAlertDto, ThemeDto, UpdateDto, WebcamsDto,
+    ChatLayerFullDto, PauseMuteDto, PreviewWindowDto, SceneDto, StatsDto, StatusDto, SubAlertDto, ThemeDto, UpdateDto, WebcamsDto,
 };
 use tauri::{Manager, State};
 
@@ -356,13 +356,13 @@ fn open_folder(_dir: &std::path::Path, code: &str, _what: &str) -> Result<(), Co
 }
 
 #[tauri::command]
-async fn get_chat_layer(host: State<'_, Arc<AppHost>>) -> Result<ChatLayerDto, CommandError> {
-    host.inner().get_chat_layer()
+async fn get_chat_layer(host: State<'_, Arc<AppHost>>) -> Result<ChatLayerFullDto, CommandError> {
+    host.inner().get_chat_layer_full()
 }
 
 #[tauri::command]
-async fn set_chat_layer(host: State<'_, Arc<AppHost>>, layer: ChatLayerDto) -> Result<(), CommandError> {
-    host.inner().set_chat_layer(layer)
+async fn set_chat_layer(host: State<'_, Arc<AppHost>>, layer: ChatLayerFullDto) -> Result<(), CommandError> {
+    host.inner().set_chat_layer_full(layer)
 }
 
 #[tauri::command]

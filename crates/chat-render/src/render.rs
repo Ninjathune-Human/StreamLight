@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use cosmic_text::{fontdb, Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache, Weight, Wrap};
-use studio_core::chat::{ChatMessage, Fragment};
+use studio_core::chat::{clamp_text_scale, ChatMessage, Fragment, TEXT_SCALE_DEFAULT};
 use tiny_skia::{FilterQuality, Paint, PathBuilder, Pixmap, PixmapPaint, Transform};
 
 use crate::color::{name_color, PANEL_ALPHA, PANEL_RGB, TEXT_RGB};
@@ -34,6 +34,13 @@ impl Style {
     pub fn for_canvas_height(canvas_height: u32) -> Style {
         let k = (canvas_height as f32 / REFERENCE_HEIGHT).clamp(0.25, 4.0);
         Style { text: 26.0 * k, line: 36.0 * k, emote: 32.0 * k, badge: 22.0 * k, pad: 16.0 * k, fade: 48.0 * k, radius: 16.0 * k }
+    }
+
+    /// Taille du texte réglée par l'utilisateur (`percent`, 100 = inchangé) : multiplie le texte, l'interligne, les
+    /// emotes et les badges, et eux seuls ; la marge, le fondu et le rayon restent ceux du canevas.
+    pub fn scaled(self, percent: u32) -> Style {
+        let f = percent as f32 / 100.0;
+        Style { text: self.text * f, line: self.line * f, emote: self.emote * f, badge: self.badge * f, ..self }
     }
 }
 
@@ -83,6 +90,8 @@ struct Line {
 pub struct ChatRenderer {
     fonts: FontSystem,
     swash: SwashCache,
+    /// Taille du texte en pour cent (100 par défaut).
+    text_scale: u32,
 }
 
 impl Default for ChatRenderer {
@@ -99,7 +108,7 @@ impl ChatRenderer {
     /// Archivo embarquée plus les polices du système (lent au premier appel : à garder pour toute la session).
     pub fn new() -> Self {
         let fonts = FontSystem::new_with_fonts([embedded_source(REGULAR_TTF), embedded_source(SEMIBOLD_TTF)]);
-        Self { fonts, swash: SwashCache::new() }
+        Self { fonts, swash: SwashCache::new(), text_scale: TEXT_SCALE_DEFAULT }
     }
 
     /// Archivo seule, sans police du système : rendu identique d'une machine à l'autre (tests).
@@ -108,7 +117,17 @@ impl ChatRenderer {
         db.load_font_source(embedded_source(REGULAR_TTF));
         db.load_font_source(embedded_source(SEMIBOLD_TTF));
         let fonts = FontSystem::new_with_locale_and_db("fr-FR".to_string(), db);
-        Self { fonts, swash: SwashCache::new() }
+        Self { fonts, swash: SwashCache::new(), text_scale: TEXT_SCALE_DEFAULT }
+    }
+
+    /// Taille du texte en pour cent, de 75 à 200 par pas de 5 (une autre valeur est ramenée) ; s'applique aux
+    /// rendus suivants, les deux modes (emotes animées ou peintes) compris.
+    pub fn set_text_scale(&mut self, percent: u32) {
+        self.text_scale = clamp_text_scale(f64::from(percent)).unwrap_or(TEXT_SCALE_DEFAULT);
+    }
+
+    pub fn text_scale(&self) -> u32 {
+        self.text_scale
     }
 
     fn attrs(bold: bool) -> Attrs<'static> {
@@ -297,7 +316,7 @@ impl ChatRenderer {
         if w == 0 || h == 0 {
             return empty;
         }
-        let st = Style::for_canvas_height(req.canvas_height);
+        let st = Style::for_canvas_height(req.canvas_height).scaled(self.text_scale);
         fill_rounded(&mut panel, st.radius);
 
         let avail = w as f32 - 2.0 * st.pad;

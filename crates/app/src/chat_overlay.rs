@@ -63,6 +63,8 @@ struct State {
     last_render: Option<Instant>,
     /// Taille du dernier rendu, en pixels du canevas.
     last_size: Option<(u32, u32)>,
+    /// Taille du texte, en pour cent (100 par défaut).
+    text_scale: u32,
     /// Prochain fichier : `false` pour `tchat-a.png`, `true` pour `tchat-b.png`.
     next_b: bool,
 }
@@ -92,6 +94,7 @@ impl ChatOverlay {
                 dirty: false,
                 last_render: None,
                 last_size: None,
+                text_scale: studio_core::chat::TEXT_SCALE_DEFAULT,
                 next_b: false,
             }),
         }
@@ -101,6 +104,20 @@ impl ChatOverlay {
     pub fn set_canvas(&self, canvas: (u32, u32)) {
         *lock(&self.canvas) = canvas;
         lock(&self.state).dirty = true;
+    }
+
+    /// Taille du texte (pour cent, bornée de 75 à 200 par pas de 5) : un rendu est nécessaire si elle change.
+    pub fn set_text_scale(&self, percent: u32) {
+        let percent = studio_core::chat::clamp_text_scale(f64::from(percent)).unwrap_or(studio_core::chat::TEXT_SCALE_DEFAULT);
+        let mut s = lock(&self.state);
+        if s.text_scale != percent {
+            s.text_scale = percent;
+            s.dirty = true;
+        }
+    }
+
+    pub fn text_scale(&self) -> u32 {
+        lock(&self.state).text_scale
     }
 
     /// Active les emotes animées : sans cache de GIF, tout reste peint (mode économe de fait).
@@ -193,7 +210,7 @@ impl ChatOverlay {
     /// Redessine le panneau si c'est nécessaire et permis à l'instant `now`, puis appelle `apply(fichier, largeur,
     /// hauteur)`. Les images manquantes sont téléchargées d'abord (échec : repli sans image).
     pub async fn render_if_due(&self, now: Instant, apply: impl FnOnce(RenderedPanel)) {
-        let (messages, size, file_b, mode) = {
+        let (messages, size, file_b, mode, scale) = {
             let s = lock(&self.state);
             if !s.shown || !s.dirty {
                 return;
@@ -202,7 +219,7 @@ impl ChatOverlay {
             if s.last_render.is_some_and(|t| now.saturating_duration_since(t) < gap) {
                 return;
             }
-            (s.messages.iter().cloned().collect::<Vec<_>>(), Self::pixels(*lock(&self.canvas), s.rect), s.next_b, s.mode)
+            (s.messages.iter().cloned().collect::<Vec<_>>(), Self::pixels(*lock(&self.canvas), s.rect), s.next_b, s.mode, s.text_scale)
         };
         let images = self.cache.prepare(&messages).await;
         // Mode animé : les GIF des emotes qui en ont un, téléchargés une fois ; sans GIF, l'emote reste peinte.
@@ -230,6 +247,7 @@ impl ChatOverlay {
         };
         let (image, holes) = {
             let mut r = lock(&self.renderer);
+            r.set_text_scale(scale);
             if allowed.is_empty() {
                 (r.render(&request), Vec::new())
             } else {

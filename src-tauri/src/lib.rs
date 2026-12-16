@@ -14,6 +14,10 @@ pub const CLOSE_REQUESTED_EVENT: &str = "fermeture-demandee";
 /// l'interface demande alors la scène par `take_scene_request`.
 pub const SCENE_REQUEST_EVENT: &str = "scene-demandee";
 
+/// Événement émis vers l'interface quand l'adresse `streamlight://tchat` arrive (touche du tchat du Stream Deck) :
+/// l'interface fait ce que fait l'interrupteur de la ligne Tchat. Rien n'est retenu : au lancement, il n'y a pas d'événement.
+pub const TCHAT_REQUEST_EVENT: &str = "tchat-demande";
+
 pub fn run() {
     use std::sync::Arc;
 
@@ -57,6 +61,9 @@ pub fn run() {
             let Some(host) = app.try_state::<Arc<AppHost>>() else { return };
             if host.scene_url_received(&argv) {
                 let _ = app.emit(SCENE_REQUEST_EVENT, ());
+            }
+            if host.chat_url_received(&argv) {
+                let _ = app.emit(TCHAT_REQUEST_EVENT, ());
             }
         }))
         .plugin(tauri_plugin_deep_link::init())

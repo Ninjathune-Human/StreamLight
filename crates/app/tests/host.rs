@@ -570,3 +570,21 @@ async fn une_demande_arrivee_avant_la_configuration_attend_le_coeur() {
     r.host.set_config("abc123XYZ".into(), "moncanal".into()).await.unwrap();
     assert_eq!(r.host.take_scene_request().as_deref(), Some("Fin"));
 }
+
+// ---------------------------------------------------------------------------------------------
+// Adresse du tchat reçue (touche du Stream Deck du tchat)
+
+#[tokio::test]
+async fn l_adresse_du_tchat_est_reconnue_sans_etre_une_demande_de_scene() {
+    let r = rig(Opts { config_file: Some(GOOD.into()), ..Opts::default() });
+    let a = args(&["obs-leger.exe", "streamlight://tchat"]);
+    assert!(r.host.chat_url_received(&a));
+    assert!(!r.host.scene_url_received(&a), "ce n'est pas une scène");
+    assert_eq!(r.host.take_scene_request(), None);
+    assert!(!r.host.chat_url_received(&args(&["x.exe", "streamlight://scene/pause"])));
+    assert!(!r.host.chat_url_received(&args(&["x.exe", "streamlight://tchat/x"])));
+    assert!(!r.host.chat_url_received(&args(&["C:\\Program Files\\StreamLight\\obs-leger.exe"])));
+    // Une adresse de scène continue de marcher.
+    assert!(r.host.scene_url_received(&args(&["x.exe", "streamlight://scene/pause"])));
+    assert_eq!(r.host.take_scene_request().as_deref(), Some("Pause"));
+}

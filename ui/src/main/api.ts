@@ -357,8 +357,8 @@ export interface Api {
   openMusicFolder(): Promise<void>;
   /** Commande `get_chat_layer` -> ChatLayer : tchat à l'antenne, affiché ou non, et sa boîte commune (masqué par défaut). */
   getChatLayer(): Promise<ChatLayer>;
-  /** Commande `set_chat_layer { layer }` : enregistre l'état et la boîte (fractions du cadre), commune à toutes les scènes. */
-  setChatLayer(layer: ChatLayer): Promise<void>;
+  /** Commande `set_chat_layer { layer }` : enregistre l'état, la boîte (fractions du cadre) et la taille du texte (pour cent, absente : inchangée), communes à toutes les scènes. */
+  setChatLayer(layer: ChatLayerInput): Promise<void>;
   /** Commande `get_sub_alert` -> SubAlert : l'alerte de sub (interrupteur, active par défaut ; installée ou non). */
   getSubAlert(): Promise<SubAlert>;
   /** Commande `set_sub_alert { enabled }` : coupée, les déclenchements sont ignorés et l'alerte en cours se termine. */
@@ -389,6 +389,8 @@ export interface Api {
   startSceneDrag(file: string, icon: string): Promise<void>;
   /** `handler` est appelé quand une adresse de scène arrive : l'interface demande alors la scène par `takeSceneRequest`. */
   onSceneRequest(handler: () => void): void;
+  /** `handler` est appelé quand l'adresse du tchat arrive (touche du Stream Deck, second lancement) : l'interface fait ce que fait l'interrupteur de la ligne Tchat. Rien n'attend au lancement. */
+  onChatRequest(handler: () => void): void;
   /** Quitte l'application après avoir arrêté le direct (fermeture confirmée pendant la diffusion). */
   quitAfterStop(): Promise<void>;
   /** `handler` est appelé quand la fenêtre demande à se fermer pendant le direct (la fermeture est suspendue). */
@@ -399,6 +401,8 @@ export interface Api {
 export const CLOSE_REQUESTED_EVENT = 'fermeture-demandee';
 /** Nom de l'événement émis quand une adresse de scène arrive (src-tauri/src/lib.rs, `SCENE_REQUEST_EVENT`). */
 export const SCENE_REQUEST_EVENT = 'scene-demandee';
+/** Nom de l'événement émis quand l'adresse du tchat arrive (src-tauri/src/lib.rs, `TCHAT_REQUEST_EVENT`). */
+export const TCHAT_REQUEST_EVENT = 'tchat-demande';
 
 // ---------------------------------------------------------------------------------------------
 // Tauri
@@ -509,6 +513,9 @@ export function tauriApi(tauri: TauriGlobal): Api {
       // Sans écoute possible, une demande reste récupérable par `takeSceneRequest` au prochain lancement.
       void new Promise((resolve) => resolve(tauri.event?.listen(SCENE_REQUEST_EVENT, () => handler()))).catch(() => undefined);
     },
+    onChatRequest: (handler) => {
+      void new Promise((resolve) => resolve(tauri.event?.listen(TCHAT_REQUEST_EVENT, () => handler()))).catch(() => undefined);
+    },
     quitAfterStop: () => call('quit_after_stop'),
     onCloseRequested: (handler) => {
       // Sans écoute possible (permission refusée, API absente), la fermeture reste suspendue côté Rust :
@@ -533,10 +540,28 @@ export interface ChatLayer {
   y: number;
   w: number;
   h: number;
+  /** Taille du texte, en pour cent : de 75 à 200 par pas de 5, 100 par défaut. */
+  textScale: number;
+}
+
+/** Ce que `set_chat_layer` reçoit : sans `textScale`, la taille du texte reste celle qui est enregistrée. */
+export type ChatLayerInput = Omit<ChatLayer, 'textScale'> & { textScale?: number };
+
+/** Réglage de la taille du texte du tchat (mêmes valeurs que crates/core/src/chat.rs). */
+export const TEXT_SCALE_MIN = 75;
+export const TEXT_SCALE_MAX = 200;
+export const TEXT_SCALE_STEP = 5;
+export const TEXT_SCALE_DEFAULT = 100;
+
+/** Borne au pas : un nombre invalide redonne 100, le reste est ramené de 75 à 200 au pas de 5 le plus proche. */
+export function clampTextScale(v: unknown): number {
+  if (typeof v !== 'number' || Number.isNaN(v)) return TEXT_SCALE_DEFAULT;
+  const pas = Math.round(v / TEXT_SCALE_STEP) * TEXT_SCALE_STEP;
+  return Math.min(TEXT_SCALE_MAX, Math.max(TEXT_SCALE_MIN, pas));
 }
 
 /** Boîte par défaut : bas à gauche. */
-export const DEFAULT_CHAT_LAYER: ChatLayer = { shown: false, x: 0.02, y: 0.52, w: 0.26, h: 0.44 };
+export const DEFAULT_CHAT_LAYER: ChatLayer = { shown: false, x: 0.02, y: 0.52, w: 0.26, h: 0.44, textScale: TEXT_SCALE_DEFAULT };
 
 /** Réponse de `get_chat_layer` : tout champ absent ou invalide retrouve sa valeur par défaut. */
 export function normalizeChatLayer(raw: Partial<ChatLayer> | null | undefined): ChatLayer {
@@ -547,6 +572,7 @@ export function normalizeChatLayer(raw: Partial<ChatLayer> | null | undefined): 
     y: num(raw?.y, DEFAULT_CHAT_LAYER.y),
     w: num(raw?.w, DEFAULT_CHAT_LAYER.w),
     h: num(raw?.h, DEFAULT_CHAT_LAYER.h),
+    textScale: clampTextScale(raw?.textScale),
   };
 }
 
@@ -592,6 +618,8 @@ export interface MockOptions {
   sceneCount?: number;
   /** Identifiant de scène demandé avant l'ouverture de la fenêtre (application fermée au moment de la touche). */
   sceneRequest?: string;
+  /** Taille du texte du tchat enregistrée au démarrage, en pour cent (absente : 100). */
+  chatTextScale?: number;
   /** Fichiers du dossier des musiques (défaut : trois exemples ; liste vide : dossier vide). */
   musicFiles?: string[];
   /** Noms volontairement longs (musique, thème importé, catégorie « Tom… ») pour vérifier que rien ne déborde. */
@@ -780,7 +808,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     installed: mode === 'installee' ? 'Mise à jour vers v0.1.22 installée.' : null,
     check: null,
   };
-  let chatLayer: ChatLayer = { ...DEFAULT_CHAT_LAYER, shown: o.chatShown === true };
+  let chatLayer: ChatLayer = { ...DEFAULT_CHAT_LAYER, shown: o.chatShown === true, textScale: clampTextScale(o.chatTextScale) };
   const subAlert: SubAlert = { enabled: o.subAlert !== 'coupee', available: o.subAlert !== 'absente', reconnectRequired: o.subAlert === 'reconnexion' };
   const muted: Record<Channel, boolean> = { Mic: false, Desktop: false, Music: false, Voice: false };
   let mockLevels: { available: boolean; mic: number; desktop: number; music: number; voice: number; voiceAvailable: boolean } = { available: true, mic: 0.5, desktop: 0.25, music: 0.4, voice: 0.3, voiceAvailable: true };
@@ -791,6 +819,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   let closeHandler: (() => void) | null = null;
   const log = (cmd: string, args?: unknown) => calls.push({ cmd, args: args === undefined ? null : clone(args) });
   let sceneHandler: (() => void) | null = null;
+  let chatHandler: (() => void) | null = null;
   // Demande de scène en attente (id) : posée au lancement ou à l'arrivée d'une adresse, consommée par `takeSceneRequest`.
   let pendingScene: string | null = o.sceneRequest ?? null;
 
@@ -965,6 +994,8 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     },
     async sceneShortcut(id) {
       log('scene_shortcut', { id });
+      // Identifiant réservé : la touche du tchat.
+      if (id === 'tchat') return 'C:\\Users\\moi\\AppData\\Roaming\\obs-leger\\raccourcis\\Tchat.url';
       const s = scenes.find((x) => x.id === id);
       if (!s) throw new ApiError('Cette scène n\'existe pas.', 'scene_inconnue');
       return `C:\\Users\\moi\\AppData\\Roaming\\obs-leger\\raccourcis\\${s.name}.url`;
@@ -987,10 +1018,18 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     onSceneRequest(handler) {
       sceneHandler = handler;
     },
+    onChatRequest(handler) {
+      chatHandler = handler;
+    },
     scenes() {
       return clone(scenes);
     },
     receiveSceneUrl(url) {
+      // Adresse du tchat (même règle que crates/app/src/shortcuts.rs) : rien n'est retenu, l'interface bascule aussitôt.
+      if (/^streamlight:\/\/tchat\/?$/.test(url.trim().replace(/^[^:]*/, (m) => m.toLowerCase()))) {
+        chatHandler?.();
+        return;
+      }
       // Même règle que le backend (crates/app/src/shortcuts.rs) : seule `scene/<identifiant>` est acceptée.
       const m = /^streamlight:\/\/scene\/([a-z0-9-]{1,40})\/?$/i.exec(url.trim());
       if (m && m[1] === m[1]!.toLowerCase()) pendingScene = m[1]!;
@@ -1010,7 +1049,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     },
     async setChatLayer(layer) {
       log('set_chat_layer', { layer });
-      chatLayer = { ...layer };
+      chatLayer = { ...layer, textScale: layer.textScale === undefined ? chatLayer.textScale : clampTextScale(layer.textScale) };
     },
     async getSubAlert() {
       log('get_sub_alert');
@@ -1244,6 +1283,7 @@ export function selectApi(): Api | null {
       longNames: q.get('long') === '1',
       voiceOutput: q.get('vocal') === 'oui' ? 'Casque pour téléphone (2- JBL Quantum 600 Chat)' : undefined,
       chatShown: q.get('tchat') === '1',
+      chatTextScale: q.has('taille') ? Number(q.get('taille')) : undefined,
       subAlert: ((m) => (m === 'coupee' || m === 'absente' || m === 'reconnexion' ? m : undefined) as MockOptions['subAlert'])(q.get('alerte')),
       profiles: ((m) => (['trois', 'long', 'actif-vide'].includes(m ?? '') ? m : 'aucun') as MockOptions['profiles'])(q.get('profils')),
       channelPrefill: q.get('chaine') === 'oui',

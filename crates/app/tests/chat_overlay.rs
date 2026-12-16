@@ -244,3 +244,24 @@ async fn le_panneau_suit_la_largeur_de_chaque_format_et_garde_la_hauteur() {
         assert_eq!((w, h), attendu, "{canvas:?}");
     }
 }
+
+#[tokio::test]
+async fn changer_la_taille_du_texte_redessine_le_panneau_et_la_meme_valeur_ne_fait_rien() {
+    let (o, _d) = overlay("taille-texte");
+    o.set_layer(true, studio_core::scene::Transform { x: 0.02, y: 0.52, w: 0.26, h: 0.44 });
+    o.push(msg("1", "a", "bonjour tout le monde"));
+    assert_eq!(o.text_scale(), 100);
+    let t0 = Instant::now();
+    let (p100, w, h) = render(&o, t0).await.expect("rendu");
+    let a = std::fs::read(&p100).unwrap();
+    assert!(render(&o, t0 + Duration::from_secs(5)).await.is_none());
+    o.set_text_scale(100);
+    assert!(!o.pending(), "même valeur : rien à redessiner");
+    o.set_text_scale(150);
+    assert!(o.pending(), "nouvelle valeur : un rendu attend");
+    let (p150, w2, h2) = render(&o, t0 + Duration::from_secs(10)).await.expect("rendu à 150 %");
+    assert_eq!((w, h), (w2, h2), "la boîte garde sa taille");
+    assert_ne!(a, std::fs::read(&p150).unwrap(), "le texte est plus grand");
+    o.set_text_scale(900);
+    assert_eq!(o.text_scale(), 200, "borné");
+}

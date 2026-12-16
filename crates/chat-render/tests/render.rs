@@ -436,3 +436,188 @@ fn une_emote_dans_le_fondu_du_haut_reste_peinte() {
     }
     assert!(vu_peinte_au_bord, "le balayage doit rencontrer une emote à cheval sur le fondu");
 }
+
+// ---- Taille du texte du tchat (cahier 2026-12-15) ----------------------------------------------------------------
+
+fn visage_essai(couleur: [u8; 3]) -> Arc<Image> {
+    let n = 56u32;
+    let mut rgba = vec![0u8; (n * n * 4) as usize];
+    for y in 0..n {
+        for x in 0..n {
+            let (dx, dy) = (x as f32 + 0.5 - n as f32 / 2.0, y as f32 + 0.5 - n as f32 / 2.0);
+            let d = (dx * dx + dy * dy).sqrt();
+            let i = ((y * n + x) * 4) as usize;
+            let a = (n as f32 / 2.0 - d).clamp(0.0, 1.0);
+            let oeil = ((dx + 11.0).abs() < 4.0 || (dx - 11.0).abs() < 4.0) && (dy + 8.0).abs() < 5.0;
+            let bouche = dy > 6.0 && dy < 12.0 && dx.abs() < 14.0 && (dx * dx / 196.0 + (dy - 6.0).powi(2) / 36.0) < 1.0;
+            let c = if oeil || bouche { [30, 30, 30] } else { couleur };
+            rgba[i..i + 4].copy_from_slice(&[c[0], c[1], c[2], (a * 255.0) as u8]);
+        }
+    }
+    Arc::new(Image { width: n, height: n, rgba })
+}
+
+fn carre_essai(couleur: [u8; 3]) -> Arc<Image> {
+    let n = 36u32;
+    let mut rgba = vec![0u8; (n * n * 4) as usize];
+    for y in 0..n {
+        for x in 0..n {
+            let (dx, dy) = ((x as f32 + 0.5 - 18.0).abs(), (y as f32 + 0.5 - 18.0).abs());
+            let d = (dx.max(dy) - 14.0).max(0.0);
+            let a = (1.0 - d).clamp(0.0, 1.0);
+            let i = ((y * n + x) * 4) as usize;
+            rgba[i..i + 4].copy_from_slice(&[couleur[0], couleur[1], couleur[2], (a * 255.0) as u8]);
+        }
+    }
+    Arc::new(Image { width: n, height: n, rgba })
+}
+
+/// Les mêmes messages d'essai que l'exemple `echelles` (et que l'image d'avant ce lot, tests/data/tchat-avant-100.png).
+fn messages_essai() -> (Vec<ChatMessage>, ImageStore) {
+    let mut images = ImageStore::new();
+    images.insert_emote("sourire", visage_essai([255, 205, 60]));
+    images.insert_emote("rouge", visage_essai([240, 90, 90]));
+    images.insert_emote("bleu", visage_essai([90, 160, 240]));
+    images.insert_badge("moderator/1", carre_essai([60, 190, 90]));
+    images.insert_badge("subscriber/1", carre_essai([150, 110, 240]));
+    images.insert_badge("vip/1", carre_essai([240, 120, 190]));
+    let t = |s: &str| Fragment::Text(s.into());
+    let e = |id: &str, nom: &str| Fragment::Emote { id: id.into(), name: nom.into(), animated: false };
+    let b = |set: &str| Badge { set_id: set.into(), id: "1".into(), info: String::new() };
+    let m = |n: u32, nom: &str, c: Option<&str>, badges: Vec<Badge>, frags: Vec<Fragment>| {
+        let mut x = msg(n, nom, c, frags);
+        x.user_id = (1000 + n).to_string();
+        x.text = String::new();
+        x.badges = badges;
+        x
+    };
+    let messages = vec![
+        m(1, "LunaFlux", Some("#FF6F91"), vec![b("subscriber")], vec![t("salut tout le monde "), e("sourire", "Smile")]),
+        m(2, "ouistiti_42", Some("#1E90FF"), vec![], vec![t("la partie d'hier était incroyable")]),
+        m(3, "BrumeDuSoir", None, vec![b("moderator")], vec![t("rappel : pas de spoil svp "), e("rouge", "Grr")]),
+        m(4, "pixel_pirate", Some("#2E8B57"), vec![b("vip"), b("subscriber")], vec![Fragment::Mention { login: "lunaflux".into(), text: "@LunaFlux".into() }, t(" oui exactement, c'est le niveau où on perd toujours du temps")]),
+        m(5, "Kaplan", Some("#101040"), vec![], vec![t("pseudo sombre éclairci "), e("bleu", "Cool"), e("bleu", "Cool")]),
+        m(6, "民谣小熊", Some("#DAA520"), vec![], vec![t("你好，大家！今天也加油 "), e("sourire", "Smile")]),
+        m(7, "nuage_tranquille", None, vec![], vec![t("supercalifragilisticexpialidocious_hyperlongmotsansespacepourvoircommentilestcoupe")]),
+        m(8, "Zelda_fan", Some("#9ACD32"), vec![b("subscriber")], vec![t("on y va ! "), e("sourire", "Smile"), t(" "), e("rouge", "Grr"), t(" "), e("bleu", "Cool")]),
+        m(9, "Mirabelle", Some("#FF7F50"), vec![b("moderator")], vec![t("bienvenue aux nouveaux, installez-vous bien")]),
+    ];
+    (messages, images)
+}
+
+#[test]
+fn a_100_pour_cent_le_panneau_est_identique_a_celui_d_avant_le_lot() {
+    use studio_chat_render::decode_png;
+    let (messages, images) = messages_essai();
+    let mut r = renderer();
+    assert_eq!(r.text_scale(), 100, "100 % par défaut");
+    let defaut = draw(&mut r, 499, 475, 1080, &messages, &images);
+    r.set_text_scale(100);
+    let explicite = draw(&mut r, 499, 475, 1080, &messages, &images);
+    assert_eq!(defaut.rgba, explicite.rgba);
+    let avant = decode_png(&std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/tchat-avant-100.png")).unwrap()).unwrap();
+    assert_eq!((avant.width, avant.height), (defaut.width, defaut.height));
+    // Identique au pixel près ; l'écart d'un niveau par canal est toléré pour les arrondis d'une autre plate-forme.
+    let pires = avant.rgba.iter().zip(&defaut.rgba).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+    assert!(pires <= 1, "écart maximal {pires} niveau(x) avec l'image d'avant");
+}
+
+#[test]
+fn le_facteur_est_borne_au_pas_et_les_valeurs_absurdes_sont_ramenees() {
+    let mut r = renderer();
+    for (voulu, obtenu) in [(10, 75), (75, 75), (150, 150), (152, 150), (999, 200), (0, 75)] {
+        r.set_text_scale(voulu);
+        assert_eq!(r.text_scale(), obtenu, "{voulu}");
+    }
+    let s = Style::for_canvas_height(1080);
+    assert_eq!(s.scaled(100), s);
+    let g = s.scaled(150);
+    assert_eq!((g.text, g.line, g.emote, g.badge), (s.text * 1.5, s.line * 1.5, s.emote * 1.5, s.badge * 1.5));
+    assert_eq!((g.pad, g.fade, g.radius), (s.pad, s.fade, s.radius), "marge, fondu et rayon ne changent pas");
+}
+
+fn emote_rects(r: &mut ChatRenderer, h: u32) -> (Image, Vec<studio_chat_render::EmoteRect>) {
+    let mut images = ImageStore::new();
+    images.insert_emote("7", solid(56, 56, [255, 0, 255, 255]));
+    let m: Vec<ChatMessage> = (1..=3).map(|i| msg(i, "Alice", None, vec![Fragment::Text("a ".into()), Fragment::Emote { id: "7".into(), name: "E".into(), animated: false }])).collect();
+    r.render_with_emotes(&RenderRequest { width: 500, height: h, canvas_height: 1080, messages: &m, images: &images })
+}
+
+#[test]
+fn a_150_pour_cent_la_ligne_et_l_emote_sont_multipliees_par_1_5_et_la_boite_ne_bouge_pas() {
+    let mut r = renderer();
+    let (img100, r100) = emote_rects(&mut r, 475);
+    r.set_text_scale(150);
+    let (img150, r150) = emote_rects(&mut r, 475);
+    assert_eq!((img150.width, img150.height), (500, 475), "la boîte garde sa taille");
+    assert_eq!((r100.len(), r150.len()), (3, 3));
+    let s = Style::for_canvas_height(1080);
+    for rc in &r100 {
+        assert!((rc.width - s.emote).abs() < 0.6);
+    }
+    for rc in &r150 {
+        assert!((rc.width - s.emote * 1.5).abs() <= 1.0 && (rc.height - s.emote * 1.5).abs() <= 1.0, "emote {rc:?}");
+    }
+    // Hauteur de ligne : écart vertical entre deux messages d'une ligne.
+    let pas100 = r100[1].y - r100[0].y;
+    let pas150 = r150[1].y - r150[0].y;
+    assert!((pas100 - s.line).abs() <= 1.0 && (pas150 - s.line * 1.5).abs() <= 1.0, "{pas100} puis {pas150}");
+    // La marge du bas ne change pas : le centre de la dernière ligne est à marge + demi-ligne du bord.
+    let centre = |rc: &studio_chat_render::EmoteRect| rc.y + rc.height / 2.0;
+    assert!((475.0 - centre(r100.last().unwrap()) - (s.pad + s.line / 2.0)).abs() <= 1.0);
+    assert!((475.0 - centre(r150.last().unwrap()) - (s.pad + s.line * 1.5 / 2.0)).abs() <= 1.0);
+    // Net : l'emote est dessinée à la taille exacte, pas agrandie après coup (surface magenta = côté au carré).
+    let n = count_near(&img150, [255, 0, 255], 10, 0..475) as f32;
+    let attendu = (s.emote * 1.5).powi(2) * 3.0;
+    assert!(n > attendu * 0.85 && n < attendu * 1.1, "{n} pixels pour {attendu}");
+    // Un texte plus grand montre moins de messages : moins de rectangles visibles sur un panneau bas.
+    let (_, bas100) = emote_rects(&mut r, 130);
+    r.set_text_scale(100);
+    let (_, bas100b) = emote_rects(&mut r, 130);
+    assert!(bas100.len() <= bas100b.len());
+    let _ = img100;
+}
+
+#[test]
+fn le_panneau_vide_ne_depend_pas_du_facteur() {
+    let mut r = renderer();
+    let a = draw(&mut r, 500, 300, 1080, &[], &ImageStore::new());
+    r.set_text_scale(200);
+    let b = draw(&mut r, 500, 300, 1080, &[], &ImageStore::new());
+    assert_eq!(a.rgba, b.rgba, "fond, rayon et marge inchangés");
+}
+
+#[test]
+fn le_texte_et_les_badges_suivent_le_facteur() {
+    let mut r = renderer();
+    let mut images = ImageStore::new();
+    images.insert_badge("moderator/1", solid(36, 36, [0, 255, 255, 255]));
+    let mut m = say(1, "Alice", None, "bonjour");
+    m.badges = vec![Badge { set_id: "moderator".into(), id: "1".into(), info: "".into() }];
+    let large = |img: &Image| text_bbox(img).map(|b| (b.2 - b.0) as f32).unwrap();
+    let a = draw(&mut r, 500, 200, 1080, std::slice::from_ref(&m), &images);
+    r.set_text_scale(150);
+    let b = draw(&mut r, 500, 200, 1080, std::slice::from_ref(&m), &images);
+    let rapport = large(&b) / large(&a);
+    assert!((1.35..=1.65).contains(&rapport), "largeur du texte x{rapport}");
+    let s = Style::for_canvas_height(1080);
+    let n = count_near(&b, [0, 255, 255], 10, 0..200) as f32;
+    assert!(n > (s.badge * 1.5).powi(2) * 0.85 && n < (s.badge * 1.5).powi(2) * 1.1, "{n} pixels de badge");
+    // Moitié de taille à 75 % : le panneau reste de la même taille.
+    r.set_text_scale(75);
+    let c = draw(&mut r, 500, 200, 1080, std::slice::from_ref(&m), &images);
+    assert_eq!((c.width, c.height), (500, 200));
+    assert!(large(&c) < large(&a));
+}
+
+#[test]
+fn le_mode_hybride_suit_le_meme_facteur() {
+    let mut r = renderer();
+    r.set_text_scale(150);
+    let images = magenta_store(&["7"]);
+    let m = [emote_msg(1, "7")];
+    let (_, holes) = hybrid(&mut r, &m, &images, &["7"]);
+    let s = Style::for_canvas_height(1080);
+    assert_eq!(holes.len(), 1);
+    assert!((holes[0].width - s.emote * 1.5).abs() <= 1.0, "{:?}", holes[0]);
+}

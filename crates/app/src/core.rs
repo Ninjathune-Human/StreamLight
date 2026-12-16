@@ -25,7 +25,7 @@ mod profiles;
 use crate::chat::{ChatBackend, ChatRuntime};
 use crate::dto::{
     validate_scene_list, ChannelDto, ChatPairingDto, DeviceCodeDto, LoginPollDto, LoginState,
-    CategoryDto, ChatLayerDto, LevelsDto, MicrophonesDto, ProfileDto, ProfileStatusDto, ProfilesDto, VoiceOutputsDto, PauseMuteDto, PreviewWindowDto, SceneDto, StatsDto, StatusDto, SubAlertDto, ThemeDto, WebcamsDto, MAX_SCENES,
+    CategoryDto, ChatLayerDto, ChatLayerFullDto, LevelsDto, MicrophonesDto, ProfileDto, ProfileStatusDto, ProfilesDto, VoiceOutputsDto, PauseMuteDto, PreviewWindowDto, SceneDto, StatsDto, StatusDto, SubAlertDto, ThemeDto, WebcamsDto, MAX_SCENES,
 };
 use crate::error::CommandError;
 use crate::net::lan_address;
@@ -170,6 +170,9 @@ impl AppDeps {
 }
 
 /// Met le dossier des raccourcis à jour ; un échec est écrit au journal, il n'empêche jamais d'enregistrer une scène.
+/// Identifiant réservé des commandes `scene_shortcut` et `set_scene_icon` pour la touche du tchat.
+pub const CHAT_SHORTCUT_ID: &str = "tchat";
+
 fn sync_shortcuts(shortcuts: &crate::shortcuts::Shortcuts, scenes: &[Scene]) {
     if let Err(e) = shortcuts.sync(scenes) {
         studio_engine::diag::warn(&format!("raccourcis : dossier non mis à jour ({e})"));
@@ -296,6 +299,8 @@ pub struct AppCore {
     /// Tchat à l'antenne : état enregistré (`tchat.json`), calque d'images et réveil de la minuterie de rendu.
     chat_layer: Mutex<ChatLayerDto>,
     chat_layer_path: PathBuf,
+    /// Taille du texte du tchat (pour cent), enregistrée dans `tchat.json` avec la boîte.
+    chat_text_scale: Mutex<u32>,
     overlay: Arc<crate::chat_overlay::ChatOverlay>,
     overlay_wake: Arc<tokio::sync::Notify>,
     /// Détection du jeu par la charge du direct (voir `chat_load`).
@@ -584,6 +589,13 @@ impl AppCore {
             .and_then(|t| serde_json::from_str::<ChatLayerDto>(&t).ok())
             .and_then(|l| l.sanitized().ok())
             .unwrap_or(ChatLayerDto::DEFAULT);
+        // Taille du texte : absente, illisible ou ancienne version du fichier : 100 ; trop grande ou trop petite : bornée.
+        let chat_text_scale = std::fs::read_to_string(&chat_layer_path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .and_then(|v| v.get("textScale").and_then(serde_json::Value::as_f64))
+            .and_then(studio_core::chat::clamp_text_scale)
+            .unwrap_or(studio_core::chat::TEXT_SCALE_DEFAULT);
         let overlay_cache: Arc<dyn crate::chat_images::ImageFetcher> = match crate::chat_images::HttpFetcher::new(Duration::from_secs(5)) {
             Ok(f) => Arc::new(f),
             Err(_) => Arc::new(crate::chat_images::NoFetcher),
@@ -606,6 +618,7 @@ impl AppCore {
         };
         let overlay = Arc::new(crate::chat_overlay::ChatOverlay::new(overlay_cache, overlay_dir, output_format.size()).with_gifs(Arc::new(gifs)));
         overlay.set_layer(chat_layer.shown, chat_layer.rect());
+        overlay.set_text_scale(chat_text_scale);
         let mut engine = deps.engine;
         // Le format enregistré est donné au moteur avant la première scène (16/9 : rien à faire).
         if output_format != studio_core::format::OutputFormat::default() {
@@ -728,6 +741,7 @@ impl AppCore {
             pairing: Mutex::new(None),
             chat_layer: Mutex::new(chat_layer),
             chat_layer_path,
+            chat_text_scale: Mutex::new(chat_text_scale),
             overlay,
             overlay_wake: Arc::new(tokio::sync::Notify::new()),
             load: Mutex::new((crate::chat_load::LoadSampler::new(), crate::chat_load::GameDetector::new())),
@@ -758,6 +772,13 @@ impl AppCore {
     /// Commande `scene_shortcut { id }` : met le dossier à jour et rend le chemin du raccourci de la scène
     /// (le fichier que l'interface fait glisser).
     pub fn scene_shortcut(&self, id: &str) -> Result<PathBuf, CommandError> {
+        // Identifiant réservé : la touche du tchat (`Tchat.url`), commune à toutes les scènes.
+        if id == CHAT_SHORTCUT_ID {
+            return self
+                .shortcuts
+                .chat_shortcut()
+                .map_err(|e| CommandError::new("raccourcis", format!("Le dossier des raccourcis n'est pas accessible : {e}")));
+        }
         let scenes = lock(&self.book).scenes.clone();
         if !scenes.iter().any(|s| s.id == id) {
             return Err(CommandError::new("scene_inconnue", "Cette scène n'existe pas."));
@@ -772,13 +793,14 @@ impl AppCore {
     /// Commande `set_scene_icon { id, png }` : l'icône du raccourci d'une scène (sa vignette en PNG, base64).
     pub fn set_scene_icon(&self, id: &str, png_base64: &str) -> Result<(), CommandError> {
         use base64::Engine as _;
-        if self.scene_name_for_id(id).is_none() {
+        if id != CHAT_SHORTCUT_ID && self.scene_name_for_id(id).is_none() {
             return Err(CommandError::new("scene_inconnue", "Cette scène n'existe pas."));
         }
         let png = base64::engine::general_purpose::STANDARD
             .decode(png_base64.trim())
             .map_err(|_| CommandError::new("icone", "L'image de la vignette est illisible."))?;
-        self.shortcuts.set_icon_png(id, &png).map_err(|e| CommandError::new("icone", e))
+        let saved = if id == CHAT_SHORTCUT_ID { self.shortcuts.set_chat_icon_png(&png) } else { self.shortcuts.set_icon_png(id, &png) };
+        saved.map_err(|e| CommandError::new("icone", e))
     }
 
     /// Commande `open_shortcuts_folder` : le dossier des raccourcis, créé et à jour (l'enveloppe l'ouvre).
@@ -1085,14 +1107,37 @@ impl AppCore {
     }
 
     /// Commande `set_chat_layer { shown, x, y, w, h }` : borne la boîte, l'enregistre (`tchat.json`) puis la
-    /// transmet au moteur, qui lance le glissement si l'affichage change.
+    /// transmet au moteur, qui lance le glissement si l'affichage change. La taille du texte reste la même.
     pub fn set_chat_layer(&self, layer: ChatLayerDto) -> Result<(), CommandError> {
-        let layer = layer.sanitized().map_err(|e| CommandError::new("tchat_invalide", e.to_string()))?;
+        self.set_chat_layer_full(ChatLayerFullDto { layer, text_scale: None })
+    }
+
+    /// Taille du texte du tchat, en pour cent.
+    pub fn get_chat_text_scale(&self) -> u32 {
+        *lock(&self.chat_text_scale)
+    }
+
+    /// Commande `get_chat_layer` : la boîte et la taille du texte.
+    pub fn get_chat_layer_full(&self) -> ChatLayerFullDto {
+        ChatLayerFullDto { layer: self.get_chat_layer(), text_scale: Some(f64::from(self.get_chat_text_scale())) }
+    }
+
+    /// Commande `set_chat_layer { layer }` : la boîte (bornée) et, si elle est donnée, la taille du texte (bornée de
+    /// 75 à 200 par pas de 5 ; un nombre invalide est refusé). Tout est enregistré ensemble dans `tchat.json`.
+    pub fn set_chat_layer_full(&self, full: ChatLayerFullDto) -> Result<(), CommandError> {
+        let layer = full.layer.sanitized().map_err(|e| CommandError::new("tchat_invalide", e.to_string()))?;
+        let scale = match full.text_scale {
+            None => self.get_chat_text_scale(),
+            Some(v) => studio_core::chat::clamp_text_scale(v)
+                .ok_or_else(|| CommandError::new("tchat_invalide", "La taille du texte du tchat n'est pas un nombre valide."))?,
+        };
         *lock(&self.chat_layer) = layer;
+        *lock(&self.chat_text_scale) = scale;
         self.overlay.set_layer(layer.shown, layer.rect());
+        self.overlay.set_text_scale(scale);
         lock(&self.engine).set_chat_layer(layer.shown, layer.rect());
         self.overlay_wake.notify_one();
-        let json = serde_json::to_string(&layer).unwrap_or_default();
+        let json = serde_json::json!({ "shown": layer.shown, "x": layer.x, "y": layer.y, "w": layer.w, "h": layer.h, "textScale": scale }).to_string();
         std::fs::write(&self.chat_layer_path, json)
             .map_err(|_| CommandError::new("enregistrement", "Le réglage n'a pas pu être enregistré sur le disque."))
     }

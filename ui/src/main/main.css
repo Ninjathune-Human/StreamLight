@@ -472,6 +472,7 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 @media (hover: hover) { .calque:not([aria-current="true"]):hover { background: var(--surface); } }
 .calque-ligne:has(> .calque-bouton:active) { background: color-mix(in srgb, var(--text) 8%, transparent); border-radius: var(--r-2); }
 .calque-detail { font-size: var(--t-3); color: var(--text-2); white-space: nowrap; }
+.calque-ligne > .calque-detail { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
 /* Pastille : le réglage le plus courant du calque, un menu à encoche, modifiable sans déplier la ligne */
 .ancre-pastille { min-inline-size: 0; min-block-size: 0; block-size: var(--pastille-h); justify-content: flex-end; }
 .calque-ligne .pastille-bouton.btn, .reglages-liste .pastille-bouton.btn { --btn-h: var(--pastille-h, var(--h-compact)); min-inline-size: 0; max-inline-size: 9.5rem; gap: 4px; padding-inline: 10px; font-size: var(--t-3); font-variant-numeric: tabular-nums; }

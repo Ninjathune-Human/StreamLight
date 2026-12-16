@@ -3424,3 +3424,96 @@ async fn aucun_sub_ne_declenche_rien_sans_alerte_installee() {
     assert_eq!(e.app.pending_sub_alerts(), 0);
     listener.abort();
 }
+
+// ---------------------------------------------------------------------------------------------
+// Taille du texte du tchat à l'antenne (cahier 2026-12-15) et touche Stream Deck du tchat
+
+fn full(shown: bool, scale: Option<f64>) -> ChatLayerFullDto {
+    ChatLayerFullDto { layer: ChatLayerDto { shown, x: 0.1, y: 0.2, w: 0.3, h: 0.4 }, text_scale: scale }
+}
+
+#[test]
+fn le_dto_complet_du_tchat_se_lit_avec_ou_sans_la_taille_du_texte() {
+    let a: ChatLayerFullDto = serde_json::from_str(r#"{"shown":true,"x":0.1,"y":0.2,"w":0.3,"h":0.4}"#).unwrap();
+    assert_eq!(a.text_scale, None);
+    assert_eq!(a.layer, ChatLayerDto { shown: true, x: 0.1, y: 0.2, w: 0.3, h: 0.4 });
+    let b: ChatLayerFullDto = serde_json::from_str(r#"{"shown":false,"x":0.1,"y":0.2,"w":0.3,"h":0.4,"textScale":150}"#).unwrap();
+    assert_eq!(b.text_scale, Some(150.0));
+    let v = serde_json::to_value(full(true, Some(125.0))).unwrap();
+    assert_eq!(v["textScale"], json!(125.0));
+    assert_eq!(v["shown"], json!(true));
+    assert!(v.get("layer").is_none(), "la boîte est aplatie");
+}
+
+#[tokio::test]
+async fn la_taille_du_texte_du_tchat_vaut_100_par_defaut_et_rien_n_est_ecrit() {
+    let e = env(Opts::default());
+    assert_eq!(e.app.get_chat_text_scale(), 100);
+    assert_eq!(e.app.get_chat_layer_full().text_scale, Some(100.0));
+    assert!(!e.dir.join("tchat.json").exists());
+}
+
+#[tokio::test]
+async fn la_taille_du_texte_est_bornee_au_pas_enregistree_et_relue() {
+    let e = env(Opts::default());
+    e.app.set_chat_layer_full(full(true, Some(150.0))).unwrap();
+    assert_eq!(e.app.get_chat_text_scale(), 150);
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(e.dir.join("tchat.json")).unwrap()).unwrap();
+    assert_eq!((v["shown"].clone(), v["textScale"].clone()), (json!(true), json!(150)));
+    assert_eq!(e.app.get_chat_layer(), ChatLayerDto { shown: true, x: 0.1, y: 0.2, w: 0.3, h: 0.4 }, "la boîte est celle de la demande");
+    for (voulu, obtenu) in [(10.0, 75), (900.0, 200), (102.0, 100), (77.0, 75), (f64::INFINITY, 200)] {
+        e.app.set_chat_layer_full(full(true, Some(voulu))).unwrap();
+        assert_eq!(e.app.get_chat_text_scale(), obtenu, "{voulu}");
+    }
+    // Pas un nombre : refusé sans rien changer.
+    e.app.set_chat_layer_full(full(true, Some(125.0))).unwrap();
+    assert_eq!(e.app.set_chat_layer_full(full(false, Some(f64::NAN))).unwrap_err().code, "tchat_invalide");
+    assert_eq!(e.app.get_chat_text_scale(), 125);
+    assert!(e.app.get_chat_layer().shown, "l'état précédent est gardé");
+    // Redémarrage sur les mêmes fichiers.
+    let again = env_in(e.dir.clone(), Opts::default());
+    assert_eq!(again.app.get_chat_text_scale(), 125);
+    assert_eq!(again.app.get_chat_layer_full().text_scale, Some(125.0));
+}
+
+#[tokio::test]
+async fn sans_taille_demandee_la_taille_courante_est_gardee_et_set_chat_layer_ne_la_perd_pas() {
+    let e = env(Opts::default());
+    e.app.set_chat_layer_full(full(true, Some(175.0))).unwrap();
+    e.app.set_chat_layer_full(full(false, None)).unwrap();
+    assert_eq!(e.app.get_chat_text_scale(), 175);
+    e.app.set_chat_layer(ChatLayerDto { shown: true, x: 0.0, y: 0.0, w: 0.5, h: 0.5 }).unwrap();
+    assert_eq!(e.app.get_chat_text_scale(), 175);
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(e.dir.join("tchat.json")).unwrap()).unwrap();
+    assert_eq!(v["textScale"], json!(175), "le fichier garde la taille");
+}
+
+#[tokio::test]
+async fn un_tchat_json_ancien_sans_le_champ_se_lit_a_100_et_une_valeur_absurde_est_bornee() {
+    let dir = temp_dir();
+    std::fs::write(dir.join("tchat.json"), r#"{"shown":true,"x":0.1,"y":0.2,"w":0.3,"h":0.4}"#).unwrap();
+    let e = env_in(dir, Opts::default());
+    assert_eq!(e.app.get_chat_text_scale(), 100);
+    assert!(e.app.get_chat_layer().shown, "le reste de l'état est lu");
+    for (texte, attendu) in [("9999", 200), ("-5", 75), ("\"grand\"", 100), ("null", 100), ("133", 135)] {
+        let dir = temp_dir();
+        std::fs::write(dir.join("tchat.json"), format!(r#"{{"shown":true,"x":0.1,"y":0.2,"w":0.3,"h":0.4,"textScale":{texte}}}"#)).unwrap();
+        assert_eq!(env_in(dir, Opts::default()).app.get_chat_text_scale(), attendu, "{texte}");
+    }
+}
+
+#[tokio::test]
+async fn la_touche_du_tchat_passe_par_les_commandes_de_raccourci_avec_l_identifiant_tchat() {
+    let e = env(Opts::default());
+    let png = png_header(256, 256);
+    e.app.set_scene_icon("tchat", &b64(&png)).unwrap();
+    assert_eq!(&std::fs::read(e.dir.join("raccourcis/.icones/tchat.ico")).unwrap()[22..], &png[..]);
+    assert_eq!(e.app.set_scene_icon("tchat", &b64(b"pas un png")).unwrap_err().code, "icone");
+    let path = e.app.scene_shortcut("tchat").unwrap();
+    assert_eq!(path, e.dir.join("raccourcis/Tchat.url"));
+    assert!(std::fs::read_to_string(&path).unwrap().contains("URL=streamlight://tchat"));
+    // Les scènes continuent de marcher, et la synchronisation ne retire rien au tchat.
+    assert!(e.app.scene_shortcut("jeu").unwrap().ends_with("Jeu.url"));
+    e.app.save_scene(scene_dto("Course")).unwrap();
+    assert!(path.is_file() && e.dir.join("raccourcis/.icones/tchat.ico").is_file());
+}

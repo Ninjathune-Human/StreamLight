@@ -196,6 +196,8 @@ impl AppHost {
     /// `streamlight:` mal formée est ignorée avec une ligne au journal. Les autres arguments (le relancement
     /// `/R` de l'installateur n'en a aucun) ne sont jamais une demande.
     pub fn scene_url_received(&self, args: &[String]) -> bool {
+        // L'adresse du tchat est valide : elle se traite ailleurs (`chat_url_received`), sans avertissement.
+        let chat = crate::shortcuts::chat_url_in_args(args);
         let is_ours = |a: &String| a.trim().to_ascii_lowercase().starts_with(&format!("{}:", crate::shortcuts::SCHEME));
         match crate::shortcuts::scene_url_in_args(args) {
             Some(id) => {
@@ -203,12 +205,18 @@ impl AppHost {
                 true
             }
             None => {
-                if args.iter().any(is_ours) {
+                if !chat && args.iter().any(is_ours) {
                     studio_engine::diag::warn("raccourci : adresse streamlight:// ignorée (seule scene/<identifiant> est acceptée)");
                 }
                 false
             }
         }
+    }
+
+    /// Vrai si les arguments portent l'adresse `streamlight://tchat` (touche du tchat) : rien n'est retenu, l'enveloppe
+    /// prévient l'interface, qui fait ce que fait l'interrupteur de la ligne Tchat. Au lancement, elle n'est pas appelée.
+    pub fn chat_url_received(&self, args: &[String]) -> bool {
+        crate::shortcuts::chat_url_in_args(args)
     }
 
     /// Commande `take_scene_request` : le nom de la scène demandée par une adresse reçue, une seule fois. Une
@@ -424,6 +432,16 @@ impl AppHost {
     /// Commande `open_music_folder` : crée le dossier et renvoie son chemin (l'ouverture est faite par `src-tauri`).
     pub fn open_music_folder(&self) -> Result<std::path::PathBuf, CommandError> {
         self.core()?.open_music_folder()
+    }
+
+    /// Commande `get_chat_layer` : la boîte et la taille du texte.
+    pub fn get_chat_layer_full(&self) -> Result<crate::dto::ChatLayerFullDto, CommandError> {
+        Ok(self.core()?.get_chat_layer_full())
+    }
+
+    /// Commande `set_chat_layer { layer }` : la boîte et, si elle est donnée, la taille du texte.
+    pub fn set_chat_layer_full(&self, layer: crate::dto::ChatLayerFullDto) -> Result<(), CommandError> {
+        self.core()?.set_chat_layer_full(layer)
     }
 
     /// Commande `get_chat_layer`.
