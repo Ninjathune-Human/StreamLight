@@ -47,7 +47,8 @@ void main() {
 `;
 
 export function fragment() {
-  return PRELUDE + corps() + FIN;
+  // L'attribut HLSL [loop] (boucle non deroulee, pour que D3DCompile reste rapide) n'existe pas en GLSL.
+  return PRELUDE + corps().replace(/\[loop\]\s*/g, '') + FIN;
 }
 
 // Page autonome : window.faisceau.dessiner({ mode, phase, tighten, sweep, progress, largeur, hauteur, fond })

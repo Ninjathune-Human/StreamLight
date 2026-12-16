@@ -181,7 +181,7 @@ float3 fz_proj(float c, float2 p, float smin, float smax)
     float best = 1.0e9;
     float3 res = float3(0.0, 0.0, 0.0);
     float s0 = 0.0;
-    for (int i = 0; i < 8; i++)
+    [loop] for (int i = 0; i < 8; i++)
     {
         float4 g = fz_seg(c, float(i));
         float len = g.w;
@@ -233,7 +233,7 @@ float4 fz_pos(float c, float d)
     float4 res = float4(0.0, 0.0, 0.0, 1.0);
     float done = 0.0;
     float dd = clamp(d, 0.0, fz_tot(c) - 0.01);
-    for (int i = 0; i < 8; i++)
+    [loop] for (int i = 0; i < 8; i++)
     {
         float4 g = fz_seg(c, float(i));
         if (g.w > 0.0 && done < 0.5 && dd <= s0 + g.w)
@@ -289,7 +289,7 @@ float4 fz_couche(float3 col, float2 p, float px, float c, float kmin, float kmax
     float sil = 0.0;
     float3 cc = float3(0.0, 0.0, 0.0);
     float cw = 0.0;
-    for (int ki = 0; ki < 4; ki++)
+    [loop] for (int ki = 0; ki < 4; ki++)
     {
         float k = float(ki);
         if (k > kmin - 0.5 && k < kmax + 0.5)
@@ -463,7 +463,7 @@ float4 fz_grains(float2 p, float tl, float T, float nr, float nc, float lmin, fl
     u = u - 2320.0 * floor(u / 2320.0);
     float ci = floor(u / cw);
     float4 best = float4(0.0, 0.0, 0.0, 0.0);
-    for (int i = 0; i < 2; i++)
+    [loop] for (int i = 0; i < 2; i++)
     {
         float cc = ci - float(i);
         float cx = cc * cw + fz_tir(cc, j, seed, 2.0) * cw;
@@ -534,7 +534,7 @@ float4 fz_geantes(float2 pl, float p, float px, float secousse, float ws)
     float xl = ca * q.x + sa * q.y;
     float yl = -sa * q.x + ca * q.y;
     float4 acc = float4(0.0, 0.0, 0.0, 0.0);
-    for (int ki = 0; ki < 4; ki++)
+    [loop] for (int ki = 0; ki < 4; ki++)
     {
         float k = float(ki);
         float ordre = 3.0;
@@ -556,7 +556,7 @@ float4 fz_geantes(float2 pl, float p, float px, float secousse, float ws)
         if (ein > 0.0 && ein < 1.0)
         {
             float cy = fz_rc(yl, yc - hb, yc + hb, px);
-            for (int gi = 1; gi < 4; gi++)
+            [loop] for (int gi = 1; gi < 4; gi++)
             {
                 float g = float(gi);
                 float xs = x0 - sens * g * 120.0;
@@ -577,7 +577,7 @@ float4 fz_geantes(float2 pl, float p, float px, float secousse, float ws)
             float rj = floor((yl - yc + 220.0) / 40.0);
             float sa2 = 0.0;
             float3 sc2 = float3(0.9255, 0.8157, 0.6039);
-            for (int ii = -2; ii < 3; ii++)
+            [loop] for (int ii = -2; ii < 3; ii++)
             {
                 float cc = ci + float(ii);
                 float sd = k * 31.0 + 5.0;
