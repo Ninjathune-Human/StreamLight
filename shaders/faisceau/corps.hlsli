@@ -318,19 +318,46 @@ float4 fz_couche(float3 col, float2 p, float px, float c, float kmin, float kmax
 float4 fz_ruban(float3 col, float2 p, float px, float mode, float tl, float4 va, float4 vb)
 {
     float tper = fz_periode(mode);
-    if (mode < 0.5)
+    // Deux couches au plus, decrites par des valeurs (et non par trois branches de code) : une seule copie de
+    // fz_couche par appel, ce qui garde D3DCompile rapide et evite un plantage de son optimiseur.
+    float c1 = 0.0;
+    float kmin1 = 1.0;
+    float kmax1 = 3.0;
+    float vf1 = 1.0;
+    float lo1 = -1.0;
+    float hi1 = 2.0;
+    float larg = 58.0;
+    float amp = 16.0;
+    float deux = 1.0;
+    float c2 = 1.0;
+    float kmin2 = 0.0;
+    float kmax2 = 0.0;
+    float vf2 = 0.0;
+    float lo2 = -1.0;
+    float hi2 = 2.0;
+    if (mode > 0.5 && mode < 1.5)
     {
-        float4 r1 = fz_couche(col, p, px, 0.0, 1.0, 3.0, 1.0, -1.0, 2.0, va, vb, tl, tper, 58.0, 10.0, 16.0);
-        float4 r2 = fz_couche(r1.xyz, p, px, 1.0, 0.0, 0.0, 0.0, -1.0, 2.0, va, vb, tl, tper, 58.0, 10.0, 16.0);
-        return float4(r2.xyz, max(r1.w, r2.w));
+        c1 = 2.0;
+        kmin1 = 0.0;
+        hi1 = 0.62 + 2.0 / 3790.0;
+        larg = 54.0;
+        amp = 6.0;
+        c2 = 2.0;
+        kmax2 = 3.0;
+        vf2 = 1.0;
+        lo2 = 0.62;
     }
-    if (mode < 1.5)
+    if (mode > 1.5)
     {
-        float4 r1 = fz_couche(col, p, px, 2.0, 0.0, 3.0, 1.0, -1.0, 0.62 + 2.0 / 3790.0, va, vb, tl, tper, 54.0, 10.0, 6.0);
-        float4 r2 = fz_couche(r1.xyz, p, px, 2.0, 0.0, 3.0, 1.0, 0.62, 2.0, va, vb, tl, tper, 54.0, 10.0, 6.0);
-        return float4(r2.xyz, max(r1.w, r2.w));
+        c1 = 3.0;
+        kmin1 = 0.0;
+        amp = 4.0;
+        deux = 0.0;
     }
-    return fz_couche(col, p, px, 3.0, 0.0, 3.0, 1.0, -1.0, 2.0, va, vb, tl, tper, 58.0, 10.0, 4.0);
+    float4 r1 = fz_couche(col, p, px, c1, kmin1, kmax1, vf1, lo1, hi1, va, vb, tl, tper, larg, 10.0, amp);
+    if (deux < 0.5) { return r1; }
+    float4 r2 = fz_couche(r1.xyz, p, px, c2, kmin2, kmax2, vf2, lo2, hi2, va, vb, tl, tper, larg, 10.0, amp);
+    return float4(r2.xyz, max(r1.w, r2.w));
 }
 
 // ---------------------------------------------------------------------------------------------------------------
