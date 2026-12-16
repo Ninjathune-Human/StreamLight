@@ -38,16 +38,12 @@ function tableaux(texte) {
   return 'uniform float4 fz_G[32];\nuniform float4 fz_K[32];\nuniform float4 fz_T[4];\n' + texte;
 }
 const variantes = {}, ST = {};
-variantes['PSDraw complet (tableaux)'] = 'float4 main(VertData v_in) : SV_Target { return PSDraw(v_in); }';
-variantes['PSDraw complet (chaines)'] = variantes['PSDraw complet (tableaux)'];
-variantes['PSDraw complet (branch)'] = variantes['PSDraw complet (tableaux)'];
-variantes['PSDraw complet (flatten)'] = variantes['PSDraw complet (tableaux)'];
-variantes['PSDraw complet (sansnoise)'] = variantes['PSDraw complet (tableaux)'];
-variantes['volet'] = 'float4 main(VertData v_in) : SV_Target { return fz_volet(v_in.uv, float2(res_x,res_y), progress); }';
+for (const k of ['base', '-ruban', '-grains', '-geantes', '-decor', '-brume', '-pos', '-ruban-grains', '-ruban-grains-geantes', '-ruban-grains-geantes-decor-brume-pos']) { variantes['PSDraw ' + k] = 'x'; ST['PSDraw ' + k] = k === 'base' ? [] : k.slice(1).split('-'); }
+variantes['PSDraw sans loop'] = 'x'; ST['PSDraw sans loop'] = [];
 for (const [nom, main] of Object.entries(variantes)) {
   for (const opt of ['/O3']) {
     const f = join(dossier, 'v.hlsl');
-    const complet = nom.startsWith('PSDraw'); let t = complet ? ps : baseBrute + '\n' + main + '\n'; if (nom.includes('tableaux')) t = tableaux(t);
+    const complet = nom.startsWith('PSDraw'); let t = complet ? stub(ps, ST[nom] || []) : baseBrute + '\n' + main + '\n'; if (nom.includes('sans loop')) t = t.replace(/\[loop\] /g, ''); if (nom.includes('tableaux')) t = tableaux(t);
     if (nom.includes('(branch)')) t = t.replace(/\bif \(/g, '[branch] if (');
     if (nom.includes('(flatten)')) t = t.replace(/\bif \(/g, '[flatten] if (');
     if (nom.includes('sansnoise')) t = t.replace(/float fz_hash\(float2 q\)\n\{[^}]*\}/, 'float fz_hash(float2 q)\n{\nreturn frac(q.x * 0.1031 + q.y * 0.7);\n}'); writeFileSync(f, t);
