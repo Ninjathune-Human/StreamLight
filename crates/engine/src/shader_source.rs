@@ -14,7 +14,9 @@
 //! - l'effet est créé dans `video_render`, donc dans le contexte graphique de libobs (le seul où `gs_effect_create`
 //!   est permis), et jamais détruit (il vit autant que la session graphique, libobs libère le tout à l'arrêt) ;
 //! - un effet qui ne compile pas (ou dont un paramètre manque) donne une couleur unie pour les fonds, rien pour le
-//!   volet, et UNE ligne de journal : jamais de plantage ni de direct interrompu.
+//!   volet, et UNE ligne de journal : jamais de plantage ni de direct interrompu ;
+//! - la compilation est encadrée par un fichier témoin (voir `shader_state::witness_open`) : si la précédente a été
+//!   interrompue, l'effet n'est pas recompilé pendant la session.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -25,7 +27,7 @@ use std::sync::{Mutex, Once};
 use std::time::{Instant, SystemTime};
 
 use crate::diag;
-use crate::shader_state::{effect_text, global};
+use crate::shader_state::{effect_text, global, witness_close, witness_dir, witness_open, CompileGate};
 
 /// Identifiant libobs de la source (celui de `ObsEngine::add_shader_source`).
 pub const SOURCE_ID: &str = "streamlight_faisceau";
@@ -267,10 +269,30 @@ fn create_effect(id: &str, text: &str) -> Option<Gfx> {
         return None;
     };
     let name = CString::new(format!("{id}.effect")).ok()?;
+    // Filet de sécurité : un témoin est écrit avant la compilation et effacé après. Retrouvé au démarrage suivant, il
+    // signale une compilation interrompue (plantage de D3DCompile, fermeture forcée) : pas de nouvelle tentative
+    // pendant cette session, couleur unie, témoin effacé pour réessayer au prochain démarrage.
+    let dir = witness_dir();
+    if let Some(d) = &dir {
+        if witness_open(d, id) == CompileGate::Interrupted {
+            diag::warn(&format!(
+                "shader « {id} » : la compilation précédente de l'effet n'a pas fini (plantage ou fermeture forcée) ; \
+                 l'effet n'est pas recompilé pendant cette session (couleur unie), nouvel essai au prochain démarrage"
+            ));
+            return None;
+        }
+    }
+    diag::info(&format!("shader « {id} » : compilation de l'effet commencée"));
+    let started = Instant::now();
     let mut error: *mut c_char = std::ptr::null_mut();
     // SAFETY: appelé depuis `video_render` (contexte graphique actif) ; les chaînes sont des CString vivantes ;
     // `error` reçoit une chaîne allouée par libobs, libérée avec `bfree` ci-dessous.
     let effect = unsafe { libobs::gs_effect_create(source.as_ptr(), name.as_ptr(), &mut error) };
+    // Revenu de la compilation (réussie ou refusée proprement) : le témoin n'a plus lieu d'être.
+    if let Some(d) = &dir {
+        witness_close(d, id);
+    }
+    let elapsed_ms = started.elapsed().as_millis();
     if effect.is_null() {
         // SAFETY: `error` est nul ou une chaîne C valide allouée par libobs.
         let why = unsafe {
@@ -282,7 +304,7 @@ fn create_effect(id: &str, text: &str) -> Option<Gfx> {
                 s
             }
         };
-        diag::warn(&format!("shader « {id} » : l'effet ne compile pas : {}", why.trim()));
+        diag::warn(&format!("shader « {id} » : l'effet ne compile pas ({elapsed_ms} ms) : {}", why.trim()));
         return None;
     }
     let param = |n: &CStr| {
@@ -306,6 +328,6 @@ fn create_effect(id: &str, text: &str) -> Option<Gfx> {
         unsafe { libobs::gs_effect_destroy(effect) };
         return None;
     }
-    diag::info(&format!("shader « {id} » : effet compilé"));
+    diag::info(&format!("shader « {id} » : effet compilé en {elapsed_ms} ms"));
     Some(gfx)
 }

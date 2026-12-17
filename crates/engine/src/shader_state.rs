@@ -98,6 +98,48 @@ impl ShaderState {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Témoin de compilation : un effet trop lourd peut faire planter ou bloquer D3DCompile (le fil graphique de libobs ne
+// répond plus et l'application se ferme ou est fermée de force). Avant de compiler, le moteur écrit un fichier témoin
+// et l'efface après ; s'il le retrouve au démarrage suivant, la compilation précédente n'a pas fini : l'effet n'est
+// pas recompilé pendant cette session (couleur unie), le témoin est effacé et la session d'après réessaie.
+
+/// Dossier du témoin : `%APPDATA%\obs-leger` (le dossier de configuration de StreamLight). `None` sans `APPDATA`.
+pub fn witness_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("APPDATA").map(|a| std::path::PathBuf::from(a).join("obs-leger"))
+}
+
+/// Chemin du témoin d'un effet dans `dir`.
+pub fn witness_file(dir: &std::path::Path, id: &str) -> std::path::PathBuf {
+    dir.join(format!("compilation-{id}.encours"))
+}
+
+/// Verdict avant compilation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompileGate {
+    /// Aucun témoin : compiler (le témoin est maintenant écrit, à effacer avec `witness_close`).
+    Go,
+    /// Témoin présent : la compilation précédente a été interrompue. Ne pas compiler ; le témoin vient d'être effacé.
+    Interrupted,
+}
+
+/// Ouvre le témoin. Si le témoin ne peut pas être écrit, la compilation est tentée quand même (sans protection).
+pub fn witness_open(dir: &std::path::Path, id: &str) -> CompileGate {
+    let file = witness_file(dir, id);
+    if file.exists() {
+        let _ = std::fs::remove_file(&file);
+        return CompileGate::Interrupted;
+    }
+    let _ = std::fs::create_dir_all(dir);
+    let _ = std::fs::write(&file, b"compilation de l'effet en cours\n");
+    CompileGate::Go
+}
+
+/// Efface le témoin : la compilation s'est terminée (réussie ou refusée proprement par le compilateur).
+pub fn witness_close(dir: &std::path::Path, id: &str) {
+    let _ = std::fs::remove_file(witness_file(dir, id));
+}
+
+// ---------------------------------------------------------------------------------------------
 // Texte des effets : assemblé et lu par le moteur (fil du moteur), consulté par le rendu sans jamais attendre.
 
 /// Ligne de `faisceau.effect` remplacée par le corps de dessin partagé (`corps.hlsli`).
