@@ -262,6 +262,40 @@ test.describe('volet de transition Faisceau', () => {
   });
 });
 
+test.describe('volet Faisceau : aucune lisière au premier et au dernier instant', () => {
+  const formats = [['16/9', 480, 270], ['4/3', 360, 270], ['21/9', 630, 270], ['32/9', 960, 270]] as const;
+  for (const [nom, l, h] of formats) {
+    test(`volet entièrement transparent à 0 et 1200 ms, ${nom}`, async ({ page }) => {
+      await ouvrir(page, l, h);
+      for (const ms of [0, 1200]) {
+        const alphaMax = await page.evaluate(([o]) => {
+          const f = (window as any).faisceau; f.dessiner(o);
+          const c = document.getElementById('c') as HTMLCanvasElement;
+          const gl = c.getContext('webgl2') as WebGL2RenderingContext;
+          const buf = new Uint8Array(c.width * c.height * 4);
+          gl.readPixels(0, 0, c.width, c.height, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+          let m = 0;
+          for (let i = 3; i < buf.length; i += 4) m = Math.max(m, buf[i]);
+          return m;
+        }, [{ mode: 3, progress: ms / 1200, largeur: l, hauteur: h }] as const);
+        // À 1200 ms il ne reste qu'un voile de poussière (alpha de quelques unités) ; une bande donnerait 255.
+        expect(alphaMax, `aucune bande visible à ${ms} ms, ${nom}`).toBeLessThanOrEqual(8);
+      }
+    });
+
+    test(`passage des bandes au zéro : écran inchangé à 0 et à 1, ${nom}`, async ({ page }) => {
+      await ouvrir(page, l, h);
+      for (const mode of [0, 1]) {
+        const sans = await lire(page, { mode, phase: 9, sweep: -1, largeur: l, hauteur: h });
+        for (const sweep of [0, 1]) {
+          const r = await lire(page, { mode, phase: 9, sweep, largeur: l, hauteur: h });
+          expect(r.empreinte, `mode ${mode}, sweep ${sweep} : aucune bande à l'écran, ${nom}`).toBe(sans.empreinte);
+        }
+      }
+    });
+  }
+});
+
 test.describe('entrées du compte à rebours (copie JS de la règle Rust)', () => {
   test('mêmes valeurs de référence que crates/core/tests/shader.rs', async () => {
     const { entreesCompte, avancementVolet } = await import(pathToFileURL(join(racine, 'tools/shaders/faisceau/entrees.mjs')).href);

@@ -568,8 +568,15 @@ float4 fz_over(float4 dst, float3 c, float a)
     return float4(rgb, ao);
 }
 
-float4 fz_geantes(float2 pl, float p, float px, float secousse, float ws)
+float4 fz_geantes(float2 pl, float p, float px, float secousse, float ws, float larg)
 {
+    // Demi-largeur du cadre dans le repere incline de 14 degres (marge de 8 px) : au depart, un recul ajoute met chaque
+    // bande entierement hors du cadre ; il est resorbe en 50 ms, ensuite la loi d'origine (couverture a 570 ms
+    // inchangee). A l'arrivee, la course de sortie est assez longue pour tous les formats.
+    float demi = larg * 0.5 * 0.97030 + 130.64 + 8.0;
+    float rs = saturate(p / 0.05);
+    float recul = max(0.0, demi - 900.0) * (1.0 - rs) * (1.0 - rs);
+    float course = max(4800.0, (demi + 1700.0) * 1.25);
     float impact = 0.43;
     float sx = 0.0;
     float sy = 0.0;
@@ -598,7 +605,7 @@ float4 fz_geantes(float2 pl, float p, float px, float secousse, float ws)
         if (k < 0.5) { sens = -1.0; }
         float ein = fz_ein((p - r) / 0.34);
         float eout = fz_ein((p - 0.68 - r) / 0.44);
-        float x = sens * (lerp(-4300.0, -1700.0, ein) + eout * 4800.0);
+        float x = sens * (lerp(-4300.0, -1700.0, ein) - recul + eout * course);
         float yc = (k - 1.5) * 400.0 * ws;
         float hb = 200.0 * ws;
         float x0 = x;
@@ -803,9 +810,9 @@ float4 fz_dessin(float2 uv, float2 res, float mode, float phase, float tighten, 
     float4 geo = float4(0.0, 0.0, 0.0, 0.0);
     if (mode > 2.5)
     {
-        if (progress >= 0.0) { geo = fz_geantes(pl, gp, sc, secousse, fz_echelle(res, sc)); }
+        if (progress >= 0.0) { geo = fz_geantes(pl, gp, sc, secousse, fz_echelle(res, sc), res.x * sc); }
         return fz_volet(uv, res, progress, geo);
     }
-    if (sweep >= 0.0) { geo = fz_geantes(pl, gp, sc, secousse, fz_echelle(res, sc)); }
+    if (sweep >= 0.0) { geo = fz_geantes(pl, gp, sc, secousse, fz_echelle(res, sc), res.x * sc); }
     return fz_ecran(uv, res, mode, phase, tighten, sweep, geo);
 }

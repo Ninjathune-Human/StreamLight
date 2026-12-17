@@ -519,6 +519,12 @@ function transition(p, frame) {
   if (p > impact) { const d = p - impact, a = 26 * Math.exp(-d * 7); sx = a * Math.sin(d * 90); sy = a * 0.6 * Math.cos(d * 73); }
   ctx.save();
   ctx.translate(W / 2 + sx, H / 2 + sy); ctx.rotate(ANGLE);
+  // Départ et arrivée hors du cadre incliné (largeur logique W) : recul ajouté au départ, résorbé en 50 ms ;
+  // course de sortie assez longue. Même loi que le shader (fz_geantes).
+  const demi = W * 0.5 * 0.97030 + 130.64 + 8;
+  const rs = clamp(p / 0.05, 0, 1);
+  const recul = Math.max(0, demi - 900) * (1 - rs) * (1 - rs);
+  const course = Math.max(long + 1400, (demi + long / 2) * 1.25);
   const ordre = [1, 0, 2, 3]; // retards : vert, bleu, jaune, rouge
   for (let k = 0; k < 4; k++) {
     const r = ordre[k] * 0.035;
@@ -526,7 +532,7 @@ function transition(p, frame) {
     // entrée en accélération, sortie en accélération dans la même direction
     const ein = easeIn(clamp((p - r) / (impact - 0.03 * 3), 0, 1));
     const eout = easeIn(clamp((p - 0.68 - r) / 0.44, 0, 1));
-    const x = sens * (lerp(-long - 900, -long / 2, ein) + eout * (long + 1400));
+    const x = sens * (lerp(-long - 900, -long / 2, ein) - recul + eout * course);
     const y = (k - 1.5) * ep;
     // traînées de vitesse derrière le bord d'attaque
     if (ein > 0 && ein < 1) {
