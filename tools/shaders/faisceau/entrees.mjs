@@ -1,4 +1,4 @@
-// Entrees du shader pour un compte a rebours simule : meme regle que crates/core/src/shader.rs (fonctions pures du
+// Entrees du shader pour un compte a rebours simule (tighten n est plus dessine : seul sweep agit) : meme regle que crates/core/src/shader.rs (fonctions pures du
 // temps ecoule depuis le depart). Sert a l'apercu video ; un test verifie les memes valeurs de reference que les tests Rust.
 export const FINAL_SECONDS = 10;
 export const SWEEP_MS = 1200;

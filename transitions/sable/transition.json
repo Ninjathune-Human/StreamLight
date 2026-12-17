@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "sable",
+  "name": {
+    "fr": "Vent de sable",
+    "en": "Sandstorm"
+  },
+  "render": "shader",
+  "effect": "faisceau",
+  "duration_ms": 1600,
+  "cut_ms": 800,
+  "poster": "poster.png"
+}

@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "rubans",
+  "name": {
+    "fr": "Rubans",
+    "en": "Ribbons"
+  },
+  "render": "shader",
+  "effect": "faisceau",
+  "duration_ms": 1600,
+  "cut_ms": 800,
+  "poster": "poster.png"
+}

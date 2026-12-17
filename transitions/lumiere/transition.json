@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "lumiere",
+  "name": {
+    "fr": "Éclat de soleil",
+    "en": "Sun flare"
+  },
+  "render": "shader",
+  "effect": "faisceau",
+  "duration_ms": 1600,
+  "cut_ms": 800,
+  "poster": "poster.png"
+}

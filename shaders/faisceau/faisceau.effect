@@ -11,6 +11,7 @@ uniform float phase;
 uniform float tighten;
 uniform float sweep;
 uniform float progress;
+uniform float chain;
 
 struct VertData {
 	float4 pos : POSITION;
@@ -30,7 +31,7 @@ VertData VSDefault(VertData v_in)
 float4 PSDraw(VertData v_in) : TARGET
 {
 	float2 res = float2(res_x, res_y);
-	return fz_dessin(v_in.uv, res, mode, phase, tighten, sweep, progress);
+	return fz_dessin(v_in.uv, res, mode, phase, tighten, sweep, progress, chain);
 }
 
 technique Draw

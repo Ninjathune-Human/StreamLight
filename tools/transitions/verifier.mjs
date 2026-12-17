@@ -15,7 +15,8 @@ note(m.schema === 1 && /^[a-z0-9-]{1,64}$/.test(m.id) && dossier.replace(/\/$/, 
 note(m.cut_ms > MARGE_MS && m.cut_ms < m.duration_ms - MARGE_MS, `coupe à ${m.cut_ms} ms dans une durée de ${m.duration_ms} ms`);
 if (m.render === 'shader') {
   // Transition dessinee par un shader : pas de video ; l'effet et l'affiche doivent exister, les temps sont ceux des autres.
-  note(m.duration_ms === 1200 && m.cut_ms === 570, 'duree 1200 ms et coupe a 570 ms');
+  // Volet Faisceau : 1200 ms, coupe a 570 ms. Transitions de scene (Rubans, Vent de sable, Eclat de soleil) : 1600 ms, coupe a 800 ms.
+  note((m.duration_ms === 1200 && m.cut_ms === 570) || (m.duration_ms === 1600 && m.cut_ms === 800), `duree ${m.duration_ms} ms et coupe a ${m.cut_ms} ms (1200/570 ou 1600/800)`);
   note(/^[a-z0-9-]{1,64}$/.test(m.effect ?? '') && m.video === undefined, `effet "${m.effect}", aucune video`);
   const racineDepot = join(dossier, '..', '..');
   for (const f of ['faisceau.effect', 'corps.hlsli']) note(existsSync(join(racineDepot, 'shaders', m.effect ?? '?', f)), `shaders/${m.effect}/${f} present`);

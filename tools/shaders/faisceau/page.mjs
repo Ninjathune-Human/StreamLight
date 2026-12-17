@@ -32,13 +32,14 @@ uniform float u_phase;
 uniform float u_tighten;
 uniform float u_sweep;
 uniform float u_progress;
+uniform float u_chain;
 out vec4 sortie;
 `;
 
 const FIN = `
 void main() {
   vec2 uv = vec2(gl_FragCoord.x / u_res.x, 1.0 - gl_FragCoord.y / u_res.y);
-  sortie = fz_dessin(uv, u_res, u_mode, u_phase, u_tighten, u_sweep, u_progress);
+  sortie = fz_dessin(uv, u_res, u_mode, u_phase, u_tighten, u_sweep, u_progress, u_chain);
 }
 `;
 
@@ -91,6 +92,7 @@ try {
     gl.uniform1f(u('u_tighten'), o.tighten || 0);
     gl.uniform1f(u('u_sweep'), o.sweep === undefined ? -1 : o.sweep);
     gl.uniform1f(u('u_progress'), o.progress === undefined ? -1 : o.progress);
+    gl.uniform1f(u('u_chain'), o.chain || 0);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
     gl.disable(gl.BLEND);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -115,8 +117,9 @@ try {
     window.faisceau.dessiner({ ...o.fond, largeur: w, hauteur: h });
     ctx.drawImage(c, 0, 0);
     for (const t of (o.textes || [])) texte(t.texte, t.zone, w, h, t.couleur || '#f2efe9', t.poids || 600);
-    if (o.volet !== undefined && o.volet >= 0) {
-      window.faisceau.dessiner({ mode: 3, progress: o.volet, largeur: w, hauteur: h });
+    // Voile de transition : un nombre (volet Faisceau, avancement 0..1) ou les entrees completes du shader.
+    if (o.volet !== undefined && (typeof o.volet === 'object' || o.volet >= 0)) {
+      window.faisceau.dessiner({ ...(typeof o.volet === 'object' ? o.volet : { mode: 3, progress: o.volet }), largeur: w, hauteur: h });
       ctx.drawImage(c, 0, 0);
     }
     if (o.legende) {
