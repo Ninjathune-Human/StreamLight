@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<title>Référence du thème Faisceau (version sable), validée le 16/12/2026</title>
+<title>Référence du thème Faisceau : compositions enchaînées, validée le 17/12/2026</title>
 <style>
 /* Polices d'aperçu seulement (les textes sont des calques dans StreamLight) : Archivo livrée avec le dépôt. */
 @font-face { font-family: 'Titre'; src: url(../../../../crates/chat-render/fonts/Archivo-SemiBold.ttf); }
@@ -38,6 +38,24 @@ const smooth = (t) => t * t * (3 - 2 * t);
 const easeInOut = (t) => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 const easeOut = (t) => 1 - Math.pow(1 - t, 3);
 const easeIn = (t) => t * t * t;
+// Courbe de Bézier cubique (0,0)-(x1,y1)-(x2,y2)-(1,1), résolue par Newton puis dichotomie.
+function courbe(x1, y1, x2, y2) {
+  const bx = (u) => 3 * (1 - u) * (1 - u) * u * x1 + 3 * (1 - u) * u * u * x2 + u * u * u;
+  const by = (u) => 3 * (1 - u) * (1 - u) * u * y1 + 3 * (1 - u) * u * u * y2 + u * u * u;
+  return (x) => {
+    if (x <= 0) return 0; if (x >= 1) return 1;
+    let lo = 0, hi = 1, u = x;
+    for (let i = 0; i < 24; i++) { const v = bx(u); if (Math.abs(v - x) < 1e-5) break; if (v < x) lo = u; else hi = u; u = (lo + hi) / 2; }
+    return by(u);
+  };
+}
+const ENTREE_IO = courbe(0.77, 0, 0.175, 1); // déplacement à l'écran : tracé du trio, recul de caméra
+const ARRIVEE = courbe(0.23, 1, 0.32, 1);    // le cyan arrive et se pose
+// Chorégraphie : le trio part en vague (écarts décroissants, durées qui raccourcissent, arrivée groupée),
+// le cyan, élément principal, part pendant que le trio finit et que la caméra a reculé ; la sortie est simultanée.
+const TRIO = { 1: [0, 2.6], 2: [0.26, 2.45], 3: [0.44, 2.3] };
+const CYAN = [2.45, 2.4];
+const SORTIE = 1.5;
 
 // ---------- décor de sable, calculé une fois ----------
 function noiseTile(w, h, cell, seed) {
@@ -135,100 +153,395 @@ function grainEtVignette(frame) {
   ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
 }
 
-// ---------- tracé du ruban ----------
-// Chemin : suite de segments (droite, arc, Bézier), rééchantillonné à pas constant.
-function chemin(segments, pas = 6) {
-  const pts = [];
-  for (const s of segments) {
-    const N = 200;
-    for (let i = (pts.length ? 1 : 0); i <= N; i++) {
-      const u = i / N; let p;
-      if (s[0] === 'L') p = [lerp(s[1], s[3], u), lerp(s[2], s[4], u)];
-      else if (s[0] === 'A') { const a = lerp(s[4], s[5], u); p = [s[1] + Math.cos(a) * s[3], s[2] + Math.sin(a) * s[3]]; }
-      else { const [, x0, y0, x1, y1, x2, y2, x3, y3] = s; const v = 1 - u; p = [v * v * v * x0 + 3 * v * v * u * x1 + 3 * v * u * u * x2 + u * u * u * x3, v * v * v * y0 + 3 * v * v * u * y1 + 3 * v * u * u * y2 + u * u * u * y3]; }
-      pts.push(p);
+function normalesDe(c, sens) {
+  const n = c.length - 1;
+  return c.map((p, i) => {
+    const a = c[Math.max(0, i - 1)], b = c[Math.min(n, i + 1)];
+    const tx = b[0] - a[0], ty = b[1] - a[1], l = Math.hypot(tx, ty) || 1;
+    return [-ty / l * sens, tx / l * sens];
+  });
+}
+// ---------- compositions ----------
+// Invariant du logo : quand les bandes sont parallèles, une bande occupe 74 % de l'entraxe
+// (largeur 58, écart 20) ; aucun angle, seulement des droites et des arcs tangents.
+const LARG = 58, ECART = 20, ENTRAXE = LARG + ECART;
+const INCL = 28;
+const MARGE = 140; // les bandes dépassent toujours du cadre
+const rad = (d) => d * Math.PI / 180;
+const off = (k, e = ENTRAXE) => (k - 1.5) * e;
+
+// Tracé d'une bande. troncons : [[longueur, virage en degrés], ...] ; virage positif = à droite.
+// o : décalage latéral (côté droit du sens de marche) ; R : rayon de l'axe du faisceau,
+// ce qui garde les virages concentriques et l'écart constant.
+function voie(x, y, cap, o, troncons, R, pas = 4) {
+  let h = rad(cap);
+  let px = x - Math.sin(h) * o, py = y + Math.cos(h) * o;
+  const pts = [[px, py]];
+  for (const [L, vir] of troncons) {
+    const n = Math.max(2, Math.ceil(L / pas));
+    for (let i = 1; i <= n; i++) pts.push([px + Math.cos(h) * L * i / n, py + Math.sin(h) * L * i / n]);
+    [px, py] = pts[pts.length - 1];
+    if (vir) {
+      const phi = rad(vir), sg = Math.sign(phi), r = R - sg * o;
+      const cx = px + r * Math.cos(h + sg * Math.PI / 2), cy = py + r * Math.sin(h + sg * Math.PI / 2);
+      const a0 = h - sg * Math.PI / 2, m = Math.max(4, Math.ceil(Math.abs(phi) * r / pas));
+      for (let i = 1; i <= m; i++) { const a = a0 + phi * i / m; pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]); }
+      [px, py] = pts[pts.length - 1]; h += phi;
     }
   }
-  const cum = [0];
-  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
-  const L = cum[cum.length - 1], out = []; let j = 0;
-  for (let d = 0; d <= L; d += pas) {
-    while (cum[j + 1] < d) j++;
-    const f = (d - cum[j]) / ((cum[j + 1] - cum[j]) || 1);
-    out.push([lerp(pts[j][0], pts[j + 1][0], f), lerp(pts[j][1], pts[j + 1][1], f)]);
-  }
-  return out;
+  return pts;
 }
-
-// Normales et ondulation lente de l'ensemble du ruban.
-function ossature(pts, t, periode, amp) {
-  const n = pts.length, res = [];
-  for (let i = 0; i < n; i++) {
-    const a = pts[Math.max(0, i - 2)], b = pts[Math.min(n - 1, i + 2)];
-    let nx = -(b[1] - a[1]), ny = b[0] - a[0]; const l = Math.hypot(nx, ny) || 1; nx /= l; ny /= l;
-    const s = i / (n - 1);
-    const o = amp * Math.sin(2 * Math.PI * (s * 1.6 - 2 * t / periode)) * Math.sin(Math.PI * s);
-    res.push([pts[i][0] + nx * o, pts[i][1] + ny * o, nx, ny]);
-  }
-  return res;
+const trace = (p, cap, troncons, r, pas) => voie(p[0], p[1], cap, 0, troncons, r, pas);
+function point(x, y, cap, k, t) {
+  const h = rad(cap);
+  return [x + Math.cos(h) * t - Math.sin(h) * off(k), y + Math.sin(h) * t + Math.cos(h) * off(k)];
 }
+// Garde la plus longue portion du tracé comprise dans le cadre élargi.
+function rogner(pts) {
+  const dedans = (p) => p[0] > -MARGE && p[0] < W + MARGE && p[1] > -MARGE && p[1] < H + MARGE;
+  let best = [0, -1], i0 = -1;
+  for (let i = 0; i <= pts.length; i++) {
+    const ok = i < pts.length && dedans(pts[i]);
+    if (ok && i0 < 0) i0 = i;
+    if (!ok && i0 >= 0) { if (i - 1 - i0 > best[1] - best[0]) best = [i0, i - 1]; i0 = -1; }
+  }
+  return pts.slice(best[0], best[1] + 1);
+}
+// Bande plane : centre, normale, demi-largeur.
+function bandePlane(pts) {
+  const c = rogner(pts);
+  return { c, nrm: normalesDe(c, 1), half: c.map(() => LARG / 2) };
+}
+// Range les bandes par couleur : couleurs[k] = indice de couleur de la bande k (0 cyan, 1 vert, 2 jaune, 3 rouge).
+function parCouleur(bandes, couleurs) {
+  const lanes = [];
+  bandes.forEach((b, k) => { lanes[couleurs[k]] = bandePlane(b); });
+  return lanes;
+}
+const LONG = 3200;
 
-// Progression de dessin : les bandes partent l'une après l'autre ; le bleu part de l'autre bout.
-function visiblesA(t, debut, fin, retard, duree, bleuEntree = 4.6, bleuSortie = 1.0) {
-  const v = [];
-  const ordre = [3, 0, 1, 2]; // rang de départ : vert, jaune, rouge ; le bleu part une fois la caméra reculée
+// 01 : fidèle au logo. La bande extérieure (cyan) quitte le faisceau et revient à la verticale.
+function cLogo() {
+  const x0 = 869, y0 = -530, cap = 90 - INCL;
+  const b = [0, 1, 2].map((k) => voie(x0, y0, cap, off(k), [[LONG, 0]], 0));
+  b.push(trace(point(x0, y0, cap, 3, 0), cap, [[984, INCL], [LONG, 0]], 21 * LARG));
+  return parCouleur(b, [3, 2, 1, 0]);
+}
+// 02 : ouverture. Faisceau vertical, les deux bandes extérieures s'écartent symétriquement.
+function cOuverture() {
+  const x0 = 1380, y0 = -400;
+  const b = [];
+  b[0] = trace(point(x0, y0, 90, 0, 0), 90, [[760, -INCL], [LONG, 0]], 14 * LARG);
+  b[1] = voie(x0, y0, 90, off(1), [[LONG, 0]], 0);
+  b[2] = voie(x0, y0, 90, off(2), [[LONG, 0]], 0);
+  b[3] = trace(point(x0, y0, 90, 3, 0), 90, [[760, INCL], [LONG, 0]], 14 * LARG);
+  return parCouleur(b, [3, 2, 1, 0]);
+}
+// 06 : confluence. Deux paires se rejoignent en un faisceau.
+function cConfluence() {
+  const Q = [1300, 800], cap = 30, h = rad(cap), R0 = 6 * ENTRAXE;
+  const b = [];
   for (let k = 0; k < 4; k++) {
-    const r = ordre[k] * retard;
-    const re = k === BLEU ? bleuEntree : r, rs = k === BLEU ? bleuSortie : r, dk = k === BLEU ? duree * 1.25 : duree;
-    const b = easeInOut(clamp((t - debut - re) / dk, 0, 1));
-    const a = easeInOut(clamp((t - fin - rs) / dk, 0, 1));
-    v.push(k === BLEU ? [1 - b, 1 - a] : [a, b]);
+    const s = point(Q[0], Q[1], cap, k, 0);
+    const vir = k < 2 ? 32 : -30; // la paire haute arrive à 62 degrés, la paire basse à l'horizontale
+    const oc = k < 2 ? (off(0) + off(1)) / 2 : (off(2) + off(3)) / 2;
+    const r = R0 + (off(k) - oc) * (vir > 0 ? 1 : -1);
+    const amont = trace(s, cap + 180, [[50, vir], [LONG, 0]], r).reverse();
+    const aval = []; for (let t = 4; t < LONG; t += 4) aval.push([s[0] + Math.cos(h) * t, s[1] + Math.sin(h) * t]);
+    b.push(amont.concat(aval));
+  }
+  return parCouleur(b, [0, 1, 2, 3]);
+}
+// 07 : épingle. Demi-tour concentrique ; espace central de trois largeurs de bande.
+function cEpingle() {
+  const R = 3 * ENTRAXE, cap = 90 - INCL, h = rad(cap);
+  const C = [1500, 600];
+  const fin = [C[0] + Math.sin(h) * R, C[1] - Math.cos(h) * R];
+  const L0 = 2000, x0 = fin[0] - Math.cos(h) * L0, y0 = fin[1] - Math.sin(h) * L0;
+  const b = [0, 1, 2, 3].map((k) => voie(x0, y0, cap, off(k), [[L0, 180], [LONG, 0]], R));
+  return parCouleur(b, [0, 1, 2, 3]);
+}
+// 08 : éventail. Chaque bande vire d'un angle croissant ; les écarts restent égaux à toute hauteur.
+function cEventail() {
+  const X0 = 1560, y0 = -400, yc = 200, lam = 416;
+  const b = [0, 1, 2, 3].map((k) => {
+    if (!k) return voie(X0, y0, 90, 0, [[LONG, 0]], 0);
+    const a = Math.atan(k * Math.tan(rad(INCL)) / 3);
+    return trace([X0 - k * ENTRAXE, y0], 90, [[yc - y0, a * 180 / Math.PI], [LONG, 0]], lam / a);
+  });
+  return parCouleur(b, [3, 2, 1, 0]);
+}
+// 10 : partage. Le cyan revient à la verticale, les trois autres virent à l'horizontale.
+function cPartage() {
+  const x0 = -81, y0 = -530, cap = 90 - INCL, t1 = 1109;
+  const b = [0, 1, 2].map((k) => voie(x0, y0, cap, off(k), [[t1, -cap], [LONG, 0]], 7.5 * ENTRAXE));
+  b.push(trace(point(x0, y0, cap, 3, 0), cap, [[t1 - 50, INCL], [LONG, 0]], 21 * LARG));
+  return parCouleur(b, [3, 2, 1, 0]);
+}
+
+// 09 : perspective. Bandes posées au sol ; le cyan file vers le soleil, les trois autres virent.
+const ROUTE = { VX: 960, VY: 360, F: 1150 };
+const SOL = (() => {
+  const bg = 0.19, eg = bg / 0.744, X0 = 0.25, Z0 = 0.5, pas = 0.01;
+  const bandes = [0, 1, 2, 3].map((k) => k === 3
+    ? voie(X0, Z0, 90, off(k, eg), [[80, 0]], 0, pas)
+    : voie(X0, Z0, 90, off(k, eg), [[1.6, -INCL], [80, 0]], 2.5, pas));
+  // rééchantillonnage en profondeur logarithmique : la tête avance d'un pas régulier à l'écran
+  const N = 420, Zs = 0.75, Zf = 60;
+  const res = bandes.map((pts) => {
+    const out = []; let j = 0;
+    for (let i = 0; i <= N; i++) {
+      const Z = Zs * Math.pow(Zf / Zs, i / N);
+      while (j < pts.length - 2 && pts[j + 1][1] < Z) j++;
+      const f = clamp((Z - pts[j][1]) / ((pts[j + 1][1] - pts[j][1]) || 1), 0, 1);
+      out.push([lerp(pts[j][0], pts[j + 1][0], f), Z]);
+    }
+    const nor = out.map((p, i) => {
+      const a = out[Math.max(0, i - 1)], b2 = out[Math.min(N, i + 1)];
+      const dx = b2[0] - a[0], dz = b2[1] - a[1], l = Math.hypot(dx, dz) || 1; return [dz / l, -dx / l];
+    });
+    return { pts: out, nor };
+  });
+  return { bandes: res, demi: bg / 2, couleurs: [3, 2, 1, 0] };
+})();
+function cPerspective(hc) {
+  const { VX, VY, F } = ROUTE;
+  const P = (X, Z) => [VX + X * F / Z, VY + hc * F / Z];
+  const lanes = [];
+  SOL.bandes.forEach(({ pts, nor }, k) => {
+    const c = [], nrm = [], half = [];
+    pts.forEach((p, i) => {
+      const L = P(p[0] - nor[i][0] * SOL.demi, p[1] - nor[i][1] * SOL.demi);
+      const R = P(p[0] + nor[i][0] * SOL.demi, p[1] + nor[i][1] * SOL.demi);
+      const dx = R[0] - L[0], dy = R[1] - L[1], l = Math.hypot(dx, dy) || 1;
+      c.push([(L[0] + R[0]) / 2, (L[1] + R[1]) / 2]); nrm.push([dx / l, dy / l]); half.push(l / 2);
+    });
+    lanes[SOL.couleurs[k]] = { c, nrm, half };
+  });
+  return lanes;
+}
+
+const COMPOS = {
+  logo: { lanes: cLogo() },
+  ouverture: { lanes: cOuverture() },
+  confluence: { lanes: cConfluence() },
+  epingle: { lanes: cEpingle() },
+  eventail: { lanes: cEventail() },
+  partage: { lanes: cPartage() },
+  perspective: { sol: true },
+};
+
+// ---------- enchaînement ----------
+// Chaque scène boucle sur 30 s. Une composition se dessine (vert en tête, cyan en dernier et à rebours),
+// tient, puis le passage choisi l'efface ; la suivante part d'un écran propre.
+const SCENES = {
+  debut: { periode: 30, compos: [['confluence', 10], ['eventail', 10], ['logo', 10]] },
+  pause: { periode: 30, compos: [['epingle', 15], ['ouverture', 15]] },
+  fin: { periode: 30, compos: [['partage', 12], ['perspective', 18]] },
+};
+// Enchaînement entre compositions, au choix de l'utilisateur : 'rubans' (par défaut), 'sable' ou 'lumiere'.
+// Pendant les 1,6 dernières secondes d'une composition, le passage l'efface ; il a traversé l'écran à 85 %,
+// la suivante part d'un écran propre. Une seule composition à l'écran à la fois.
+let STYLE = 'rubans';
+const TR = 1.6;
+const passageDe = (u, D) => (u - (D - TR)) / TR;
+function visibles(u, D) {
+  const v = [];
+  for (let k = 0; k < 4; k++) {
+    const [r, d] = k === BLEU ? CYAN : TRIO[k];
+    const b = (k === BLEU ? ARRIVEE : ENTREE_IO)(clamp((u - r) / d, 0, 1));
+    v.push(k === BLEU ? [1 - b, 1] : [0, b]);
   }
   return v;
 }
+const hauteurCamera = (u) => lerp(0.9, 1.0, smooth(clamp(u / 8, 0, 1)));
+const lanesDe = (nom, u) => COMPOS[nom].sol ? cPerspective(hauteurCamera(u)) : COMPOS[nom].lanes;
 
-const tampon = document.createElement('canvas'); tampon.width = 480; tampon.height = 270;
-const tg = tampon.getContext('2d');
+// Caméra presque immobile : un rapprochement lent et régulier (4 % sur toute la composition),
+// centré sur le dessin. Elle se replace entre deux compositions, quand l'écran est vide.
+function foyerDe(lanes) {
+  let sx = 0, sy = 0, n = 0;
+  for (const l of lanes) for (const p of l.c) if (p[0] >= 0 && p[0] <= W && p[1] >= 0 && p[1] <= H) { sx += p[0]; sy += p[1]; n++; }
+  return [sx / n, sy / n];
+}
+for (const c of Object.values(COMPOS)) c.foyer = c.sol ? [ROUTE.VX, ROUTE.VY] : foyerDe(c.lanes);
+function cameraDe(nom, u, D) {
+  const f = COMPOS[nom].foyer;
+  return { z: 1 + 0.04 * clamp(u / D, 0, 1), ancre: f, vise: f };
+}
 
-// ---------- écrans ----------
-const ECRANS = {
-  debut: {
-    periode: 20,
-    chemin: chemin([['B', -320, 1240, 380, 1060, 760, 930, 1120, 760], ['B', 1120, 760, 1480, 590, 1580, 330, 2260, -260]]),
-    larg: 58, ecart: 10, amp: 16, focus: [1150, 640],
-    bleu: { type: 'virage', s0: 0.4, s1: 0.62, angle: -0.75 },
+
+const calque = document.createElement('canvas'); calque.width = cv.width; calque.height = cv.height;
+const cg = calque.getContext('2d');
+function dessinerCompo(g, c, camera, tl) {
+  if (COMPOS[c.nom].sol) {
+    const a = smooth(clamp(c.u / 1.2, 0, 1));
+    g.save(); camera(g, 1, 0, 0); g.globalAlpha = a;
+    const { VX, VY } = ROUTE;
+    const sol = g.createLinearGradient(0, VY, 0, H);
+    sol.addColorStop(0, '#2a1b0f'); sol.addColorStop(0.25, '#170f08'); sol.addColorStop(1, '#0a0604');
+    g.fillStyle = sol; g.fillRect(-W, VY, 3 * W, 3 * H);
+    const ha = g.createRadialGradient(VX, VY, 0, VX, VY, 700);
+    ha.addColorStop(0, 'rgba(255,214,150,0.5)'); ha.addColorStop(0.1, 'rgba(220,150,80,0.22)'); ha.addColorStop(1, 'rgba(160,100,50,0)');
+    g.fillStyle = ha; g.fillRect(-W, -H, 3 * W, 3 * H);
+    g.fillStyle = 'rgba(230,180,120,0.35)'; g.fillRect(-W, VY - 1, 3 * W, 2);
+    g.restore();
+  }
+  g.save(); camera(g, 1, 0, 0); dessinerRubanSur(g, c.lanes, LARG, ECART, c.vis, null); g.restore();
+  if (COMPOS[c.nom].sol) {
+    // éclat du soleil quand les bandes touchent l'horizon
+    const touche = Math.max(...c.vis.map((v, k) => k === BLEU ? 0 : (v[1] > v[0] ? v[1] : 0)));
+    const eclat = Math.pow(clamp(touche, 0, 1), 6) * (0.75 + 0.25 * Math.sin(tl * 5));
+    g.save(); camera(g, 1, 0, 0);
+    const sg = g.createRadialGradient(ROUTE.VX, ROUTE.VY, 0, ROUTE.VX, ROUTE.VY, 360);
+    sg.addColorStop(0, `rgba(255,235,190,${0.85 * eclat})`); sg.addColorStop(0.15, `rgba(255,190,110,${0.4 * eclat})`); sg.addColorStop(1, 'rgba(255,160,80,0)');
+    g.globalCompositeOperation = 'lighter'; g.fillStyle = sg; g.fillRect(-W, -H, 3 * W, 3 * H); g.restore();
+  }
+}
+
+// ---------- trois passages ----------
+// effacer(g, p) : efface la composition dans son calque ; dessus(p, t) : ce qui passe par-dessus.
+// Le front a traversé l'écran à 85 % du passage : la fin se joue sur un écran propre.
+const traversee = (p) => easeInOut(clamp(p / 0.85, 0, 1));
+const RUBANS_PASSAGE = (() => {
+  const a = rad(INCL), n = [Math.cos(a), -Math.sin(a)];
+  const proj = (x, y) => x * n[0] + y * n[1];
+  const sMin = proj(0, H), sMax = proj(W, 0), larg = 4 * LARG + 3 * ECART;
+  return { sMin, sMax, larg, tete: (p) => lerp(sMin - 40, sMax + larg + 40, traversee(p)) };
+})();
+const PASSAGES = {
+  // Le faisceau, à l'inclinaison du logo, balaie l'écran ; tout ce qu'il a dépassé disparaît.
+  rubans: {
+    effacer(g, p) {
+      const s = RUBANS_PASSAGE.tete(p);
+      g.save(); g.rotate(-rad(INCL)); g.globalCompositeOperation = 'destination-out';
+      g.fillRect(-4000, -4000, 4000 + s, 8000); g.restore();
+    },
+    dessus(p) {
+      const s = RUBANS_PASSAGE.tete(p);
+      ctx.save(); ctx.rotate(-rad(INCL));
+      for (let k = 0; k < 4; k++) { ctx.fillStyle = BANDES[k]; ctx.fillRect(s - k * ENTRAXE - LARG, -4000, LARG, 8000); }
+      ctx.restore();
+    },
   },
-  pause: {
-    periode: 24,
-    // droite montante, cercle parcouru sur 269 degrés, sortie vers le bas qui recoupe l'entrée
-    chemin: chemin([
-      ['L', -200, 1057, 1362, 713],
-      ['A', 1300, 430, 290, 77.6 * Math.PI / 180, -191.5 * Math.PI / 180],
-      ['L', 1016, 488, 1182, 1300],
-    ]),
-    larg: 54, ecart: 10, amp: 6, focus: [1200, 600], passages: [0.62, 1],
+  // Une rafale de sable traverse l'écran avec le vent ; derrière elle, la poussière retombe.
+  sable: {
+    front: (p) => lerp(W + 350, -700, traversee(p)),
+    effacer(g, p) {
+      const x = this.front(p);
+      g.save(); g.globalCompositeOperation = 'destination-out';
+      const gr = g.createLinearGradient(x - 160, 0, x + 220, 0);
+      gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,1)');
+      g.fillStyle = gr; g.fillRect(x - 160, -100, W + 900, H + 200);
+      // bord granuleux : le grain mord dans le dessin juste devant le front
+      g.globalAlpha = 0.85; g.drawImage(mordant, x - 260, -60, 340, H + 120);
+      g.globalAlpha = 0.45; g.drawImage(mordant, x - 440, -60, 260, H + 120);
+      g.restore();
+    },
+    dessus(p, t) {
+      const x = this.front(p), env = Math.sin(Math.PI * clamp(p / 0.95, 0, 1));
+      // nuage : textures de brume, denses au front, qui retombent en arrière
+      pg.setTransform(1, 0, 0, 1, 0, 0); pg.clearRect(0, 0, 480, 270);
+      pg.globalCompositeOperation = 'source-over';
+      const d = (t * 140) % 480;
+      pg.drawImage(brume1, -d, 0, 480, 270); pg.drawImage(brume1, 480 - d, 0, 480, 270);
+      pg.drawImage(brume2, -(d * 1.7) % 480, 20, 480, 250); pg.drawImage(brume2, 480 - (d * 1.7) % 480, 20, 480, 250);
+      pg.globalCompositeOperation = 'destination-in';
+      const xs = x / 4, gr = pg.createLinearGradient(xs - 70, 0, xs + 300, 0);
+      gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(0.2, 'rgba(0,0,0,1)'); gr.addColorStop(0.45, 'rgba(0,0,0,0.55)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+      pg.fillStyle = gr; pg.fillRect(0, 0, 480, 270);
+      ctx.save(); ctx.globalAlpha = 0.95 * env; ctx.filter = 'blur(6px)';
+      ctx.drawImage(poussiere, 0, 0, W, H); ctx.drawImage(poussiere, 0, 0, W, H);
+      ctx.filter = 'none';
+      // grains portés par la rafale
+      for (let i = 0; i < 260; i++) {
+        const r1 = rnd(i + 7000), r2 = rnd(i + 8000), r3 = rnd(i + 9000);
+        const px = x - 120 + r1 * 900 - p * 300 * (1 + r3), py = r2 * H;
+        ctx.globalAlpha = env * (0.25 + 0.5 * r3) * (1 - clamp((px - x) / 900, 0, 1));
+        ctx.fillStyle = r3 > 0.5 ? '#e8c28a' : '#c99a62';
+        ctx.fillRect(px, py, 40 + r1 * 120, 2 + r2 * 1.5);
+      }
+      ctx.restore();
+    },
   },
-  // Fin A : escalier rétro, virages à angle droit arrondis
-  finA: {
-    periode: 16,
-    chemin: chemin([
-      ['L', -300, 250, 900, 250],
-      ['A', 900, 470, 220, -Math.PI / 2, 0],
-      ['L', 1120, 470, 1120, 560],
-      ['A', 1340, 560, 220, Math.PI, Math.PI / 2],
-      ['L', 1340, 780, 1480, 780],
-      ['A', 1480, 1000, 220, -Math.PI / 2, 0],
-      ['L', 1700, 1000, 1700, 1400],
-    ]),
-    larg: 58, ecart: 10, amp: 4, focus: [1000, 620],
-  },
-  // Fin B : le ruban plonge dans les dunes ; le bleu en ressort et remonte au ciel
-  finB: {
-    periode: 16,
-    chemin: chemin([['B', 2300, -260, 1600, 60, 860, 140, 560, 1180]]),
-    larg: 58, ecart: 10, amp: 10, focus: [1000, 560], dunePremierPlan: true, impact: true,
+  // Le soleil s'embrase : un éclat chaud et une traînée horizontale lavent l'écran, puis se retirent.
+  lumiere: {
+    effacer(g, p) {
+      g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'destination-out';
+      g.globalAlpha = smooth(clamp((p - 0.18) / 0.3, 0, 1)); g.fillRect(0, 0, calque.width, calque.height); g.restore();
+    },
+    dessus(p) {
+      const i = smooth(clamp(p / 0.45, 0, 1)) * (1 - smooth(clamp((p - 0.5) / 0.45, 0, 1)));
+      if (i <= 0) return;
+      const [sx, sy] = [1380, 600];
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      const r = lerp(260, 2300, i);
+      const g1 = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
+      g1.addColorStop(0, `rgba(255,236,200,${0.95 * i})`); g1.addColorStop(0.25, `rgba(255,196,120,${0.55 * i})`); g1.addColorStop(1, 'rgba(200,120,60,0)');
+      ctx.fillStyle = g1; ctx.fillRect(0, 0, W, H);
+      // traînée horizontale qui traverse l'image à hauteur du soleil
+      const h = lerp(6, 220, i);
+      const g2 = ctx.createLinearGradient(0, sy - h, 0, sy + h);
+      g2.addColorStop(0, 'rgba(255,200,130,0)'); g2.addColorStop(0.5, `rgba(255,232,190,${0.8 * i})`); g2.addColorStop(1, 'rgba(255,200,130,0)');
+      ctx.fillStyle = g2; ctx.fillRect(0, sy - h, W, 2 * h);
+      ctx.globalCompositeOperation = 'source-over'; ctx.fillStyle = `rgba(255,214,160,${0.32 * i})`; ctx.fillRect(0, 0, W, H);
+      ctx.restore();
+    },
   },
 };
+// grain mordant : pixels transparents ou opaques au hasard, pour un front qui s'effrite
+const mordant = (() => {
+  const c = document.createElement('canvas'); c.width = 96; c.height = 256;
+  const g = c.getContext('2d'), img = g.createImageData(96, 256);
+  for (let i = 0; i < 96 * 256; i++) img.data[i * 4 + 3] = rnd(i + 31337) > 0.55 ? 255 : 0;
+  g.putImageData(img, 0, 0); return c;
+})();
+const poussiere = document.createElement('canvas'); poussiere.width = 480; poussiere.height = 270;
+const pg = poussiere.getContext('2d');
+
+function scene(ecran, t, compte, frame, secousse) {
+  const S = SCENES[ecran], T = S.periode, tl = ((t % T) + T) % T;
+  ctx.setTransform(K, 0, 0, K, 0, 0);
+  if (secousse) ctx.translate(secousse[0], secousse[1]);
+  const z0 = 1.0 + 0.02 * Math.sin(2 * Math.PI * tl / T);
+  ctx.drawImage(fond, -96 * z0, -54 * z0, 2112 * z0, 1188 * z0);
+  brume(tl, T, 0.18);
+  sable(tl, T, 140, false);
+  grainEtVignette(frame);
+
+  // une seule composition à l'écran à la fois
+  const starts = []; let s = 0; for (const [, D] of S.compos) { starts.push(s); s += D; }
+  const vivantes = [];
+  S.compos.forEach(([nom, D], i) => {
+    const u = ((tl - starts[i]) % T + T) % T;
+    if (u < D) vivantes.push({ nom, D, u, i });
+  });
+  // caméra : celle de la composition courante
+  let cam = null;
+  S.compos.forEach(([nom, D], i) => {
+    const u = ((tl - starts[i]) % T + T) % T;
+    if (u < D) cam = cameraDe(nom, u, D);
+  });
+  const camera = (g, ech, dx, dy) => { g.translate(cam.ancre[0] * ech + dx, cam.ancre[1] * ech + dy); g.scale(cam.z * ech, cam.z * ech); g.translate(-cam.vise[0], -cam.vise[1]); };
+
+  const dessins = vivantes.map((c) => ({ ...c, lanes: lanesDe(c.nom, c.u), vis: visibles(c.u, c.D) }));
+  for (const c of dessins) {
+    const p = passageDe(c.u, c.D);
+    if (p <= 0) { dessinerCompo(ctx, c, camera, tl); continue; }
+    // passage : la composition est dessinée à part, effacée derrière le front, puis posée sur le décor
+    cg.setTransform(1, 0, 0, 1, 0, 0); cg.clearRect(0, 0, calque.width, calque.height);
+    cg.setTransform(K, 0, 0, K, 0, 0);
+    dessinerCompo(cg, c, camera, tl);
+    PASSAGES[STYLE].effacer(cg, p);
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(calque, 0, 0); ctx.restore();
+    ctx.setTransform(K, 0, 0, K, 0, 0);
+    PASSAGES[STYLE].dessus(p, tl);
+  }
+  sable(tl, T, 60, true);
+  brume(tl * 1.5, T, 0.07);
+  texte(ecran, tl, compte);
+  ctx.setTransform(K, 0, 0, K, 0, 0);
+}
 
 function texte(ecran, t, compte) {
   ctx.textBaseline = 'alphabetic';
@@ -243,17 +556,10 @@ function texte(ecran, t, compte) {
     ctx.fillStyle = '#f3e9d6'; ctx.font = '170px Titre'; ctx.fillText('PAUSE', 110, 520);
     ctx.font = '700 34px Tech'; ctx.fillStyle = '#d8b98a'; ctx.fillText('RETOUR DANS', 118, 600);
     ctx.font = '800 64px Mono'; ctx.fillStyle = '#f3e9d6'; ctx.fillText(compte, 380, 607);
-  } else if (ecran === 'finA') {
-    scrim(80, 520, 760, 340);
-    ctx.fillStyle = '#f3e9d6'; ctx.font = '130px Titre';
-    ctx.fillText('FIN DU', 120, 640); ctx.fillText('STREAM', 120, 770);
-    ctx.font = '700 36px Tech'; ctx.fillStyle = '#d8b98a'; ctx.fillText('MERCI D\u2019ÊTRE PASSÉS', 126, 845);
-  } else {
-    ctx.textAlign = 'right';
-    scrim(1100, 600, 760, 320);
-    ctx.fillStyle = '#f3e9d6'; ctx.font = '130px Titre';
-    ctx.fillText('FIN DU', 1800, 700); ctx.fillText('STREAM', 1800, 830);
-    ctx.font = '700 36px Tech'; ctx.fillStyle = '#d8b98a'; ctx.fillText('MERCI D\u2019ÊTRE PASSÉS', 1796, 905);
+  } else if (ecran === 'fin') {
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#f3e9d6'; ctx.font = '120px Titre'; ctx.fillText('FIN DU STREAM', W / 2, 210);
+    ctx.font = '700 34px Tech'; ctx.fillStyle = '#d8b98a'; ctx.fillText('MERCI D\u2019ÊTRE PASSÉS', W / 2, 280);
     ctx.textAlign = 'left';
   }
 }
@@ -261,104 +567,6 @@ function scrim(x, y, w, h) {
   const g = ctx.createRadialGradient(x + w / 2, y + h / 2, 0, x + w / 2, y + h / 2, Math.max(w, h) * 0.7);
   g.addColorStop(0, 'rgba(14,9,5,0.55)'); g.addColorStop(1, 'rgba(14,9,5,0)');
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-}
-
-function scene(ecran, t, compte, frame, secousse) {
-  const E = ECRANS[ecran], T = E.periode, tl = ((t % T) + T) % T;
-  ctx.setTransform(K, 0, 0, K, 0, 0);
-  if (secousse) ctx.translate(secousse[0], secousse[1]);
-  // fond avec légère parallaxe
-  const z = 1.0 + 0.02 * Math.sin(2 * Math.PI * tl / T);
-  ctx.drawImage(fond, -96 * z, -54 * z, 2112 * z, 1188 * z);
-  brume(tl, T, 0.18);
-  sable(tl, T, 140, false);
-  grainEtVignette(frame);
-  // ruban : caméra collée à la tête du tracé, puis recul ; même chose pendant l'effacement
-  const debut = 0.3, fin = T - 4.2, duree = 2.6, retard = 0.32;
-  const vis = visiblesA(tl, debut, fin, retard, duree);
-  let n, bord, camera;
-  if (E.perspective) {
-    // ruban posé au sol, qui file vers le soleil à l'horizon ; caméra rasante qui se relève
-    const P = solPerspective(tl, T, fin);
-    n = P.n; bord = P.bord; camera = (g, ech, dx, dy) => { g.translate(dx, dy); g.scale(ech, ech); };
-    
-  } else {
-    const os = ossature(E.chemin, tl, T, E.amp);
-    n = os.length - 1;
-    const tete = os[Math.round(vis[1][1] * n)], queue = os[Math.round(vis[1][0] * n)];
-    const proche = tl < fin ? 1 - easeInOut(clamp((tl - debut - 1.0) / 3.2, 0, 1)) : easeInOut(clamp((tl - fin - 0.5) / 3.0, 0, 1));
-    const cible = tl < fin ? tete : queue;
-    const zr = lerp(1.06 + 0.035 * Math.sin(2 * Math.PI * tl / T), 1.95, proche);
-    const ancre = [lerp(E.focus[0], W * 0.6, proche), lerp(E.focus[1], H * 0.56, proche)];
-    const vise = [lerp(E.focus[0], cible[0], proche), lerp(E.focus[1], cible[1], proche)];
-    camera = (g, ech, dx, dy) => { g.translate(ancre[0] * ech + dx, ancre[1] * ech + dy); g.scale(zr * ech, zr * ech); g.translate(-vise[0], -vise[1]); };
-    bord = (i, d) => { const p = os[i]; return [p[0] + p[2] * d, p[1] + p[3] * d]; };
-  }
-  const lanes = construireVoies(n, bord, E.larg, E.ecart, E.bleu);
-  // ombre portée (rubans plans seulement), dessinée opaque puis atténuée d'un bloc
-  if (!E.perspective) {
-    tg.setTransform(1, 0, 0, 1, 0, 0); tg.clearRect(0, 0, 480, 270);
-    camera(tg, 0.25, 7, 10);
-    dessinerRubanSur(tg, lanes, E.larg, E.ecart, vis, 'ombre', E.passages);
-    ctx.save(); ctx.globalAlpha = 0.5; ctx.filter = 'blur(3px)';
-    ctx.drawImage(tampon, 0, 0, W, H); ctx.filter = 'none'; ctx.restore();
-  }
-  ctx.save(); camera(ctx, 1, 0, 0);
-  dessinerRubanSur(ctx, lanes, E.larg, E.ecart, vis, null, E.passages);
-  ctx.restore();
-  if (E.perspective) {
-    const touche = Math.max(...vis.map((v, k) => k === BLEU ? (v[1] > v[0] ? 1 - v[0] : 0) : (v[1] > v[0] ? v[1] : 0)));
-    const eclat = Math.pow(clamp(touche, 0, 1), 6) * (0.75 + 0.25 * Math.sin(tl * 5));
-    const sg = ctx.createRadialGradient(1380, 600, 0, 1380, 600, 360);
-    sg.addColorStop(0, `rgba(255,235,190,${0.85 * eclat})`); sg.addColorStop(0.15, `rgba(255,190,110,${0.4 * eclat})`); sg.addColorStop(1, 'rgba(255,160,80,0)');
-    ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = sg; ctx.fillRect(0, 0, W, H); ctx.restore();
-  }
-  if (E.dunePremierPlan) {
-    ctx.fillStyle = '#0b0704'; ctx.beginPath(); ctx.moveTo(0, H);
-    for (let x = 0; x <= W; x += 16) ctx.lineTo(x, duneY(x));
-    ctx.lineTo(W, H); ctx.fill();
-  }
-  if (E.impact) {
-    // pour chaque bande : point où elle entre dans le sable, et âge de l'impact
-    lanes.forEach((lane, k) => {
-      const n2 = lane.c.length - 1;
-      let j = lane.c.findIndex((p) => p[1] > duneY(p[0]));
-      if (j < 0) return;
-      // les bandes s'enfoncent à cet endroit ; le bleu, tracé à rebours, en ressort
-      const seuil = k === BLEU ? 1 - j / n2 : j / n2;
-      const prog = (u) => { const v = visiblesA(u, debut, fin, retard, duree); return k === BLEU ? 1 - v[k][0] : v[k][1]; };
-      if (prog(tl) < seuil) return;
-      const t0 = instantDe(prog, seuil, tl);
-      gerbe(lane.c[j][0], duneY(lane.c[j][0]), tl - t0, k + 1, k === BLEU ? 1.3 : 1.0);
-    });
-  }
-  // sable au premier plan et voile de poussière sur le ruban
-  sable(tl, T, 60, true);
-  brume(tl * 1.5, T, 0.07);
-  texte(ecran, tl, compte);
-  ctx.setTransform(K, 0, 0, K, 0, 0);
-}
-
-// Chaque bande est un seul polygone par passage ; un ruban qui se croise est dessiné en deux passages,
-// le second par-dessus le premier. Les fractions visibles sont propres à chaque bande.
-function duneY(x) { return 985 + Math.sin(x * 0.0042 + 1.3) * 34 + Math.sin(x * 0.011) * 10; }
-// Instant où la progression d'une bande atteint la fraction s (recherche à rebours, pas de 1/60 s).
-function instantDe(fn, s, t) { for (let u = t; u >= 0; u -= 1 / 60) if (fn(u) < s) return u + 1 / 60; return 0; }
-function gerbe(x, y, age, graine, force) {
-  if (age < 0 || age > 1.8) return;
-  const vie = age / 1.8;
-  const nuage = ctx.createRadialGradient(x, y - 60 * vie, 0, x, y - 60 * vie, 160 + 340 * vie);
-  nuage.addColorStop(0, `rgba(205,155,98,${0.7 * (1 - vie) * force})`); nuage.addColorStop(1, 'rgba(200,150,95,0)');
-  ctx.fillStyle = nuage; ctx.fillRect(x - 560, y - 620, 1120, 1120);
-  for (let i = 0; i < 180; i++) {
-    const sd = graine * 1000 + i;
-    const ang = -Math.PI / 2 + (rnd(sd) - 0.5) * 2.6, v = (350 + rnd(sd + 1) * 1300) * force;
-    const px = x + Math.cos(ang) * v * age, py = y + Math.sin(ang) * v * age + 900 * age * age;
-    ctx.globalAlpha = clamp(1 - vie * 1.2, 0, 1) * (0.5 + rnd(sd + 2) * 0.5);
-    ctx.fillStyle = rnd(sd + 3) > 0.5 ? '#e9c690' : '#b98852';
-    const r = 2 + rnd(sd + 4) * 6; ctx.fillRect(px - r / 2, py - r / 2, r, r);
-  }
-  ctx.globalAlpha = 1;
 }
 
 function dessinerRubanSur(g, lanes, larg, ecart, visibles, mode, passages = [1]) {
@@ -369,7 +577,6 @@ function dessinerRubanSur(g, lanes, larg, ecart, visibles, mode, passages = [1])
     for (let i = ib; i >= ia; i--) { const c = lane.c[i], q = lane.nrm[i], o = lane.half[i] * f; g.lineTo(c[0] + q[0] * o, c[1] + q[1] * o); }
     g.closePath();
   };
-  const fond = 1 + 1.2 * ecart / larg;
   let p0 = 0;
   for (const p1 of passages) {
     const plages = lanes.map((lane, k) => {
@@ -378,7 +585,6 @@ function dessinerRubanSur(g, lanes, larg, ecart, visibles, mode, passages = [1])
       const ia = Math.max(j0 - (p0 > 0 ? 1 : 0), Math.ceil(visibles[k][0] * n)), ib = Math.min(p1 >= 1 ? n : j1, Math.floor(visibles[k][1] * n));
       return ib - ia < 1 ? null : [ia, ib];
     });
-    if (!mode) plages.forEach((r, k) => { if (r) { bande(lanes[k], r[0], r[1], fond); g.fillStyle = '#0d0703'; g.fill(); } });
     plages.forEach((r, k) => {
       if (!r) return;
       bande(lanes[k], r[0], r[1], 1);
@@ -387,123 +593,6 @@ function dessinerRubanSur(g, lanes, larg, ecart, visibles, mode, passages = [1])
     });
     p0 = p1;
   }
-}
-
-// Ruban au sol en perspective (écran de fin). Unités au sol ; point de fuite au soleil.
-function solPerspective(tl, T, fin) {
-  const VX = 1380, VY = 600, F = 900;
-  const hc = lerp(0.5, 1.45, easeInOut(clamp((tl - 0.6) / 6, 0, 1))) + 0.02 * Math.sin(tl * 1.3);
-  const N = 360, pts = [];
-  for (let i = 0; i <= N; i++) {
-    const u = i / N, Z = 3 * Math.pow(120 / 3, u);
-    const X = -12 * Math.exp(-Z / 6) * (1 + 0.04 * Math.sin(tl * 0.8));
-    pts.push([X, Z]);
-  }
-  const nor = pts.map((p, i) => {
-    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(N, i + 1)];
-    let dx = b[0] - a[0], dz = b[1] - a[1]; const l = Math.hypot(dx, dz) || 1; return [dz / l, -dx / l];
-  });
-  const ech = 0.03; // px logiques vers unités au sol pour les largeurs
-  const bord = (i, d) => {
-    const X = pts[i][0] + nor[i][0] * d * ech, Z = Math.max(0.2, pts[i][1] + nor[i][1] * d * ech);
-    return [VX + X * F / Z, VY + hc * F / Z];
-  };
-  return { n: N, bord };
-}
-
-
-// Construit les quatre bandes à partir de la fonction de bord commune, puis détache le bleu.
-function construireVoies(n, bord, larg, ecart, bleu) {
-  const voie = (k) => (k - 1.5) * (larg + ecart) - (k === BLEU && bleu && bleu.type === 'ecart' ? bleu.ecart : 0), h = larg / 2;
-  const lanes = [];
-  for (let k = 0; k < 4; k++) {
-    const c = [], nrm = [], half = [];
-    for (let i = 0; i <= n; i++) {
-      const L = bord(i, voie(k) - h), R = bord(i, voie(k) + h);
-      const dx = R[0] - L[0], dy = R[1] - L[1], l = Math.hypot(dx, dy) || 1;
-      c.push([(L[0] + R[0]) / 2, (L[1] + R[1]) / 2]); nrm.push([dx / l, dy / l]); half.push(l / 2);
-    }
-    lanes.push({ c, nrm, half });
-  }
-  if (bleu && bleu.type !== 'ecart') lanes[BLEU] = detacher(lanes[BLEU], n, bleu);
-  return lanes;
-}
-function normalesDe(c, sens) {
-  const n = c.length - 1;
-  return c.map((p, i) => {
-    const a = c[Math.max(0, i - 1)], b = c[Math.min(n, i + 1)];
-    const tx = b[0] - a[0], ty = b[1] - a[1], l = Math.hypot(tx, ty) || 1;
-    return [-ty / l * sens, tx / l * sens];
-  });
-}
-function reechantillonner(pts, m) {
-  const cum = [0];
-  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
-  const L = cum[cum.length - 1], out = []; let j = 0;
-  for (let q = 0; q <= m; q++) {
-    const d = L * q / m;
-    while (j < pts.length - 2 && cum[j + 1] < d) j++;
-    const f = (d - cum[j]) / ((cum[j + 1] - cum[j]) || 1);
-    out.push([lerp(pts[j][0], pts[j + 1][0], f), lerp(pts[j][1], pts[j + 1][1], f)]);
-  }
-  return out;
-}
-function detacher(lane, n, B) {
-  const i0 = Math.round(B.s0 * n);
-  const c0 = lane.c[i0];
-  // sens de la normale par rapport à la tangente, gardé tout du long
-  const t0 = [lane.c[i0 + 1][0] - lane.c[i0 - 1][0], lane.c[i0 + 1][1] - lane.c[i0 - 1][1]];
-  const sens = Math.sign(-t0[1] * lane.nrm[i0][0] + t0[0] * lane.nrm[i0][1]) || 1;
-  let c = lane.c.slice(0, i0 + 1), half = lane.half.slice(0, i0 + 1);
-  if (B.type === 'virage') {
-    // le bleu tourne plus que les autres et s'en écarte
-    const i1 = Math.round(B.s1 * n);
-    let p = c0.slice();
-    for (let i = i0 + 1; i <= n; i++) {
-      const a = lane.c[i - 1], b = lane.c[i];
-      const th = Math.atan2(b[1] - a[1], b[0] - a[0]) + B.angle * smooth(clamp((i - i0) / (i1 - i0), 0, 1));
-      const st = Math.hypot(b[0] - a[0], b[1] - a[1]);
-      p = [p[0] + Math.cos(th) * st, p[1] + Math.sin(th) * st];
-      c.push(p); half.push(lane.half[i]);
-    }
-  } else if (B.type === 'spirale') {
-    // le bleu quitte le cercle vers l'intérieur et s'enroule jusqu'au centre
-    const [cx, cy] = B.centre;
-    const r0 = Math.hypot(c0[0] - cx, c0[1] - cy), a0 = Math.atan2(c0[1] - cy, c0[0] - cx);
-    const pts = [];
-    for (let q = 0; q <= 600; q++) {
-      const u = q / 600, a = a0 - u * B.tours * 2 * Math.PI;
-      const r = lerp(r0, B.r1, Math.pow(u, 0.9));
-      pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
-    }
-    let L = 0; for (let q = 1; q < pts.length; q++) L += Math.hypot(pts[q][0] - pts[q - 1][0], pts[q][1] - pts[q - 1][1]);
-    const pas = Math.hypot(lane.c[i0][0] - lane.c[i0 - 1][0], lane.c[i0][1] - lane.c[i0 - 1][1]) || 6;
-    const m = Math.max(2, Math.round(L / pas));
-    const rs = reechantillonner(pts, m);
-    for (let q = 1; q <= m; q++) { c.push(rs[q]); half.push(lane.half[i0]); }
-  } else if (B.type === 'ciel') {
-    // le bleu quitte la piste et monte dans le ciel en grand arc
-    const i1 = Math.round(B.s1 * n);
-    const P1 = c0, P2 = B.sommet, P3 = B.arrivee;
-    const ax = P1[0], ay = P1[1], bx = P2[0], by = P2[1], qx = P3[0], qy = P3[1];
-    const d = 2 * (ax * (by - qy) + bx * (qy - ay) + qx * (ay - by));
-    const ux = ((ax * ax + ay * ay) * (by - qy) + (bx * bx + by * by) * (qy - ay) + (qx * qx + qy * qy) * (ay - by)) / d;
-    const uy = ((ax * ax + ay * ay) * (qx - bx) + (bx * bx + by * by) * (ax - qx) + (qx * qx + qy * qy) * (bx - ax)) / d;
-    const R = Math.hypot(ax - ux, ay - uy);
-    let a1 = Math.atan2(ay - uy, ax - ux), a2 = Math.atan2(by - uy, bx - ux), a3 = Math.atan2(qy - uy, qx - ux);
-    // sens de parcours qui passe par le sommet
-    const norm = (x) => ((x % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
-    let sweep = norm(a3 - a1); if (norm(a2 - a1) > sweep) sweep = sweep - 2 * Math.PI;
-    const m = n - i0, arc = [];
-    for (let q = 0; q <= m; q++) { const a = a1 + sweep * q / m; arc.push([ux + Math.cos(a) * R, uy + Math.sin(a) * R]); }
-    for (let i = i0 + 1; i <= n; i++) {
-      const w = smooth(clamp((i - i0) / (i1 - i0), 0, 1));
-      const sp = lane.c[i], ar = arc[i - i0];
-      c.push([lerp(sp[0], ar[0], w), lerp(sp[1], ar[1], w)]);
-      half.push(lerp(lane.half[i], B.demi, w));
-    }
-  }
-  return { c, nrm: normalesDe(c, sens), half };
 }
 
 // ---------- transition : 1,2 s, coupe à 0,57 s ----------
@@ -525,13 +614,13 @@ function transition(p, frame) {
   const rs = clamp(p / 0.05, 0, 1);
   const recul = Math.max(0, demi - 900) * (1 - rs) * (1 - rs);
   const course = Math.max(long + 1400, (demi + long / 2) * 1.25);
-  const ordre = [1, 0, 2, 3]; // retards : vert, bleu, jaune, rouge
+  const retards = [0, 0, 0.025, 0.045]; // cyan et vert ensemble (de part et d'autre), puis jaune et rouge à écarts décroissants
   for (let k = 0; k < 4; k++) {
-    const r = ordre[k] * 0.035;
+    const r = retards[k];
     const sens = k === BLEU ? -1 : 1;
     // entrée en accélération, sortie en accélération dans la même direction
-    const ein = easeIn(clamp((p - r) / (impact - 0.03 * 3), 0, 1));
-    const eout = easeIn(clamp((p - 0.68 - r) / 0.44, 0, 1));
+    const ein = easeIn(clamp((p - r) / (impact - 0.045), 0, 1));
+    const eout = easeIn(clamp((p - 0.66) / 0.42, 0, 1));
     const x = sens * (lerp(-long - 900, -long / 2, ein) - recul + eout * course);
     const y = (k - 1.5) * ep;
     // traînées de vitesse derrière le bord d'attaque
@@ -567,31 +656,94 @@ function transition(p, frame) {
   }
 }
 
+
+
+// ---------- transitions entre scènes : Rubans, Vent de sable, Éclat de soleil ----------
+// 1600 ms, coupe à 800 ms (p de 0 à 1, coupe à 0,5). À la coupe, l'écran est entièrement couvert.
+// Hors de ce qu'elles dessinent, transparentes : la scène quittée puis la scène d'arrivée se voient dessous.
+const TRANSITION_SCENE_MS = 1600, COUPE_SCENE = 0.5;
+function rideauDecor() {
+  // le rideau est le décor du thème, sans ruban
+  ctx.drawImage(fond, -96, -54, 2112, 1188);
+}
+const TRANSITIONS_SCENE = {
+  // Premier passage du faisceau : le décor recouvre ce qu'il a dépassé. Second passage : la scène d'arrivée
+  // apparaît derrière lui.
+  rubans(p) {
+    const q = p < COUPE_SCENE ? p / COUPE_SCENE : (p - COUPE_SCENE) / (1 - COUPE_SCENE);
+    const s = RUBANS_PASSAGE.tete(q * 0.85);
+    ctx.save(); ctx.rotate(-rad(INCL)); ctx.beginPath();
+    if (p < COUPE_SCENE) ctx.rect(-4000, -4000, 4000 + s - 4 * ENTRAXE + ECART, 8000);
+    else ctx.rect(s, -4000, 8000, 8000);
+    ctx.restore(); ctx.save(); ctx.clip(); rideauDecor(); ctx.restore();
+    PASSAGES.rubans.dessus(q * 0.85);
+  },
+  // Un mur de poussière traverse l'écran avec le vent et le couvre ; il retombe ensuite en s'effritant.
+  sable(p, t) {
+    const x = p < COUPE_SCENE ? lerp(W + 350, -500, easeInOut(p / COUPE_SCENE)) : -500;
+    const a = p < COUPE_SCENE ? 1 : 1 - smooth((p - COUPE_SCENE) / (1 - COUPE_SCENE));
+    mg.setTransform(1, 0, 0, 1, 0, 0); mg.clearRect(0, 0, 960, 540); mg.globalCompositeOperation = 'source-over';
+    // poussière opaque, nuancée par la brume
+    mg.fillStyle = '#6e5234'; mg.fillRect(0, 0, 960, 540);
+    const d = (t * 320) % 960;
+    mg.drawImage(brume1, -d, 0, 960, 540); mg.drawImage(brume1, 960 - d, 0, 960, 540);
+    mg.globalAlpha = 0.7; mg.drawImage(brume2, -(d * 1.6) % 960, 0, 960, 540); mg.drawImage(brume2, 960 - (d * 1.6) % 960, 0, 960, 540); mg.globalAlpha = 1;
+    // front doux et granuleux, puis effritement à la retombée (grain répété à sa taille, jamais étiré)
+    mg.globalCompositeOperation = 'destination-in';
+    const gr = mg.createLinearGradient(x / 2 - 120, 0, x / 2 + 80, 0);
+    gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,1)');
+    mg.fillStyle = gr; mg.fillRect(0, 0, 960, 540);
+    mg.globalCompositeOperation = 'destination-out';
+    const motif = mg.createPattern(mordant, 'repeat');
+    mg.fillStyle = motif; mg.globalAlpha = 0.8; mg.fillRect(x / 2 - 140, 0, 160, 540);
+    if (a < 1) { mg.globalAlpha = 1 - a; mg.fillRect(0, 0, 960, 540); mg.fillStyle = '#000'; mg.globalAlpha = (1 - a) * 0.9; mg.fillRect(0, 0, 960, 540); }
+    mg.globalAlpha = 1; mg.globalCompositeOperation = 'source-over';
+    ctx.drawImage(mur, 0, 0, W, H);
+    PASSAGES.sable.dessus(clamp(p, 0, 0.95), t);
+  },
+  // Le soleil s'embrase jusqu'au blanc chaud, qui couvre tout à la coupe, puis se retire.
+  lumiere(p) {
+    const i = p < COUPE_SCENE ? smooth(p / COUPE_SCENE) : 1 - smooth((p - COUPE_SCENE) / (1 - COUPE_SCENE));
+    PASSAGES.lumiere.dessus(0.45 * i);
+    ctx.save(); ctx.fillStyle = `rgba(255,240,216,${Math.pow(i, 2.2)})`; ctx.fillRect(0, 0, W, H); ctx.restore();
+  },
+};
+const mur = document.createElement('canvas'); mur.width = 960; mur.height = 540;
+const mg = mur.getContext('2d');
+
+// ---------- compte à rebours : au zéro, le faisceau traverse l'écran une fois (1,2 s), sans rien effacer ----------
+function balayageZero(p) { if (p >= 0 && p <= 1) PASSAGES.rubans.dessus(p * 0.85); }
+
 // ---------- film d'aperçu ----------
+// Les trois scènes (avec chacune un enchaînement différent), reliées par les transitions de scène,
+// puis le balayage du zéro.
 const PLAN = [
-  ['debut', 20], ['T', 1.2], ['pause', 24], ['T', 1.2], ['finA', 16], ['T', 1.2], ['ralenti', 3.6],
+  ['debut', 12, 'rubans'], ['TS', 1.6, 'rubans'], ['pause', 12, 'sable'], ['TS', 1.6, 'sable'],
+  ['fin', 12, 'lumiere'], ['TS', 1.6, 'lumiere'], ['debut', 6, 'rubans'], ['T', 1.2], ['pause', 4, 'sable'], ['Z', 3, 'rubans'],
 ];
 const DUREE = PLAN.reduce((s, x) => s + x[1], 0);
 function mmss(s) { s = Math.max(0, Math.ceil(s)); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); }
-const TRANS = { 1: [['debut', 20], ['pause', 0]], 3: [['pause', 24], ['finA', 0]], 5: [['finA', 16], ['debut', 0]], 6: [['debut', 12], ['pause', 0]] };
-function compteDe(ecran, t) { return ecran === 'debut' ? mmss(20 - t) : ecran === 'pause' ? mmss(300 - t) : ''; }
+function compteDe(ecran, t) { return ecran === 'debut' ? mmss(120 - t) : ecran === 'pause' ? mmss(300 - t) : ''; }
 window.film = function (t, frame) {
   let t0 = 0, i = 0;
   while (i < PLAN.length - 1 && t >= t0 + PLAN[i][1]) { t0 += PLAN[i][1]; i++; }
-  const [nom] = PLAN[i]; const u = t - t0;
-  if (nom === 'T' || nom === 'ralenti') {
-    const p = Math.min(nom === 'ralenti' ? u / 3 : u, 1.2);
-    const [[ea, ta], [eb, tb]] = TRANS[i];
-    const ec = p < 0.57 ? ea : eb, tt = p < 0.57 ? ta + p : tb + (p - 0.57);
-    scene(ec, tt, compteDe(ec, tt), frame);
-    transition(p, frame);
-    if (nom === 'ralenti') {
-      ctx.setTransform(K, 0, 0, K, 0, 0); ctx.font = '700 30px Tech'; ctx.fillStyle = 'rgba(255,240,215,0.85)';
-      ctx.fillText('TRANSITION AU RALENTI x3', 60, H - 50);
-    }
-  } else scene(nom, u, compteDe(nom, u), frame);
+  const [nom, duree, style] = PLAN[i]; const u = t - t0;
+  if (nom === 'TS' || nom === 'T') {
+    const [ea, da, sa] = PLAN[i - 1], [eb, , sb] = PLAN[i + 1];
+    const p = u / duree, coupe = nom === 'T' ? 0.57 / 1.2 : COUPE_SCENE;
+    STYLE = p < coupe ? sa : sb;
+    if (p < coupe) scene(ea, da + u, compteDe(ea, da + u), frame); else scene(eb, (p - coupe) * duree, compteDe(eb, 0), frame);
+    ctx.setTransform(K, 0, 0, K, 0, 0);
+    if (nom === 'T') transition(u, frame); else TRANSITIONS_SCENE[style](p, t);
+  } else if (nom === 'Z') {
+    STYLE = style; scene('debut', 20 + u, mmss(Math.max(0, 1 - u)), frame);
+    ctx.setTransform(K, 0, 0, K, 0, 0); balayageZero((u - 1) / 1.2);
+  } else { STYLE = style; scene(nom, u, compteDe(nom, u), frame); }
 };
 window.DUREE = DUREE;
+window.choisirEnchainement = (nom) => { STYLE = nom; };
+window.transitionScene = (nom, p, t) => TRANSITIONS_SCENE[nom](p, t);
+window.balayageZero = balayageZero;
 </script>
 </body>
 </html>
