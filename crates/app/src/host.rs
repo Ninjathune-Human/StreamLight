@@ -469,6 +469,16 @@ impl AppHost {
         self.core()?.test_sub_alert()
     }
 
+    /// Commande `get_theme_chain`.
+    pub fn get_theme_chain(&self) -> Result<crate::dto::ThemeChainDto, CommandError> {
+        Ok(self.core()?.get_theme_chain())
+    }
+
+    /// Commande `set_theme_chain { chain }`.
+    pub fn set_theme_chain(&self, chain: &str) -> Result<(), CommandError> {
+        self.core()?.set_theme_chain(chain)
+    }
+
     /// Commande `get_pause_mute`.
     pub fn get_pause_mute(&self) -> Result<crate::dto::PauseMuteDto, CommandError> {
         Ok(self.core()?.get_pause_mute())

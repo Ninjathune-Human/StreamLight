@@ -25,7 +25,7 @@ mod profiles;
 use crate::chat::{ChatBackend, ChatRuntime};
 use crate::dto::{
     validate_scene_list, ChannelDto, ChatPairingDto, DeviceCodeDto, LoginPollDto, LoginState,
-    CategoryDto, ChatLayerDto, ChatLayerFullDto, LevelsDto, MicrophonesDto, ProfileDto, ProfileStatusDto, ProfilesDto, VoiceOutputsDto, PauseMuteDto, PreviewWindowDto, SceneDto, StatsDto, StatusDto, SubAlertDto, ThemeDto, WebcamsDto, MAX_SCENES,
+    CategoryDto, ChatLayerDto, ChatLayerFullDto, LevelsDto, MicrophonesDto, ProfileDto, ProfileStatusDto, ProfilesDto, VoiceOutputsDto, PauseMuteDto, PreviewWindowDto, SceneDto, StatsDto, StatusDto, SubAlertDto, ThemeChainDto, ThemeDto, WebcamsDto, MAX_SCENES,
 };
 use crate::error::CommandError;
 use crate::net::lan_address;
@@ -275,6 +275,9 @@ pub struct AppCore {
     /// Option « Couper le micro en Pause » et fichier qui la garde.
     pause_mute: std::sync::atomic::AtomicBool,
     pause_path: PathBuf,
+    /// Enchaînement du thème Faisceau et fichier qui le garde (`enchainement.json`).
+    theme_chain: Mutex<studio_core::shader::Chain>,
+    chain_path: PathBuf,
     /// Vrai quand c'est la Pause qui a coupé le micro (donc c'est elle qui le rétablit en la quittant).
     muted_by_pause: std::sync::atomic::AtomicBool,
     /// État d'exécution des comptes à rebours (jamais enregistré).
@@ -551,6 +554,8 @@ impl AppCore {
             .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
             .and_then(|v| v.get("muteInPause").and_then(serde_json::Value::as_bool))
             .unwrap_or(false);
+        let chain_path = deps.scenes_path.with_file_name("enchainement.json");
+        let theme_chain = studio_core::shader::load_chain(&chain_path);
         let mut transition_log = Vec::new();
         let transitions = studio_core::transition::with_builtin(studio_core::transition::load_catalog(&deps.settings.builtin_transition_dirs, &mut transition_log));
         for line in &transition_log {
@@ -634,6 +639,8 @@ impl AppCore {
             engine.set_alert_layout(a.grid, a.rect);
         }
         engine.set_theme_catalog(themes.clone());
+        // Avant la première scène : les fonds shader du thème Faisceau naissent avec l'enchaînement choisi.
+        engine.set_theme_chain(theme_chain);
         let music_dir = deps.scenes_path.with_file_name("musiques");
         engine.set_music_dir(music_dir.clone());
         let profiles_path = deps.scenes_path.with_file_name("profils.json");
@@ -722,6 +729,8 @@ impl AppCore {
             alert_name: Mutex::new(None),
             pause_mute: std::sync::atomic::AtomicBool::new(pause_mute),
             pause_path,
+            theme_chain: Mutex::new(theme_chain),
+            chain_path,
             muted_by_pause: std::sync::atomic::AtomicBool::new(false),
             countdown_run: Mutex::new(CountdownRun::default()),
             preview_detached: std::sync::atomic::AtomicBool::new(false),
@@ -845,7 +854,8 @@ impl AppCore {
                 match seq.request(name.to_string(), &def, self.now()) {
                     studio_core::transition::Request::Start => {
                         let played = match def.shader() {
-                            Some(effect) => lock(&self.engine).play_shader_transition(effect, def.duration_ms),
+                            // Un même effet dessine plusieurs transitions : le style est l'identifiant de la transition.
+                            Some(effect) => lock(&self.engine).play_shader_transition_style(effect, &def.id, def.duration_ms),
                             None => lock(&self.engine).play_transition(&def.video),
                         };
                         if played {
@@ -1144,6 +1154,23 @@ impl AppCore {
         lock(&self.engine).set_theme_catalog(catalog.clone());
         *lock(&self.themes) = catalog;
         Ok(theme_dto(&theme))
+    }
+
+    /// Commande `get_theme_chain` : enchaînement entre compositions du thème Faisceau (Rubans par défaut).
+    pub fn get_theme_chain(&self) -> ThemeChainDto {
+        ThemeChainDto { chain: lock(&self.theme_chain).id().to_string() }
+    }
+
+    /// Commande `set_theme_chain { chain }` : `rubans`, `sable` ou `lumiere`. Transmis au moteur (les fonds du thème le
+    /// reçoivent par leurs réglages) puis enregistré dans `enchainement.json`. Un identifiant inconnu est refusé.
+    pub fn set_theme_chain(&self, chain: &str) -> Result<(), CommandError> {
+        let Some(c) = studio_core::shader::Chain::parse(chain) else {
+            return Err(CommandError::new("configuration_invalide", "Enchaînement inconnu : choisissez Rubans, Vent de sable ou Éclat de soleil."));
+        };
+        *lock(&self.theme_chain) = c;
+        lock(&self.engine).set_theme_chain(c);
+        studio_core::shader::save_chain(&self.chain_path, c)
+            .map_err(|_| CommandError::new("enregistrement", "L'enchaînement n'a pas pu être enregistré sur le disque."))
     }
 
     /// Commande `get_pause_mute`.

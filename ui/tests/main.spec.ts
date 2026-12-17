@@ -1977,7 +1977,7 @@ test('menu de pastille : encoche, panneau entièrement dans la fenêtre, entrée
   else expect(pos.bottom).toBeLessThan(0);
   // Entrées entièrement visibles (texte non coupé) et cliquables.
   const entrees = menu.locator('.btn:visible');
-  await expect(entrees).toHaveCount(5); // Aucune, Tuiles, Briques, Faisceau, Glissement
+  await expect(entrees).toHaveCount(8); // Aucune, Tuiles, Briques, Faisceau, Glissement, Rubans, Vent de sable, Éclat de soleil
   for (const e of await entrees.all()) {
     await insideViewport(page, e, 'entrée du menu');
     const fits = await e.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
@@ -4229,7 +4229,7 @@ test('transition : la pastille de la ligne propose Aucune, Tuiles, Briques ; le 
   await expect(page.locator('#transition-nom')).toHaveText('Aucune');
   await page.locator('#transition-bouton').click();
   const menu = page.locator('#transition-menu');
-  await expect(menu.locator('[role="option"]')).toHaveText(['Aucune', 'Tuiles', 'Briques', 'Faisceau', 'Glissement']);
+  await expect(menu.locator('[role="option"]')).toHaveText(['Aucune', 'Tuiles', 'Briques', 'Faisceau', 'Glissement', 'Rubans', 'Vent de sable', 'Éclat de soleil']);
   await insideViewport(page, menu, 'menu des transitions');
   for (const f of await menu.locator('.btn').all()) expect((await hit(f)).height).toBeGreaterThanOrEqual(44);
   await menu.locator('[data-transition="briques"]').click();

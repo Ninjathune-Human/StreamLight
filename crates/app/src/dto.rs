@@ -563,3 +563,10 @@ pub struct SubAlertDto {
 pub struct PauseMuteDto {
     pub enabled: bool,
 }
+
+/// `get_theme_chain` : enchaînement entre compositions du thème Faisceau (`rubans`, `sable` ou `lumiere`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemeChainDto {
+    pub chain: String,
+}

@@ -1,4 +1,4 @@
-import { DEFAULT_CHAT_LAYER, TEXT_SCALE_MAX, TEXT_SCALE_MIN, TEXT_SCALE_STEP, clampTextScale, errorCode, errorMessage, selectApi, toError, type Api, type Channel, type ChatLayer, type SubAlert, type Config, type WebcamImage, type ResultFrame, type Scene, type SceneItem, type StatsSnapshot, type Status, type ThemeInfo, type UpdateInfo } from './api';
+import { DEFAULT_CHAT_LAYER, TEXT_SCALE_MAX, TEXT_SCALE_MIN, TEXT_SCALE_STEP, clampTextScale, errorCode, errorMessage, selectApi, toError, type Api, type Channel, type ChatLayer, type SubAlert, type Config, type WebcamImage, type ResultFrame, type Scene, type SceneItem, type StatsSnapshot, type Status, type ThemeChain, type ThemeInfo, type UpdateInfo } from './api';
 import { formatCountdown, formatDuration, minutesFromSeconds, secondsFromMinutes, DEFAULT_MINUTES } from './clock';
 import { ArmedConfirm } from './confirm';
 import { HANDLES, SNAP_PX, moveRect, resizeRect, snapMove, snapResize, type Handle, type Rect } from './geometry';
@@ -82,6 +82,9 @@ function main(): void {
     { id: 'briques', name: 'Briques' },
     { id: 'faisceau', name: 'Faisceau' },
     { id: 'glissement', name: 'Glissement' },
+    { id: 'rubans', name: 'Rubans' },
+    { id: 'sable', name: 'Vent de sable' },
+    { id: 'lumiere', name: 'Éclat de soleil' },
   ];
   const transitionNom = (id: string | undefined): string => TRANSITIONS.find((t) => t.id === (id ?? null))?.name ?? 'Aucune';
 
@@ -2204,8 +2207,44 @@ function main(): void {
         persist();
       });
       return b;
-    }), el('hr', 'filet'), importerLigne());
+    }), ...(theme === 'faisceau' ? [await enchainementGroupe()] : []), el('hr', 'filet'), importerLigne());
     replacer(themeMenu);
+  }
+
+  // Thème Faisceau : « Enchaînement » entre deux compositions (Rubans par défaut). Toujours entre les thèmes et le filet.
+  const ENCHAINEMENTS: { id: ThemeChain; name: string }[] = [
+    { id: 'rubans', name: 'Rubans' },
+    { id: 'sable', name: 'Vent de sable' },
+    { id: 'lumiere', name: 'Éclat de soleil' },
+  ];
+  async function enchainementGroupe(): Promise<HTMLElement> {
+    let actuel: ThemeChain = 'rubans';
+    try {
+      actuel = await api.getThemeChain();
+    } catch (e) {
+      showError(e);
+    }
+    const g = el('div', 'theme-enchainement');
+    g.id = 'theme-enchainement';
+    g.setAttribute('role', 'group');
+    g.setAttribute('aria-label', 'Enchaînement');
+    g.append(el('span', 'theme-enchainement-titre', 'Enchaînement'));
+    for (const c of ENCHAINEMENTS) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn theme-enchainement-choix';
+      b.dataset.variant = 'discret';
+      b.dataset.chain = c.id;
+      b.setAttribute('role', 'menuitemradio');
+      b.setAttribute('aria-checked', String(c.id === actuel));
+      b.append(el('span', '', c.name));
+      b.addEventListener('click', () => {
+        closeMenu(themeMenu, true);
+        void api.setThemeChain(c.id).catch(showError);
+      });
+      g.append(b);
+    }
+    return g;
   }
 
   // « Importer… » : dialogue natif, import (pack, vidéo ou image), puis le thème obtenu est appliqué au Fond sélectionné.
@@ -2246,7 +2285,7 @@ function main(): void {
     return b;
   }
 
-  // Transition de la scène : cinq choix fixes (Aucune, Tuiles, Briques, Faisceau, Glissement), enregistrés avec la scène.
+  // Transition de la scène : huit choix fixes (Aucune, Tuiles, Briques, Faisceau, Glissement, Rubans, Vent de sable, Éclat de soleil), enregistrés avec la scène.
   const transitionMenu: Menu = { button: $('transition-bouton'), panel: $('transition-menu'), onOpen: () => fillTransitionMenu(), flottant: true };
   menus.push(transitionMenu);
   transitionMenu.button.addEventListener('click', () => toggle(transitionMenu));

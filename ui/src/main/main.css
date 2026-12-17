@@ -37,7 +37,7 @@
 html, body { margin: 0; min-block-size: 100%; }
 /* Socle tactile (C9) : une règle par page, à la place des déclarations posées classe par classe */
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
-button, [role="button"], [role="switch"], [role="option"], select, summary { touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+button, [role="button"], [role="switch"], [role="option"], [role="menuitemradio"], select, summary { touch-action: manipulation; -webkit-user-select: none; user-select: none; }
 /* Champs (C8) : 16 px au toucher, pour que Safari d'iOS ne zoome pas à la saisie (le zoom reste permis) ; l'échelle à la souris */
 @media (pointer: coarse) { input, textarea, select { font-size: var(--t-5) !important; } }
 body {
@@ -748,6 +748,11 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 /* Menu Thème : une ligne par thème, avec son affiche */
 #theme-menu { inline-size: max-content; max-inline-size: min(24rem, calc(100vw - 24px)); }
 .theme-ligne, .theme-importer { justify-content: flex-start; gap: 12px; }
+/* Enchaînement du thème Faisceau : un titre et trois choix, entre les thèmes et le filet de « Importer… » */
+.theme-enchainement { display: flex; flex-direction: column; gap: 2px; padding-block-start: 4px; }
+.theme-enchainement-titre { padding-inline: 12px; color: var(--text-2); font-size: var(--t-3); }
+.theme-enchainement-choix { justify-content: flex-start; }
+.theme-enchainement-choix[aria-checked="true"] { background: var(--surface-2); font-weight: 650; }
 #theme-menu .filet { inline-size: 100%; block-size: 1px; margin: 4px 0; border: 0; background: var(--line); }
 .theme-affiche { inline-size: 64px; block-size: 36px; object-fit: cover; border-radius: var(--r-1); flex: none; box-shadow: 0 0 0 1px var(--line); }
 

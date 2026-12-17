@@ -238,6 +238,14 @@ pub trait StreamEngine {
     fn play_shader_transition(&mut self, _effect: &str, _duration_ms: u32) -> bool {
         false
     }
+    /// Comme `play_shader_transition`, avec le style de la transition (son identifiant : `faisceau`, `rubans`, `sable`
+    /// ou `lumiere`) : un même effet dessine plusieurs transitions. Par défaut, le style est ignoré.
+    fn play_shader_transition_style(&mut self, effect: &str, _style: &str, duration_ms: u32) -> bool {
+        self.play_shader_transition(effect, duration_ms)
+    }
+    /// Enchaînement entre compositions du thème Faisceau (réglage du thème, valable pour ses trois scènes). Sans effet
+    /// par défaut.
+    fn set_theme_chain(&mut self, _chain: studio_core::shader::Chain) {}
     /// Glissement : place des éléments Écran et Webcam de la scène à l'antenne (rang dans ses éléments visibles) à des
     /// rectangles en fractions du cadre, qui peuvent sortir du cadre (jamais bornés). Le miroir de l'élément est
     /// conservé. Sans effet par défaut.

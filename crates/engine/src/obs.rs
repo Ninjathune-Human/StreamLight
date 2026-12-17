@@ -134,6 +134,9 @@ struct Slot {
     transition: Option<SourceItem>,
     /// Élément du volet de transition dessiné par shader (source native partagée, tout en haut, transparente hors transition).
     transition_shader: Option<SourceItem>,
+    /// Fonds dessinés par shader de la scène (une source native chacun) : l'enchaînement du thème leur est redonné à chaque
+    /// changement du réglage.
+    shader_bgs: Vec<(i64, String, ObsSourceRef)>,
     /// Piscine des emotes animées (GIF) : un élément par source partagée, masqué tant qu'il n'est pas utilisé.
     chat_emotes: Vec<SourceItem>,
     /// Textes de compte à rebours, mis à jour par `update_countdowns`.
@@ -207,6 +210,10 @@ pub struct ObsEngine {
     /// et l'effet qu'elle utilise actuellement.
     shader_transition_src: RefCell<Option<ObsSourceRef>>,
     shader_transition_effect: RefCell<String>,
+    /// Mode du volet shader en cours (3 Faisceau, 4 Rubans, 5 Vent de sable, 6 Éclat de soleil) : voir `studio_core::shader::transition_mode`.
+    shader_transition_mode: Cell<i64>,
+    /// Enchaînement entre compositions du thème Faisceau, donné aux fonds shader par leurs réglages.
+    theme_chain: Cell<studio_core::shader::Chain>,
     /// Dossiers des shaders livrés (ressources de l'installateur, dossier `shaders/`), par ordre de préférence.
     shader_dirs: Vec<std::path::PathBuf>,
     /// Alerte de sub : UNE source vidéo (alpha, avec son) et UNE source image (le pseudo) pour toutes les scènes,
@@ -334,6 +341,8 @@ impl ObsEngine {
             transition_src: RefCell::new(None),
             shader_transition_src: RefCell::new(None),
             shader_transition_effect: RefCell::new(String::new()),
+            shader_transition_mode: Cell::new(3),
+            theme_chain: Cell::new(studio_core::shader::Chain::default()),
             shader_dirs: {
                 let mut dirs = Vec::new();
                 if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("shaders"))) {
@@ -503,6 +512,7 @@ impl ObsEngine {
         slot.chat = None;
         slot.transition = None;
         slot.transition_shader = None;
+        slot.shader_bgs.clear();
         slot.alert_name = None;
         slot.alert = None;
         slot.chat_emotes.clear();
@@ -555,6 +565,7 @@ impl ObsEngine {
             .set_int(crate::shader_source::KEY_WIDTH, i64::from(self.canvas.0))
             .set_int(crate::shader_source::KEY_HEIGHT, i64::from(self.canvas.1))
             .set_string(crate::shader_source::KEY_EFFECT, effect.to_string())
+            .set_int(crate::shader_source::KEY_CHAIN, self.theme_chain.get().shader_value())
             .apply()
             .map_err(backend)?;
         Ok(settings)
@@ -577,11 +588,11 @@ impl ObsEngine {
         let item = match shared {
             Some(src) => {
                 let item = slot.scene.add(src.clone()).map_err(backend)?;
-                src.update_settings(self.shader_settings(3, &effect)?).map_err(backend)?;
+                src.update_settings(self.shader_settings(self.shader_transition_mode.get(), &effect)?).map_err(backend)?;
                 item
             }
             None => {
-                let settings = self.shader_settings(3, &effect)?;
+                let settings = self.shader_settings(self.shader_transition_mode.get(), &effect)?;
                 let item = self.add_source(&mut slot.scene, crate::shader_source::SOURCE_ID, "transition-shader".to_string(), Some(settings)).map_err(backend)?;
                 *self.shader_transition_src.borrow_mut() = Some(item.inner_source().clone());
                 *self.shader_transition_effect.borrow_mut() = effect;
@@ -1163,6 +1174,7 @@ impl ObsEngine {
             let settings = self.shader_settings(mode, &effect)?;
             diag::info(&format!("scène « {key} » : fond shader « {theme} / {clip} » (effet {effect})"));
             let item = self.add_source(&mut slot.scene, crate::shader_source::SOURCE_ID, name, Some(settings)).map_err(backend)?;
+            slot.shader_bgs.push((mode, effect.clone(), item.inner_source().clone()));
             return self.place_bounded(&item, &it.transform, false, ObsBoundsType::Stretch);
         }
         let found = self.themes.iter().find(|t| t.id == theme).and_then(|t| t.clips.get(clip));
@@ -1571,6 +1583,10 @@ impl StreamEngine for ObsEngine {
     }
 
     fn play_shader_transition(&mut self, effect: &str, duration_ms: u32) -> bool {
+        self.play_shader_transition_style(effect, "faisceau", duration_ms)
+    }
+
+    fn play_shader_transition_style(&mut self, effect: &str, style: &str, duration_ms: u32) -> bool {
         if let Err(why) = self.ensure_shader_effect(effect) {
             diag::warn(&format!("transition : shader « {effect} » indisponible : {why}"));
             return false;
@@ -1579,17 +1595,34 @@ impl StreamEngine for ObsEngine {
             diag::warn("transition : aucune scène construite, le volet par shader n'existe pas encore");
             return false;
         };
-        if *self.shader_transition_effect.borrow() != effect {
-            let changed = self.shader_settings(3, effect).and_then(|d| src.update_settings(d).map_err(backend));
+        let mode = studio_core::shader::transition_mode(style);
+        if *self.shader_transition_effect.borrow() != effect || self.shader_transition_mode.get() != mode {
+            let changed = self.shader_settings(mode, effect).and_then(|d| src.update_settings(d).map_err(backend));
             if let Err(e) = changed {
-                diag::warn(&format!("transition : effet « {effect} » refusé par libobs : {e}"));
+                diag::warn(&format!("transition : effet « {effect} » (style {style}) refusé par libobs : {e}"));
                 return false;
             }
             *self.shader_transition_effect.borrow_mut() = effect.to_string();
+            self.shader_transition_mode.set(mode);
         }
         crate::shader_state::global().start_transition(Instant::now(), duration_ms);
-        diag::info(&format!("transition : volet par shader lancé (effet {effect}, {duration_ms} ms)"));
+        diag::info(&format!("transition : volet par shader lancé (effet {effect}, style {style}, {duration_ms} ms)"));
         true
+    }
+
+    fn set_theme_chain(&mut self, chain: studio_core::shader::Chain) {
+        self.theme_chain.set(chain);
+        // Les fonds shader déjà construits reçoivent le choix tout de suite (le prochain passage l'utilise).
+        let mut updated = 0;
+        for slot in self.slots.values() {
+            for (mode, effect, src) in &slot.shader_bgs {
+                match self.shader_settings(*mode, effect).and_then(|d| src.update_settings(d).map_err(backend)) {
+                    Ok(()) => updated += 1,
+                    Err(e) => diag::warn(&format!("enchaînement {} : réglage du fond refusé par libobs : {e}", chain.id())),
+                }
+            }
+        }
+        diag::info(&format!("thème Faisceau : enchaînement « {} » ({updated} fond(s) mis à jour)", chain.id()));
     }
 
     fn set_alert_layout(&mut self, grid: studio_core::alert::Grid, rect: studio_core::alert::GridRect) {
@@ -1788,6 +1821,7 @@ impl StreamEngine for ObsEngine {
                     slid: false,
                     transition: None,
                     transition_shader: None,
+                    shader_bgs: Vec::new(),
                     alert_name: None,
                     alert: None,
                     chat_emotes: Vec::new(),

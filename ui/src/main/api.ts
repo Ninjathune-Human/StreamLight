@@ -89,7 +89,7 @@ export interface Scene {
   id?: string;
   name: string;
   items: SceneItem[];
-  /** Transition jouée à l'arrivée sur la scène (`tuiles`, `briques`, `faisceau`, `glissement`) ; absente : coupe franche. */
+  /** Transition jouée à l'arrivée sur la scène (`tuiles`, `briques`, `faisceau`, `glissement`, `rubans`, `sable`, `lumiere`) ; absente : coupe franche. */
   transition?: string;
 }
 
@@ -146,6 +146,9 @@ export interface ResultFrame {
   /** Faux : masquer l'affichage natif (menu ou boîte de dialogue par-dessus le cadre). */
   visible: boolean;
 }
+
+/** Enchaînement entre deux compositions du thème Faisceau. */
+export type ThemeChain = 'rubans' | 'sable' | 'lumiere';
 
 /** Un thème d'écrans d'attente : affiches (images `data:` JPEG) par boucle (starting, pause, ending). */
 export interface ThemeInfo {
@@ -369,6 +372,10 @@ export interface Api {
   getPauseMute(): Promise<boolean>;
   /** Commande `set_pause_mute { enabled }` */
   setPauseMute(enabled: boolean): Promise<void>;
+  /** Commande `get_theme_chain` -> { chain } : enchaînement des compositions du thème Faisceau (`rubans` par défaut, `sable`, `lumiere`). */
+  getThemeChain(): Promise<ThemeChain>;
+  /** Commande `set_theme_chain { chain }` : enregistre le choix et le transmet au fond dessiné par shader. */
+  setThemeChain(chain: ThemeChain): Promise<void>;
   /** Commande `set_muted { channel, muted }` */
   setMuted(channel: Channel, muted: boolean): Promise<void>;
   /** Commande `get_levels` -> Levels */
@@ -492,6 +499,11 @@ export function tauriApi(tauri: TauriGlobal): Api {
     testSubAlert: () => call('test_sub_alert'),
     getPauseMute: async () => (await call<{ enabled?: boolean } | null>('get_pause_mute'))?.enabled === true,
     setPauseMute: (enabled) => call('set_pause_mute', { enabled }),
+    getThemeChain: async () => {
+      const c = (await call<{ chain?: string } | null>('get_theme_chain'))?.chain;
+      return c === 'sable' || c === 'lumiere' ? c : 'rubans';
+    },
+    setThemeChain: (chain) => call('set_theme_chain', { chain }),
     setMuted: (channel, muted) => call('set_muted', { channel, muted }),
     getLevels: () => call('get_levels'),
     openPreviewWindow: () => call('open_preview_window'),
@@ -632,6 +644,10 @@ export interface MockOptions {
   subAlert?: 'coupee' | 'absente' | 'reconnexion';
   /** Import de fond simulé : `ok` (défaut), `refus` (message de refus) ou `annule` (dialogue annulé). */
   importMode?: 'ok' | 'refus' | 'annule';
+  /** Ajoute le thème Faisceau à la liste des thèmes (pour le réglage « Enchaînement »). */
+  faisceau?: boolean;
+  /** Enchaînement des compositions déjà enregistré au départ (défaut : rubans). */
+  chain?: ThemeChain;
   /** Profils simulés au départ : `aucun` (défaut), `trois`, `long` (nom de 60 caractères, titre de 140, dix tags de 25) ou `actif-vide` (un profil sans titre). */
   profiles?: 'aucun' | 'trois' | 'long' | 'actif-vide';
   /** La chaîne a déjà un titre, une catégorie et des tags : un nouveau profil les reprend (rien n'est renvoyé). */
@@ -795,8 +811,10 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   let micChoice: string | null = null;
   let voiceChoice: string | null = o.voiceOutput ?? null;
   let pauseMute = false;
+  let themeChain: ThemeChain = o.chain ?? 'rubans';
   const mockThemes: ThemeInfo[] = clone(MOCK_THEMES);
   if (o.longNames) mockThemes.push({ id: 'long', name: 'Un fond importé au nom vraiment très long pour la pastille', posters: { starting: MOCK_POSTER, pause: MOCK_POSTER, ending: MOCK_POSTER } });
+  if (o.faisceau) mockThemes.push({ id: 'faisceau', name: 'Faisceau', posters: { starting: MOCK_POSTER, pause: MOCK_POSTER, ending: MOCK_POSTER } });
   const mode = o.updateMode ?? 'aucune';
   let upd: UpdateInfo = {
     current: mode === 'installee' ? '0.1.22' : '0.1.21',
@@ -1072,6 +1090,14 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       log('set_pause_mute', { enabled });
       pauseMute = enabled;
     },
+    async getThemeChain() {
+      log('get_theme_chain');
+      return themeChain;
+    },
+    async setThemeChain(chain) {
+      log('set_theme_chain', { chain });
+      themeChain = chain;
+    },
     async setMuted(channel, m) {
       log('set_muted', { channel, muted: m });
       muted[channel] = m;
@@ -1281,6 +1307,8 @@ export function selectApi(): Api | null {
       sceneRequest: q.get('demande') ?? undefined,
       musicFiles: q.get('musiques') === 'aucune' ? [] : undefined,
       longNames: q.get('long') === '1',
+      faisceau: q.get('faisceau') === '1',
+      chain: ((m) => (m === 'sable' || m === 'lumiere' ? m : undefined) as MockOptions['chain'])(q.get('enchainement')),
       voiceOutput: q.get('vocal') === 'oui' ? 'Casque pour téléphone (2- JBL Quantum 600 Chat)' : undefined,
       chatShown: q.get('tchat') === '1',
       chatTextScale: q.has('taille') ? Number(q.get('taille')) : undefined,

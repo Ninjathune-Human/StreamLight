@@ -124,6 +124,9 @@ jobs:
           node tools/transitions/verifier.mjs transitions/tuiles
           node tools/transitions/verifier.mjs transitions/briques
           node tools/transitions/verifier.mjs transitions/faisceau
+          node tools/transitions/verifier.mjs transitions/rubans
+          node tools/transitions/verifier.mjs transitions/sable
+          node tools/transitions/verifier.mjs transitions/lumiere
           node tools/alertes/verifier.mjs alertes/sub
 
   windows:
@@ -219,7 +222,7 @@ jobs:
         env:
           STREAMLIGHT_VERSION: ${{ needs.decide.outputs.version }}
         run: |
-          Set-Content -Path obs-resources.conf.json -Value ('{ "version": "' + $env:STREAMLIGHT_VERSION + '", "bundle": { "resources": { "obs-runtime": "", "../themes/nocturne": "themes/nocturne", "../themes/arcade": "themes/arcade", "../themes/faisceau": "themes/faisceau", "../shaders": "shaders", "../transitions/faisceau": "transitions/faisceau", "../transitions/tuiles": "transitions/tuiles", "../transitions/briques": "transitions/briques", "../alertes/sub": "alertes/sub" } } }')
+          Set-Content -Path obs-resources.conf.json -Value ('{ "version": "' + $env:STREAMLIGHT_VERSION + '", "bundle": { "resources": { "obs-runtime": "", "../themes/nocturne": "themes/nocturne", "../themes/arcade": "themes/arcade", "../themes/faisceau": "themes/faisceau", "../shaders": "shaders", "../transitions/faisceau": "transitions/faisceau", "../transitions/rubans": "transitions/rubans", "../transitions/sable": "transitions/sable", "../transitions/lumiere": "transitions/lumiere", "../transitions/tuiles": "transitions/tuiles", "../transitions/briques": "transitions/briques", "../alertes/sub": "alertes/sub" } } }')
           cargo tauri build --config obs-resources.conf.json
         working-directory: src-tauri
       # Nom stable de l'installateur dans chaque version : celui que l'appli cherche (StreamLight-Setup.exe).
@@ -269,7 +272,7 @@ jobs:
             }
           }
           # Le thème Faisceau (dessiné par shader : manifeste et affiches, aucune vidéo) et ses fichiers d'effet.
-          foreach ($f in 'themes\faisceau\theme.json','themes\faisceau\starting.jpg','themes\faisceau\pause.jpg','themes\faisceau\ending.jpg','shaders\faisceau\faisceau.effect','shaders\faisceau\corps.hlsli','transitions\faisceau\transition.json','transitions\faisceau\poster.png') {
+          foreach ($f in 'themes\faisceau\theme.json','themes\faisceau\starting.jpg','themes\faisceau\pause.jpg','themes\faisceau\ending.jpg','shaders\faisceau\faisceau.effect','shaders\faisceau\corps.hlsli','transitions\faisceau\transition.json','transitions\faisceau\poster.png','transitions\rubans\transition.json','transitions\rubans\poster.png','transitions\sable\transition.json','transitions\sable\poster.png','transitions\lumiere\transition.json','transitions\lumiere\poster.png') {
             if (-not (Test-Path (Join-Path $exe.DirectoryName $f))) { Write-Error "Faisceau incomplet : $f absent de l'installation"; exit 1 }
           }
           # Le module obs-filters (filtre de correction des couleurs : image de la webcam) doit être installé.

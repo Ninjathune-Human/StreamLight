@@ -39,6 +39,8 @@ pub struct FakeEngine {
     music_on_air: bool,
     music_dir: Option<std::path::PathBuf>,
     transition_plays: Arc<Mutex<Vec<std::path::PathBuf>>>,
+    shader_styles: Arc<Mutex<Vec<String>>>,
+    theme_chain: Arc<Mutex<studio_core::shader::Chain>>,
     slide_log: Arc<Mutex<Vec<SlideEvent>>>,
     alert: Arc<Mutex<AlertRecord>>,
     format: Arc<Mutex<studio_core::format::OutputFormat>>,
@@ -100,7 +102,7 @@ const FAKE_STATS: EngineStats = EngineStats {
 impl FakeEngine {
     /// Moteur avec webcam disponible.
     pub fn new() -> Self {
-        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, native_rect: None, mic_choice: None, voice_choice: None, voice_volume: 1.0, muted: [false; 4], music_volume: 1.0, music_on_air: false, music_dir: None, transition_plays: Arc::new(Mutex::new(Vec::new())), slide_log: Arc::default(), alert: Arc::default(), format: Arc::default(), webcam_filter: Arc::default(), webcam_images: Arc::default(), camera: Default::default(), shared: Default::default(), countdowns: Vec::new(), countdown_start: None, texts: Arc::default(), fonts: Arc::default(), chat_layer: ChatLayer::new(), chat: Arc::default(), chat_emotes: Vec::new(), output_frames: Arc::default() }
+        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, native_rect: None, mic_choice: None, voice_choice: None, voice_volume: 1.0, muted: [false; 4], music_volume: 1.0, music_on_air: false, music_dir: None, transition_plays: Arc::new(Mutex::new(Vec::new())), shader_styles: Arc::default(), theme_chain: Arc::default(), slide_log: Arc::default(), alert: Arc::default(), format: Arc::default(), webcam_filter: Arc::default(), webcam_images: Arc::default(), camera: Default::default(), shared: Default::default(), countdowns: Vec::new(), countdown_start: None, texts: Arc::default(), fonts: Arc::default(), chat_layer: ChatLayer::new(), chat: Arc::default(), chat_emotes: Vec::new(), output_frames: Arc::default() }
     }
 
     /// Moteur dont la scène à l'antenne signale ces problèmes de sources.
@@ -191,6 +193,21 @@ impl FakeEngine {
     /// Journal des appels de glissement (positions, départs préparés, scènes mises à l'antenne), dans l'ordre.
     pub fn slide_log_handle(&self) -> Arc<Mutex<Vec<SlideEvent>>> {
         self.slide_log.clone()
+    }
+
+    /// Styles des transitions shader jouées (leur identifiant), dans l'ordre.
+    pub fn shader_styles_handle(&self) -> Arc<Mutex<Vec<String>>> {
+        self.shader_styles.clone()
+    }
+
+    /// Enchaînement du thème Faisceau reçu du coeur de l'application.
+    pub fn theme_chain_handle(&self) -> Arc<Mutex<studio_core::shader::Chain>> {
+        self.theme_chain.clone()
+    }
+
+    /// Dernier enchaînement reçu (Rubans au départ).
+    pub fn theme_chain(&self) -> studio_core::shader::Chain {
+        *self.theme_chain.lock().unwrap()
     }
 
     pub fn transition_plays_handle(&self) -> Arc<Mutex<Vec<std::path::PathBuf>>> {
@@ -426,6 +443,15 @@ impl StreamEngine for FakeEngine {
 
     fn slide_prepare(&mut self, frames: Vec<studio_core::slide::Frame>) {
         self.slide_log.lock().unwrap().push(SlideEvent::Prepare(frames));
+    }
+
+    fn play_shader_transition_style(&mut self, effect: &str, style: &str, duration_ms: u32) -> bool {
+        self.shader_styles.lock().unwrap().push(style.to_string());
+        self.play_shader_transition(effect, duration_ms)
+    }
+
+    fn set_theme_chain(&mut self, chain: studio_core::shader::Chain) {
+        *self.theme_chain.lock().unwrap() = chain;
     }
 
     fn play_shader_transition(&mut self, effect: &str, _duration_ms: u32) -> bool {

@@ -2,6 +2,7 @@
 //! délèguent à `studio-app`. Aucune logique métier ici.
 
 mod commands;
+mod commands_theme;
 mod engine;
 
 pub use commands::{handlers, install, preview_window_event, PREVIEW_LABEL};

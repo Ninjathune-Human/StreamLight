@@ -1,6 +1,9 @@
 //! Entrées du shader du thème Faisceau : fonctions pures du temps. Rien ici ne touche au moteur graphique ;
 //! le moteur lit ces valeurs à chaque image et les donne à l'effet.
 //!
+//! Les entrées ci-dessous restent calculées telles quelles ; le shader n'utilise plus que `sweep` (le ruban n'accélère ni
+//! ne se resserre plus : voir docs/superpowers/specs/2026-12-17-faisceau-compositions-design.md).
+//!
 //! Compte à rebours : dans les dix dernières secondes, le ruban accélère de x1 à x3 (vitesse linéaire en
 //! fonction du temps écoulé) et ses bandes se resserrent ; au zéro, un balayage unique de 1,2 s traverse l'écran,
 //! puis le ruban reprend sa boucle normale.
@@ -67,4 +70,75 @@ pub fn transition_progress(elapsed: Duration, duration_ms: u32) -> Option<f32> {
     }
     let total = Duration::from_millis(u64::from(duration_ms));
     (elapsed < total).then(|| (elapsed.as_secs_f64() / total.as_secs_f64()) as f32)
+}
+
+/// Enchaînement entre deux compositions d'un même écran du thème Faisceau : ce qui efface la composition qui finit.
+/// Réglage propre au thème Faisceau, valable pour ses trois scènes, enregistré à côté des scènes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Chain {
+    /// Le faisceau de quatre bandes balaie l'écran (par défaut).
+    #[default]
+    Rubans,
+    /// Un front de sable traverse l'écran avec le vent.
+    Sable,
+    /// Le soleil s'embrase et la lumière efface le dessin.
+    Lumiere,
+}
+
+impl Chain {
+    /// Les trois enchaînements, dans l'ordre du menu.
+    pub const ALL: [Chain; 3] = [Chain::Rubans, Chain::Sable, Chain::Lumiere];
+
+    /// Identifiant enregistré et échangé avec l'interface.
+    pub fn id(self) -> &'static str {
+        match self {
+            Chain::Rubans => "rubans",
+            Chain::Sable => "sable",
+            Chain::Lumiere => "lumiere",
+        }
+    }
+
+    /// Enchaînement d'un identifiant ; `None` s'il est inconnu.
+    pub fn parse(id: &str) -> Option<Chain> {
+        Chain::ALL.into_iter().find(|c| c.id() == id)
+    }
+
+    /// Valeur du réglage `chain` de la source native, puis de l'entrée `chain` du shader.
+    pub fn shader_value(self) -> i64 {
+        match self {
+            Chain::Rubans => 0,
+            Chain::Sable => 1,
+            Chain::Lumiere => 2,
+        }
+    }
+}
+
+/// Lit l'enchaînement enregistré ; fichier absent, illisible ou inconnu : `Rubans`.
+pub fn load_chain(path: &std::path::Path) -> Chain {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v.get("chain").and_then(serde_json::Value::as_str).and_then(Chain::parse))
+        .unwrap_or_default()
+}
+
+/// Enregistre l'enchaînement (fichier temporaire voisin puis renommage ; crée les dossiers).
+pub fn save_chain(path: &std::path::Path, chain: Chain) -> std::io::Result<()> {
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::json!({ "chain": chain.id() }).to_string())?;
+    std::fs::rename(&tmp, path)
+}
+
+/// Mode du volet de la source native pour une transition rendue par l'effet Faisceau : 3 pour la transition Faisceau
+/// (bandes géantes), 4 Rubans, 5 Vent de sable, 6 Éclat de soleil. Identifiant inconnu : 3.
+pub fn transition_mode(id: &str) -> i64 {
+    match id {
+        "rubans" => 4,
+        "sable" => 5,
+        "lumiere" => 6,
+        _ => 3,
+    }
 }

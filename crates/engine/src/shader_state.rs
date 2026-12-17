@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use studio_core::shader::{countdown_inputs, transition_progress, ShaderInputs};
 
-/// Période de la phase d'animation : multiple commun de celles des trois écrans (20, 24 et 16 s).
+/// Période de la phase d'animation : multiple de la boucle de 30 s de chaque écran du thème Faisceau.
 pub const LOOP_SECONDS: f64 = 240.0;
 /// Valeur « absent » des atomiques.
 const NONE: u64 = u64::MAX;
@@ -83,8 +83,8 @@ impl ShaderState {
             let started = (started != NONE).then(|| SystemTime::UNIX_EPOCH + Duration::from_millis(started));
             inputs = countdown_inputs(Duration::from_millis(countdown), started, wall);
         }
-        // `phase_offset` n'est plus utilisé : le cycle de dessin garde sa vitesse, le compte à rebours ne joue que sur
-        // `tighten` (intensité) et `sweep` (passage unique des bandes géantes).
+        // `phase_offset` et `tighten` ne sont plus dessinés : le cycle garde sa vitesse et le compte à rebours ne joue que
+        // sur `sweep` (au zéro, le faisceau Rubans traverse l'écran une fois, sans rien effacer).
         let t = now.saturating_duration_since(self.base).as_secs_f64();
         let progress = match self.transition_ns.load(Ordering::Relaxed) {
             NONE => -1.0,

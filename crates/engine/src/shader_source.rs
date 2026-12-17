@@ -36,14 +36,17 @@ pub const KEY_MODE: &str = "mode";
 pub const KEY_WIDTH: &str = "width";
 pub const KEY_HEIGHT: &str = "height";
 pub const KEY_EFFECT: &str = "effect";
+pub const KEY_CHAIN: &str = "chain";
 
 /// Fond de repli : #0d0e12, au format de `gs_effect_set_color` (0xAABBGGRR).
 const FALLBACK_COLOR: u32 = 0xFF12_0E0D;
 
 /// Réglages d'une source, lus à chaque image sans verrou long.
 struct SourceData {
-    /// 0 démarrage, 1 pause, 2 fin, 3 volet de transition.
+    /// 0 démarrage, 1 pause, 2 fin, 3 volet de transition Faisceau, 4 Rubans, 5 Vent de sable, 6 Éclat de soleil (transitions de scène).
     mode: AtomicU32,
+    /// Enchaînement entre compositions : 0 Rubans, 1 Vent de sable, 2 Éclat de soleil.
+    chain: AtomicU32,
     width: AtomicU32,
     height: AtomicU32,
     effect: Mutex<String>,
@@ -59,6 +62,7 @@ struct Gfx {
     tighten: *mut libobs::gs_eparam_t,
     sweep: *mut libobs::gs_eparam_t,
     progress: *mut libobs::gs_eparam_t,
+    chain: *mut libobs::gs_eparam_t,
 }
 
 thread_local! {
@@ -102,7 +106,8 @@ unsafe extern "C" fn cb_get_name(_type_data: *mut c_void) -> *const c_char {
 /// `settings` est un `obs_data_t` valide fourni par libobs pendant `create` ou `update`.
 unsafe fn read_settings(data: &SourceData, settings: *mut libobs::obs_data_t) {
     let get_int = |key: &CStr| libobs::obs_data_get_int(settings, key.as_ptr());
-    let mode = get_int(c"mode").clamp(0, 3) as u32;
+    let mode = get_int(c"mode").clamp(0, 6) as u32;
+    data.chain.store(get_int(c"chain").clamp(0, 2) as u32, Ordering::Relaxed);
     let width = get_int(c"width").clamp(16, 16_384) as u32;
     let height = get_int(c"height").clamp(16, 16_384) as u32;
     data.mode.store(mode, Ordering::Relaxed);
@@ -124,6 +129,7 @@ unsafe extern "C" fn cb_create(settings: *mut libobs::obs_data_t, _source: *mut 
     catch_unwind(AssertUnwindSafe(|| {
         let data = Box::new(SourceData {
             mode: AtomicU32::new(0),
+            chain: AtomicU32::new(0),
             width: AtomicU32::new(1920),
             height: AtomicU32::new(1080),
             effect: Mutex::new(String::from("faisceau")),
@@ -172,6 +178,7 @@ unsafe extern "C" fn cb_defaults(settings: *mut libobs::obs_data_t) {
     // SAFETY: `settings` fourni par libobs, valide pendant l'appel.
     let _ = catch_unwind(AssertUnwindSafe(|| unsafe {
         libobs::obs_data_set_default_int(settings, c"mode".as_ptr(), 0);
+        libobs::obs_data_set_default_int(settings, c"chain".as_ptr(), 0);
         libobs::obs_data_set_default_int(settings, c"width".as_ptr(), 1920);
         libobs::obs_data_set_default_int(settings, c"height".as_ptr(), 1080);
         libobs::obs_data_set_default_string(settings, c"effect".as_ptr(), c"faisceau".as_ptr());
@@ -213,8 +220,9 @@ unsafe fn render(data: &SourceData) {
             map.insert(effect_id.clone(), gfx);
         }
         let Some(Some(gfx)) = map.get(&effect_id) else { return false };
-        let progress = if mode == 3 { frame.progress } else { -1.0 };
-        if mode == 3 && progress < 0.0 {
+        // Modes 3 à 6 : volets de transition (transparents hors transition) ; 0 à 2 : fonds.
+        let progress = if mode >= 3 { frame.progress } else { -1.0 };
+        if mode >= 3 && progress < 0.0 {
             // Hors transition : rien n'est dessiné (le volet est transparent).
             return true;
         }
@@ -225,6 +233,7 @@ unsafe fn render(data: &SourceData) {
         gs_set(gfx.tighten, frame.tighten);
         gs_set(gfx.sweep, frame.sweep);
         gs_set(gfx.progress, progress);
+        gs_set(gfx.chain, data.chain.load(Ordering::Relaxed) as f32);
         // SAFETY: effet valide créé sur ce fil graphique ; le nom de la technique est celui de l'effet.
         while unsafe { libobs::gs_effect_loop(gfx.effect, c"Draw".as_ptr()) } {
             // SAFETY: dessin plein cadre d'un quadrilatère sans texture, comme la source de couleur d'OBS.
@@ -232,7 +241,7 @@ unsafe fn render(data: &SourceData) {
         }
         true
     });
-    if !drawn && mode != 3 {
+    if !drawn && mode < 3 {
         draw_solid(w, h);
     }
 }
@@ -320,8 +329,9 @@ fn create_effect(id: &str, text: &str) -> Option<Gfx> {
         tighten: param(c"tighten"),
         sweep: param(c"sweep"),
         progress: param(c"progress"),
+        chain: param(c"chain"),
     };
-    let all = [gfx.res_x, gfx.res_y, gfx.mode, gfx.phase, gfx.tighten, gfx.sweep, gfx.progress];
+    let all = [gfx.res_x, gfx.res_y, gfx.mode, gfx.phase, gfx.tighten, gfx.sweep, gfx.progress, gfx.chain];
     if all.iter().any(|p| p.is_null()) {
         diag::warn(&format!("shader « {id} » : un paramètre de l'effet manque ; repli sur une couleur unie"));
         // SAFETY: l'effet vient d'être créé sur ce fil graphique et n'est référencé nulle part ailleurs.

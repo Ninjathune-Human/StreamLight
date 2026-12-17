@@ -562,7 +562,10 @@ pub fn install<R: tauri::Runtime>(builder: tauri::Builder<R>, host: Arc<AppHost>
 /// tard, dans `setup`, une fois l'instance unique garantie, puis le place elle-même en état (`app.manage`).
 /// Un seul appel à `invoke_handler` : les suivants remplaceraient celui-ci.
 pub fn handlers<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
-    builder.invoke_handler(tauri::generate_handler![
+    // Les deux commandes de l'enchainement du theme Faisceau vivent dans `commands_theme` : leur gestionnaire est
+    // ajoute a celui-ci (un seul `invoke_handler`), sans changer la liste ci-dessous.
+    let theme = crate::commands_theme::handler::<R>();
+    let principal = crate::commands_theme::typer::<R, _>(tauri::generate_handler![
         list_scenes,
         apply_scene,
         save_scene,
@@ -623,5 +626,12 @@ pub fn handlers<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
         test_sub_alert,
         get_pause_mute,
         set_pause_mute,
-    ])
+    ]);
+    builder.invoke_handler(move |invoke| {
+        if crate::commands_theme::est_theme(invoke.message.command()) {
+            theme(invoke)
+        } else {
+            principal(invoke)
+        }
+    })
 }
