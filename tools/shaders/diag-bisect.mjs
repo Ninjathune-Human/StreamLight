@@ -38,8 +38,7 @@ function tableaux(texte) {
   return 'uniform float4 fz_G[32];\nuniform float4 fz_K[32];\nuniform float4 fz_T[4];\n' + texte;
 }
 const variantes = {}, ST = {};
-for (const k of ['base', '-ruban', '-grains', '-geantes', '-decor', '-brume', '-pos', '-ruban-grains', '-ruban-grains-geantes', '-ruban-grains-geantes-decor-brume-pos']) { variantes['PSDraw ' + k] = 'x'; ST['PSDraw ' + k] = k === 'base' ? [] : k.slice(1).split('-'); }
-variantes['PSDraw sans loop'] = 'x'; ST['PSDraw sans loop'] = [];
+for (const k of ['base1','base2','base3']) { variantes['PSDraw ' + k] = 'x'; ST['PSDraw ' + k] = []; }
 for (const [nom, main] of Object.entries(variantes)) {
   for (const opt of ['/O3']) {
     const f = join(dossier, 'v.hlsl');
