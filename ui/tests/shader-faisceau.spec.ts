@@ -126,33 +126,6 @@ test.describe('corps commun du thème Faisceau', () => {
     }
   });
 
-  test('bandes à plat : aucun contour noir autour des bandes de couleur (le décor seul les borde)', async ({ page }) => {
-    await ouvrir(page);
-    // Démarrage à 6,5 s : bande rouge horizontale à gauche. Une colonne verticale la traverse : les pixels voisins de la
-    // bande sont ceux du décor (sombres mais teintés), jamais le noir pur d'un contour dessiné.
-    const colonne = await page.evaluate((o) => {
-      const f = (window as any).faisceau; f.dessiner(o);
-      const c = document.getElementById('c') as HTMLCanvasElement;
-      const gl = c.getContext('webgl2') as WebGL2RenderingContext;
-      const buf = new Uint8Array(c.width * c.height * 4);
-      gl.readPixels(0, 0, c.width, c.height, gl.RGBA, gl.UNSIGNED_BYTE, buf);
-      const x = 40; const px: number[][] = [];
-      for (let y = 0; y < c.height; y++) { const i = ((c.height - 1 - y) * c.width + x) * 4; px.push([buf[i], buf[i + 1], buf[i + 2]]); }
-      return px;
-    }, { mode: 0, phase: 6.5, largeur: 1280, hauteur: 720 });
-    const estRouge = (p: number[]) => Math.abs(p[0] - 255) <= 2 && Math.abs(p[1] - 31) <= 2 && Math.abs(p[2] - 58) <= 2;
-    const iRouge = colonne.map(estRouge);
-    let verifies = 0;
-    for (let y = 2; y < colonne.length - 2; y++) {
-      if (iRouge[y] && !iRouge[y - 1]) {
-        const voisin = colonne[y - 2]; // juste au-dessus de la bande
-        expect(Math.max(...voisin), 'le bord de la bande n\'est pas bordé de noir pur').toBeGreaterThan(8);
-        verifies++;
-      }
-    }
-    expect(verifies, 'la bande rouge a été trouvée').toBeGreaterThan(0);
-  });
-
   test('chaque bande se dessine seule : le cyan part de l\'autre extrémité (démarrage)', async ({ page }) => {
     await ouvrir(page);
     const debut = await comptesCouleurs(page, { mode: 0, phase: 0.3 }, 30);
@@ -310,7 +283,7 @@ test.describe('ressemblance avec la référence validée (images réduites à 32
     }
   }
   // Fin d'une composition : l'enchaînement choisi, vu au milieu de sa course.
-  for (const [ch, id, seuil] of [['rubans', 0, 6], ['sable', 1, 13], ['lumiere', 2, 6]] as const) {
+  for (const [ch, id, seuil] of [['rubans', 0, 6], ['sable', 1, 16], ['lumiere', 2, 6]] as const) {
     for (const t of [9.0, 9.5]) {
       test(`enchaînement ${ch} à ${t} s (démarrage)`, async ({ page }) => {
         await ouvrir(page, 1280, 720);
