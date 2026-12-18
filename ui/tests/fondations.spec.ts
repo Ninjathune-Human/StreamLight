@@ -157,8 +157,9 @@ test('9. concentricite des menus : rayon de l\'option = rayon du menu moins la m
     await page.locator(`#${id}-bouton`).click();
   }
   await page.keyboard.press('Escape');
-  // Pastilles des calques : Transition, Musique, Theme (Fond de Demarrage).
+  // Section Scene (Transition, Musique) et panneau du Fond (Theme, visible une fois la ligne depliee).
   await scene(page, 'Pause').click();
+  await page.locator('#calques > li.calque-background .calque-bouton').click();
   for (const id of ['transition', 'musique', 'theme']) {
     await page.locator(`#${id}-bouton`).click();
     await expect(page.locator(`#${id}-menu`)).toBeVisible();

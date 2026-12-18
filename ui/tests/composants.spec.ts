@@ -86,9 +86,9 @@ for (const pointeur of ['souris', 'toucher'] as const) {
     await expect(app.locator('#scenes .scene-btn')).toHaveCount(6);
     await app.evaluate(() => document.fonts.ready.then(() => undefined));
     await scene(app, 'Jeu + Webcam').click();
-    // Ligne Webcam de « Jeu + Webcam » : la cinquieme (Tchat, Alerte de sub, Musique, Transition, puis Webcam).
-    await expect(app.locator('#calques > li:nth-child(5) .calque-bouton')).toHaveText('Webcam');
-    const racineApp = '#calques > li:nth-child(5) .calque-ligne > .calque-interrupteur';
+    // Ligne Webcam de « Jeu + Webcam » : la troisieme (Tchat, Alerte de sub, puis Webcam ; Musique et Transition sont dans la section Scene).
+    await expect(app.locator('#calques > li:nth-child(3) .calque-bouton')).toHaveText('Webcam');
+    const racineApp = '#calques > li:nth-child(3) .calque-ligne > .calque-interrupteur';
     const a = await mesurerInterrupteur(app, { racine: racineApp, piste: '.interrupteur-piste', bouton: '', surBouton: true }, '--blanc');
     expect(await app.locator(racineApp).getAttribute('aria-checked')).toBe('true');
     // Page de tchat (meme pointeur), options ouvertes.
@@ -166,6 +166,8 @@ test('2. Parametres : Camera, Micro et Vocal ont la meme hauteur, le meme rayon 
   await page.locator('#vocal-menu [role="option"]', { hasText: 'Casque pour téléphone' }).click();
   await page.locator('#camera-bouton').click();
   await page.locator('#camera-menu [role="option"]', { hasText: 'Caméra virtuelle Windows' }).click();
+  // Le contour d'accent du bouton qu'on vient de fermer s'efface en 150 ms : on mesure une fois les transitions finies.
+  await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => undefined))).then(() => undefined));
   const m = { camera: await lire('camera'), micro: await lire('micro'), vocal: await lire('vocal') };
   for (const [id, v] of Object.entries(m)) {
     expect(v.h, `${id} : hauteur --h-compact`).toBeCloseTo(compact, 0);
@@ -250,8 +252,9 @@ test('3. surfaces flottantes : fond, filet, ombre et rayon identiques sur chaque
     await page.locator(`#${id}-bouton`).click();
   }
   await page.keyboard.press('Escape');
-  // Pastilles des calques.
+  // Menus de la section Scene (Transition, Musique) et du panneau du Fond (Theme, visible une fois la ligne depliee).
   await scene(page, 'Pause').click();
+  await page.locator('#calques > li.calque-background .calque-bouton').click();
   for (const id of ['transition', 'musique', 'theme']) {
     await page.locator(`#${id}-bouton`).click();
     await expect(page.locator(`#${id}-menu`)).toBeVisible();

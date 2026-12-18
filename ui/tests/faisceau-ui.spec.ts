@@ -12,10 +12,10 @@ async function open(page: Page, query = ''): Promise<void> {
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
 }
 
-/** Sélectionne le fond (clic dans un coin libre du cadre) et ouvre le menu Thème. */
+/** Déplie la ligne Fond (le menu Thème est dans son panneau) et ouvre le menu Thème. */
 async function ouvrirMenuTheme(page: Page): Promise<void> {
-  const f = (await page.locator('#cadre').boundingBox())!;
-  await page.mouse.click(f.x + 6, f.y + f.height - 6);
+  const ligne = page.locator('#calques > li.calque-background .calque-bouton');
+  if ((await ligne.getAttribute('aria-expanded')) !== 'true') await ligne.click();
   await expect(page.locator('#theme-bouton')).toBeVisible();
   await page.locator('#theme-bouton').click();
   await expect(page.locator('#theme-menu')).toBeVisible();

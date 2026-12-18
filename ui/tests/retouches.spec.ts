@@ -107,7 +107,9 @@ for (const nomScene of ['Jeu + Webcam', 'Démarrage']) {
       await page.keyboard.press('Space');
       await expect(li).not.toHaveAttribute('aria-current', 'true');
     }
-    for (const attendu of ['Tchat', 'Alerte de sub', 'Musique', 'Transition']) expect(vus).toContain(attendu);
+    // Musique et Transition ont quitté la liste (section Scène) : les rangs fixes restent Tchat et Alerte de sub.
+    for (const attendu of ['Tchat', 'Alerte de sub']) expect(vus).toContain(attendu);
+    for (const absent of ['Musique', 'Transition']) expect(vus).not.toContain(absent);
   });
 }
 

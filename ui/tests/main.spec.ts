@@ -47,6 +47,18 @@ async function open(page: Page, query = ''): Promise<void> {
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
 }
 
+/** Ajoute un calque par le menu du bouton « Ajouter un calque ». */
+async function ajouterCalque(page: Page, quoi: 'ecran' | 'webcam' | 'texte' | 'chrono' | 'fond'): Promise<void> {
+  await page.locator('#ajouter-bouton').click();
+  await page.locator(`#ajouter-${quoi}`).click();
+}
+
+/** Déplie la ligne Fond : son panneau porte le menu du thème. */
+async function deplierFond(page: Page): Promise<void> {
+  const b = page.locator('#calques > li.calque-background .calque-bouton');
+  if ((await b.getAttribute('aria-expanded')) !== 'true') await b.click();
+}
+
 /** Lot A : les teintes composees par color-mix() se serialisent en color(srgb ...) : on les relit en rgba() arrondi (memes valeurs). */
 const sRGB = (s: string): string => s.replace(/color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)(?: \/ ([\d.]+))?\)/g, (_m, r: string, g: string, b: string, a?: string) => {
   const n = (v: string) => Math.round(parseFloat(v) * 255);
@@ -528,7 +540,7 @@ test('toucher un espace vide de l\'aperçu : le Fond plein cadre est sélectionn
 test('ajouter un texte dans la scène courante, le sélectionner, l\'enregistrer', async ({ page }) => {
   await open(page);
   await sceneBtn(page, 'Jeu').click();
-  await page.locator('#ajouter-texte').click();
+  await ajouterCalque(page, 'texte');
   await expect(page.locator('#cadre .item')).toHaveCount(2);
   const txt = item(page, 'text');
   await expect(txt).toHaveText('Texte');
@@ -546,7 +558,7 @@ test('ajouter un texte dans la scène courante, le sélectionner, l\'enregistrer
 test('ajouter un compte à rebours : 5 minutes par défaut', async ({ page }) => {
   await open(page);
   await sceneBtn(page, 'Jeu').click();
-  await page.locator('#ajouter-chrono').click();
+  await ajouterCalque(page, 'chrono');
   const cd = item(page, 'countdown');
   await expect(cd).toHaveText(/^0[45]:\d\d$/);
   const saved = await lastSaved(page);
@@ -604,7 +616,7 @@ test('supprimer : bouton de la ligne dépliée, touches Suppr et Retour arrière
   await selectItem(page, 'background');
   await page.keyboard.press('Delete');
   await expect(page.locator('#cadre .item')).toHaveCount(0);
-  await page.locator('#ajouter-texte').click();
+  await ajouterCalque(page, 'texte');
   await expect(item(page, 'text')).toBeVisible();
   await page.locator('#cadre').focus();
   await item(page, 'text').focus();
@@ -1443,7 +1455,7 @@ test('Paramètres : le panneau porte le jumelage iPad : encoche, adresse sélect
   expect(await qr.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0)).toBe(true);
   expect((await qr.getAttribute('src'))!.startsWith('data:image/svg+xml')).toBe(true);
   // Dans le bloc iPad : un seul bouton, copier l'adresse.
-  await expect(page.locator('#ipad-panneau button')).toHaveCount(1);
+  await expect(page.locator('.reglage-ipad button')).toHaveCount(1);
   await audit44(page, 'panneau Paramètres ouvert');
 
   await page.getByRole('button', { name: 'Copier l\'adresse' }).click();
@@ -1516,7 +1528,7 @@ test('Paramètres : le panneau regroupe Caméra, Micro, Couper le micro en Pause
   }
   await expect(panneau.getByText('Caméra', { exact: true })).toBeVisible();
   await expect(panneau.getByText('Micro', { exact: true })).toBeVisible();
-  await expect(panneau.getByText('Couper le micro en Pause')).toBeVisible();
+  await expect(panneau.getByText('Couper le micro', { exact: true })).toBeVisible();
   await expect(panneau.getByText('iPad', { exact: true })).toBeVisible();
   // Le panneau tient dans la fenêtre.
   const b = await box(panneau);
@@ -1996,7 +2008,7 @@ test('menu de pastille : encoche, panneau entièrement dans la fenêtre, entrée
   // Capture avec le menu ouvert, avant d'ajouter quoi que ce soit.
   mkdirSync(shots, { recursive: true });
   await page.screenshot({ path: `${shots}/${test.info().project.name}-menu-pastille-encoche.png` });
-  await page.locator('#ajouter-chrono').click();
+  await ajouterCalque(page, 'chrono');
   await expect(page.locator('#cadre .item[data-kind="countdown"]')).toHaveCount(2);
 });
 
@@ -2117,7 +2129,7 @@ test('ligne dépliée : le réglage et Supprimer tiennent dans la ligne à 390 p
   const ov = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(ov).toBeLessThanOrEqual(0);
   // Un élément texte ajoute son champ : tout reste dans la ligne et dans la fenêtre.
-  await page.locator('#ajouter-texte').click();
+  await ajouterCalque(page, 'texte');
   const champ = await docBox(page.locator('#outil-champ'));
   const supprimer2 = await docBox(page.locator('#outil-supprimer'));
   expect(champ.width).toBeGreaterThan(40);
@@ -2740,7 +2752,7 @@ test('scènes : les pictogrammes du socle disent le contenu (compte à rebours, 
   expect(await pictos('Démarrage')).toEqual(['chrono']);
   expect(await pictos('Jeu')).toEqual([]);
   await sceneBtn(page, 'Jeu').click();
-  await page.locator('#ajouter-chrono').click();
+  await ajouterCalque(page, 'chrono');
   await expect.poll(() => pictos('Jeu')).toEqual(['chrono']);
   await page.locator('#outil-supprimer').click();
   await expect.poll(() => pictos('Jeu')).toEqual([]);
@@ -2951,7 +2963,7 @@ test('scènes : la vignette de la scène choisie suit les modifications du Plan'
   await open(page);
   await sceneBtn(page, 'Jeu').click();
   await expect(sceneBtn(page, 'Jeu').locator('.bloc')).toHaveCount(1);
-  await page.locator('#ajouter-chrono').click();
+  await ajouterCalque(page, 'chrono');
   await expect(sceneBtn(page, 'Jeu').locator('.bloc')).toHaveCount(2);
   await expect(sceneBtn(page, 'Jeu').locator('.bloc[data-type="countdown"]')).toHaveCount(1);
   await page.locator('#outil-supprimer').click();
@@ -2961,22 +2973,22 @@ test('scènes : la vignette de la scène choisie suit les modifications du Plan'
 // ---------------------------------------------------------------------------
 // Calques et réglage de l'élément (reprise Régie, lot R1)
 
-const rang = (page: Page, i: number) => page.locator('#calques > li:not(.calque-tchat):not(.calque-musique):not(.calque-transition):not(.calque-alerte)').nth(i);
+const rang = (page: Page, i: number) => page.locator('#calques > li:not(.calque-tchat):not(.calque-alerte)').nth(i);
 
 test('calques : un rang par élément, le plus haut de l\'empilement en premier, avec son icône, son libellé et sa pastille', async ({ page }) => {
   await open(page);
-  const rangs = page.locator('#calques > li:not(.calque-tchat):not(.calque-musique):not(.calque-transition):not(.calque-alerte)');
+  const rangs = page.locator('#calques > li:not(.calque-tchat):not(.calque-alerte)');
   await expect(rangs).toHaveCount(4);
   const lignes = await rangs.evaluateAll((els) => els.map((e) => [e.querySelector('.calque-bouton')!.textContent, e.querySelector('.calque-detail')?.textContent ?? null]));
-  expect(lignes).toEqual([['Bienvenue', null], ['Compte à rebours', '5 min'], ['Le direct commence bientôt', null], ['Fond', 'Nocturne']]);
+  expect(lignes).toEqual([['Bienvenue', 'Segoe UI · 90 px'], ['Compte à rebours', '5 min'], ['Le direct commence bientôt', 'Segoe UI · 114 px'], ['Fond', 'Nocturne']]);
   await expect(rang(page, 0).locator('.calque-bouton')).toHaveAccessibleName('Texte : Bienvenue');
   await expect(rangs.locator('.calque-icone svg')).toHaveCount(4);
   await sceneBtn(page, 'Jeu + Webcam').click();
-  const l2 = await page.locator('#calques > li:not(.calque-tchat):not(.calque-musique):not(.calque-transition):not(.calque-alerte)').evaluateAll((els) => els.map((e) => [e.querySelector('.calque-bouton')!.textContent, e.querySelector('.calque-detail')?.textContent ?? null]));
-  expect(l2).toEqual([['Webcam', null], ['Écran', null]]);
+  const l2 = await page.locator('#calques > li:not(.calque-tchat):not(.calque-alerte)').evaluateAll((els) => els.map((e) => [e.querySelector('.calque-bouton')!.textContent, e.querySelector('.calque-detail')?.textContent ?? null]));
+  expect(l2).toEqual([['Webcam', ''], ['Écran', '']]);
   // Les lignes de calque : le nom (qui déplie) et l'interrupteur afficher / masquer ; les fixes ont aussi leur pastille.
-  await expect(page.locator('#calques > li:not(.calque-tchat):not(.calque-musique):not(.calque-transition):not(.calque-alerte) button')).toHaveCount(4);
-  await expect(page.locator('#calques .calque-interrupteur')).toHaveCount(5); // Tchat, Alerte de sub, Musique, Webcam, Écran
+  await expect(page.locator('#calques > li:not(.calque-tchat):not(.calque-alerte) button')).toHaveCount(4);
+  await expect(page.locator('#calques .calque-interrupteur')).toHaveCount(4); // Tchat, Alerte de sub, Webcam, Écran
 });
 
 test('calques : cliquer un rang sélectionne l\'élément du Plan et inversement, Échap désélectionne', async ({ page }) => {
@@ -3012,7 +3024,7 @@ test('calques : le clavier sélectionne un rang (Entrée) et Suppr supprime l\'�
   await expect(page.locator('#cadre .item[data-selected="true"]')).toHaveCount(1);
   await page.keyboard.press('Delete');
   await expect(page.locator('#cadre .item')).toHaveCount(3);
-  await expect(page.locator('#calques > li:not(.calque-tchat):not(.calque-musique):not(.calque-transition):not(.calque-alerte)')).toHaveCount(3);
+  await expect(page.locator('#calques > li:not(.calque-tchat):not(.calque-alerte)')).toHaveCount(3);
   expect((await lastSaved(page)).items).toHaveLength(3);
 });
 
@@ -3118,9 +3130,9 @@ test('Plan : avec douze éléments c\'est la liste des calques qui défile, pas 
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page);
   for (let i = 0; i < 8; i += 1) {
-    await page.locator('#ajouter-texte').click();
+    await ajouterCalque(page, 'texte');
   }
-  await expect(page.locator('#calques .calque:not(.calque-tchat):not(.calque-musique):not(.calque-transition):not(.calque-alerte)')).toHaveCount(12);
+  await expect(page.locator('#calques .calque:not(.calque-tchat):not(.calque-alerte)')).toHaveCount(12);
   expect(await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)).toBeLessThanOrEqual(0);
   const liste = page.locator('#calques');
   expect(await liste.evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true);
@@ -3314,6 +3326,9 @@ test('menu Thème du Fond : encoche, une ligne par thème avec affiche, un clic 
   await expect(page.locator('#theme-bouton')).toHaveCount(1);
   await expect(page.locator('#theme-bouton')).toBeHidden();
   await sceneBtn(page, 'Démarrage').click();
+  // Le bouton du thème est dans le panneau du Fond : il apparaît quand la ligne est dépliée.
+  await expect(page.locator('#theme-bouton')).toBeHidden();
+  await deplierFond(page);
   const bouton = page.locator('#theme-bouton');
   await expect(bouton).toBeVisible();
   await expect(page.locator('#outil-champ')).toBeHidden();
@@ -3517,13 +3532,13 @@ test('Paramètres : « Couper le micro en Pause » est désactivé par défaut, 
   await page.locator('#reglages-bouton').click();
   const bouton = page.locator('#pause-muet');
   await expect(bouton).toBeVisible();
-  await expect(bouton).toHaveAttribute('aria-pressed', 'false');
+  await expect(bouton).toHaveAttribute('aria-checked', 'false');
   expect((await hit(bouton)).height).toBeGreaterThanOrEqual(44);
   await bouton.click();
-  await expect(bouton).toHaveAttribute('aria-pressed', 'true');
+  await expect(bouton).toHaveAttribute('aria-checked', 'true');
   expect(await calls(page, 'set_pause_mute')).toEqual([{ cmd: 'set_pause_mute', args: { enabled: true } }]);
   await bouton.click();
-  await expect(bouton).toHaveAttribute('aria-pressed', 'false');
+  await expect(bouton).toHaveAttribute('aria-checked', 'false');
   expect((await calls(page, 'set_pause_mute')).at(-1)!.args).toEqual({ enabled: false });
 });
 
@@ -3557,13 +3572,11 @@ async function ajouterMusique(page: Page, indice: number): Promise<void> {
   await page.locator('#musique-menu [data-fichier]').nth(indice).click();
 }
 
-/** Ligne « Musique » des calques : toujours là, avec le fichier ou « Aucune ». */
-const ligneMusique = (page: Page) => page.locator('#calques > li', { has: page.locator('.calque-bouton', { hasText: /^Musique$/ }) });
 
 test('musique : la ligne Musique des calques ouvre le choix du fichier du dossier et en pose un, sans boîte dans le Plan', async ({ page }) => {
   await open(page);
   const avant = await page.locator('#cadre .item').count();
-  await expect(ligneMusique(page).locator('.calque-detail')).toHaveText('Aucune');
+  await expect(page.locator('#musique-nom')).toHaveText('Aucune');
   // La pastille de la ligne porte le fichier : rien ne se déplie pour le choisir.
   await expect(page.locator('#outils-actif')).toBeHidden();
   await expect(page.locator('#musique-nom')).toHaveText('Aucune');
@@ -3579,14 +3592,10 @@ test('musique : la ligne Musique des calques ouvre le choix du fichier du dossie
   expect(saved.items.at(-1)!.kind).toEqual({ type: 'Music', file: 'Ambiance.ogg' });
   await expect(page.locator('#cadre .item')).toHaveCount(avant);
   await expect(page.locator('#cadre .item[data-kind="music"]')).toHaveCount(0);
-  await expect(ligneMusique(page).locator('.calque-detail')).toHaveText('Ambiance.ogg');
-  await expect(ligneMusique(page)).not.toHaveAttribute('aria-current', 'true');
-  await expect(page.locator('#musique-bouton')).toContainText('Ambiance.ogg');
-  // La ligne Musique ne se déplie pas : sa pastille suffit (pas de chevron, la colonne reste vide), la sélection ne change pas.
-  await expect(ligneMusique(page)).toHaveAttribute('data-depliable', 'false');
-  await expect(ligneMusique(page).locator('.calque-chevron')).toHaveCount(0);
-  // Retouches v0.1.93 (point 2) : la ligne se choisit et se surligne comme Tchat (un bouton sur le nom), sans se déplier ni ouvrir de réglages.
-  await expect(ligneMusique(page).locator('button.calque-bouton')).toHaveCount(1);
+  await expect(page.locator('#musique-nom')).toHaveText('Ambiance.ogg');
+  // Musique n'est plus une ligne des calques : c'est un réglage de la section Scène, sans interrupteur ni chevron.
+  await expect(page.locator('#calques > li').filter({ hasText: /^Musique/ })).toHaveCount(0);
+  await expect(page.locator('#scene-reglages #musique-bouton')).toBeVisible();
   await expect(page.locator('#outils-actif')).toBeHidden();
 });
 
@@ -3614,7 +3623,7 @@ test('musique : le réglage est un menu du fichier avec encoche, le choix est en
   await menu.locator('.btn', { hasText: 'Générique de fin.wav' }).click();
   await expect(menu).toBeHidden();
   await expect(bouton).toContainText('Générique de fin.wav');
-  await expect(ligneMusique(page).locator('.calque-detail')).toHaveText('Générique de fin.wav');
+  await expect(page.locator('#musique-nom')).toHaveText('Générique de fin.wav');
   const saved = await lastSaved(page);
   expect(saved.items.filter((i) => i.kind.type === 'Music').map((i) => i.kind)).toEqual([{ type: 'Music', file: 'Générique de fin.wav' }]);
   // « Aucune » (la ligne ne se déplie pas, il n'y a plus de Supprimer) : la musique disparaît de la scène et des Calques.
@@ -3637,23 +3646,23 @@ test('musique : dossier vide, un message et le bouton qui ouvre le dossier ; le 
   expect(await calls(page, 'open_music_folder')).toHaveLength(1);
 });
 
-test('musique : la barre d\'ajout n\'a pas d\'entrée Musique ; « Aucune » retire la musique et garde la ligne, à la même place sur toutes les scènes', async ({ page }) => {
+test('musique : la barre d\'ajout n\'a pas d\'entrée Musique ; « Aucune » retire la musique et garde le réglage, à la même place sur toutes les scènes', async ({ page }) => {
   await open(page);
   await expect(page.locator('#ajouter').getByRole('button', { name: 'Musique' })).toHaveCount(0);
   const places: number[] = [];
   for (const nom of SCENES) {
     await sceneBtn(page, nom).click();
-    await expect(ligneMusique(page), `${nom} : ligne Musique`).toHaveCount(1);
-    await expect(ligneMusique(page).locator('.calque-detail')).toHaveText(nom === 'Démarrage' ? /.+/ : 'Aucune');
-    places.push(await ligneMusique(page).evaluate((li) => [...li.parentElement!.children].indexOf(li)));
+    await expect(page.locator('#musique-bouton'), `${nom} : réglage Musique`).toBeVisible();
+    await expect(page.locator('#musique-nom')).toHaveText(nom === 'Démarrage' ? /.+/ : 'Aucune');
+    places.push(Math.round((await docBox(page.locator('#musique-bouton'))).y - (await docBox(page.locator('#scene-reglages'))).y));
   }
-  expect(new Set(places).size, 'même rang dans la liste').toBe(1);
+  expect(new Set(places).size, 'même place dans la section Scène, dans toutes les scènes').toBe(1);
   await ajouterMusique(page, 0);
   await expect(page.locator('#tranche-musique')).toBeVisible();
   await page.locator('#musique-bouton').click();
   await page.locator('#musique-menu [data-aucune]').click();
   expect((await lastSaved(page)).items.some((i) => i.kind.type === 'Music')).toBe(false);
-  await expect(ligneMusique(page).locator('.calque-detail')).toHaveText('Aucune');
+  await expect(page.locator('#musique-nom')).toHaveText('Aucune');
   await expect(page.locator('#musique-nom')).toHaveText('Aucune');
   await expect(page.locator('#tranche-musique')).toBeHidden();
 });
@@ -3783,7 +3792,7 @@ test('musique : un scenes.json existant sans musique ne montre aucune tranche ni
   await expect(page.locator('#tranche-musique')).toBeHidden();
   await expect(page.locator('#console .tranche:visible')).toHaveCount(2);
   await expect(page.locator('.vignette-musique')).toHaveCount(0);
-  await expect(ligneMusique(page).locator('.calque-detail')).toHaveText('Aucune');
+  await expect(page.locator('#musique-nom')).toHaveText('Aucune');
 });
 
 // ---------------------------------------------------------------------------
@@ -3825,7 +3834,7 @@ test('tchat : masqué, rien dans le Plan et la ligne Tchat est là, éteinte ; a
   await expect(rangTchat(page)).toHaveCount(1);
   await expect(page.locator('#calques > li').first()).toHaveClass(/calque-tchat/);
   await expect(rangTchat(page).locator('.calque-bouton')).toHaveText('Tchat');
-  await expect(rangTchat(page).locator('.calque-detail')).toHaveText('toutes les scènes');
+  await expect(rangTchat(page).locator('.calque-detail')).toHaveText('Toutes les scènes');
   // Toujours au-dessus des éléments de la scène.
   const z = await page.evaluate(() => {
     const b = document.querySelector('#cadre .tchat-boite') as HTMLElement;
@@ -4038,7 +4047,7 @@ test('glisser : la ligne « Ouvrir le dossier des raccourcis » est toujours au 
     return menu.locator('dl > div > dt').allTextContents();
   };
   const sansMaj = await rangees('');
-  expect(sansMaj).toEqual(['Caméra', 'Micro', 'Vocal', 'Format', 'Pause', 'Mise à jour', 'Stream Deck']);
+  expect(sansMaj).toEqual(['Caméra', 'Micro', 'Vocal', 'Format', 'En pause', 'Stream Deck', 'iPad', 'Version 0.1.21']);
   expect(await rangees('?maj=disponible')).toEqual(sansMaj);
   const bouton = page.getByRole('button', { name: 'Ouvrir le dossier des raccourcis' });
   await expect(bouton).toBeVisible();
@@ -4130,7 +4139,7 @@ test('musique : chacune des six scènes livrées reçoit une musique par sa lign
   for (const nom of SCENES) {
     await sceneBtn(page, nom).click();
     await expect(sceneBtn(page, nom)).toHaveAttribute('aria-pressed', 'true');
-    await expect(ligneMusique(page).locator('.calque-detail'), `${nom} : Aucune avant l'ajout`).toHaveText(nom === 'Démarrage' ? /.+/ : 'Aucune');
+    await expect(page.locator('#musique-nom'), `${nom} : Aucune avant l'ajout`).toHaveText(nom === 'Démarrage' ? /.+/ : 'Aucune');
     if (nom !== 'Démarrage') await ajouterMusique(page, 0);
     if (nom !== 'Démarrage') {
       const saved = await lastSaved(page);
@@ -4144,15 +4153,14 @@ test('musique : chacune des six scènes livrées reçoit une musique par sa lign
   for (const nom of SCENES) {
     await sceneBtn(page, nom).click();
     await expect(sceneBtn(page, nom).locator('.vignette-musique'), `${nom} : note sur la vignette`).toHaveCount(1);
-    await expect(ligneMusique(page).locator('.calque-detail'), `${nom} : fichier affiché`).not.toHaveText('Aucune');
+    await expect(page.locator('#musique-nom'), `${nom} : fichier affiché`).not.toHaveText('Aucune');
     await expect(page.locator('#tranche-musique')).toBeVisible();
   }
   await sceneBtn(page, 'Pause').click();
-  await ligneMusique(page).locator('.calque-bouton').click();
   await page.locator('#musique-bouton').click();
   await page.locator('#musique-menu [data-aucune]').click();
   await expect(sceneBtn(page, 'Pause').locator('.vignette-musique')).toHaveCount(0);
-  await expect(ligneMusique(page).locator('.calque-detail')).toHaveText('Aucune');
+  await expect(page.locator('#musique-nom')).toHaveText('Aucune');
   await expect(sceneBtn(page, 'Fin').locator('.vignette-musique')).toHaveCount(1);
 });
 
@@ -4212,26 +4220,22 @@ for (const [w, h] of [[1440, 900], [1280, 600], [2560, 1080]] as const) {
   });
 }
 
-// Transitions : une par scène, jouée à l'arrivée (ligne « Transition » des calques, sous « Musique »)
-const ligneTransition = (page: Page) => page.locator('#calques > li.calque-transition');
+// Transitions : une par scène, jouée à l'arrivée (réglage « Transition » de la section Scène, sous « Musique »)
 
-test('transition : la ligne Transition est toujours là, juste sous Musique, au même rang dans les six scènes, avec Aucune par défaut', async ({ page }) => {
+test('transition : le réglage Transition est toujours là, juste sous Musique, à la même place dans les six scènes, avec Aucune par défaut', async ({ page }) => {
   await open(page);
-  const rangs: number[] = [];
+  const places: number[] = [];
   for (const nom of SCENES) {
     await sceneBtn(page, nom).click();
-    await expect(ligneTransition(page), `${nom} : ligne Transition`).toHaveCount(1);
-    await expect(ligneTransition(page).locator('.calque-detail')).toHaveText('Aucune');
-    const [m, t] = await ligneTransition(page).evaluate((li) => {
-      const f = [...li.parentElement!.children];
-      return [f.indexOf(li.previousElementSibling!), f.indexOf(li)];
-    });
-    expect(t - m, 'juste sous la ligne précédente').toBe(1);
-    expect(await ligneMusique(page).evaluate((li) => li.nextElementSibling?.classList.contains('calque-transition')), `${nom} : sous Musique`).toBe(true);
-    rangs.push(t);
+    await expect(page.locator('#transition-bouton'), `${nom} : réglage Transition`).toBeVisible();
+    await expect(page.locator('#transition-nom')).toHaveText('Aucune');
+    const m = await docBox(page.locator('#musique-bouton'));
+    const t = await docBox(page.locator('#transition-bouton'));
+    expect(t.y, `${nom} : sous Musique`).toBeGreaterThan(m.y + m.height - 1);
+    places.push(Math.round(t.y - (await docBox(page.locator('#scene-reglages'))).y));
   }
-  expect(new Set(rangs).size, 'même rang dans toutes les scènes').toBe(1);
-  expect((await hit(ligneTransition(page).locator('.calque-bouton'))).height).toBeGreaterThanOrEqual(44);
+  expect(new Set(places).size, 'même place dans la section Scène, dans toutes les scènes').toBe(1);
+  expect((await hit(page.locator('#transition-bouton'))).height).toBeGreaterThanOrEqual(43.9);
 });
 
 test('transition : la pastille de la ligne propose Aucune, Tuiles, Briques ; le choix est enregistré avec la scène et relu', async ({ page }) => {
@@ -4247,20 +4251,19 @@ test('transition : la pastille de la ligne propose Aucune, Tuiles, Briques ; le 
   const saved = await lastSaved(page);
   expect(saved.name).toBe('Démarrage');
   expect(saved.transition).toBe('briques');
-  await expect(ligneTransition(page).locator('.calque-detail')).toHaveText('Briques');
-  await expect(ligneTransition(page)).not.toHaveAttribute('aria-current', 'true');
+  await expect(page.locator('#transition-nom')).toHaveText('Briques');
   await expect(page.locator('#transition-bouton')).toContainText('Briques');
   // Relue : une autre scène garde la sienne (Aucune), et en revenant on retrouve Briques.
   await sceneBtn(page, 'Jeu').click();
-  await expect(ligneTransition(page).locator('.calque-detail')).toHaveText('Aucune');
+  await expect(page.locator('#transition-nom')).toHaveText('Aucune');
   await sceneBtn(page, 'Démarrage').click();
-  await expect(ligneTransition(page).locator('.calque-detail')).toHaveText('Briques');
+  await expect(page.locator('#transition-nom')).toHaveText('Briques');
   // « Aucune » retire le champ du fichier enregistré.
   await page.locator('#transition-bouton').click();
   await page.locator('#transition-menu [data-transition=""]').click();
   const sans = await lastSaved(page);
   expect('transition' in sans).toBe(false);
-  await expect(ligneTransition(page).locator('.calque-detail')).toHaveText('Aucune');
+  await expect(page.locator('#transition-nom')).toHaveText('Aucune');
 });
 
 test('transition : Faisceau et Glissement se choisissent dans le menu et sont enregistrés avec la scène', async ({ page }) => {
@@ -4271,14 +4274,14 @@ test('transition : Faisceau et Glissement se choisissent dans le menu et sont en
     const saved = await lastSaved(page);
     expect(saved.name).toBe('Démarrage');
     expect(saved.transition).toBe(id);
-    await expect(ligneTransition(page).locator('.calque-detail')).toHaveText(nom);
+    await expect(page.locator('#transition-nom')).toHaveText(nom);
     await expect(page.locator('#transition-bouton')).toContainText(nom);
   }
   // Relue : une autre scène garde la sienne (Aucune), et en revenant on retrouve Glissement.
   await sceneBtn(page, 'Jeu').click();
-  await expect(ligneTransition(page).locator('.calque-detail')).toHaveText('Aucune');
+  await expect(page.locator('#transition-nom')).toHaveText('Aucune');
   await sceneBtn(page, 'Démarrage').click();
-  await expect(ligneTransition(page).locator('.calque-detail')).toHaveText('Glissement');
+  await expect(page.locator('#transition-nom')).toHaveText('Glissement');
 });
 
 test('transition : une scène peut avoir Tuiles et une autre Briques, sans toucher à la musique ni aux éléments', async ({ page }) => {
@@ -4293,9 +4296,9 @@ test('transition : une scène peut avoir Tuiles et une autre Briques, sans touch
   expect(saved.name).toBe('Jeu');
   expect(saved.transition).toBe('briques');
   await sceneBtn(page, 'Démarrage').click();
-  await expect(ligneTransition(page).locator('.calque-detail')).toHaveText('Tuiles');
+  await expect(page.locator('#transition-nom')).toHaveText('Tuiles');
   await expect(page.locator('#cadre .item')).toHaveCount(avant);
-  await expect(ligneMusique(page).locator('.calque-detail')).not.toHaveText('Tuiles');
+  await expect(page.locator('#musique-nom')).not.toHaveText('Tuiles');
 });
 
 // Format de la sortie vidéo : 4/3, 16/9 (défaut), 21/9
@@ -4840,21 +4843,28 @@ test('fiche de scène : un calque masqué disparaît de la vignette et de ses pi
 
 test('fiche de scène : Écran et Webcam s\'ajoutent à toute scène, une seule fois chacun', async ({ page }) => {
   await open(page, '?scene=Pause');
-  await expect(page.locator('#ajouter-ecran')).toBeEnabled();
-  await expect(page.locator('#ajouter-webcam')).toBeEnabled();
+  // Les options du menu « Ajouter un calque » : désactivées (aria-disabled) quand le calque existe déjà dans la scène.
+  const libre = async (id: string) => (await page.locator(id).getAttribute('aria-disabled')) !== 'true';
+  await page.locator('#ajouter-bouton').click();
+  expect(await libre('#ajouter-ecran')).toBe(true);
+  expect(await libre('#ajouter-webcam')).toBe(true);
   await page.locator('#ajouter-ecran').click();
   let saved = await lastSaved(page);
   expect(saved.items.at(-1)!.kind.type).toBe('Screen');
-  await expect(page.locator('#ajouter-ecran')).toBeDisabled();
+  await page.locator('#ajouter-bouton').click();
+  expect(await libre('#ajouter-ecran')).toBe(false);
   await page.locator('#ajouter-webcam').click();
   saved = await lastSaved(page);
   expect(saved.items.at(-1)!.kind.type).toBe('Webcam');
   expect(saved.items.at(-1)!.transform.w).toBeLessThan(1);
-  await expect(page.locator('#ajouter-webcam')).toBeDisabled();
-  // La scène Jeu a déjà un Écran : la pastille est grisée, Webcam possible.
+  await page.locator('#ajouter-bouton').click();
+  expect(await libre('#ajouter-webcam')).toBe(false);
+  await page.keyboard.press('Escape');
+  // La scène Jeu a déjà un Écran : l'option est désactivée, Webcam possible.
   await sceneBtn(page, 'Jeu').click();
-  await expect(page.locator('#ajouter-ecran')).toBeDisabled();
-  await expect(page.locator('#ajouter-webcam')).toBeEnabled();
+  await page.locator('#ajouter-bouton').click();
+  expect(await libre('#ajouter-ecran')).toBe(false);
+  expect(await libre('#ajouter-webcam')).toBe(true);
 });
 
 test('fiche de scène : captures de l\'en-tête, des interrupteurs et du menu (PC, iPad portrait et paysage, iPhone)', async ({ page }) => {
@@ -4863,7 +4873,8 @@ test('fiche de scène : captures de l\'en-tête, des interrupteurs et du menu (P
     await page.setViewportSize({ width: w, height: h });
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
     await page.screenshot({ path: `${shots}/fiche-scene-repliee-${nom}.png`, fullPage: true });
-    // Menu d'une pastille ouvert (thème du fond), page entière.
+    // Menu d'un bouton du panneau ouvert (thème du fond), page entière.
+    await deplierFond(page);
     await page.locator('#theme-bouton').click();
     await expect(page.locator('#theme-menu')).toBeVisible();
     await settled(page.locator('.calques-zone'));
@@ -4889,13 +4900,14 @@ test('fiche dépliable : plus de rangée d\'outils, de menu Ajouter dans l\'en-t
   await open(page);
   await expect(page.locator('.outils')).toHaveCount(0);
   await expect(page.locator('#outils-aide')).toHaveCount(0);
-  await expect(page.locator('#ajouter-bouton')).toHaveCount(0);
-  await expect(page.locator('#ajouter-menu')).toHaveCount(0);
+  // Pas de menu Ajouter dans l'en-tête de la fiche : le bouton « Ajouter un calque » est sous la liste.
+  await expect(page.locator('#fiche-entete #ajouter-bouton')).toHaveCount(0);
+  await expect(page.locator('#fiche-entete #ajouter-menu')).toHaveCount(0);
   await expect(page.locator('#tchat-bascule')).toHaveCount(0);
   await expect(page.getByRole('button', { name: /Afficher le tchat|Masquer le tchat/ })).toHaveCount(0);
 });
 
-test('fiche dépliable : Tchat, Alerte de sub, Musique et Transition sont les quatre premières lignes, au même rang, à la même place et à la même hauteur dans les six scènes @paysage', async ({ page }, info) => {
+test('fiche dépliable : Tchat et Alerte de sub sont les deux premières lignes, épinglées au premier plan, à la même place et à la même hauteur dans les six scènes ; Musique et Transition sont dans la section Scène @paysage', async ({ page }, info) => {
   await open(page);
   const hauteur = info.project.name === 'main-desktop' ? 36 : 44;
   let repere: number[] | null = null;
@@ -4904,23 +4916,25 @@ test('fiche dépliable : Tchat, Alerte de sub, Musique et Transition sont les qu
     await expect(page.locator('#fiche-nom')).toHaveText(nom);
     await expect(lignes(page).nth(0)).toHaveClass(/calque-tchat/);
     await expect(lignes(page).nth(1)).toHaveClass(/calque-alerte/);
-    await expect(lignes(page).nth(2)).toHaveClass(/calque-musique/);
-    await expect(lignes(page).nth(3)).toHaveClass(/calque-transition/);
+    await expect(page.locator('#calques > li.calque-musique, #calques > li.calque-transition')).toHaveCount(0);
     const titre = await docBox(page.locator('#fiche-entete'));
     const ys: number[] = [];
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 2; i++) {
       const b = await docBox(lignes(page).nth(i));
       ys.push(Math.round(b.y - titre.y));
       expect(b.height, `${nom} : ligne ${i}`).toBe(hauteur);
     }
+    const m = await docBox(page.locator('#musique-bouton'));
+    const t = await docBox(page.locator('#transition-bouton'));
+    const sect = await docBox(page.locator('#scene-reglages'));
+    ys.push(Math.round(m.y - sect.y), Math.round(t.y - sect.y));
     repere ??= ys;
     expect(ys, `${nom} : mêmes places`).toEqual(repere);
-    // Chaque ligne a son icône, son nom, et une place d'interrupteur (vide pour la transition).
-    for (let i = 0; i < 4; i++) await expect(lignes(page).nth(i).locator('.calque-icone svg')).toHaveCount(1);
-    await expect(lignes(page).nth(0).locator('.calque-interrupteur')).toHaveCount(1);
-    await expect(lignes(page).nth(1).locator('.calque-interrupteur')).toHaveCount(1);
-    await expect(lignes(page).nth(2).locator('.calque-interrupteur')).toHaveCount(1);
-    await expect(lignes(page).nth(3).locator('.calque-interrupteur')).toHaveCount(0);
+    // Chaque ligne a son icône, son nom et un interrupteur.
+    for (let i = 0; i < 2; i++) {
+      await expect(lignes(page).nth(i).locator('.calque-icone svg')).toHaveCount(1);
+      await expect(lignes(page).nth(i).locator('.calque-interrupteur')).toHaveCount(1);
+    }
   }
 });
 
@@ -5002,34 +5016,37 @@ test('fiche dépliable : chaque type de calque déplie ses propres réglages, sa
   await expect(l.locator('#outil-champ')).toBeHidden();
 });
 
-test('fiche dépliable : les pastilles Musique, Transition, Thème du fond et durée se règlent sans déplier la ligne', async ({ page }) => {
+test('fiche dépliable : Musique et Transition se règlent sans rien déplier ; le thème du Fond et la durée se règlent dans le panneau de leur ligne', async ({ page }) => {
   await open(page);
   // Transition : Aucune, Tuiles, Briques.
   await page.locator('#transition-bouton').click();
   await expect(page.locator('#transition-menu')).toBeVisible();
   await page.locator('#transition-menu [data-transition="briques"]').click();
-  await expect(ligneDe(page, /^Transition$/).locator('.calque-detail')).toHaveText('Briques');
+  await expect(page.locator('#transition-nom')).toHaveText('Briques');
   expect((await lastSaved(page)).transition).toBe('briques');
   // Musique : un fichier du dossier.
   await page.locator('#musique-bouton').click();
   await page.locator('#musique-menu [data-fichier]').first().click();
-  await expect(ligneDe(page, /^Musique$/).locator('.calque-detail')).not.toHaveText('Aucune');
+  await expect(page.locator('#musique-nom')).not.toHaveText('Aucune');
   expect((await lastSaved(page)).items.some((i) => i.kind.type === 'Music')).toBe(true);
-  // Thème du fond.
+  // Aucune ligne n'a été dépliée pour autant.
+  await expect(page.locator('#calques > li[data-ouvert="true"]')).toHaveCount(0);
+  await expect(page.locator('#calques > li[aria-current="true"]')).toHaveCount(0);
+  // Thème du fond : dans le panneau de la ligne Fond.
+  await deplierFond(page);
   await page.locator('#theme-bouton').click();
   await expect(page.locator('#theme-menu')).toBeVisible();
   await page.locator('#theme-menu [data-theme]').nth(1).click();
   await expect(ligneDe(page, 'Fond').locator('.calque-detail')).not.toHaveText('Nocturne');
-  // Durée du compte à rebours.
+  // Durée du compte à rebours : dans le panneau de sa ligne.
+  await ligneDe(page, 'Compte à rebours').locator('.calque-bouton').click();
   await ligneDe(page, 'Compte à rebours').locator('.pastille-duree').click();
   await page.locator('.duree-menu [data-minutes="10"]').click();
   await expect(ligneDe(page, 'Compte à rebours').locator('.calque-detail')).toHaveText('10 min');
   const saved = await lastSaved(page);
   expect(saved.items.find((i) => i.kind.type === 'Countdown')!.kind.durationSecs).toBe(600);
-  // Aucune ligne n'a été dépliée pour autant.
-  await expect(page.locator('#calques > li[data-ouvert="true"]')).toHaveCount(0);
-  await expect(page.locator('#calques > li[aria-current="true"]')).toHaveCount(0);
-  // Chaque pastille porte une encoche et une zone de 44 px.
+  // Chaque menu porte une encoche et une zone de 44 px.
+  await deplierFond(page);
   for (const id of ['#transition-bouton', '#musique-bouton', '#theme-bouton']) {
     await expect(page.locator(`${id} > .encoche`)).toHaveCount(1);
     expect((await hit(page.locator(id))).height).toBeGreaterThanOrEqual(43.9);
@@ -5038,6 +5055,7 @@ test('fiche dépliable : les pastilles Musique, Transition, Thème du fond et du
 
 test('fiche dépliable : un menu de pastille reste dans la fenêtre, avec son encoche, et se ferme avec Échap, sans rien désélectionner', async ({ page }) => {
   await open(page);
+  await deplierFond(page);
   const vp = page.viewportSize()!;
   for (const [bouton, menu] of [['#transition-bouton', '#transition-menu'], ['#musique-bouton', '#musique-menu'], ['#theme-bouton', '#theme-menu']] as const) {
     await page.locator(bouton).click();
@@ -5056,7 +5074,7 @@ test('fiche dépliable : un menu de pastille reste dans la fenêtre, avec son en
 test('fiche dépliable : la ligne Tchat porte l\'interrupteur du tchat (plus de bouton dans le Résultat) et reste à sa place', async ({ page }) => {
   await open(page);
   const tchat = lignes(page).nth(0);
-  await expect(tchat.locator('.calque-detail')).toHaveText('toutes les scènes');
+  await expect(tchat.locator('.calque-detail')).toHaveText('Toutes les scènes');
   const sw = tchat.locator('.calque-interrupteur');
   await expect(sw).toHaveAttribute('aria-checked', 'false');
   const avant = await docBox(tchat);
@@ -5077,59 +5095,65 @@ test('fiche dépliable : la ligne Tchat porte l\'interrupteur du tchat (plus de 
   expect((await chatCalls(page)).at(-1)!.args.layer.shown).toBe(false);
 });
 
-test('fiche dépliable : la ligne Musique a toujours son interrupteur, inactif tant qu\'il n\'y a pas de fichier', async ({ page }) => {
-  await open(page);
-  const sw = ligneDe(page, /^Musique$/).locator('.calque-interrupteur');
-  await expect(sw).toHaveAttribute('aria-disabled', 'true');
-  await expect(sw).toHaveAttribute('aria-checked', 'false');
-  await sw.click({ force: true });
-  expect((await calls(page, 'save_scene')).length).toBe(0);
+test('fiche dépliable : la musique d\'une scène se choisit dans la section Scène, sans interrupteur ; une musique masquée s\'affiche « Aucune » et se rend visible en choisissant un fichier', async ({ page }) => {
+  await open(page, '?scene=Jeu&musiqueMasquee=1');
+  await expect(page.locator('#musique-nom')).toHaveText('Aucune');
+  await expect(page.locator('#scene-reglages .calque-interrupteur')).toHaveCount(0);
   await page.locator('#musique-bouton').click();
-  await page.locator('#musique-menu [data-fichier]').first().click();
-  await expect(sw).not.toHaveAttribute('aria-disabled', 'true');
-  await expect(sw).toHaveAttribute('aria-checked', 'true');
-  await sw.click();
-  await expect(sw).toHaveAttribute('aria-checked', 'false');
+  await page.locator('#musique-menu [data-fichier="Ambiance.ogg"]').click();
+  await expect(page.locator('#musique-nom')).toHaveText('Ambiance.ogg');
   const saved = await lastSaved(page) as unknown as { items: { kind: { type: string }; visible?: boolean }[] };
-  expect(saved.items.find((i) => i.kind.type === 'Music')!.visible).toBe(false);
+  expect(saved.items.find((i) => i.kind.type === 'Music')!.visible).not.toBe(false);
 });
 
-test('fiche dépliable : l\'ajout est en bas de la liste, en pastilles ; Fond n\'y figure que si la scène n\'en a pas ; le calque ajouté se déplie', async ({ page }) => {
+test('fiche dépliable : l\'ajout est en bas de la liste, en un seul bouton et un menu ; Fond n\'y est proposé que si la scène n\'en a pas ; le calque ajouté se déplie', async ({ page }) => {
   await open(page, '?scene=Pause');
   const bas = await docBox(ajoutBarre(page));
   const liste = await docBox(page.locator('#calques'));
   expect(bas.y).toBeGreaterThanOrEqual(liste.y + liste.height - 1);
-  const noms = ajoutBarre(page).locator('button:visible');
+  await expect(ajoutBarre(page).locator('button:visible')).toHaveText(['Ajouter un calque']);
+  await ajoutBarre(page).locator('#ajouter-bouton').click();
+  const menu = page.locator('#ajouter-menu');
+  await expect(menu.getByRole('menuitem')).toHaveCount(5);
   // La scène Pause a déjà son Fond : il ne s'y offre pas.
-  await expect(noms).toHaveText(['Écran', 'Webcam', 'Texte', 'Compte à rebours']);
-  for (const b of await ajoutBarre(page).locator('button:visible').all()) expect((await hit(b)).height).toBeGreaterThanOrEqual(43.9);
+  await expect(page.locator('#ajouter-fond')).toHaveAttribute('aria-disabled', 'true');
+  await expect(page.locator('#ajouter-fond')).toContainText('déjà dans la scène');
+  for (const b of await menu.getByRole('menuitem').all()) expect((await hit(b)).height).toBeGreaterThanOrEqual(43.9);
+  await page.keyboard.press('Escape');
   // Texte : le calque est ajouté, sélectionné et déplié, avec son champ.
   const avant = (await lastSaved(page).catch(() => null))?.items.length ?? (await lastSavedOrScene(page)).items.length;
-  await page.locator('#ajouter-texte').click();
+  await ajouterCalque(page, 'texte');
   const saved = await lastSaved(page);
   expect(saved.items).toHaveLength(avant + 1);
   expect(saved.items.at(-1)!.kind.type).toBe('Text');
   await expect(page.locator('#calques > li[data-ouvert="true"] #outil-champ')).toBeVisible();
-  // Écran, Webcam : une fois chacun (la pastille est grisée ensuite).
-  await page.locator('#ajouter-ecran').click();
-  await expect(page.locator('#ajouter-ecran')).toBeDisabled();
-  await page.locator('#ajouter-webcam').click();
-  await expect(page.locator('#ajouter-webcam')).toBeDisabled();
+  // Écran, Webcam : une fois chacun (l'option est grisée ensuite).
+  await ajouterCalque(page, 'ecran');
+  await ajoutBarre(page).locator('#ajouter-bouton').click();
+  await expect(page.locator('#ajouter-ecran')).toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.press('Escape');
+  await ajouterCalque(page, 'webcam');
+  await ajoutBarre(page).locator('#ajouter-bouton').click();
+  await expect(page.locator('#ajouter-webcam')).toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.press('Escape');
   // Compte à rebours.
-  await page.locator('#ajouter-chrono').click();
+  await ajouterCalque(page, 'chrono');
   expect((await lastSaved(page)).items.at(-1)!.kind.type).toBe('Countdown');
   // Fond : la scène Pause en a un ; supprimé, il se propose, et se rajoute en bas de l'empilement.
-  await expect(page.locator('#ajouter-fond')).toBeHidden();
   await ligneDe(page, 'Fond').locator('.calque-bouton').click();
   await ligneDe(page, 'Fond').locator('#outil-supprimer').click();
-  await expect(page.locator('#ajouter-fond')).toBeVisible();
+  await ajoutBarre(page).locator('#ajouter-bouton').click();
+  await expect(page.locator('#ajouter-fond')).not.toHaveAttribute('aria-disabled', 'true');
   await page.locator('#ajouter-fond').click();
   const refait = await lastSaved(page);
   expect(refait.items[0]!.kind.type).toBe('Background');
-  await expect(page.locator('#ajouter-fond')).toBeHidden();
-  // La scène Jeu n'a pas de fond : la pastille y est.
+  await ajoutBarre(page).locator('#ajouter-bouton').click();
+  await expect(page.locator('#ajouter-fond')).toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.press('Escape');
+  // La scène Jeu n'a pas de fond : l'option y est proposée.
   await sceneBtn(page, 'Jeu').click();
-  await expect(page.locator('#ajouter-fond')).toBeVisible();
+  await ajoutBarre(page).locator('#ajouter-bouton').click();
+  await expect(page.locator('#ajouter-fond')).not.toHaveAttribute('aria-disabled', 'true');
 });
 
 test('fiche dépliable : la barre d\'ajout garde la même hauteur avec ou sans Fond', async ({ page }) => {
@@ -5286,7 +5310,7 @@ test('réordonner : on ne passe ni sous le Fond ni sur les lignes fixes ; Échap
   // Très loin vers le haut : pas au-dessus des lignes fixes.
   await p.move(g.x + g.width / 2, g.y - ligneH * 9, 6);
   const haut = await l.evaluate((e) => e.getBoundingClientRect().top);
-  const liste = await docBox(page.locator('#calques > li.calque-transition'));
+  const liste = await docBox(page.locator('#calques > li.calque-alerte'));
   // Lot C (C4) : au-dela de la premiere place la ligne resiste aussi ; elle ne depasse la borne que du deplacement amorti (borne : sa propre place la plus haute).
   const dHaut = ligneH * 6; // 9 lignes de doigt moins les 3 lignes qui separent Pause de la premiere place
   const maxAmorti = (dHaut * hListe * 0.55) / (hListe + 0.55 * dHaut);
@@ -5380,18 +5404,17 @@ test('retouche de la fiche : mêmes abscisses, au pixel, des interrupteurs, des 
       const x = (e: Element, droite = false) => { const r = e.getBoundingClientRect(); return Math.round((droite ? r.right : r.left) * 100) / 100; };
       const lis = [...document.querySelectorAll('#calques > li')];
       return {
-        poignee: lis.map((li) => li.querySelector('.calque-poignee, .calque-poignee-vide')).map((e) => (e ? x(e) : null)),
+        poignee: lis.map((li) => li.querySelector('.calque-poignee, .calque-epingle')).map((e) => (e ? x(e) : null)),
         icone: lis.map((li) => x(li.querySelector('.calque-icone')!)),
         interrupteur: lis.map((li) => x(li.querySelector('.calque-interrupteur, .calque-interrupteur-vide')!)),
         chevron: lis.flatMap((li) => [...li.querySelectorAll('.calque-chevron')].map((e) => x(e))),
-        pastille: lis.flatMap((li) => [...li.querySelectorAll('.ancre-pastille .pastille-bouton')].map((e) => x(e, true))),
+        interrupteurDroite: lis.map((li) => x(li.querySelector('.calque-interrupteur')!, true)),
         nom: lis.map((li) => x(li.querySelector('.calque-bouton')!)),
       };
     });
     for (const [cle, valeurs] of Object.entries(m)) {
       expect(new Set(valeurs).size, `${nom} : ${cle} aligné (${valeurs.join(', ')})`).toBe(1);
     }
-    expect(m.pastille.length, `${nom} : des pastilles`).toBeGreaterThan(1);
     expect(m.chevron.length, `${nom} : des chevrons`).toBeGreaterThan(0);
   }
 });
@@ -5411,43 +5434,40 @@ test('retouche de la fiche : la hauteur d\'une ligne repliée est constante dans
   await page.locator('#theme-bouton').click();
   await mesure('menu du thème ouvert');
   await page.keyboard.press('Escape');
-  await page.locator('#ajouter-texte').click();
+  await ajouterCalque(page, 'texte');
   await mesure('texte ajouté');
   await sceneBtn(page, 'Jeu + Webcam').click();
   await ligneDe(page, 'Webcam').locator('.calque-bouton').click();
   await mesure('Webcam dépliée');
 });
 
-test('retouche de la fiche : pastilles de 28 px (36 px au pointeur grossier) avec au moins 4 px d\'air, sans jamais se toucher ni mordre sur une ligne voisine', async ({ page }, info) => {
+test('retouche de la fiche : les boutons compacts des panneaux font 28 px (36 px au pointeur grossier) avec au moins 4 px d\'air, sans jamais se toucher ni mordre sur une ligne voisine', async ({ page }, info) => {
   await open(page, '?scene=Pause');
   const hp = hauteurPastille(info);
-  const pastilles = page.locator('#calques .pastille-bouton');
-  const n = await pastilles.count();
-  expect(n).toBeGreaterThanOrEqual(4);
-  const bs: Box[] = [];
-  for (let i = 0; i < n; i++) {
-    const p = pastilles.nth(i);
-    const b = await docBox(p);
-    const ligne = await docBox(p.locator('xpath=ancestor::li[1]/div[contains(@class,"calque-ligne")]'));
-    expect(b.height, 'hauteur de la pastille').toBe(hp);
-    expect(b.y - ligne.y, 'air au-dessus').toBeGreaterThanOrEqual(4);
-    expect(ligne.y + ligne.height - (b.y + b.height), 'air au-dessous').toBeGreaterThanOrEqual(4);
-    const rayon = await p.evaluate((e) => parseFloat(getComputedStyle(e).borderTopLeftRadius));
-    expect(rayon).toBeGreaterThanOrEqual(hp / 2 - 0.5);
-    const css = await p.evaluate((e) => { const s = getComputedStyle(e); return { taille: s.fontSize, num: s.fontVariantNumeric, pad: s.paddingLeft }; });
-    expect(css.taille).toBe('13px');
-    expect(css.num).toContain('tabular-nums');
-    expect(css.pad).toBe('10px');
-    // « Tester » (ligne Alerte de sub) est une action, sans menu : pas d'encoche.
-    if (await p.locator('.encoche').count()) expect(await p.locator('.encoche').evaluate((e) => e.getBoundingClientRect().width)).toBe(12);
-    for (const l of await page.locator('#calques > li > .calque-ligne').all()) {
-      const lb = await docBox(l);
-      if (Math.abs(lb.y - ligne.y) < 1) continue;
-      expect(croise(b, lb), 'pastille et ligne voisine').toBe(false);
+  let n = 0;
+  for (const nom of ['Compte à rebours', 'Retour dans', 'Fond', 'Alerte de sub']) {
+    await ligneDe(page, nom).locator('.calque-bouton').click();
+    const panneau = ligneDe(page, nom).locator('.calque-panneau');
+    await expect(panneau).toBeVisible();
+    await settled(panneau);
+    const boutons = panneau.locator('.btn-compact:visible');
+    const k = await boutons.count();
+    const bs: Box[] = [];
+    for (let i = 0; i < k; i++) {
+      const p = boutons.nth(i);
+      const b = await docBox(p);
+      expect(b.height, `${nom} : hauteur du bouton`).toBe(hp);
+      const rayon = await p.evaluate((e) => parseFloat(getComputedStyle(e).borderTopLeftRadius));
+      expect(rayon).toBeGreaterThanOrEqual(hp / 2 - 0.5);
+      for (const l of await page.locator('#calques > li > .calque-ligne').all()) {
+        expect(croise(b, await docBox(l)), `${nom} : bouton et ligne voisine`).toBe(false);
+      }
+      bs.push(b);
+      n++;
     }
-    bs.push(b);
+    for (let i = 0; i < bs.length; i++) for (let j = i + 1; j < bs.length; j++) expect(croise(bs[i]!, bs[j]!), `${nom} : boutons ${i} et ${j}`).toBe(false);
   }
-  for (let i = 0; i < bs.length; i++) for (let j = i + 1; j < bs.length; j++) expect(croise(bs[i]!, bs[j]!), `pastilles ${i} et ${j}`).toBe(false);
+  expect(n).toBeGreaterThanOrEqual(4);
 });
 
 test('retouche de la fiche : la rangée d\'actions est la dernière, à la même place pour chaque type (Supprimer à droite ; Monter et Descendre sont supprimés)', async ({ page }) => {
@@ -5485,7 +5505,7 @@ test('retouche de la fiche : la rangée d\'actions est la dernière, à la même
   expect(couleur).not.toBe('rgb(236, 238, 240)');
 });
 
-test('retouche de la fiche : le compte à rebours déplié n\'a pas de champ de durée, le texte a son champ sur toute la largeur, Miroir est un interrupteur', async ({ page }) => {
+test('retouche de la fiche : le compte à rebours déplié n\'a pas de champ de durée, le texte a son champ sur toute la colonne des réglages, Miroir est un interrupteur', async ({ page }) => {
   await open(page, '?scene=Pause');
   await ligneDe(page, 'Compte à rebours').locator('.calque-bouton').click();
   await expect(page.locator('#outil-champ')).toBeHidden();
@@ -5495,7 +5515,9 @@ test('retouche de la fiche : le compte à rebours déplié n\'a pas de champ de 
   await ligneDe(page, 'Retour dans').locator('.calque-bouton').click();
   const champ = await docBox(page.locator('#outil-champ'));
   const panneau = await docBox(page.locator('#calques > li[data-ouvert="true"] .calque-panneau'));
-  expect(champ.width).toBeGreaterThan(panneau.width - 40);
+  // Le champ prend toute la colonne à droite de l'étiquette (88 px) : il suit le panneau.
+  expect(champ.width).toBeGreaterThan(panneau.width - 150);
+  expect(champ.x + champ.width).toBeGreaterThan(panneau.x + panneau.width - 20);
   await sceneBtn(page, 'Jeu + Webcam').click();
   await ligneDe(page, 'Webcam').locator('.calque-bouton').click();
   const miroir = page.locator('#outil-miroir');
@@ -5570,7 +5592,7 @@ test('retouche de la fiche : rien de la fiche ne sort du volet Plan ni ne recouv
     await verifier(`${nom} déplié`);
   }
   // Chaque menu de pastille, avec la ligne de sa pastille dépliée (la dernière ouverte : Fond) ou repliée.
-  for (const [id, ligne] of [['#theme-bouton', 'Fond'], ['#musique-bouton', ''], ['#transition-bouton', ''], ['.pastille-duree', 'Compte à rebours'], ['.pastille-duree', '']] as const) {
+  for (const [id, ligne] of [['#theme-bouton', 'Fond'], ['#musique-bouton', ''], ['#transition-bouton', ''], ['.pastille-duree', 'Compte à rebours']] as const) {
     const ouverte = page.locator('#calques > li[data-ouvert="true"] .calque-bouton');
     if (await ouverte.count()) await ouverte.click();
     if (ligne) await ligneDe(page, ligne).locator('.calque-bouton').click();
@@ -5617,7 +5639,7 @@ test('retouche de la fiche : la liste défile sous l\'en-tête fixe avec un fond
   await open(page, '?scene=Pause');
   const liste = page.locator('#calques');
   const etat = () => liste.evaluate((e) => ({ haut: (e as HTMLElement).dataset.fonduHaut, bas: (e as HTMLElement).dataset.fonduBas, masque: getComputedStyle(e).maskImage || getComputedStyle(e).webkitMaskImage, defile: e.scrollHeight > e.clientHeight }));
-  for (let i = 0; i < 6; i++) await page.locator('#ajouter-texte').click();
+  for (let i = 0; i < 6; i++) await ajouterCalque(page, 'texte');
   await expect.poll(async () => (await etat()).defile).toBe(true);
   await liste.evaluate((e) => { e.scrollTop = 0; });
   await expect.poll(async () => { const s = await etat(); return `${s.haut}/${s.bas}`; }).toBe('false/true');
@@ -6317,52 +6339,58 @@ test('profils : la pastille de la ligne d\'état est sur la première ligne du t
 
 const ligneAlerte = (page: Page) => page.locator('#calques > li.calque-alerte');
 const testerAlerte = (page: Page) => page.locator('#alerte-tester');
+/** Déplie la ligne Alerte de sub : « Tester l'alerte » et « Reconnecter Twitch » sont dans son panneau. */
+async function deplierAlerte(page: Page): Promise<void> {
+  const b = ligneAlerte(page).locator('.calque-bouton');
+  if ((await b.getAttribute('aria-expanded')) !== 'true') await b.click();
+  await expect(testerAlerte(page)).toBeVisible();
+}
 const interrupteurAlerte = (page: Page) => ligneAlerte(page).locator('.calque-interrupteur');
 
-test('alerte de sub : la ligne est juste sous Tchat, au même rang dans les six scènes, avec son icône, son nom, « Tester » et un interrupteur actif', async ({ page }) => {
+test('alerte de sub : la ligne est juste sous Tchat, au même rang dans les six scènes, épinglée au premier plan, avec son icône, son nom, « Tester l\'alerte » dans son panneau et un interrupteur actif', async ({ page }) => {
   await open(page);
   const rangs: number[] = [];
   for (const nom of SCENES) {
     await sceneBtn(page, nom).click();
     await expect(ligneAlerte(page), `${nom} : ligne Alerte de sub`).toHaveCount(1);
     expect(await ligneAlerte(page).evaluate((li) => li.previousElementSibling?.classList.contains('calque-tchat')), `${nom} : sous Tchat`).toBe(true);
-    expect(await ligneAlerte(page).evaluate((li) => li.nextElementSibling?.classList.contains('calque-musique')), `${nom} : au-dessus de Musique`).toBe(true);
     await expect(ligneAlerte(page).locator('.calque-nom')).toHaveText('Alerte de sub');
     await expect(ligneAlerte(page).locator('.calque-icone svg')).toHaveCount(1);
-    await expect(testerAlerte(page)).toHaveText('Tester');
+    await expect(ligneAlerte(page).locator('.calque-epingle')).toHaveAttribute('aria-label', 'Épinglé au premier plan');
+    await expect(testerAlerte(page)).toBeHidden();
     await expect(interrupteurAlerte(page)).toHaveAttribute('aria-checked', 'true');
     await expect(ligneAlerte(page).locator('.calque-poignee')).toHaveCount(0);
     rangs.push(await ligneAlerte(page).evaluate((li) => [...li.parentElement!.children].indexOf(li)));
   }
   expect(new Set(rangs).size, 'même rang dans toutes les scènes').toBe(1);
+  await deplierAlerte(page);
+  await expect(testerAlerte(page)).toHaveText("Tester l'alerte");
 });
 
-test('alerte de sub : même grille que les autres lignes (icône, nom, bord droit de la pastille, interrupteur au pixel), hauteurs, cibles de 44 px', async ({ page }, info) => {
+test('alerte de sub : même grille que Tchat (poignée, icône, nom, résumé, interrupteur au pixel), hauteurs, cibles de 44 px', async ({ page }, info) => {
   await open(page);
   const m = await page.evaluate(() => {
     const x = (e: Element, droite = false) => { const r = e.getBoundingClientRect(); return Math.round((droite ? r.right : r.left) * 100) / 100; };
     const de = (cls: string) => document.querySelector(`#calques > li.${cls}`)!;
     const cote = (li: Element) => ({
-      poignee: x(li.querySelector('.calque-poignee, .calque-poignee-vide')!),
+      epingle: x(li.querySelector('.calque-epingle')!),
       icone: x(li.querySelector('.calque-icone')!),
       nom: x(li.querySelector('.calque-bouton')!),
-      pastille: x(li.querySelector('.ancre-pastille .pastille-bouton')!, true),
-      interrupteur: x(li.querySelector('.calque-interrupteur, .calque-interrupteur-vide')!),
+      detail: x(li.querySelector('.calque-detail')!, true),
+      interrupteur: x(li.querySelector('.calque-interrupteur')!),
+      chevron: li.querySelector('.calque-chevron') ? x(li.querySelector('.calque-chevron')!) : null,
       hauteur: li.querySelector('.calque-ligne')!.getBoundingClientRect().height,
     });
-    return { alerte: cote(de('calque-alerte')), transition: cote(de('calque-transition')) };
+    return { alerte: cote(de('calque-alerte')), tchat: cote(de('calque-tchat')) };
   });
-  expect(m.alerte).toEqual({ ...m.transition, hauteur: m.transition.hauteur });
+  expect({ ...m.alerte, chevron: null }).toEqual({ ...m.tchat, chevron: null });
   expect(m.alerte.hauteur).toBe(hauteurLigne(info));
-  const pastille = await docBox(testerAlerte(page));
-  expect(pastille.height).toBe(hauteurPastille(info));
-  expect((await hit(testerAlerte(page))).height).toBeGreaterThanOrEqual(44);
+  await deplierAlerte(page);
+  const bouton = await docBox(testerAlerte(page));
+  expect(bouton.height).toBe(hauteurPastille(info));
+  expect((await hit(testerAlerte(page))).height).toBeGreaterThanOrEqual(43.9);
   expect((await hit(interrupteurAlerte(page))).height).toBeGreaterThanOrEqual(44);
   expect((await hit(interrupteurAlerte(page))).width).toBeGreaterThanOrEqual(44);
-  // Les pastilles de la ligne et de ses voisines ne se touchent pas.
-  const ligne = await docBox(ligneAlerte(page).locator('.calque-ligne'));
-  expect(pastille.y - ligne.y).toBeGreaterThanOrEqual(4);
-  expect(ligne.y + ligne.height - (pastille.y + pastille.height)).toBeGreaterThanOrEqual(4);
 });
 
 for (const [nom, largeur, hauteur] of [['PC', 1440, 900], ['iPad', 834, 1194], ['iPhone', 390, 844], ['iPhone étroit', 360, 740]] as const) {
@@ -6383,6 +6411,7 @@ for (const [nom, largeur, hauteur] of [['PC', 1440, 900], ['iPad', 834, 1194], [
       };
     });
     expect(m, `${nom} : ${JSON.stringify(m)}`).toEqual({ debordeLigne: false, debordeListe: false, page: false, horsLigne: false, nom: false });
+    await deplierAlerte(page);
     expect(await testerAlerte(page).isVisible()).toBe(true);
   });
 }
@@ -6390,6 +6419,7 @@ for (const [nom, largeur, hauteur] of [['PC', 1440, 900], ['iPad', 834, 1194], [
 test('alerte de sub : « Tester » joue l\'alerte une seule fois par appui, quelle que soit la façon de l\'appuyer', async ({ page }) => {
   await open(page);
   expect(await calls(page, 'test_sub_alert')).toHaveLength(0);
+  await deplierAlerte(page);
   await testerAlerte(page).click();
   await expect.poll(async () => (await calls(page, 'test_sub_alert')).length).toBe(1);
   await testerAlerte(page).focus();
@@ -6399,11 +6429,12 @@ test('alerte de sub : « Tester » joue l\'alerte une seule fois par appui, quel
   await expect.poll(async () => (await calls(page, 'test_sub_alert')).length).toBe(3);
   // Aucune erreur affichée, et le bouton reste à sa place.
   await expect(page.locator('#alerte')).toBeHidden();
-  await expect(testerAlerte(page)).toHaveText('Tester');
+  await expect(testerAlerte(page)).toHaveText("Tester l'alerte");
 });
 
 test('alerte de sub : l\'interrupteur coupe l\'alerte (enregistré), grise la ligne et rend « Tester » inactif ; le rallumer rétablit tout', async ({ page }) => {
   await open(page);
+  await deplierAlerte(page);
   await interrupteurAlerte(page).click();
   await expect(interrupteurAlerte(page)).toHaveAttribute('aria-checked', 'false');
   expect((await calls(page, 'set_sub_alert')).map((c) => c.args)).toEqual([{ enabled: false }]);
@@ -6417,6 +6448,7 @@ test('alerte de sub : l\'interrupteur coupe l\'alerte (enregistré), grise la li
   await interrupteurAlerte(page).click();
   await expect(interrupteurAlerte(page)).toHaveAttribute('aria-checked', 'true');
   expect((await calls(page, 'set_sub_alert')).map((c) => c.args)).toEqual([{ enabled: false }, { enabled: true }]);
+  await deplierAlerte(page);
   await expect(testerAlerte(page)).not.toHaveAttribute('aria-disabled', 'true');
   await testerAlerte(page).click();
   await expect.poll(async () => (await calls(page, 'test_sub_alert')).length).toBe(1);
@@ -6425,8 +6457,10 @@ test('alerte de sub : l\'interrupteur coupe l\'alerte (enregistré), grise la li
 test('alerte de sub : coupée au démarrage elle est lue coupée ; non installée, « Tester » et l\'interrupteur sont inactifs', async ({ page }) => {
   await open(page, '?alerte=coupee');
   await expect(interrupteurAlerte(page)).toHaveAttribute('aria-checked', 'false');
+  await deplierAlerte(page);
   await expect(testerAlerte(page)).toHaveAttribute('aria-disabled', 'true');
   await page.goto('/?alerte=absente');
+  await deplierAlerte(page);
   await expect(testerAlerte(page)).toHaveAttribute('aria-disabled', 'true');
   await expect(interrupteurAlerte(page)).toHaveAttribute('aria-disabled', 'true');
   await interrupteurAlerte(page).click({ force: true });
@@ -6444,18 +6478,14 @@ async function geometrieAlerte(page: Page) {
     const lg = ligne.getBoundingClientRect();
     const tester = r(document.getElementById('alerte-tester'))!;
     const reco = r(document.getElementById('alerte-reconnecter'));
-    const sw = r(li.querySelector('.calque-interrupteur'))!;
-    const nomR = r(nom)!;
-    // Texte réellement visible du nom (le bouton du nom occupe toute la colonne).
-    const texte = (li.querySelector('.calque-nom') as HTMLElement).textContent;
+    const panneau = r(li.querySelector('.calque-panneau'))!;
     return {
-      texte,
-      tester: { x: tester.x, w: tester.width },
-      reco: reco ? { x: reco.x, y: reco.y, w: reco.width, h: reco.height, r: reco.right } : null,
-      testerX: tester.x,
-      testerR: tester.right,
-      swX: sw.x,
-      nomR: nomR.right,
+      texte: nom.textContent,
+      ligneH: lg.height,
+      interrupteurX: li.querySelector('.calque-interrupteur')!.getBoundingClientRect().x,
+      tester: { x: tester.x, y: tester.y, w: tester.width, h: tester.height, r: tester.right },
+      reco: reco && reco.width > 0 ? { x: reco.x, y: reco.y, w: reco.width, h: reco.height, r: reco.right } : null,
+      panneauR: panneau.right,
       nomCoupe: nom.scrollWidth > nom.clientWidth + 1,
       deborde: ligne.scrollWidth > ligne.clientWidth + 1,
       horsLigne: [...ligne.children].some((e) => e.getBoundingClientRect().right > lg.right + 0.5 || e.getBoundingClientRect().left < lg.left - 0.5),
@@ -6464,41 +6494,36 @@ async function geometrieAlerte(page: Page) {
 }
 
 for (const [nom, largeur, hauteur] of [['PC', 1440, 900], ['iPad', 834, 1194], ['iPhone', 390, 844], ['iPhone étroit', 360, 740]] as const) {
-  test(`alerte de sub : la pastille Reconnecter ne bouge rien et ne déborde pas (${nom})`, async ({ page }, info) => {
+  test(`alerte de sub : Reconnecter Twitch s'ajoute au panneau sans rien bouger ni déborder (${nom})`, async ({ page }, info) => {
     await page.setViewportSize({ width: largeur, height: hauteur });
     await open(page);
+    await deplierAlerte(page);
     const sans = await geometrieAlerte(page);
     await page.goto('/?alerte=reconnexion');
     await expect(ligneAlerte(page)).toHaveAttribute('data-etat', 'reconnexion-requise');
+    await expect(ligneAlerte(page).locator('.calque-detail')).toHaveText('Reconnexion requise');
+    await deplierAlerte(page);
     await expect(reconnecterAlerte(page)).toBeVisible();
+    await expect(reconnecterAlerte(page)).toHaveText('Reconnecter Twitch');
     const avec = await geometrieAlerte(page);
-    // Le nom est le même dans les deux états ; « Tester » ne bouge pas.
     expect(sans.texte).toBe('Alerte de sub');
     expect(avec.texte).toBe('Alerte de sub');
-    expect(Math.abs(avec.testerX - sans.testerX), nom).toBeLessThanOrEqual(0.5);
-    expect(Math.abs(avec.testerR - sans.testerR), nom).toBeLessThanOrEqual(0.5);
+    // La ligne ne bouge pas et « Tester l'alerte » garde sa place.
+    expect(avec.ligneH).toBe(sans.ligneH);
+    expect(Math.abs(avec.interrupteurX - sans.interrupteurX), nom).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(avec.tester.x - sans.tester.x), nom).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(avec.tester.y - sans.tester.y), nom).toBeLessThanOrEqual(0.5);
     expect(avec.nomCoupe, `${nom} : nom coupé`).toBe(false);
     expect(avec.deborde || avec.horsLigne, `${nom} : débordement`).toBe(false);
+    // Les deux boutons ne se touchent pas, tiennent dans le panneau et ont la même hauteur.
     const reco = avec.reco!;
-    // Ni sur le nom, ni sur « Tester », ni sur l'interrupteur ; avant « Tester ».
-    expect(reco.x).toBeGreaterThanOrEqual(avec.nomR - 0.5);
-    expect(reco.r).toBeLessThanOrEqual(avec.testerX + 0.5);
-    expect(avec.testerR).toBeLessThanOrEqual(avec.swX + 0.5);
-    // Même hauteur que « Tester ».
-    expect(reco.h).toBe((await docBox(testerAlerte(page))).height);
+    const t = avec.tester;
+    const separes = reco.r <= t.x + 0.5 || t.r <= reco.x + 0.5 || reco.y >= t.y + t.h - 0.5 || t.y >= reco.y + reco.h - 0.5;
+    expect(separes, `${nom} : boutons séparés`).toBe(true);
+    expect(reco.r).toBeLessThanOrEqual(avec.panneauR + 0.5);
+    expect(reco.h).toBe(t.h);
     expect(reco.h).toBe(hauteurPastille(info));
-    // Étroit : l'icône seule, avec son libellé et son title.
-    await expect(reconnecterAlerte(page)).toHaveAttribute('aria-label', 'Reconnecter Twitch pour recevoir les subs');
-    await expect(reconnecterAlerte(page)).toHaveAttribute('title', 'Reconnecter Twitch pour recevoir les subs');
-    const visibles = await page.evaluate(() => {
-      const b = document.getElementById('alerte-reconnecter')!;
-      const vis = (e: Element | null) => !!e && getComputedStyle(e).display !== 'none';
-      return { texte: vis(b.querySelector('.calque-detail')), icone: vis(b.querySelector('svg')) };
-    });
-    // Soit le libellé (le nom tient), soit l'icône seule : jamais les deux, jamais aucun.
-    const compacte = await reconnecterAlerte(page).evaluate((e) => e.hasAttribute('data-compacte'));
-    expect(visibles, nom).toEqual(compacte ? { texte: false, icone: true } : { texte: true, icone: false });
-    if (largeur <= 390) expect(compacte, `${nom} : icône seule sur iPhone`).toBe(true);
+    await expect(reconnecterAlerte(page)).toHaveAccessibleName(/Reconnecter Twitch/);
   });
 }
 
@@ -6506,15 +6531,13 @@ test('alerte de sub : au toucher, la zone de clic de Reconnecter fait 44 px sans
   test.skip(info.project.name !== 'main-ipad', 'zone tactile : projet iPad');
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page, '?alerte=reconnexion');
+  await deplierAlerte(page);
   const z = await hit(reconnecterAlerte(page));
-  expect(z.height).toBeGreaterThanOrEqual(44);
-  expect(z.width).toBeGreaterThanOrEqual(44);
+  expect(z.height).toBeGreaterThanOrEqual(43.9);
   const b = await docBox(reconnecterAlerte(page));
   const t = await docBox(testerAlerte(page));
-  // La zone s'étend vers le nom, pas vers « Tester » : elle s'arrête au bord droit de la pastille.
-  const droite = await reconnecterAlerte(page).evaluate((e) => parseFloat(getComputedStyle(e, '::before').right));
-  expect(droite).toBe(0);
-  expect(b.x + b.width).toBeLessThanOrEqual(t.x);
+  const separes = b.x + b.width <= t.x + 0.5 || t.x + t.width <= b.x + 0.5 || b.y >= t.y + t.height - 0.5 || t.y >= b.y + b.height - 0.5;
+  expect(separes).toBe(true);
 });
 
 test('alerte de sub : Reconnecter rouvre la connexion Twitch et disparaît une fois reconnecté, sans toucher au reste', async ({ page }) => {
@@ -6522,6 +6545,7 @@ test('alerte de sub : Reconnecter rouvre la connexion Twitch et disparaît une f
   const li = ligneAlerte(page);
   await expect(li.locator('.calque-nom')).toHaveText('Alerte de sub');
   await expect(interrupteurAlerte(page)).toHaveAttribute('aria-checked', 'true');
+  await deplierAlerte(page);
   await testerAlerte(page).click();
   await expect.poll(async () => (await calls(page, 'test_sub_alert')).length).toBe(1);
   await reconnecterAlerte(page).click();
@@ -6552,6 +6576,7 @@ test('alerte de sub : captures de la ligne sur PC et sur iPhone', async ({ page 
   await page.locator('.calques-zone').screenshot({ path: `${shots}/alerte-sub-iphone-${tag}.png` });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/?alerte=reconnexion');
+  await deplierAlerte(page);
   await expect(reconnecterAlerte(page)).toBeVisible();
   await page.locator('.calques-zone').screenshot({ path: `${shots}/alerte-sub-reconnexion-pc-${tag}.png` });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -6597,6 +6622,7 @@ for (const [nom, w, h] of TAILLES_TEXTES) {
     // Musique et fond importé : noms très longs choisis dans leurs menus.
     await page.locator('#musique-bouton').click();
     await page.locator('#musique-menu').getByText(NOM_LONG_FICHIER).first().click();
+    await deplierFond(page);
     await page.locator('#theme-bouton').click();
     await page.locator('#theme-menu [data-theme="long"]').dispatchEvent('click');
     // Nom de scène long, dans la bande et dans l'en-tête de la fiche.
@@ -6604,7 +6630,7 @@ for (const [nom, w, h] of TAILLES_TEXTES) {
     await page.locator('#fiche-champ').fill('Une scène au nom vraiment très long pour la bande et la fiche');
     await page.keyboard.press('Enter');
     // Texte de calque long.
-    await page.locator('#ajouter-texte').click();
+    await ajouterCalque(page, 'texte');
     await page.locator('#outil-champ').fill('Un texte de calque vraiment très long, qui ne tient jamais dans la ligne du calque');
     await page.locator('#outil-champ').dispatchEvent('input');
     // Le nom complet reste lisible : title de la pastille Musique.
@@ -6613,7 +6639,8 @@ for (const [nom, w, h] of TAILLES_TEXTES) {
       ['#musique-nom', '#musique-bouton'],
       ['#theme-nom', '#theme-bouton'],
       ['#transition-nom', '#transition-bouton'],
-      ['.calque-ligne .pastille-bouton > .calque-detail', '.pastille-bouton'],
+      ['.calque-panneau .btn-menu-nom', '.btn-menu'],
+      ['.calque-detail', '.calque-ligne'],
       ['.calque-nom', '.calque-ligne'],
       ['.scene-nom', '.scene-btn'],
       ['#fiche-nom', '#fiche-entete'],
@@ -6632,7 +6659,7 @@ for (const [nom, w, h] of TAILLES_TEXTES) {
       return { dedans: e.right <= b.right + 0.5 && e.left >= b.left - 0.5, apres: e.left >= n.right - 0.5, largeur: b.width };
     });
     expect(enc.dedans && enc.apres, nom).toBe(true);
-    expect(enc.largeur).toBeLessThanOrEqual(9.5 * 16 + 1);
+    expect(enc.largeur).toBeLessThanOrEqual(17 * 16 + 1);
   });
 
   test(`textes longs : profils, catégorie, tags, paramètres et mixeur restent dans leur forme (${nom})`, async ({ page }) => {

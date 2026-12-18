@@ -104,19 +104,21 @@ test('correction 1 : le capuchon du curseur d\'Image est tourne d\'un quart de t
   expect(Math.abs((m.x0 + m.x1) / 2 - m.w / 2), 'au milieu de la course').toBeLessThanOrEqual(2);
 });
 
-test('correction 2 : la ligne de calque garde la meme marge a droite de l\'interrupteur a la souris et au toucher, sans reduire l\'interrupteur ni sa zone de 44 x 44', async ({ page }) => {
+test('correction 2 : la ligne de calque garde la meme marge a droite du chevron a la souris et au toucher, sans reduire l\'interrupteur ni sa zone de 44 x 44', async ({ page }) => {
   await open(page, '?scene=Pause');
   const fin = await ligneDe(page, 'Compte à rebours').evaluate((li) => {
     const ligne = li.querySelector<HTMLElement>('.calque-ligne')!;
     const piste = li.querySelector<HTMLElement>('.calque-interrupteur .interrupteur-piste')!;
     const bouton = li.querySelector<HTMLElement>('.calque-interrupteur')!;
+    // Le chevron est le dernier element du rang (apres l'interrupteur) : c'est lui qui porte la marge de droite.
+    const chevron = li.querySelector<HTMLElement>('.calque-chevron')!;
     const l = ligne.getBoundingClientRect();
     const p = piste.getBoundingClientRect();
     const z = bouton.getBoundingClientRect();
     const avant = getComputedStyle(bouton, '::before');
-    return { marge: l.right - p.right, piste: [p.width, p.height], zone: [Math.max(z.width, 0), Math.max(z.height, parseFloat(avant.height) || 0)], coarse: matchMedia('(pointer: coarse)').matches };
+    return { marge: l.right - chevron.getBoundingClientRect().right, piste: [p.width, p.height], zone: [Math.max(z.width, 0), Math.max(z.height, parseFloat(avant.height) || 0)], coarse: matchMedia('(pointer: coarse)').matches };
   });
-  expect(fin.marge, `marge a droite (${fin.coarse ? 'tactile' : 'souris'})`).toBeCloseTo(5, 0);
+  expect(fin.marge, `marge a droite du chevron (${fin.coarse ? 'tactile' : 'souris'})`).toBeCloseTo(11, 0);
   expect(fin.piste).toEqual(fin.coarse ? [48, 28] : [34, 20]);
   expect(fin.zone[0]).toBeGreaterThanOrEqual(44);
   expect(fin.zone[1]).toBeGreaterThanOrEqual(44);
@@ -165,11 +167,11 @@ test('appui : chaque famille pressable repond des l\'appui (echelle .97, teinte 
   const r3 = await appuyer(page, scene(page, 'Pause'));
   expect(r3.repos.echelle).toBe('none');
   expect(r3.actif.echelle, 'tuile de scene').toBe('0.97');
-  // Pastille de la ligne (menu a encoche) : echelle .97 ; puis option du menu : teinte, sans echelle.
+  // Bouton a menu du panneau deplie (la duree du compte a rebours) : echelle .97 ; puis option du menu : teinte, sans echelle.
   await ligneDe(page, 'Compte à rebours').locator('.calque-bouton').click();
-  const pastille = page.locator('.calque-ligne .pastille-bouton').first();
+  const pastille = page.locator('.calque-panneau .pastille-duree').first();
   const r4 = await appuyer(page, pastille);
-  expect(r4.actif.echelle, 'pastille').toBe('0.97');
+  expect(r4.actif.echelle, 'bouton a menu').toBe('0.97');
   await page.keyboard.press('Escape');
   // Ligne de calque : teinte de fond, pas d'echelle.
   const r5 = await appuyer(page, ligneDe(page, 'Retour dans').locator('.calque-bouton'));
@@ -220,8 +222,8 @@ test('appui : un element desactive ne repond pas (bouton desactive, aria-disable
   const b = await appuyer(page, page.locator('#muet-mic'));
   expect(b.actif.echelle, 'aria-disabled').toBe('none');
   await scene(page, 'Jeu + Webcam').click();
-  await page.evaluate(() => document.querySelector('.calque-interrupteur')!.setAttribute('aria-disabled', 'true'));
-  const c = await appuyer(page, page.locator('.calque-interrupteur').first());
+  await page.evaluate(() => document.querySelector('#calques .calque-interrupteur')!.setAttribute('aria-disabled', 'true'));
+  const c = await appuyer(page, page.locator('#calques .calque-interrupteur').first());
   expect(c.actif.bouton, 'interrupteur desactive').toBe('none');
 });
 

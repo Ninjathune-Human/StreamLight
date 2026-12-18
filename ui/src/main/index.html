@@ -16,7 +16,7 @@
   <header class="entete">
     <h1 class="titre">StreamLight</h1>
     <div class="ancre ancre-twitch">
-      <button id="twitch-etat" class="btn etat-twitch" data-variant="discret" type="button" aria-expanded="false" aria-controls="twitch-menu" hidden><span class="pastille" aria-hidden="true"></span><span id="twitch-nom" class="etat-nom">Twitch connecté</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+      <button id="twitch-etat" class="btn btn-menu etat-twitch" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="twitch-menu" hidden><span class="pastille" aria-hidden="true"></span><span id="twitch-nom" class="etat-nom">Twitch connecté</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
       <section id="twitch-menu" class="popover popover-droite pf-panneau" hidden aria-label="Profils de stream">
         <span class="pf-voile pf-voile-haut" aria-hidden="true"></span>
         <div id="pf-defile" class="pf-defile">
@@ -56,7 +56,7 @@
         </div>
         <span class="pf-voile pf-voile-bas" aria-hidden="true"></span>
       </section>
-      <button id="connexion-bouton" class="btn" data-variant="discret" type="button" aria-expanded="false" aria-controls="connexion-panneau" hidden><span>Se connecter à Twitch</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+      <button id="connexion-bouton" class="btn btn-menu" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="connexion-panneau" hidden><span>Se connecter à Twitch</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
       <section id="connexion-panneau" class="popover popover-droite" hidden aria-label="Connexion à Twitch">
         <p class="legende">Sur un autre appareil, ouvrez</p>
         <a id="connexion-lien" class="lien" href="about:blank" target="_blank" rel="noopener noreferrer"></a>
@@ -67,40 +67,58 @@
       </section>
     </div>
     <div class="ancre ancre-reglages">
-      <button id="reglages-bouton" class="btn" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="reglages-panneau"><span>Paramètres</span><span id="maj-point" class="maj-point" aria-hidden="true" hidden></span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+      <button id="reglages-bouton" class="btn btn-menu" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="reglages-panneau"><span>Paramètres</span><span id="maj-point" class="maj-point" aria-hidden="true" hidden></span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
       <section id="reglages-panneau" class="popover popover-droite" hidden aria-label="Paramètres">
         <button id="maj-ligne" class="btn maj-ligne" type="button" hidden><span id="maj-libelle"></span></button>
-        <dl class="stats-liste reglages-liste">
-          <div><dt>Caméra</dt><dd><div class="ancre ancre-reglage">
-            <button id="camera-bouton" class="btn pastille-bouton" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="camera-menu"><span id="camera-nom" class="calque-detail">automatique</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
-            <div id="camera-menu" class="popover" role="listbox" aria-label="Choix de la caméra" hidden></div>
-          </div></dd></div>
-          <div><dt>Micro</dt><dd><div class="ancre ancre-reglage">
-            <button id="micro-bouton" class="btn pastille-bouton" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="micro-menu"><span id="micro-nom" class="calque-detail">automatique</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
-            <div id="micro-menu" class="popover" role="listbox" aria-label="Choix du micro" hidden></div>
-          </div></dd></div>
-          <div><dt>Vocal</dt><dd><div class="ancre ancre-reglage">
-            <button id="vocal-bouton" class="btn pastille-bouton" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="vocal-menu"><span id="vocal-nom" class="calque-detail">Aucun</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
-            <div id="vocal-menu" class="popover" role="listbox" aria-label="Choix de la sortie du vocal" hidden></div>
-          </div></dd></div>
-          <div><dt>Format</dt><dd><div class="ancre ancre-reglage">
-            <button id="format-bouton" class="btn pastille-bouton" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="format-menu" aria-describedby="format-raison"><span id="format-nom" class="calque-detail">16:9</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
-            <div id="format-menu" class="popover" role="listbox" aria-label="Format de l'image diffusée" hidden></div>
-          </div><p id="format-raison" class="legende" hidden>Impossible pendant un direct : arrêtez-le d'abord.</p></dd></div>
-          <div><dt>Pause</dt><dd><button id="pause-muet" class="btn" data-variant="discret" type="button" aria-pressed="false"><span>Couper le micro en Pause</span></button></dd></div>
-          <div><dt>Mise à jour</dt><dd><button id="maj-chercher" class="btn" data-variant="discret" type="button"><span>Rechercher une mise à jour</span></button><p id="maj-resultat" class="legende" role="status" hidden></p></dd></div>
-          <div><dt>Stream Deck</dt><dd><button id="raccourcis-dossier" class="btn" data-variant="discret" type="button"><span>Ouvrir le dossier des raccourcis</span></button></dd></div>
-        </dl>
-        <p class="rubrique rubrique-ipad">iPad</p>
-        <div id="ipad-panneau" class="ipad-panneau">
-          <p id="ipad-etat" class="legende" role="status"></p>
-          <div id="ipad-detail" class="ipad-detail" hidden>
-            <img id="ipad-qr" class="ipad-qr" alt="Code QR du tchat : scannez-le avec l'appareil photo de l'iPad" width="224" height="224" hidden>
-            <p class="legende">Ou saisissez cette adresse dans Safari sur l'iPad</p>
-            <p id="ipad-url" class="adresse"></p>
-            <button id="ipad-copier" class="btn" data-variant="secondaire" type="button"><span>Copier l'adresse</span></button>
-          </div>
-        </div>
+        <section class="reglages-rub" aria-labelledby="rub-sources">
+          <h3 id="rub-sources" class="reglages-titre">Sources</h3>
+          <dl class="stats-liste reglages-liste">
+            <div><dt>Caméra</dt><dd><div class="ancre ancre-reglage">
+              <button id="camera-bouton" class="btn btn-menu btn-compact" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="camera-menu"><span id="camera-nom" class="btn-menu-nom">automatique</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+              <div id="camera-menu" class="popover" role="listbox" aria-label="Choix de la caméra" hidden></div>
+            </div></dd></div>
+            <div><dt>Micro</dt><dd><div class="ancre ancre-reglage">
+              <button id="micro-bouton" class="btn btn-menu btn-compact" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="micro-menu"><span id="micro-nom" class="btn-menu-nom">automatique</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+              <div id="micro-menu" class="popover" role="listbox" aria-label="Choix du micro" hidden></div>
+            </div></dd></div>
+            <div><dt>Vocal</dt><dd><div class="ancre ancre-reglage">
+              <button id="vocal-bouton" class="btn btn-menu btn-compact" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="vocal-menu"><span id="vocal-nom" class="btn-menu-nom">Aucun</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+              <div id="vocal-menu" class="popover" role="listbox" aria-label="Choix de la sortie du vocal" hidden></div>
+            </div></dd></div>
+          </dl>
+        </section>
+        <section class="reglages-rub" aria-labelledby="rub-diffusion">
+          <h3 id="rub-diffusion" class="reglages-titre">Diffusion</h3>
+          <dl class="stats-liste reglages-liste">
+            <div><dt>Format</dt><dd><div class="ancre ancre-reglage">
+              <button id="format-bouton" class="btn btn-menu btn-compact" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="format-menu" aria-describedby="format-raison"><span id="format-nom" class="btn-menu-nom">16:9</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+              <div id="format-menu" class="popover" role="listbox" aria-label="Format de l'image diffusée" hidden></div>
+            </div><p id="format-raison" class="legende" hidden>Impossible pendant un direct : arrêtez-le d'abord.</p></dd></div>
+            <div><dt id="pause-lib">En pause</dt><dd class="reglage-bascule"><button id="pause-muet" class="calque-interrupteur interrupteur-ligne" type="button" role="switch" aria-checked="false" aria-labelledby="pause-lib pause-texte"><span class="interrupteur-piste" aria-hidden="true"></span></button><span id="pause-texte" class="reglage-bascule-texte">Couper le micro</span></dd></div>
+          </dl>
+        </section>
+        <section class="reglages-rub" aria-labelledby="rub-appareils">
+          <h3 id="rub-appareils" class="reglages-titre">Appareils</h3>
+          <dl class="stats-liste reglages-liste">
+            <div><dt>Stream Deck</dt><dd><button id="raccourcis-dossier" class="btn btn-compact" data-variant="secondaire" type="button" aria-label="Ouvrir le dossier des raccourcis"><span>Ouvrir le dossier</span></button></dd></div>
+            <div class="reglage-ipad"><dt>iPad</dt><dd>
+              <p id="ipad-etat" class="legende" role="status"></p>
+              <div id="ipad-detail" class="ipad-detail" hidden>
+                <img id="ipad-qr" class="ipad-qr" alt="Code QR du tchat : scannez-le avec l'appareil photo de l'iPad" width="224" height="224" hidden>
+                <div class="ipad-adresse">
+                  <p id="ipad-url" class="adresse"></p>
+                  <button id="ipad-copier" class="btn btn-compact" data-variant="secondaire" type="button"><span>Copier l'adresse</span></button>
+                </div>
+              </div>
+            </dd></div>
+          </dl>
+        </section>
+        <section class="reglages-rub" aria-labelledby="rub-application">
+          <h3 id="rub-application" class="reglages-titre">Application</h3>
+          <dl class="stats-liste reglages-liste">
+            <div><dt id="maj-titre">Mise à jour</dt><dd><button id="maj-chercher" class="btn btn-compact" data-variant="secondaire" type="button"><span>Rechercher une mise à jour</span></button><p id="maj-resultat" class="legende" role="status" hidden></p></dd></div>
+          </dl>
+        </section>
       </section>
     </div>
     <button id="direct" class="btn btn-direct" type="button"><span id="direct-texte">Démarrer le direct</span></button>
@@ -157,77 +175,93 @@
                 </div>
               </div>
             </div>
-            <h3 id="calques-titre" class="rubrique">Calques</h3>
+            <div class="calques-entete"><h3 id="calques-titre" class="rubrique">Calques</h3><p class="rubrique-legende">Du premier plan au fond. Les calques épinglés gardent leur place.</p></div>
             <ul id="calques" class="calques" aria-labelledby="calques-titre"></ul>
-            <div id="ajouter" class="ajouter" role="group" aria-label="Ajouter un calque">
-              <button id="ajouter-ecran" class="btn" data-variant="secondaire" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.17v11.67M4.17 10h11.67"/></svg><span>Écran</span></button>
-              <button id="ajouter-webcam" class="btn" data-variant="secondaire" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.17v11.67M4.17 10h11.67"/></svg><span>Webcam</span></button>
-              <button id="ajouter-texte" class="btn" data-variant="secondaire" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.17v11.67M4.17 10h11.67"/></svg><span>Texte</span></button>
-              <button id="ajouter-chrono" class="btn" data-variant="secondaire" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.17v11.67M4.17 10h11.67"/></svg><span>Compte à rebours</span></button>
-              <button id="ajouter-fond" class="btn" data-variant="secondaire" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.17v11.67M4.17 10h11.67"/></svg><span>Fond</span></button>
+            <div id="ajouter" class="ajouter">
+              <button id="ajouter-bouton" class="btn btn-menu btn-compact" data-variant="secondaire" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="ajouter-menu"><svg class="plus" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.17v11.67M4.17 10h11.67"/></svg><span class="btn-menu-nom">Ajouter un calque</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
             </div>
+            <section id="scene-reglages" class="scene-reglages" aria-labelledby="scene-titre">
+              <div class="calques-entete"><h3 id="scene-titre" class="rubrique">Scène</h3><p class="rubrique-legende">Ce qui n'est pas un calque.</p></div>
+              <div class="scene-reglage">
+                <span class="calque-icone" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M7.5 15V4.17l9.17 -1.67v10.83"/><circle cx="5.42" cy="15" r="2.08"/><circle cx="14.58" cy="13.33" r="2.08"/></svg></span>
+                <span id="musique-lib" class="scene-reglage-lib">Musique</span>
+                <div id="musique-ancre" class="ancre"><button id="musique-bouton" class="btn btn-menu btn-compact" data-variant="secondaire" type="button" aria-labelledby="musique-lib musique-nom" aria-expanded="false" aria-controls="musique-menu"><span id="musique-nom" class="btn-menu-nom">Aucune</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button></div>
+              </div>
+              <div class="scene-reglage">
+                <span class="calque-icone" aria-hidden="true"><svg viewBox="0 0 20 20"><rect x="3.33" y="3.33" width="5.83" height="5.83" rx="1"/><rect x="10.83" y="3.33" width="5.83" height="5.83" rx="1"/><rect x="3.33" y="10.83" width="5.83" height="5.83" rx="1"/><rect x="10.83" y="10.83" width="5.83" height="5.83" rx="1"/></svg></span>
+                <span id="transition-lib" class="scene-reglage-lib">Transition d'entrée</span>
+                <div id="transition-ancre" class="ancre"><button id="transition-bouton" class="btn btn-menu btn-compact" data-variant="secondaire" type="button" aria-labelledby="transition-lib transition-nom" aria-expanded="false" aria-controls="transition-menu"><span id="transition-nom" class="btn-menu-nom">Aucune</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button></div>
+              </div>
+            </section>
           </div>
           <!-- Réserve : les réglages d'un calque et les pastilles vivent ici tant qu'aucune ligne ne les accueille ; renderCalques et syncCalques les posent dans leur ligne. -->
           <div id="reserve" class="reserve" hidden>
             <div id="outils-actif" class="outils-actif" hidden>
-              <label id="outil-label" class="outil-label visuellement-cache" for="outil-champ"></label>
-              <input id="outil-champ" class="champ" type="text" autocomplete="off" spellcheck="false" maxlength="200">
+              <div id="reglage-champ" class="reglage" hidden>
+                <label id="outil-label" class="reglage-lib" for="outil-champ">Texte</label>
+                <input id="outil-champ" class="champ" type="text" autocomplete="off" spellcheck="false" maxlength="200">
+              </div>
               <div id="reglage-miroir" class="reglage" hidden>
                 <span class="reglage-lib" id="outil-miroir-lib">Miroir</span>
-                <button id="outil-miroir" class="calque-interrupteur" type="button" role="switch" aria-checked="false" aria-labelledby="outil-miroir-lib"><span class="interrupteur-piste" aria-hidden="true"></span></button>
+                <button id="outil-miroir" class="calque-interrupteur interrupteur-ligne" type="button" role="switch" aria-checked="false" aria-labelledby="outil-miroir-lib"><span class="interrupteur-piste" aria-hidden="true"></span></button>
               </div>
               <div id="reglages-texte" class="reglages-texte" role="group" aria-label="Réglages du texte" hidden>
-                <div class="reglage">
-                  <label class="reglage-lib" for="texte-taille">Taille</label>
-                  <div class="reglage-champ"><input id="texte-taille" class="champ champ-nombre" type="number" min="8" max="400" step="1" inputmode="numeric" autocomplete="off"><span class="reglage-unite" aria-hidden="true">px</span></div>
-                </div>
-                <div class="reglage">
-                  <span class="reglage-lib" id="texte-police-lib">Police</span>
-                  <div class="ancre ancre-pastille">
-                    <button id="texte-police-bouton" class="btn pastille-bouton" data-variant="secondaire" type="button" aria-labelledby="texte-police-lib texte-police-nom" aria-expanded="false" aria-controls="texte-police-menu"><span id="texte-police-nom" class="police-nom"></span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+                <div class="reglage-paire">
+                  <div class="reglage">
+                    <span class="reglage-lib" id="texte-police-lib">Police</span>
+                    <div class="ancre">
+                      <button id="texte-police-bouton" class="btn btn-menu btn-compact" data-variant="secondaire" type="button" aria-labelledby="texte-police-lib texte-police-nom" aria-expanded="false" aria-controls="texte-police-menu"><span id="texte-police-nom" class="btn-menu-nom police-nom"></span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+                    </div>
+                  </div>
+                  <div class="reglage reglage-taille">
+                    <label class="reglage-lib" for="texte-taille">Taille</label>
+                    <div class="reglage-champ"><input id="texte-taille" class="champ champ-nombre" type="number" min="8" max="400" step="1" inputmode="numeric" autocomplete="off"><span class="reglage-unite" aria-hidden="true">px</span></div>
                   </div>
                 </div>
-                <div class="reglage">
-                  <span class="reglage-lib" id="texte-style-lib">Style</span>
-                  <div class="reglage-groupe" role="group" aria-labelledby="texte-style-lib">
-                    <button id="texte-gras" class="btn btn-style" data-variant="secondaire" type="button" aria-pressed="true" aria-label="Gras"><span class="style-gras" aria-hidden="true">G</span></button>
-                    <button id="texte-italique" class="btn btn-style" data-variant="secondaire" type="button" aria-pressed="false" aria-label="Italique"><span class="style-italique" aria-hidden="true">I</span></button>
-                    <button id="texte-souligne" class="btn btn-style" data-variant="secondaire" type="button" aria-pressed="false" aria-label="Souligné"><span class="style-souligne" aria-hidden="true">S</span></button>
+                <div class="reglage-paire">
+                  <div class="reglage">
+                    <span class="reglage-lib" id="texte-style-lib">Style</span>
+                    <div class="reglage-groupe" role="group" aria-labelledby="texte-style-lib">
+                      <button id="texte-gras" class="btn btn-style" data-variant="secondaire" type="button" aria-pressed="true" aria-label="Gras"><span class="style-gras" aria-hidden="true">G</span></button>
+                      <button id="texte-italique" class="btn btn-style" data-variant="secondaire" type="button" aria-pressed="false" aria-label="Italique"><span class="style-italique" aria-hidden="true">I</span></button>
+                      <button id="texte-souligne" class="btn btn-style" data-variant="secondaire" type="button" aria-pressed="false" aria-label="Souligné"><span class="style-souligne" aria-hidden="true">S</span></button>
+                    </div>
+                  </div>
+                  <div class="reglage">
+                    <span class="reglage-lib" id="texte-alignement-lib">Alignement</span>
+                    <div id="texte-alignement" class="reglage-groupe" role="radiogroup" aria-labelledby="texte-alignement-lib">
+                      <button class="btn btn-style" data-variant="secondaire" data-align="left" type="button" role="radio" aria-checked="false" aria-label="À gauche"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.33 5h13.34M3.33 10h8.34M3.33 15h11.67"/></svg></button>
+                      <button class="btn btn-style" data-variant="secondaire" data-align="center" type="button" role="radio" aria-checked="true" aria-label="Centré"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.33 5h13.34M6.67 10h6.66M4.17 15h11.66"/></svg></button>
+                      <button class="btn btn-style" data-variant="secondaire" data-align="right" type="button" role="radio" aria-checked="false" aria-label="À droite"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.33 5h13.34M8.33 10h8.34M5 15h11.67"/></svg></button>
+                    </div>
                   </div>
                 </div>
                 <div class="reglage">
                   <label class="reglage-lib" for="texte-couleur-hex">Couleur</label>
-                  <div class="reglage-groupe">
+                  <div class="champ-couleur">
                     <input id="texte-couleur" class="texte-couleur" type="color" aria-label="Choisir la couleur du texte" value="#f2efe9">
                     <input id="texte-couleur-hex" class="champ champ-hex" type="text" maxlength="7" autocomplete="off" spellcheck="false" placeholder="#rrggbb" aria-describedby="texte-couleur-aide">
                     <span id="texte-couleur-aide" class="visuellement-cache">Six chiffres hexadécimaux ; vide : couleur du thème</span>
                   </div>
                 </div>
-                <div class="reglage">
-                  <span class="reglage-lib" id="texte-alignement-lib">Alignement</span>
-                  <div id="texte-alignement" class="reglage-groupe" role="radiogroup" aria-labelledby="texte-alignement-lib">
-                    <button class="btn btn-style" data-variant="secondaire" data-align="left" type="button" role="radio" aria-checked="false" aria-label="À gauche"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.33 5h13.34M3.33 10h8.34M3.33 15h11.67"/></svg></button>
-                    <button class="btn btn-style" data-variant="secondaire" data-align="center" type="button" role="radio" aria-checked="true" aria-label="Centré"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.33 5h13.34M6.67 10h6.66M4.17 15h11.66"/></svg></button>
-                    <button class="btn btn-style" data-variant="secondaire" data-align="right" type="button" role="radio" aria-checked="false" aria-label="À droite"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.33 5h13.34M8.33 10h8.34M5 15h11.67"/></svg></button>
-                  </div>
-                </div>
               </div>
               <div class="actions-ligne">
-                <button id="outil-supprimer" class="btn btn-supprimer" data-variant="discret" type="button"><span>Supprimer</span></button>
+                <button id="outil-supprimer" class="btn btn-compact btn-supprimer" data-variant="discret" type="button"><span>Supprimer le calque</span></button>
               </div>
             </div>
-            <div id="theme-ancre" class="ancre ancre-pastille">
-              <button id="theme-bouton" class="btn pastille-bouton" data-variant="secondaire" type="button" aria-label="Thème du fond" aria-expanded="false" aria-controls="theme-menu"><span id="theme-nom" class="calque-detail">Nocturne</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
-            </div>
-            <div id="musique-ancre" class="ancre ancre-pastille">
-              <button id="musique-bouton" class="btn pastille-bouton" data-variant="secondaire" type="button" aria-label="Fichier de la musique" aria-expanded="false" aria-controls="musique-menu"><span id="musique-nom" class="calque-detail">Aucune</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
-            </div>
-            <div id="transition-ancre" class="ancre ancre-pastille">
-              <button id="transition-bouton" class="btn pastille-bouton" data-variant="secondaire" type="button" aria-label="Transition de la scène" aria-expanded="false" aria-controls="transition-menu"><span id="transition-nom" class="calque-detail">Aucune</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+            <div id="theme-ancre" class="ancre">
+              <button id="theme-bouton" class="btn btn-menu btn-compact" data-variant="secondaire" type="button" aria-label="Thème du fond" aria-expanded="false" aria-controls="theme-menu"><span id="theme-nom" class="btn-menu-nom">Nocturne</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
             </div>
           </div>
-          <!-- Menus des pastilles : hors de la liste (qui défile), placés sous ou sur leur bouton à l'ouverture. -->
+          <!-- Menus déroulants des calques et de la scène : hors de la liste (qui défile), placés sous ou sur leur bouton à l'ouverture. -->
           <div id="couche-menus" class="couche-menus">
+            <div id="ajouter-menu" class="popover" role="menu" aria-label="Ajouter un calque" hidden>
+              <button id="ajouter-ecran" class="btn" data-variant="discret" type="button" role="menuitem"><span>Écran</span></button>
+              <button id="ajouter-webcam" class="btn" data-variant="discret" type="button" role="menuitem"><span>Webcam</span></button>
+              <button id="ajouter-texte" class="btn" data-variant="discret" type="button" role="menuitem"><span>Texte</span></button>
+              <button id="ajouter-chrono" class="btn" data-variant="discret" type="button" role="menuitem"><span>Compte à rebours</span></button>
+              <button id="ajouter-fond" class="btn" data-variant="discret" type="button" role="menuitem"><span>Fond</span></button>
+            </div>
             <div id="theme-menu" class="popover" role="listbox" aria-label="Choix du thème" hidden></div>
             <div id="musique-menu" class="popover" role="listbox" aria-label="Choix du fichier de musique" hidden></div>
             <div id="transition-menu" class="popover" role="listbox" aria-label="Choix de la transition" hidden></div>

@@ -78,8 +78,13 @@ function main(): void {
   /** Alerte de sub : interrupteur (actif par défaut) et présence de l'alerte livrée. */
   let subAlert: SubAlert = { enabled: true, available: true, reconnectRequired: false };
   let chatSelected = false;
-  /** Ligne fixe choisie (Alerte de sub, Musique, Transition) : surlignée comme Tchat, sans élément sur le Plan. */
+  /** Ligne fixe choisie (Alerte de sub) : surlignée comme Tchat, sans élément sur le Plan. */
   let ligneChoisie: string | null = null;
+  const ENCHAINEMENTS: { id: ThemeChain; name: string }[] = [
+    { id: 'rubans', name: 'Rubans' },
+    { id: 'sable', name: 'Vent de sable' },
+    { id: 'lumiere', name: 'Éclat de soleil' },
+  ];
   const TRANSITIONS: { id: string | null; name: string }[] = [
     { id: null, name: 'Aucune' },
     { id: 'tuiles', name: 'Tuiles' },
@@ -652,6 +657,7 @@ function main(): void {
     e.dataset.hauteur = String(Math.min(res.height / (FORMAT_SIZES[status.outputFormat] ?? FORMAT_SIZES['16:9']!).h, Math.max(0.01, 1 - it.transform.y)));
     setGeometry(e, drag?.el === e ? drag.raw : it.transform);
     if (index === state.selected) syncReglagesTexte(it);
+    majResume(index);
   }
 
   /** Redessine tous les textes de la Plan (format de l'image, thème du fond). */
@@ -775,23 +781,34 @@ function main(): void {
     libelle: string;
     /** Le rang se déplie (le calque a des réglages) ; sinon il ne fait que se surligner. */
     depliable: boolean;
-    /** Le nom est un bouton qui choisit le rang ; sinon c'est une simple étiquette (la pastille porte l'action). */
-    bouton: boolean;
     onChoisir?: () => void;
     /** Appui sur le nom du rang (souris, stylet ou doigt) : le rang peut se tirer hors du volet (touche du Stream Deck). */
     onAppui?: (ev: PointerEvent) => void;
     index?: number;
+    /** Résumé en lecture seule des réglages du calque (jamais une commande). */
     detail?: string;
-    pastille?: HTMLElement;
-    /** `null` : une place vide, pour que les rangs sans interrupteur gardent la même largeur. */
-    interrupteur: HTMLElement | null;
+    /** Résumé précédé d'un point d'alerte (reconnexion requise). */
+    detailAlerte?: boolean;
+    interrupteur: HTMLElement;
     masque?: boolean;
     /** État affiché du rang (`data-etat`), par exemple « reconnexion-requise ». */
     etat?: string;
-    /** Le rang se réordonne : une poignée le saisit ; sinon une place vide garde l'alignement. */
+    /** Le rang se réordonne : une poignée le saisit. */
     poignee?: boolean;
+    /** Le rang garde sa place : une épingle remplace la poignée (premier plan ou fond). */
+    epingle?: 'avant' | 'fond';
   }
 
+  /** Épingle d'un calque qui garde sa place : un pictogramme, jamais une commande. */
+  const EPINGLE = (): SVGSVGElement => {
+    const svg = pictogramme([
+      ['path', { d: 'M7.5 3.33h5l-.83 4.17 2.5 2.5v1.25H5.83V10l2.5 -2.5z' }],
+      ['path', { d: 'M10 11.25v5.42' }],
+    ]);
+    return svg;
+  };
+
+  /** Rang d'un calque, sur la grille commune : poignée ou épingle, icône, nom, résumé, bascule, chevron. */
   function ligne(spec: LigneSpec): HTMLLIElement {
     const li = el('li', `calque ${spec.classe}`);
     li.dataset.cle = spec.cle;
@@ -803,46 +820,51 @@ function main(): void {
     const rang = el('div', 'calque-ligne');
     const icone = el('span', 'calque-icone');
     icone.append(pictogramme(spec.icone));
-    let nom: HTMLElement;
-    if (spec.bouton) {
-      const b = el('button', 'calque-bouton');
-      b.type = 'button';
-      b.setAttribute('aria-label', spec.libelle);
-      if (spec.depliable) b.setAttribute('aria-expanded', 'false');
-      b.append(el('span', 'calque-nom', spec.nom));
-      b.addEventListener('click', () => spec.onChoisir?.());
-      if (spec.onAppui) b.addEventListener('pointerdown', (ev) => spec.onAppui!(ev));
-      nom = b;
-    } else {
-      nom = el('span', 'calque-bouton calque-etiquette');
-      nom.append(el('span', 'calque-nom', spec.nom));
-    }
-    const poignee = spec.poignee ? el('span', 'calque-poignee') : el('span', 'calque-poignee-vide');
+    const nom = el('button', 'calque-bouton');
+    nom.type = 'button';
+    nom.setAttribute('aria-label', spec.libelle);
+    if (spec.depliable) nom.setAttribute('aria-expanded', 'false');
+    nom.append(el('span', 'calque-nom', spec.nom));
+    nom.addEventListener('click', () => spec.onChoisir?.());
+    if (spec.onAppui) nom.addEventListener('pointerdown', (ev) => spec.onAppui!(ev));
+    // Colonne 1 : la poignée d'un calque qui se réordonne, l'épingle de celui qui garde sa place.
+    let tete: HTMLElement;
     if (spec.poignee) {
-      poignee.setAttribute('role', 'button');
-      poignee.tabIndex = 0;
-      poignee.setAttribute('aria-label', `Déplacer « ${spec.nom} » (flèches haut et bas)`);
-      poignee.append(GRIP());
-      poignee.addEventListener('pointerdown', (ev) => debutReordre(ev, li));
+      tete = el('span', 'calque-poignee');
+      tete.setAttribute('role', 'button');
+      tete.tabIndex = 0;
+      tete.setAttribute('aria-label', `Déplacer « ${spec.nom} » (flèches haut et bas)`);
+      tete.append(GRIP());
+      tete.addEventListener('pointerdown', (ev) => debutReordre(ev, li));
       // Au clavier, les flèches haut et bas déplacent le calque : le même geste que le glisser.
-      poignee.addEventListener('keydown', (ev) => {
+      tete.addEventListener('keydown', (ev) => {
         if ((ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown') || ev.altKey || ev.ctrlKey || ev.metaKey || reordre) return;
         ev.preventDefault();
         deplacerAuClavier(Number(li.dataset.index), ev.key === 'ArrowUp');
       });
+    } else {
+      tete = el('span', 'calque-epingle');
+      tete.setAttribute('role', 'img');
+      tete.setAttribute('aria-label', spec.epingle === 'fond' ? 'Épinglé au fond' : 'Épinglé au premier plan');
+      tete.append(EPINGLE());
     }
-    rang.append(poignee, icone, nom);
-    if (spec.detail !== undefined) rang.append(el('span', 'calque-detail', spec.detail));
-    if (spec.pastille) rang.append(spec.pastille);
+    rang.append(tete, icone, nom);
+    if (spec.detail !== undefined) {
+      const d = el('span', 'calque-detail');
+      if (spec.detailAlerte) d.append(el('span', 'calque-point'));
+      d.append(document.createTextNode(spec.detail));
+      d.title = spec.detail;
+      rang.append(d);
+    }
+    rang.append(spec.interrupteur);
     if (spec.depliable) {
-      // Le chevron a sa colonne : il suit le bouton du nom et réagit au même appui.
+      // Le chevron ferme la ligne : il réagit au même appui que le nom.
       const chevron = el('span', 'calque-chevron');
       chevron.setAttribute('aria-hidden', 'true');
       chevron.append(CHEVRON());
       chevron.addEventListener('click', () => spec.onChoisir?.());
       rang.append(chevron);
     }
-    rang.append(spec.interrupteur ?? el('span', 'calque-interrupteur-vide'));
     li.append(rang);
     if (spec.depliable) {
       const panneau = el('div', 'calque-panneau');
@@ -850,6 +872,15 @@ function main(): void {
       li.append(panneau);
     }
     return li;
+  }
+
+  /** Une ligne de réglage d'un panneau : libellé à gauche, réglage à droite. */
+  function reglageLigne(libelle: string, controle: HTMLElement, id?: string): HTMLElement {
+    const r = el('div', 'reglage');
+    const lib = el('span', 'reglage-lib', libelle);
+    if (id) lib.id = id;
+    r.append(lib, controle);
+    return r;
   }
 
   /** Texte du rang d'un calque. */
@@ -861,15 +892,15 @@ function main(): void {
   const DUREES_MINUTES = [1, 2, 3, 5, 10, 15, 20, 30];
   const dureeMenus: Menu[] = [];
 
-  function pastilleDuree(i: number, it: SceneItem & { kind: { type: 'Countdown'; durationSecs: number } }): HTMLElement {
+  function reglageDuree(i: number, it: SceneItem & { kind: { type: 'Countdown'; durationSecs: number } }): HTMLElement {
     const minutes = minutesFromSeconds(it.kind.durationSecs);
-    const ancre = el('div', 'ancre ancre-pastille');
-    const b = el('button', 'btn pastille-bouton pastille-duree');
+    const ancre = el('div', 'ancre');
+    const b = el('button', 'btn btn-menu btn-compact pastille-duree');
     b.type = 'button';
     b.dataset.variant = 'secondaire';
     b.setAttribute('aria-label', `Durée du compte à rebours : ${minutes} min`);
     b.setAttribute('aria-expanded', 'false');
-    b.append(el('span', 'calque-detail', `${minutes} min`), CHEVRON());
+    b.append(el('span', 'btn-menu-nom', `${minutes} min`), CHEVRON());
     ancre.append(b);
     const panneau = el('div', 'popover duree-menu');
     panneau.setAttribute('role', 'listbox');
@@ -904,49 +935,35 @@ function main(): void {
     b.addEventListener('click', () => toggle(m));
     menus.push(m);
     dureeMenus.push(m);
-    return ancre;
+    return reglageLigne('Durée', ancre);
   }
 
-  /** Pastille « Tester » de la ligne Alerte de sub : joue l'alerte avec un pseudo fictif. Inactive quand l'alerte est coupée. */
-  function pastilleTester(): HTMLElement {
-    const ancre = el('div', 'ancre ancre-pastille ancre-alerte');
-    // Reconnexion requise : une pastille d'action, avant « Tester » qui garde sa place contre l'interrupteur.
-    if (subAlert.available && subAlert.reconnectRequired) {
-      const r = el('button', 'btn pastille-bouton pastille-reconnecter');
-      r.type = 'button';
-      r.dataset.variant = 'secondaire';
-      r.id = 'alerte-reconnecter';
-      const texte = 'Reconnecter Twitch pour recevoir les subs';
-      r.setAttribute('aria-label', texte);
-      r.title = texte;
-      r.append(pictogramme(RECONNECTER), el('span', 'calque-detail', 'Reconnecter'));
-      r.addEventListener('click', () => demanderReconnexion(() => void rafraichirAlerte()));
-      ancre.append(r);
-    }
-    const b = el('button', 'btn pastille-bouton');
+  /** Panneau de l'Alerte de sub : « Tester l'alerte » (inactif quand l'alerte est coupée) et, si besoin, « Reconnecter Twitch ». */
+  function reglagesAlerte(): HTMLElement {
+    const actions = el('div', 'actions-alerte');
+    const b = el('button', 'btn btn-compact');
     b.type = 'button';
     b.dataset.variant = 'secondaire';
     b.id = 'alerte-tester';
-    b.setAttribute('aria-label', "Tester l'alerte de sub");
     if (!subAlert.enabled || !subAlert.available) b.setAttribute('aria-disabled', 'true');
-    b.append(el('span', 'calque-detail', 'Tester'));
+    b.append(el('span', '', "Tester l'alerte"));
     b.addEventListener('click', () => {
       if (!subAlert.enabled || !subAlert.available) return;
       void api.testSubAlert().catch(showError);
     });
-    ancre.append(b);
-    return ancre;
+    actions.append(b);
+    // Reconnexion requise : une action de plus, au contour de danger.
+    if (subAlert.available && subAlert.reconnectRequired) {
+      const r = el('button', 'btn btn-compact btn-reconnecter');
+      r.type = 'button';
+      r.dataset.variant = 'secondaire';
+      r.id = 'alerte-reconnecter';
+      r.append(pictogramme(RECONNECTER), el('span', '', 'Reconnecter Twitch'));
+      r.addEventListener('click', () => demanderReconnexion(() => void rafraichirAlerte()));
+      actions.append(r);
+    }
+    return actions;
   }
-
-  /** « Reconnecter » garde son libellé tant que le nom de la ligne tient ; sinon il se réduit à son icône. */
-  function ajusterReconnecter(): void {
-    const b = document.getElementById('alerte-reconnecter');
-    const nom = calquesListe.querySelector<HTMLElement>('.calque-alerte .calque-nom');
-    if (!b || !nom) return;
-    b.removeAttribute('data-compacte');
-    if (nom.scrollWidth > nom.clientWidth + 1) b.setAttribute('data-compacte', '');
-  }
-  new ResizeObserver(() => ajusterReconnecter()).observe(calquesListe);
 
   /** Relit l'état de l'alerte ; la ligne n'est redessinée que si l'état de la reconnexion a changé. */
   async function rafraichirAlerte(): Promise<void> {
@@ -971,6 +988,63 @@ function main(): void {
   /** Cherche le calque de ce type dans la scène courante. */
   const indexDe = (type: SceneItem['kind']['type']): number => (currentScene(state)?.items ?? []).findIndex((it) => it.kind.type === type);
 
+  /** Résumé du calque Texte : police et taille (la taille vue dans le Plan tant qu'aucune n'est enregistrée). */
+  function resumeTexte(it: SceneItem, e: HTMLElement | undefined): string {
+    if (it.kind.type !== 'Text' && it.kind.type !== 'Countdown') return '';
+    const st = it.kind.style ?? {};
+    const taille = st.size ?? (e && Number.isFinite(Number(e.dataset.taille)) ? Number(e.dataset.taille) : undefined);
+    const police = st.font ?? DEFAULT_FONT;
+    return taille === undefined ? police : `${police} · ${taille} px`;
+  }
+
+  /** Enchaînement du thème Faisceau, tel que le moteur le garde (lu au démarrage et à chaque choix). */
+  let chaineCourante: ThemeChain = 'rubans';
+  function rafraichirChaine(): void {
+    api.getThemeChain().then((c) => {
+      if (c === chaineCourante) return;
+      chaineCourante = c;
+      renderCalques();
+    }).catch(() => undefined);
+  }
+
+  /** Résumé en lecture seule d'un calque (jamais une commande). */
+  function resumeDe(it: SceneItem, e?: HTMLElement): string {
+    switch (it.kind.type) {
+      case 'Text': return resumeTexte(it, e);
+      case 'Countdown': return `${minutesFromSeconds(it.kind.durationSecs)} min`;
+      case 'Background': {
+        const theme = it.kind.theme;
+        const nom = themes.find((t) => t.id === theme)?.name ?? theme;
+        return theme === 'faisceau' ? `${nom} · ${ENCHAINEMENTS.find((c) => c.id === chaineCourante)?.name ?? ''}` : nom;
+      }
+      case 'Webcam': return it.mirror === true ? 'Miroir' : '';
+      default: return '';
+    }
+  }
+
+  /** Remet à jour le résumé d'une ligne sans redessiner la liste (le texte dessiné par le moteur vient d'arriver). */
+  function majResume(index: number): void {
+    const it = currentScene(state)?.items[index];
+    const li = calquesListe.querySelector<HTMLElement>(`:scope > li[data-index="${index}"]`);
+    const d = li?.querySelector<HTMLElement>(':scope > .calque-ligne > .calque-detail');
+    if (!it || !d) return;
+    const texte = resumeDe(it, itemAt(index));
+    d.lastChild!.textContent = texte;
+    d.title = texte;
+  }
+
+  /** Section « Scène » : le fichier de la musique (« Aucune » quand elle manque ou qu'elle est masquée) et la transition d'entrée. */
+  function syncScene(): void {
+    const items = currentScene(state)?.items ?? [];
+    const m = items.find((it) => it.kind.type === 'Music' && it.visible !== false);
+    const fichier = m && m.kind.type === 'Music' ? m.kind.file : 'Aucune';
+    $('musique-nom').textContent = fichier;
+    $('musique-bouton').title = fichier;
+    const trans = transitionNom(currentScene(state)?.transition);
+    $('transition-nom').textContent = trans;
+    $('transition-bouton').title = trans;
+  }
+
   function renderCalques(): void {
     // La position de défilement se lit avant que les réglages quittent leur ligne (la liste raccourcirait et la ramènerait en arrière).
     const defilement = calquesListe.scrollTop;
@@ -978,18 +1052,19 @@ function main(): void {
     const actif = document.activeElement;
     let focus: { cle: string; part: string; el: HTMLElement } | null = null;
     if (actif instanceof HTMLElement && calquesListe.contains(actif) && !outilsActif.contains(actif)) {
-      const part = actif.classList.contains('calque-interrupteur') ? '.calque-interrupteur' : actif.classList.contains('pastille-bouton') ? '.pastille-bouton' : '.calque-bouton';
+      const part = actif.classList.contains('calque-interrupteur') ? '.calque-interrupteur' : actif.classList.contains('pastille-duree') ? '.pastille-duree' : '.calque-bouton';
       focus = { cle: actif.closest<HTMLElement>('li')?.dataset.cle ?? '', part, el: actif };
     }
-    // Les pastilles et les réglages retournent à la réserve avant que la liste soit vidée, et les menus de durée sont renouvelés.
+    // Les réglages retournent à la réserve avant que la liste soit vidée, et les menus de durée sont renouvelés.
     for (const m of dureeMenus.splice(0)) {
       closeMenu(m);
       m.panel.remove();
       menus.splice(menus.indexOf(m), 1);
     }
-    for (const a of [outilsActif, $('theme-ancre'), $('musique-ancre'), $('transition-ancre')]) if (a.parentElement !== reserve) reserve.append(a);
+    for (const a of [outilsActif, $('theme-ancre')]) if (a.parentElement !== reserve) reserve.append(a);
     const items = currentScene(state)?.items ?? [];
     renderFiche();
+    syncScene();
     calquesListe.replaceChildren();
     // Tchat : toujours là, commun à toutes les scènes ; son interrupteur l'affiche ou le masque à l'antenne.
     calquesListe.append(ligne({
@@ -999,107 +1074,74 @@ function main(): void {
       nom: 'Tchat',
       libelle: 'Tchat : toutes les scènes',
       depliable: true,
-      bouton: true,
       onChoisir: () => {
         if (!chat.shown) return;
         if (chatSelected) select(null);
         else selectChat();
       },
       onAppui: (ev) => commencerAppui(ev, () => calquesListe.parentElement ?? calquesListe, () => void dragShortcutOut('tchat', chatIconPng)),
-      detail: 'toutes les scènes',
+      detail: 'Toutes les scènes',
       interrupteur: commutateur({ on: chat.shown, libelle: 'Afficher le tchat', onBascule: basculerTchat }),
       masque: !chat.shown,
+      epingle: 'avant',
     }));
-    // Alerte de sub : toujours là, sous Tchat, commune à toutes les scènes ; « Tester » la joue, l'interrupteur l'active.
-    calquesListe.append(ligne({
+    // Alerte de sub : toujours là, sous Tchat, commune à toutes les scènes ; son panneau la teste, l'interrupteur l'active.
+    const alerteReconnexion = subAlert.available && subAlert.reconnectRequired;
+    const alerte = ligne({
       classe: 'calque-alerte',
       cle: 'alerte',
       icone: ALERTE,
       nom: 'Alerte de sub',
-      etat: subAlert.available && subAlert.reconnectRequired ? 'reconnexion-requise' : undefined,
+      etat: alerteReconnexion ? 'reconnexion-requise' : undefined,
       libelle: !subAlert.available
         ? 'Alerte de sub : non installée'
-        : subAlert.reconnectRequired
+        : alerteReconnexion
           ? 'Alerte de sub : reconnexion requise'
           : 'Alerte de sub : toutes les scènes',
-      depliable: false,
-      bouton: true,
+      depliable: true,
       onChoisir: () => choisirFixe('alerte'),
-      pastille: pastilleTester(),
+      detail: !subAlert.available ? 'Non installée' : alerteReconnexion ? 'Reconnexion requise' : 'Toutes les scènes',
+      detailAlerte: alerteReconnexion,
       interrupteur: commutateur({ on: subAlert.enabled, libelle: "Activer l'alerte de sub", inactif: !subAlert.available, onBascule: basculerAlerte }),
       masque: !subAlert.enabled,
-    }));
-    // Musique : le fichier (ou « Aucune ») en pastille ; un interrupteur toujours là, inactif sans fichier.
-    const mi = items.findIndex((it) => it.kind.type === 'Music');
-    const fichier = mi >= 0 && items[mi]!.kind.type === 'Music' ? (items[mi]!.kind as { file: string }).file : 'Aucune';
-    $('musique-nom').textContent = fichier;
-    $('musique-bouton').setAttribute('aria-label', `Fichier de la musique : ${fichier}`);
-    $('musique-bouton').title = fichier;
-    calquesListe.append(ligne({
-      classe: mi >= 0 ? 'calque-musique' : 'calque-musique calque-musique-vide',
-      cle: 'musique',
-      icone: NOTE,
-      nom: 'Musique',
-      libelle: 'Musique',
-      depliable: false,
-      bouton: true,
-      onChoisir: () => choisirFixe('musique'),
-      index: mi >= 0 ? mi : undefined,
-      pastille: $('musique-ancre'),
-      interrupteur: mi >= 0 ? interrupteur(mi, items[mi]!) : commutateur({ on: false, libelle: 'Afficher « Musique »', inactif: true, onBascule: () => undefined }),
-      masque: mi >= 0 && items[mi]!.visible === false,
-    }));
-    // Transition : celle de la scène, jouée quand on y arrive ; même place dans toutes les scènes, pas d'interrupteur.
-    const trans = transitionNom(currentScene(state)?.transition);
-    $('transition-nom').textContent = trans;
-    $('transition-bouton').setAttribute('aria-label', `Transition de la scène : ${trans}`);
-    $('transition-bouton').title = trans;
-    calquesListe.append(ligne({
-      classe: 'calque-transition',
-      cle: 'transition',
-      icone: TRANSITION,
-      nom: 'Transition',
-      libelle: 'Transition',
-      depliable: false,
-      bouton: true,
-      onChoisir: () => choisirFixe('transition'),
-      pastille: $('transition-ancre'),
-      interrupteur: null,
-    }));
+      epingle: 'avant',
+    });
+    alerte.querySelector('.calque-panneau')!.append(reglagesAlerte());
+    calquesListe.append(alerte);
     for (let i = items.length - 1; i >= 0; i -= 1) {
       const it = items[i]!;
       if (it.kind.type === 'Music') continue;
-      let pastille: HTMLElement | undefined;
-      if (it.kind.type === 'Countdown') pastille = pastilleDuree(i, it as SceneItem & { kind: { type: 'Countdown'; durationSecs: number } });
-      else if (it.kind.type === 'Background') {
-        const theme = it.kind.theme;
-        const nomTheme = themes.find((t) => t.id === theme)?.name ?? theme;
-        $('theme-nom').textContent = nomTheme;
-        $('theme-bouton').setAttribute('aria-label', `Thème du fond : ${nomTheme}`);
-        $('theme-bouton').title = nomTheme;
-        pastille = $('theme-ancre');
-      }
-      calquesListe.append(ligne({
+      const fond = it.kind.type === 'Background';
+      const rang = ligne({
         classe: `calque-item calque-${kindKey(it)}`,
         cle: `i${i}`,
         icone: iconeDe(it),
         nom: nomDe(it),
         libelle: itemLabel(it),
         depliable: true,
-        bouton: true,
         onChoisir: () => choisirLigne(i),
         index: i,
-        pastille,
+        detail: resumeDe(it, itemAt(i)),
         interrupteur: interrupteur(i, it),
         masque: it.visible === false,
-        poignee: it.kind.type !== 'Background',
-      }));
+        poignee: !fond,
+        epingle: fond ? 'fond' : undefined,
+      });
+      const panneau = rang.querySelector<HTMLElement>(':scope > .calque-panneau')!;
+      if (it.kind.type === 'Countdown') panneau.append(reglageDuree(i, it as SceneItem & { kind: { type: 'Countdown'; durationSecs: number } }));
+      else if (fond) {
+        const nomTheme = themes.find((t) => t.id === (it.kind as { theme: string }).theme)?.name ?? (it.kind as { theme: string }).theme;
+        $('theme-nom').textContent = nomTheme;
+        $('theme-bouton').setAttribute('aria-label', `Thème du fond : ${nomTheme}`);
+        $('theme-bouton').title = nomTheme;
+        panneau.append(reglageLigne('Thème', $('theme-ancre')));
+      }
+      calquesListe.append(rang);
     }
     syncAjouter();
     syncCalques();
     // La liste garde sa position de défilement : redessiner n'est pas défiler.
     calquesListe.scrollTop = defilement;
-    ajusterReconnecter();
     if (focus) {
       const li = [...calquesListe.children].find((c) => (c as HTMLElement).dataset.cle === focus!.cle);
       const cible = li?.querySelector<HTMLElement>(focus.part);
@@ -1284,8 +1326,8 @@ function main(): void {
     }
   });
 
-  /** Lignes toujours là, qui se choisissent comme Tchat sans se déplier. */
-  const LIGNES_FIXES = ['alerte', 'musique', 'transition'];
+  /** Lignes toujours là, qui se choisissent comme Tchat (sans élément du Plan). */
+  const LIGNES_FIXES = ['alerte'];
   function choisirFixe(cle: string): void {
     if (ligneChoisie === cle) {
       select(null);
@@ -1323,8 +1365,8 @@ function main(): void {
       if (ouvre) ouvert = li;
     }
     // Les réglages du calque vivent dans sa ligne dépliée, et nulle part ailleurs.
-    // La ligne Tchat porte son propre réglage (taille du texte) : ni champ, ni Miroir, ni Supprimer.
-    const outils = ouvert !== null && !ouvert.classList.contains('calque-tchat');
+    // Les lignes Tchat et Alerte de sub portent leurs propres réglages : ni champ, ni Miroir, ni Supprimer.
+    const outils = ouvert !== null && ouvert.dataset.index !== undefined;
     const hote = (outils ? ouvert?.querySelector<HTMLElement>(':scope > .calque-panneau') : null) ?? reserve;
     if (outilsActif.parentElement !== hote) hote.append(outilsActif);
     outilsActif.hidden = !outils;
@@ -1352,15 +1394,16 @@ function main(): void {
   new ResizeObserver(majFondu).observe(calquesListe);
   new MutationObserver(majFondu).observe(calquesListe, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'data-ouvert'] });
 
-  /** Barre d'ajout : Écran et Webcam une fois chacun par scène, Fond seulement quand la scène n'en a pas (sa place reste réservée). */
+  /** Menu d'ajout : Écran, Webcam et Fond une fois chacun par scène ; une option dont le calque existe déjà est désactivée. */
   function syncAjouter(): void {
     const items = currentScene(state)?.items ?? [];
-    $<HTMLButtonElement>('ajouter-ecran').disabled = items.some((it) => it.kind.type === 'Screen');
-    $<HTMLButtonElement>('ajouter-webcam').disabled = items.some((it) => it.kind.type === 'Webcam');
-    const fond = $<HTMLButtonElement>('ajouter-fond');
-    const present = items.some((it) => it.kind.type === 'Background');
-    fond.dataset.present = String(present);
-    fond.tabIndex = present ? -1 : 0;
+    for (const [id, type] of [['ajouter-ecran', 'Screen'], ['ajouter-webcam', 'Webcam'], ['ajouter-fond', 'Background']] as const) {
+      const o = $(id);
+      const present = items.some((it) => it.kind.type === type);
+      o.setAttribute('aria-disabled', String(present));
+      o.querySelector('.ajouter-deja')?.remove();
+      if (present) o.append(el('span', 'ajouter-deja', 'déjà dans la scène'));
+    }
   }
 
   function renderItems(): void {
@@ -1829,8 +1872,7 @@ function main(): void {
     if (!it) return;
     const k = it.kind;
     const editable = k.type === 'Text';
-    outilLabel.hidden = !editable;
-    outilChamp.hidden = !editable;
+    $('reglage-champ').hidden = !editable;
     // Miroir : propre à l'élément Webcam de la scène (la source est partagée entre les scènes).
     $('reglage-miroir').hidden = k.type !== 'Webcam';
     outilMiroir.setAttribute('aria-checked', String(it.mirror === true));
@@ -2142,6 +2184,7 @@ function main(): void {
     if (state.selected === null || it?.kind.type !== 'Webcam') return;
     dispatch({ type: 'setMirror', index: state.selected, mirror: it.mirror !== true });
     renderTools(false);
+    majResume(state.selected);
     persist();
   });
   document.addEventListener('keydown', (ev) => {
@@ -2162,7 +2205,7 @@ function main(): void {
     panel: HTMLElement;
     onOpen?: () => void;
     onClose?: () => void;
-    /** Menu d'une pastille de la fiche : posé par le script sous ou sur son bouton, hors de la liste qui défile. */
+    /** Menu d'un bouton de la fiche : posé par le script sous ou sur son bouton, hors de la liste qui défile. */
     flottant?: boolean;
   }
   const menus: Menu[] = [];
@@ -2190,7 +2233,7 @@ function main(): void {
     m.onOpen?.();
     if (m.flottant) placer(m);
   }
-  /** Pose le menu d'une pastille sous son bouton (sur lui s'il manque de place), aligné à droite et gardé dans la fenêtre ; l'encoche vise le bouton. */
+  /** Pose le menu d'un bouton sous lui (sur lui s'il manque de place), au moins aussi large que lui, aligné sur son bord gauche et gardé dans la fenêtre ; l'encoche vise le bouton. */
   function placer(m: Menu): void {
     if (!m.flottant || m.panel.hidden) return;
     const p = m.panel;
@@ -2206,6 +2249,7 @@ function main(): void {
     p.style.maxInlineSize = `${droite - gauche}px`;
     p.style.maxBlockSize = '';
     p.style.overflowY = '';
+    p.style.minInlineSize = `${Math.min(b.width, droite - gauche)}px`;
     const pw = p.offsetWidth;
     let ph = p.offsetHeight;
     const placeBas = bas - (b.bottom + 8);
@@ -2219,7 +2263,7 @@ function main(): void {
       ph = p.offsetHeight;
     }
     const y = dessous ? b.bottom + 8 : b.top - 8 - ph;
-    const x = Math.max(gauche, Math.min(b.right - pw, droite - pw));
+    const x = Math.max(gauche, Math.min(b.left, droite - pw));
     p.style.left = `${x - zone.left}px`;
     p.style.top = `${y - zone.top}px`;
     p.dataset.sens = dessous ? 'bas' : 'haut';
@@ -2333,6 +2377,7 @@ function main(): void {
     if (e) drawText(e);
     const now = selectedItem();
     if (now) syncReglagesTexte(now);
+    majResume(index);
     if (enregistrer) persist();
     else textDirty = true;
   }
@@ -2489,15 +2534,11 @@ function main(): void {
   }
 
   // Thème Faisceau : « Enchaînement » entre deux compositions (Rubans par défaut). Toujours entre les thèmes et le filet.
-  const ENCHAINEMENTS: { id: ThemeChain; name: string }[] = [
-    { id: 'rubans', name: 'Rubans' },
-    { id: 'sable', name: 'Vent de sable' },
-    { id: 'lumiere', name: 'Éclat de soleil' },
-  ];
   async function enchainementGroupe(): Promise<HTMLElement> {
-    let actuel: ThemeChain = 'rubans';
+    let actuel: ThemeChain = chaineCourante;
     try {
       actuel = await api.getThemeChain();
+      chaineCourante = actuel;
     } catch (e) {
       showError(e);
     }
@@ -2517,7 +2558,10 @@ function main(): void {
       b.append(el('span', '', c.name));
       b.addEventListener('click', () => {
         closeMenu(themeMenu, true);
-        void api.setThemeChain(c.id).catch(showError);
+        void api.setThemeChain(c.id).then(() => {
+          chaineCourante = c.id;
+          renderCalques();
+        }).catch(showError);
       });
       g.append(b);
     }
@@ -2687,8 +2731,9 @@ function main(): void {
       showError(e);
       return;
     }
+    // Une musique masquée (scène enregistrée avant le retrait de la bascule) se lit « Aucune » : en choisir une la rend visible.
     const it = currentScene(state)?.items[indexDe('Music')];
-    const existante = it?.kind.type === 'Music' ? it.kind.file : null;
+    const existante = it?.kind.type === 'Music' && it.visible !== false ? it.kind.file : null;
     // Le fichier choisi reste proposé même s'il a disparu du dossier : l'utilisateur voit ce qui est enregistré.
     const noms = existante !== null && !files.includes(existante) ? [existante, ...files] : files;
     const ligne = (nom: string | null): HTMLButtonElement => {
@@ -2711,9 +2756,10 @@ function main(): void {
           renderItems();
         } else if (index >= 0) {
           dispatch({ type: 'setMusic', index, file: nom });
+          if (currentScene(state)?.items[index]?.visible === false) dispatch({ type: 'setVisible', index, visible: true });
           renderCalques();
         } else {
-          // Ajout par la pastille : la ligne ne se déplie pas, la sélection reste où elle était.
+          // Ajout par le menu : aucune ligne ne se déplie, la sélection reste où elle était.
           const avant = state.selected;
           dispatch({ type: 'addMusic', file: nom });
           dispatch({ type: 'selectItem', index: avant });
@@ -2739,7 +2785,17 @@ function main(): void {
     replacer(musiqueMenu);
   }
 
-  // Ajouter : en bas de la liste des calques, en pastilles ; le calque ajouté est sélectionné, donc déplié.
+  // Ajouter : un seul bouton sous la liste des calques ; son menu propose les cinq calques. Le calque ajouté est sélectionné, donc déplié.
+  const ajouterMenu: Menu = { button: $('ajouter-bouton'), panel: $('ajouter-menu'), flottant: true };
+  menus.push(ajouterMenu);
+  ajouterMenu.button.addEventListener('click', () => toggle(ajouterMenu));
+  ajouterMenu.panel.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return;
+    const options = [...ajouterMenu.panel.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    const i = options.indexOf(document.activeElement as HTMLElement);
+    ev.preventDefault();
+    options[(i + (ev.key === 'ArrowDown' ? 1 : options.length - 1)) % options.length]!.focus();
+  });
 
   const afterAdd = (): void => {
     abortDrag();
@@ -2748,26 +2804,20 @@ function main(): void {
     renderMode();
     persist();
   };
-  $('ajouter-ecran').addEventListener('click', () => {
-    dispatch({ type: 'addScreen' });
-    afterAdd();
-  });
-  $('ajouter-webcam').addEventListener('click', () => {
-    dispatch({ type: 'addWebcam' });
-    afterAdd();
-  });
-  $('ajouter-texte').addEventListener('click', () => {
-    dispatch({ type: 'addText' });
-    afterAdd();
-  });
-  $('ajouter-chrono').addEventListener('click', () => {
-    dispatch({ type: 'addCountdown', durationSecs: secondsFromMinutes(DEFAULT_MINUTES) });
-    afterAdd();
-  });
-  $('ajouter-fond').addEventListener('click', () => {
-    dispatch({ type: 'addBackground' });
-    afterAdd();
-  });
+  /** Une option du menu : fait ce que faisait la pastille, puis ferme le menu ; une option dont le calque existe déjà ne fait rien. */
+  const ajouter = (id: string, action: () => void): void => {
+    $(id).addEventListener('click', () => {
+      if ($(id).getAttribute('aria-disabled') === 'true') return;
+      closeMenu(ajouterMenu, true);
+      action();
+      afterAdd();
+    });
+  };
+  ajouter('ajouter-ecran', () => dispatch({ type: 'addScreen' }));
+  ajouter('ajouter-webcam', () => dispatch({ type: 'addWebcam' }));
+  ajouter('ajouter-texte', () => dispatch({ type: 'addText' }));
+  ajouter('ajouter-chrono', () => dispatch({ type: 'addCountdown', durationSecs: secondsFromMinutes(DEFAULT_MINUTES) }));
+  ajouter('ajouter-fond', () => dispatch({ type: 'addBackground' }));
   menus.push(sceneMenu);
 
 
@@ -2931,12 +2981,15 @@ function main(): void {
   const majLigne = $('maj-ligne');
   const majLibelle = $('maj-libelle');
   const majPoint = $('maj-point');
+  const majTitre = $('maj-titre');
   const majChercher = $('maj-chercher');
   const majResultat = $('maj-resultat');
   let upd: UpdateInfo | null = null;
   let updError = '';
   function renderUpdate(): void {
     const tag = upd?.available ?? null;
+    // Le libellé de la ligne donne la version quand l'interface la connaît déjà.
+    majTitre.textContent = upd?.current ? `Version ${upd.current}` : 'Mise à jour';
     majPoint.hidden = tag === null;
     if (tag === null) reglagesMenu.button.removeAttribute('aria-label');
     else reglagesMenu.button.setAttribute('aria-label', 'Paramètres, mise à jour disponible');
@@ -3487,9 +3540,9 @@ function main(): void {
   }
 
   const pauseMuet = $('pause-muet');
-  const showPauseMute = (on: boolean): void => pauseMuet.setAttribute('aria-pressed', String(on));
+  const showPauseMute = (on: boolean): void => pauseMuet.setAttribute('aria-checked', String(on));
   pauseMuet.addEventListener('click', () => {
-    const on = pauseMuet.getAttribute('aria-pressed') !== 'true';
+    const on = pauseMuet.getAttribute('aria-checked') !== 'true';
     api.setPauseMute(on).then(() => showPauseMute(on)).catch((e: unknown) => showError(e));
   });
 
@@ -3995,6 +4048,7 @@ function main(): void {
       poserNom(vocalBouton, vocalNom, w.selected ?? 'Aucun');
     }).catch(() => undefined);
     api.getPauseMute().then(showPauseMute).catch(() => undefined);
+    rafraichirChaine();
   }
 
   void (async () => {
