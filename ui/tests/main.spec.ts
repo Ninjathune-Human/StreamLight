@@ -2979,8 +2979,9 @@ test('calques : un rang par élément, le plus haut de l\'empilement en premier,
   await open(page);
   const rangs = page.locator('#calques > li:not(.calque-tchat):not(.calque-alerte)');
   await expect(rangs).toHaveCount(4);
-  const lignes = await rangs.evaluateAll((els) => els.map((e) => [e.querySelector('.calque-bouton')!.textContent, e.querySelector('.calque-detail')?.textContent ?? null]));
-  expect(lignes).toEqual([['Bienvenue', 'Segoe UI · 90 px'], ['Compte à rebours', '5 min'], ['Le direct commence bientôt', 'Segoe UI · 114 px'], ['Fond', 'Nocturne']]);
+  // Le texte du résumé suit la police et la taille ; la taille du second texte est ajustée au cadre, elle varie d'un pixel selon les polices de la machine.
+  const lignes = await rangs.evaluateAll((els) => els.map((e) => [e.querySelector('.calque-bouton')!.textContent, (e.querySelector('.calque-detail')?.textContent ?? null)?.replace(/^(Segoe UI · )(?:11[3-6]) px$/, '$1~114 px') ?? null]));
+  expect(lignes).toEqual([['Bienvenue', 'Segoe UI · 90 px'], ['Compte à rebours', '5 min'], ['Le direct commence bientôt', 'Segoe UI · ~114 px'], ['Fond', 'Nocturne']]);
   await expect(rang(page, 0).locator('.calque-bouton')).toHaveAccessibleName('Texte : Bienvenue');
   await expect(rangs.locator('.calque-icone svg')).toHaveCount(4);
   await sceneBtn(page, 'Jeu + Webcam').click();

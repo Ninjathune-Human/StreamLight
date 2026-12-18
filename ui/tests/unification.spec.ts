@@ -38,6 +38,9 @@ const rangs = (page: Page) => page.locator('#calques > li');
 const rangDe = (page: Page, classe: string) => page.locator(`#calques > li.${classe}`);
 
 /** Abscisse (gauche) d'un élément, dans la fenêtre. */
+/** Attend la fin des transitions (un menu qui s'ouvre grandit de .97 à 1) avant de mesurer. */
+const calme = (page: Page): Promise<void> =>
+  page.evaluate(async () => { await Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => undefined))); });
 const gauche = (l: Locator): Promise<number> => l.evaluate((e) => e.getBoundingClientRect().left);
 
 /** La hauteur d'un bouton de la variante normale : celle de `--h` (36 px à la souris, 44 px au doigt). */
@@ -336,6 +339,7 @@ test('Paramètres : quatre rubriques, réglages alignés dans une colonne fixe, 
   expect(titres).toEqual(['Sources', 'Diffusion', 'Appareils', 'Application']);
   await expect(panneau.locator('.reglages-rub')).toHaveCount(4);
   await expect(page.locator('#ipad-qr')).toBeVisible();
+  await calme(page);
   const ids = ['#camera-bouton', '#micro-bouton', '#vocal-bouton', '#format-bouton', '#pause-muet', '#raccourcis-dossier', '#ipad-qr', '#maj-chercher'];
   const xs: number[] = [];
   for (const id of ids) xs.push(await gauche(page.locator(id)));
