@@ -1293,7 +1293,7 @@ impl ObsEngine {
         self.place_bounded(&item, &it.transform, false, ObsBoundsType::ScaleOuter)
     }
 
-    /// Applique les réglages d'image à la source webcam partagée : filtre « color_filter » créé et posé à la première
+    /// Applique les réglages d'image à la source webcam partagée : filtre de couleur version 2 (`color_filter_v2`, celui qui lit `color_multiply`) créé et posé à la première
     /// valeur non neutre (tant que tout est neutre, rien n'est posé), mis à jour ensuite. Jamais bloquant.
     fn apply_webcam_image(&self) {
         let Some(src) = self.webcam_src.borrow().clone() else { return };
@@ -1303,7 +1303,7 @@ impl ObsEngine {
             Some(f) => libobs_wrapper::data::ObsData::from_json(&json, src.runtime().clone()).and_then(|d| f.update_settings(d)),
             None if self.webcam_image.is_neutral() => return,
             None => libobs_wrapper::data::ObsData::from_json(&json, src.runtime().clone())
-                .and_then(|d| ObsFilterRef::new("color_filter", "image webcam", Some(d.into()), None, src.runtime().clone()))
+                .and_then(|d| ObsFilterRef::new(studio_core::webcam_image::COLOR_FILTER_ID, "image webcam", Some(d.into()), None, src.runtime().clone()))
                 .and_then(|f| src.apply_filter(&f).map(|()| f))
                 .map(|f| {
                     *self.webcam_filter.borrow_mut() = Some(f);

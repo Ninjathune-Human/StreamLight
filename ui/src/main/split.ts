@@ -31,3 +31,35 @@ export function ecrireSplit(s: Pick<Storage, 'setItem'> | null, v: number): void
     // Stockage indisponible ou plein : la position n'est simplement pas mémorisée.
   }
 }
+
+// Séparateur horizontal entre le Plan et les réglages de la scène : part de la hauteur donnée au Plan, mémorisée à part.
+export const SPLITH_DEFAUT = 0.5;
+export const SPLITH_MIN = 0.3;
+export const SPLITH_MAX = 0.75;
+export const SPLITH_CLE = 'streamlight.splitH';
+
+/** Nombre fini ramené entre SPLITH_MIN et SPLITH_MAX ; toute autre valeur redonne SPLITH_DEFAUT. */
+export function bornerSplitH(v: unknown): number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return SPLITH_DEFAUT;
+  return Math.min(Math.max(v, SPLITH_MIN), SPLITH_MAX);
+}
+
+export function lireSplitH(s: Pick<Storage, 'getItem'> | null): number {
+  if (s === null) return SPLITH_DEFAUT;
+  try {
+    const brut = s.getItem(SPLITH_CLE);
+    if (brut === null || brut.trim() === '') return SPLITH_DEFAUT;
+    return bornerSplitH(Number(brut));
+  } catch {
+    return SPLITH_DEFAUT;
+  }
+}
+
+export function ecrireSplitH(s: Pick<Storage, 'setItem'> | null, v: number): void {
+  if (s === null) return;
+  try {
+    s.setItem(SPLITH_CLE, String(bornerSplitH(v)));
+  } catch {
+    // Stockage indisponible ou plein : la position n'est simplement pas mémorisée.
+  }
+}

@@ -445,18 +445,20 @@ pub struct WebcamsDto {
     pub image: WebcamImageDto,
 }
 
-/// Luminosité, contraste et balance des blancs (froid -100 à chaud 100, 0 = neutre) d'une caméra.
+/// Luminosité, contraste, balance des blancs (froid -100 à chaud 100) et teinte (vert -100 à magenta 100), 0 = neutre.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WebcamImageDto {
     pub brightness: i32,
     pub contrast: i32,
     pub warmth: i32,
+    /// Teinte : vert (négatif) à magenta (positif).
+    pub tint: i32,
 }
 
 impl From<studio_core::webcam_image::WebcamImage> for WebcamImageDto {
     fn from(i: studio_core::webcam_image::WebcamImage) -> Self {
-        Self { brightness: i.brightness, contrast: i.contrast, warmth: i.warmth }
+        Self { brightness: i.brightness, contrast: i.contrast, warmth: i.warmth, tint: i.tint }
     }
 }
 

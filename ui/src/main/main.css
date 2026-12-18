@@ -51,7 +51,7 @@ h1, h2, p, dl, dd { margin: 0; }
 #app { min-block-size: 100dvh; display: flex; flex-direction: column; padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
 @media (min-width: 960px) { #app { block-size: 100dvh; overflow: hidden; } }
 .entete {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto auto; align-items: center; gap: 8px 20px; flex: none; min-block-size: 60px;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 8px 20px; flex: none; min-block-size: 60px;
   padding: calc(8px + env(safe-area-inset-top)) var(--gouttiere) 8px;
 }
 .titre { font: 650 var(--t-5)/1.1 var(--sans); font-stretch: 114%; }
@@ -61,18 +61,17 @@ h1, h2, p, dl, dd { margin: 0; }
 /* Large : atelier à gauche, console à droite. Étroit : une colonne, dans l'ordre Résultat, Scènes, Mixeur, Plan. */
 .regie { flex: 1; min-block-size: 0; display: grid; grid-template-columns: minmax(0, 1fr); padding-block-end: env(safe-area-inset-bottom); }
 .atelier { min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column; }
-.vues { flex: 1; min-block-size: 0; display: grid; grid-template-columns: minmax(0, 1fr); padding-inline: 8px; --bandeau-h: 34px; --plan: .36fr; --resultat: .64fr; }
-.vue { min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column; padding: 0 12px 16px; }
-.separateur { display: none; }
+.vues { flex: 1; min-block-size: 0; display: grid; grid-template-columns: minmax(0, 1fr); padding-inline: 8px; --bandeau-h: 48px; --plan: .36fr; --resultat: .64fr; }
+.vue { --vue-pad: 12px; min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column; padding: 0 var(--vue-pad) 16px; }
+.separateur, .separateur-h { display: none; }
 .lateral { min-inline-size: 0; display: grid; align-content: start; gap: 28px; padding: 16px 20px 20px; }
 @media (max-width: 959.98px) {
   .regie { display: flex; flex-direction: column; }
   .atelier, .vues { display: contents; }
   #vue-resultat { order: 1; }
-  #scenes { order: 2; }
   #console { order: 3; }
   #vue-plan { order: 4; }
-  .vue { padding-inline: var(--gouttiere); }
+  .vue { --vue-pad: var(--gouttiere); }
 }
 @media (min-width: 960px) {
   .regie { grid-template-columns: minmax(0, 1fr) 320px; }
@@ -85,6 +84,14 @@ h1, h2, p, dl, dd { margin: 0; }
   .separateur[data-actif="true"] > span { background: var(--accent); }
   @media (hover: hover) and (pointer: fine) { .separateur:hover > span { background: var(--accent); } }
   .separateur:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: var(--r-1); }
+  /* Séparateur Plan / réglages : le même, couché ; filet et poignée de 12 px, zone de toucher de 44 px (::before) */
+  .separateur-h { display: block; position: relative; flex: none; block-size: var(--sep-h); padding: 0; border: 0; background: transparent; cursor: row-resize; touch-action: none; }
+  .separateur-h::before { content: ""; position: absolute; inset-inline: 0; inset-block: -16px; }
+  .separateur-h::after { content: ""; position: absolute; inset-inline: 12px; inset-block-start: 5.5px; block-size: 1px; background: var(--line); }
+  .separateur-h > span { position: absolute; inset-block-start: 3px; inset-inline-start: calc(50% - 24px); block-size: 6px; inline-size: 48px; border-radius: var(--r-pilule); background: var(--line-2); transition: background-color var(--dur-etat) var(--ease-out); }
+  .separateur-h[data-actif="true"] > span { background: var(--accent); }
+  @media (hover: hover) and (pointer: fine) { .separateur-h:hover > span { background: var(--accent); } }
+  .separateur-h:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: var(--r-1); }
   .lateral {
     margin: 0 12px 12px 4px; border-radius: var(--r-4); background: var(--surface-2); overflow-y: auto; scrollbar-width: thin;
     box-shadow: inset 0 1px 0 color-mix(in srgb, var(--blanc) 5%, transparent), 0 0 0 1px var(--surface);
@@ -269,17 +276,16 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .lien { display: inline-flex; align-items: center; min-block-size: 44px; font: 500 var(--t-6)/1.2 var(--sans); color: var(--text); text-underline-offset: 4px; overflow-wrap: anywhere; }
 .code { font: 500 var(--t-7)/1.2 var(--sans); letter-spacing: .12em; font-variant-numeric: tabular-nums; user-select: all; -webkit-user-select: all; }
 
-/* Barre de scènes : ne dépend jamais du mode. « Mur de contrôle » : chaque scène est un moniteur (témoin, image, socle).
+/* Barre de scènes : sous le Résultat, sur la largeur de sa colonne (même place dans tous les modes). « Mur de contrôle » : chaque scène est un moniteur (témoin, image, socle).
    Largeur = place libre partagée entre les scènes, bornée à 176 - 226 px ; en dessous du minimum, défilement à l'horizontale avec accroche. */
 .scenes {
-  flex: none; display: flex; gap: 12px; overflow-x: auto; scrollbar-width: none; padding: 16px 20px 16px; margin-block-start: -8px;
-  container-type: inline-size; scroll-snap-type: x proximity; scroll-padding-inline: 20px; --n: 6;
+  flex: none; display: flex; gap: 12px; overflow-x: auto; scrollbar-width: none; padding: 16px var(--vue-pad) 16px; margin-block: -8px 0; margin-inline: calc(var(--vue-pad) * -1);
+  container-type: inline-size; scroll-snap-type: x proximity; scroll-padding-inline: var(--vue-pad); --n: 6;
   --moniteur-w: clamp(168px, calc((100cqw - (var(--n) - 1) * 12px) / var(--n)), 226px);
 }
 /* Teinte de la scène choisie : violet hors direct, rouge antenne pendant le direct (l'attribut data-mode de #app porte l'état) */
 .scenes { --scene-teinte: var(--accent); --scene-texte: var(--accent); --scene-sur: var(--on-accent); }
 #app[data-mode="streaming"] .scenes { --scene-teinte: var(--danger); --scene-texte: var(--danger-texte); --scene-sur: var(--blanc); }
-@media (max-width: 959.98px) { .scenes { padding-inline: var(--gouttiere); scroll-padding-inline: var(--gouttiere); } }
 .scenes::-webkit-scrollbar { display: none; }
 .scene-btn {
   position: relative; flex: 0 0 var(--moniteur-w); inline-size: var(--moniteur-w); display: flex; flex-direction: column; padding: 0; border: 0; border-radius: var(--r-2);
@@ -320,7 +326,7 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .bloc[data-type="text"] .bloc-texte { font-size: clamp(2px, 42cqh, 9cqw); line-height: 1.1; }
 .bloc[data-type="countdown"] .bloc-texte { font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
 /* Socle : touche carrée, nom, pictogrammes du contenu */
-.scene-pied { display: flex; align-items: center; gap: 9px; min-inline-size: 0; padding: 8px 10px 9px; font-size: var(--t-4); font-weight: 500; }
+.scene-pied { display: flex; align-items: center; gap: 9px; min-inline-size: 0; padding: 8px 10px 9.5px; font-size: var(--t-4); font-weight: 500; }
 .scene-btn[aria-pressed="true"] .scene-pied { font-weight: 650; }
 .scene-btn[aria-pressed="true"] .scene-nom { color: var(--scene-texte); } /* rouge antenne éclairci : 4,7:1 sur le puits (le rouge antenne seul ne fait que 4,48:1) */
 .scene-btn[aria-pressed="true"] .scene-numero { background: var(--scene-teinte); color: var(--scene-sur); }
@@ -370,10 +376,11 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
   /* Les cadres se dimensionnent par la place disponible, en largeur comme en hauteur. */
   /* Le Plan est une zone de taille fixe (grille) : le cadre prend la largeur de sa zone, limitée par la hauteur
      qui reste une fois la place des calques et du réglage réservée ; la zone épouse le cadre, les calques suivent. */
-  #vue-plan { container-type: size; --plan-reserve: 280px; }
-  .scene-zone { flex: none; container-type: inline-size; display: grid; justify-content: center; align-content: start; }
+  /* Hauteur du Plan : au plus une part (--plan-part, réglée par le séparateur horizontal) de la place sous l'en-tête, hors séparateur ; la zone épouse le cadre, qui garde son format : tout le reste va aux réglages de la scène. */
+  #vue-plan { container-type: size; padding-block-end: 12px; --plan-part: .5; --sep-h: 12px; --vue-entete-h: 48px; --plan-h: calc((100cqh - var(--vue-entete-h) - var(--sep-h)) * var(--plan-part)); --zone-marge: calc(var(--poignee) / 2 + 6px); }
+  .scene-zone { flex: none; container-type: inline-size; display: grid; justify-content: center; align-content: start; max-block-size: var(--plan-h); }
   .moniteur-zone { flex: 1; min-block-size: 0; container-type: size; }
-  #cadre { inline-size: min(100cqw, max(12rem, calc((100cqh - var(--plan-reserve)) * var(--ratio-n)))); }
+  #cadre { inline-size: min(100cqw, max(12rem, calc((var(--plan-h) - 2 * var(--zone-marge)) * var(--ratio-n)))); }
   /* Le plus grand rectangle au format de l'image qui tient dans la zone libre, centré ; la ligne d'état a sa largeur et reste alignée dessus. */
   .moniteur, .flux { inline-size: min(100cqw, calc((100cqh - var(--bandeau-h) - var(--flux-h)) * var(--ratio-n))); }
   .moniteur-zone > .flux { align-self: center; }
@@ -520,7 +527,7 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .reglage { display: contents; }
 .reglage-lib { grid-column: 1; color: var(--text-2); font-size: var(--t-4); }
 .reglage > .calque-interrupteur { grid-column: 2; block-size: var(--rang-h); }
-.video { display: grid; gap: 8px; }
+.video { display: grid; gap: 8px; margin-block-start: var(--gouttiere); }
 .image-panneau { display: grid; gap: 4px; max-inline-size: 22rem; }
 .actions-ligne { grid-column: 1 / -1; display: flex; align-items: center; gap: 4px; margin-block-start: 6px; }
 .actions-ligne .btn { --btn-h: var(--rang-h); }
@@ -712,10 +719,9 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 /* Menu Thème : s'ouvre vers le haut (jamais hors de la fenêtre), avec une encoche sur son bouton */
 #theme-menu { min-inline-size: max-content; }
 
-/* Fenêtre étroite (iPad portrait, iPhone) : deux lignes. Titre, Twitch et Direct en haut ; Paramètres et durée dessous. */
+/* Fenêtre étroite (iPad portrait, iPhone) : deux lignes. Titre, Twitch et Direct en haut ; Paramètres dessous. */
 @media (max-width: 959.98px) {
   .entete { grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px 12px; }
-  .duree { grid-column: 2 / -1; grid-row: 2; justify-self: end; }
   .ancre-reglages { grid-column: 1; grid-row: 2; justify-self: start; }
   #reglages-panneau { inset-inline-start: 0; inset-inline-end: auto; transform-origin: top left; }
   #reglages-panneau::before { inset-inline-start: 22px; inset-inline-end: auto; }
@@ -724,7 +730,6 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 /* iPhone : l'en-tête garde les trois éléments du PC, dans le même ordre et à la même place */
 @media (max-width: 640px) {
   /* En-tête : mêmes trois éléments, dans le même ordre et à la même place que sur PC et iPad. */
-  .duree { font-size: var(--t-6); }
   .titre { font-size: var(--t-5); white-space: nowrap; min-inline-size: max-content; }
   .btn-direct { inline-size: 11rem; }
   /* État Twitch : une pastille à la place du texte (le texte reste lu par les lecteurs d'écran). */
@@ -789,17 +794,16 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .moniteur { display: grid; grid-template-columns: minmax(0, 1fr); min-inline-size: 0; }
 @media (max-width: 959.98px) { .moniteur { inline-size: 100%; } }
 .on-air {
-  display: flex; align-items: center; justify-content: center; block-size: var(--bandeau-h); border-radius: 0;
-  background: var(--surface); color: var(--text-2); font: 800 var(--t-5)/1 var(--sans); font-stretch: 125%; letter-spacing: .34em; text-indent: .34em; text-transform: uppercase;
+  display: flex; align-items: center; justify-content: center; gap: 28px; block-size: var(--bandeau-h); border-radius: 0;
+  background: var(--surface); color: var(--text-2); font: 800 var(--t-6)/1 var(--sans); font-stretch: 125%; letter-spacing: .34em; text-transform: uppercase;
   transition: background-color var(--dur-surface) var(--ease-out), color var(--dur-surface) var(--ease-out);
 }
 .on-air[data-actif="true"] { background: var(--danger); color: var(--on-danger); box-shadow: 0 -6px 18px -6px color-mix(in srgb, var(--danger) 60%, transparent); }
 
-/* Durée du direct, dans la barre du haut */
-.duree { display: flex; align-items: center; gap: 10px; font: 500 var(--t-7)/1 var(--sans); font-stretch: 116%; color: var(--text-2); }
-.duree[data-actif="true"] { color: var(--text); }
-.duree-point { inline-size: 9px; block-size: 9px; border-radius: 50%; background: var(--line); flex: none; }
-.duree[data-actif="true"] .duree-point { background: var(--danger); animation: pouls 1.6s ease-in-out infinite; }
+/* Durée du direct, dans le bandeau ON AIR juste après l'enseigne ; chiffres tabulaires, elle suit la couleur du bandeau */
+.duree { display: flex; align-items: center; gap: 10px; font: 500 var(--t-6)/1 var(--sans); font-stretch: 116%; letter-spacing: normal; text-transform: none; font-variant-numeric: tabular-nums; color: inherit; }
+.duree-point { inline-size: 10px; block-size: 10px; border-radius: 50%; background: var(--line); flex: none; }
+.duree[data-actif="true"] .duree-point { background: currentColor; animation: pouls 1.6s ease-in-out infinite; }
 @keyframes pouls { 50% { opacity: .25; } }
 
 /* État du flux : toujours visible sous la vidéo */

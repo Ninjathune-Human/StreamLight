@@ -371,8 +371,8 @@ impl AppHost {
     }
 
     /// Commande `set_webcam_image`.
-    pub fn set_webcam_image(&self, brightness: i32, contrast: i32, warmth: i32) -> Result<(), CommandError> {
-        self.core()?.set_webcam_image(brightness, contrast, warmth)
+    pub fn set_webcam_image(&self, brightness: i32, contrast: i32, warmth: i32, tint: i32) -> Result<(), CommandError> {
+        self.core()?.set_webcam_image(brightness, contrast, warmth, tint)
     }
 
     /// Commande `set_webcam`.

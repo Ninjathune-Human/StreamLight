@@ -199,10 +199,10 @@ fn set_output_format_prend_format_et_le_statut_le_rend_en_camel_case() {
 #[test]
 fn set_webcam_image_prend_ses_trois_reglages_et_list_webcams_les_rend() {
     let (_app, w) = window(true);
-    invoke(&w, "set_webcam_image", json!({ "brightness": 10, "contrast": -20, "warmth": 30 })).unwrap();
+    invoke(&w, "set_webcam_image", json!({ "brightness": 10, "contrast": -20, "warmth": 30, "tint": -40 })).unwrap();
     let l = invoke(&w, "list_webcams", json!({})).unwrap();
-    assert_eq!(l["image"], json!({ "brightness": 10, "contrast": -20, "warmth": 30 }), "{l}");
-    invoke(&w, "set_webcam_image", json!({ "brightness": 0, "contrast": 0, "warmth": 0 })).unwrap();
+    assert_eq!(l["image"], json!({ "brightness": 10, "contrast": -20, "warmth": 30, "tint": -40 }), "{l}");
+    invoke(&w, "set_webcam_image", json!({ "brightness": 0, "contrast": 0, "warmth": 0, "tint": 0 })).unwrap();
 }
 
 #[test]

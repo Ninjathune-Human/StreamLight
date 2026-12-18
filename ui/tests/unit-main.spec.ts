@@ -454,7 +454,7 @@ async function callEverything(api: ReturnType<typeof tauriApi>): Promise<void> {
   await api.setSceneIcon('jeu', 'AAAA');
   await api.openShortcutsFolder();
   await api.setOutputFormat('21:9');
-  await api.setWebcamImage(1, 2, 3);
+  await api.setWebcamImage(1, 2, 3, 4);
   await api.deleteScene('x');
   await api.takeSceneRequest();
   const categorie = { id: '1', name: 'ARC Raiders', boxArtUrl: '' };

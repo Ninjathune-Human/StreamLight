@@ -1,7 +1,11 @@
-use studio_core::webcam_image::WebcamImage;
+use studio_core::webcam_image::{WebcamImage, COLOR_FILTER_ID};
 
 fn img(b: i32, c: i32, w: i32) -> WebcamImage {
-    WebcamImage { brightness: b, contrast: c, warmth: w }
+    WebcamImage { brightness: b, contrast: c, warmth: w, tint: 0 }
+}
+
+fn teinte(t: i32) -> WebcamImage {
+    WebcamImage { brightness: 0, contrast: 0, warmth: 0, tint: t }
 }
 
 #[test]
@@ -10,7 +14,7 @@ fn le_neutre_ne_change_rien_au_filtre() {
     assert!(n.is_neutral());
     let s = n.filter_settings();
     assert_eq!((s.brightness, s.contrast, s.color_multiply), (0.0, 0.0, 0x00FF_FFFF));
-    assert!(!img(1, 0, 0).is_neutral() && !img(0, -1, 0).is_neutral() && !img(0, 0, 1).is_neutral());
+    assert!(!img(1, 0, 0).is_neutral() && !img(0, -1, 0).is_neutral() && !img(0, 0, 1).is_neutral() && !teinte(1).is_neutral() && !teinte(-1).is_neutral());
 }
 
 #[test]
@@ -60,4 +64,56 @@ fn le_json_du_filtre_porte_les_trois_reglages() {
     assert_eq!(j["brightness"], 0.25);
     assert_eq!(j["contrast"], -0.3);
     assert!(j["color_multiply"].is_u64());
+}
+
+#[test]
+fn le_filtre_est_la_version_2_de_libobs_celle_qui_lit_color_multiply() {
+    // libobs 32.1.0, libobs/obs-module.c:1046 : une source enregistrée avec `.version = 2` reçoit l'identifiant
+    // « <id>_v<version> ». L'identifiant nu « color_filter » est la version 1 (obsolète), qui ignore `color_multiply`.
+    assert_eq!(COLOR_FILTER_ID, "color_filter_v2");
+}
+
+#[test]
+fn la_teinte_verte_attenue_le_rouge_et_le_bleu_la_magenta_attenue_le_vert() {
+    let (r, g, b) = canaux(teinte(-100).filter_settings().color_multiply);
+    assert!(g == 255 && r < g && b < g && r == b, "vert : {r} {g} {b}");
+    let (r, g, b) = canaux(teinte(100).filter_settings().color_multiply);
+    assert!(r == 255 && b == 255 && g < r, "magenta : {r} {g} {b}");
+    // Même ordre de grandeur que la balance des blancs : le canal le plus atténué à ±100 perd 35 % (gain 166).
+    assert_eq!((canaux(teinte(-100).filter_settings().color_multiply).0, canaux(teinte(100).filter_settings().color_multiply).1), (166, 166));
+    assert_eq!(canaux(img(0, 0, 100).filter_settings().color_multiply).2, 166);
+    // Progressif, jamais d'octet d'alpha, jamais de gain nul ; la teinte ne touche ni luminosité ni contraste.
+    let mut avant = 255;
+    for t in 0..=100 {
+        let s = teinte(t).filter_settings();
+        assert_eq!((s.brightness, s.contrast, s.color_multiply >> 24), (0.0, 0.0, 0));
+        let (_, g, _) = canaux(s.color_multiply);
+        assert!(g <= avant && g >= 100);
+        avant = g;
+    }
+}
+
+#[test]
+fn la_balance_des_blancs_et_la_teinte_se_combinent_dans_color_multiply() {
+    let chaud = canaux(img(0, 0, 100).filter_settings().color_multiply);
+    let magenta = canaux(teinte(100).filter_settings().color_multiply);
+    let les_deux = canaux(WebcamImage { brightness: 0, contrast: 0, warmth: 100, tint: 100 }.filter_settings().color_multiply);
+    let produit = |a: u32, b: u32| (f64::from(a) * f64::from(b) / 255.0).round() as u32;
+    // Produit des gains, à un octet près (arrondi des deux facteurs).
+    let proche = |a: u32, b: u32| a.abs_diff(b) <= 1;
+    assert!(proche(les_deux.0, produit(chaud.0, magenta.0)) && proche(les_deux.1, produit(chaud.1, magenta.1)) && proche(les_deux.2, produit(chaud.2, magenta.2)), "{les_deux:?}");
+    // Chaque axe garde son effet : balance sans teinte = ancien résultat, teinte sans balance = gain du vert seul.
+    assert_eq!(chaud, (255, 230, 166));
+    assert_eq!(magenta, (255, 166, 255));
+}
+
+#[test]
+fn la_teinte_est_ramenee_dans_les_bornes_et_le_json_la_porte() {
+    assert_eq!(teinte(900).clamped(), teinte(100));
+    assert_eq!(teinte(-900).clamped(), teinte(-100));
+    let neutre: serde_json::Value = serde_json::from_str(&WebcamImage::default().filter_json()).unwrap();
+    assert_eq!(neutre["color_multiply"], 0x00FF_FFFF);
+    let j: serde_json::Value = serde_json::from_str(&teinte(100).filter_json()).unwrap();
+    assert_eq!(j["color_multiply"], (255u32 << 16) | (166 << 8) | 255);
+    assert_eq!(j["brightness"], 0.0);
 }

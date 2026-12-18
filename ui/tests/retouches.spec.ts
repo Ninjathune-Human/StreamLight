@@ -157,7 +157,7 @@ test('3. plus de Monter ni Descendre ; une poignee sur chaque ligne d\'empilemen
 });
 
 // ---- 4. Reglages de la webcam : section Video du volet de droite ---------------------------------------------------------------
-const NOMS_IMAGE = ['Luminosité', 'Contraste', 'Balance des blancs'];
+const NOMS_IMAGE = ['Luminosité', 'Contraste', 'Balance des blancs', 'Teinte'];
 const dernierReglage = async (page: Page) => (await page.evaluate(() => (window as unknown as { __mock: { calls: Array<{ cmd: string; args: unknown }> } }).__mock.calls.filter((c) => c.cmd === 'set_webcam_image').at(-1)?.args));
 
 test('4. le volet de droite : Audio (le mixeur) puis Video (trois curseurs et Reinitialiser), toujours visibles ; la fiche de la Webcam ne garde que Miroir et Supprimer', async ({ page }) => {
@@ -186,10 +186,10 @@ test('4. le volet de droite : Audio (le mixeur) puis Video (trois curseurs et Re
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('ArrowRight');
   await page.clock.runFor(100);
-  await expect.poll(() => dernierReglage(page)).toEqual({ brightness: 2, contrast: 0, warmth: 0 });
+  await expect.poll(() => dernierReglage(page)).toEqual({ brightness: 2, contrast: 0, warmth: 0, tint: 0 });
   await volet.locator('#image-reinit').click();
   await page.clock.runFor(100);
-  await expect.poll(() => dernierReglage(page)).toEqual({ brightness: 0, contrast: 0, warmth: 0 });
+  await expect.poll(() => dernierReglage(page)).toEqual({ brightness: 0, contrast: 0, warmth: 0, tint: 0 });
   // La fiche : Miroir et Supprimer, rien d'autre.
   await scene(page, 'Jeu + Webcam').click();
   await nomBouton(page, 'Webcam').click();

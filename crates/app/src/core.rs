@@ -378,8 +378,10 @@ fn read_webcam_images(path: &std::path::Path) -> std::collections::BTreeMap<Stri
     for (key, e) in cams {
         let get = |k: &str| e.get(k).and_then(serde_json::Value::as_i64);
         let (Some(b), Some(c), Some(w)) = (get("brightness"), get("contrast"), get("warmth")) else { continue };
+        // Les fichiers d'avant la teinte n'ont pas cette clé : neutre.
+        let t = get("tint").unwrap_or(0);
         let clamp = |x: i64| x.clamp(-100, 100) as i32;
-        let img = studio_core::webcam_image::WebcamImage { brightness: clamp(b), contrast: clamp(c), warmth: clamp(w) };
+        let img = studio_core::webcam_image::WebcamImage { brightness: clamp(b), contrast: clamp(c), warmth: clamp(w), tint: clamp(t) };
         if !img.is_neutral() {
             out.insert(key.clone(), img);
         }
@@ -1925,11 +1927,11 @@ impl AppCore {
         lock(&self.webcam_images).get(&camera_key(camera)).copied().unwrap_or_default()
     }
 
-    /// Commande `set_webcam_image { brightness, contrast, warmth }` : règle l'image de la caméra choisie (valeurs de
+    /// Commande `set_webcam_image { brightness, contrast, warmth, tint }` : règle l'image de la caméra choisie (valeurs de
     /// -100 à 100, ramenées dans les bornes), tout de suite, en direct comme hors direct, sans reconstruire de scène.
     /// Enregistré par caméra ; tout à zéro efface l'entrée (et le fichier s'il ne reste rien).
-    pub fn set_webcam_image(&self, brightness: i32, contrast: i32, warmth: i32) -> Result<(), CommandError> {
-        let image = studio_core::webcam_image::WebcamImage { brightness, contrast, warmth }.clamped();
+    pub fn set_webcam_image(&self, brightness: i32, contrast: i32, warmth: i32, tint: i32) -> Result<(), CommandError> {
+        let image = studio_core::webcam_image::WebcamImage { brightness, contrast, warmth, tint }.clamped();
         lock(&self.engine).set_webcam_image(image);
         let key = camera_key(&lock(&self.webcam_pref));
         let map = {
@@ -1949,7 +1951,7 @@ impl AppCore {
         } else {
             let cams: serde_json::Map<String, serde_json::Value> = map
                 .iter()
-                .map(|(k, i)| (k.clone(), serde_json::json!({ "brightness": i.brightness, "contrast": i.contrast, "warmth": i.warmth })))
+                .map(|(k, i)| (k.clone(), serde_json::json!({ "brightness": i.brightness, "contrast": i.contrast, "warmth": i.warmth, "tint": i.tint })))
                 .collect();
             std::fs::write(&self.image_path, serde_json::json!({ "cameras": cams }).to_string())
         };

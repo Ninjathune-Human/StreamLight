@@ -2544,11 +2544,11 @@ async fn le_format_de_sortie_est_refuse_en_direct_et_pour_un_identifiant_inconnu
 // Image de la webcam : luminosité, contraste, balance des blancs, par caméra
 
 fn image(b: i32, c: i32, w: i32) -> studio_core::webcam_image::WebcamImage {
-    studio_core::webcam_image::WebcamImage { brightness: b, contrast: c, warmth: w }
+    studio_core::webcam_image::WebcamImage { brightness: b, contrast: c, warmth: w, tint: 0 }
 }
 
 fn dto(b: i32, c: i32, w: i32) -> WebcamImageDto {
-    WebcamImageDto { brightness: b, contrast: c, warmth: w }
+    WebcamImageDto { brightness: b, contrast: c, warmth: w, tint: 0 }
 }
 
 #[tokio::test]
@@ -2562,15 +2562,15 @@ async fn l_image_de_la_webcam_est_neutre_au_depart_et_sans_fichier() {
 async fn l_image_de_la_webcam_est_bornee_appliquee_au_moteur_et_enregistree_par_camera() {
     let dir = temp_dir();
     let e = env_in(dir.clone(), Opts::default());
-    e.app.set_webcam_image(500, -500, 20).unwrap();
+    e.app.set_webcam_image(500, -500, 20, 0).unwrap();
     assert_eq!(e.app.list_webcams().image, dto(100, -100, 20), "bornes");
     assert_eq!(*e.images.lock().unwrap().last().unwrap(), image(100, -100, 20));
-    e.app.set_webcam_image(10, 20, 30).unwrap();
+    e.app.set_webcam_image(10, 20, 30, 0).unwrap();
     // Une autre caméra a ses propres réglages (neutres au départ), rechargés à chaque changement.
     e.app.set_webcam(Some("Cam B".into())).unwrap();
     assert_eq!(e.app.list_webcams().image, dto(0, 0, 0));
     assert_eq!(*e.images.lock().unwrap().last().unwrap(), image(0, 0, 0));
-    e.app.set_webcam_image(-5, 0, 0).unwrap();
+    e.app.set_webcam_image(-5, 0, 0, 0).unwrap();
     e.app.set_webcam(None).unwrap();
     assert_eq!(e.app.list_webcams().image, dto(10, 20, 30));
     assert_eq!(*e.images.lock().unwrap().last().unwrap(), image(10, 20, 30));
@@ -2582,9 +2582,9 @@ async fn l_image_de_la_webcam_est_bornee_appliquee_au_moteur_et_enregistree_par_
     again.app.set_webcam(Some("Cam B".into())).unwrap();
     assert_eq!(again.app.list_webcams().image, dto(-5, 0, 0));
     // Le retour au neutre n'écrit plus rien pour cette caméra.
-    again.app.set_webcam_image(0, 0, 0).unwrap();
+    again.app.set_webcam_image(0, 0, 0, 0).unwrap();
     again.app.set_webcam(None).unwrap();
-    again.app.set_webcam_image(0, 0, 0).unwrap();
+    again.app.set_webcam_image(0, 0, 0, 0).unwrap();
     assert!(!dir.join("image-webcam.json").exists());
 }
 
@@ -2604,11 +2604,37 @@ async fn un_fichier_d_image_illisible_ou_ancien_vaut_neutre_sans_erreur() {
 }
 
 #[tokio::test]
+async fn la_teinte_est_bornee_appliquee_au_moteur_enregistree_et_relue() {
+    let dir = temp_dir();
+    let e = env_in(dir.clone(), Opts::default());
+    e.app.set_webcam_image(0, 0, 10, 900).unwrap();
+    let voulu = studio_core::webcam_image::WebcamImage { brightness: 0, contrast: 0, warmth: 10, tint: 100 };
+    assert_eq!(*e.images.lock().unwrap().last().unwrap(), voulu, "bornes");
+    assert_eq!(e.app.list_webcams().image, WebcamImageDto { brightness: 0, contrast: 0, warmth: 10, tint: 100 });
+    let again = env_in(dir.clone(), Opts::default());
+    again.app.apply_initial_scene();
+    assert_eq!(again.app.list_webcams().image.tint, 100, "relue au lancement");
+    // La teinte seule suffit à ne pas être neutre : le fichier existe, puis disparaît au retour à zéro.
+    again.app.set_webcam_image(0, 0, 0, -30).unwrap();
+    assert!(dir.join("image-webcam.json").exists());
+    again.app.set_webcam_image(0, 0, 0, 0).unwrap();
+    assert!(!dir.join("image-webcam.json").exists());
+}
+
+#[tokio::test]
+async fn un_ancien_fichier_d_image_sans_teinte_reste_lisible() {
+    let dir = temp_dir();
+    std::fs::write(dir.join("image-webcam.json"), r#"{"cameras":{"":{"brightness":5,"contrast":-6,"warmth":7}}}"#).unwrap();
+    let e = env_in(dir, Opts::default());
+    assert_eq!(e.app.list_webcams().image, dto(5, -6, 7));
+}
+
+#[tokio::test]
 async fn l_image_de_la_webcam_se_regle_aussi_pendant_un_direct() {
     let e = env(Opts::default());
     e.app.apply_initial_scene();
     e.app.start_stream().await.unwrap();
-    e.app.set_webcam_image(0, 0, 40).unwrap();
+    e.app.set_webcam_image(0, 0, 40, 0).unwrap();
     assert_eq!(*e.images.lock().unwrap().last().unwrap(), image(0, 0, 40));
     assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 1, "le direct n'est pas touché");
 }

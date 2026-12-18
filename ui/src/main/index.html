@@ -66,7 +66,6 @@
         <button id="modifier-id-connexion" class="btn" data-variant="secondaire" type="button"><span>Modifier l'identifiant</span></button>
       </section>
     </div>
-    <div id="duree" class="duree" role="timer" aria-label="Durée du direct" data-actif="false"><span class="duree-point" aria-hidden="true"></span><span id="duree-valeur">00:00:00</span></div>
     <div class="ancre ancre-reglages">
       <button id="reglages-bouton" class="btn" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="reglages-panneau"><span>Paramètres</span><span id="maj-point" class="maj-point" aria-hidden="true" hidden></span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
       <section id="reglages-panneau" class="popover popover-droite" hidden aria-label="Paramètres">
@@ -142,6 +141,7 @@
           <div id="scene-zone" class="scene-zone">
             <div id="cadre" class="cadre" role="group" aria-label="Plan de la scène"></div>
           </div>
+          <button id="separateur-h" class="separateur-h" type="button" aria-label="Redimensionner le plan et les réglages de la scène. Double-clic : position par défaut"><span aria-hidden="true"></span></button>
           <div class="calques-zone">
             <div id="fiche-entete" class="fiche-entete">
               <span class="fiche-touche" aria-hidden="true"></span>
@@ -247,7 +247,7 @@
           </div>
           <div class="moniteur-zone">
             <div class="moniteur">
-              <div id="on-air" class="on-air" role="status" aria-label="Hors antenne" data-actif="false"><span>ON AIR</span></div>
+              <div id="on-air" class="on-air" role="status" aria-label="Hors antenne" data-actif="false"><span class="on-air-texte">ON AIR</span><div id="duree" class="duree" role="timer" aria-label="Durée du direct" data-actif="false"><span class="duree-point" aria-hidden="true"></span><span id="duree-valeur">00:00:00</span></div></div>
               <div id="resultat-cadre" class="cadre resultat-cadre" role="group" aria-label="Résultat : image réelle envoyée sur Twitch">
                 <p id="resultat-etat" class="resultat-etat" role="status"></p>
               </div>
@@ -265,9 +265,9 @@
               <div class="flux-mesure" data-opt="gpu" hidden><span class="flux-label">Carte graphique</span><span class="flux-valeur" data-stat="gpu">-</span></div>
             </div>
           </div>
+          <nav id="scenes" class="scenes" role="toolbar" aria-label="Scènes"></nav>
         </section>
       </div>
-      <nav id="scenes" class="scenes" role="toolbar" aria-label="Scènes"></nav>
     </main>
     <aside id="console" class="lateral">
       <section class="mixeur" aria-labelledby="mixeur-titre">

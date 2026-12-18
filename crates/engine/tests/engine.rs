@@ -348,10 +348,10 @@ fn le_moteur_simule_pose_le_filtre_a_la_premiere_valeur_non_neutre_puis_le_met_a
     let filtre = e.webcam_filter_handle();
     e.set_webcam_image(WebcamImage::default());
     assert_eq!(*filtre.lock().unwrap(), None, "neutre : aucun filtre");
-    let un = WebcamImage { brightness: 20, contrast: 0, warmth: 0 };
+    let un = WebcamImage { brightness: 20, contrast: 0, warmth: 0, tint: 0 };
     e.set_webcam_image(un);
     assert_eq!(*filtre.lock().unwrap(), Some(un));
-    let deux = WebcamImage { brightness: 20, contrast: -10, warmth: 30 };
+    let deux = WebcamImage { brightness: 20, contrast: -10, warmth: 30, tint: 0 };
     e.set_webcam_image(deux);
     assert_eq!(*filtre.lock().unwrap(), Some(deux));
     // Retour au neutre : le filtre reste, aux valeurs neutres (libobs-wrapper n'a pas de retrait public).

@@ -266,11 +266,12 @@ export interface Webcams {
   image: WebcamImage;
 }
 
-/** Luminosité, contraste et balance des blancs (froid -100, chaud 100) de la webcam. */
+/** Luminosité, contraste, balance des blancs (froid -100, chaud 100) et teinte (vert -100, magenta 100) de la webcam. */
 export interface WebcamImage {
   brightness: number;
   contrast: number;
   warmth: number;
+  tint: number;
 }
 
 /** Catégorie Twitch d'un profil ; `boxArtUrl` est l'adresse de la jaquette (vide : aucune). */
@@ -381,8 +382,8 @@ export interface Api {
   setResultFrame(frame: ResultFrame): Promise<void>;
   /** Commande `list_webcams` -> Webcams */
   listWebcams(): Promise<Webcams>;
-  /** Commande `set_webcam_image { brightness, contrast, warmth }` : règle l'image de la caméra choisie, tout de suite. */
-  setWebcamImage(brightness: number, contrast: number, warmth: number): Promise<void>;
+  /** Commande `set_webcam_image { brightness, contrast, warmth, tint }` : règle l'image de la caméra choisie, tout de suite. */
+  setWebcamImage(brightness: number, contrast: number, warmth: number, tint: number): Promise<void>;
   /** Commande `set_output_format { format }` : « 4:3 », « 16:9 » ou « 21:9 » ; refusée pendant un direct. */
   setOutputFormat(format: string): Promise<void>;
   /** Commande `set_webcam { name }` : choisit la caméra pour toutes les scènes (`null` : automatique, caméra physique d'abord). */
@@ -548,7 +549,7 @@ export function tauriApi(tauri: TauriGlobal): Api {
     setResultFrame: (f) => call('set_result_frame', { x: f.x, y: f.y, width: f.width, height: f.height, visible: f.visible }),
     listWebcams: () => call('list_webcams'),
     setOutputFormat: (format) => call('set_output_format', { format }),
-    setWebcamImage: (brightness, contrast, warmth) => call('set_webcam_image', { brightness, contrast, warmth }),
+    setWebcamImage: (brightness, contrast, warmth, tint) => call('set_webcam_image', { brightness, contrast, warmth, tint }),
     setWebcam: (name) => call('set_webcam', { name }),
     listProfiles: () => call('list_profiles'),
     createProfile: () => call('create_profile'),
@@ -1222,11 +1223,11 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     },
     async listWebcams() {
       log('list_webcams');
-      return { devices: ['Elgato Facecam', 'Facecam corrigée (Caméra virtuelle Windows)'], selected: webcamChoice, image: { ...(webcamImages.get(webcamChoice ?? '') ?? { brightness: 0, contrast: 0, warmth: 0 }) } };
+      return { devices: ['Elgato Facecam', 'Facecam corrigée (Caméra virtuelle Windows)'], selected: webcamChoice, image: { ...(webcamImages.get(webcamChoice ?? '') ?? { brightness: 0, contrast: 0, warmth: 0, tint: 0 }) } };
     },
-    async setWebcamImage(brightness, contrast, warmth) {
-      log('set_webcam_image', { brightness, contrast, warmth });
-      webcamImages.set(webcamChoice ?? '', { brightness, contrast, warmth });
+    async setWebcamImage(brightness, contrast, warmth, tint) {
+      log('set_webcam_image', { brightness, contrast, warmth, tint });
+      webcamImages.set(webcamChoice ?? '', { brightness, contrast, warmth, tint });
     },
     async setOutputFormat(format) {
       log('set_output_format', { format });

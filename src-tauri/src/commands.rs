@@ -175,8 +175,8 @@ async fn set_output_format(host: State<'_, Arc<AppHost>>, format: String) -> Res
 }
 
 #[tauri::command]
-async fn set_webcam_image(host: State<'_, Arc<AppHost>>, brightness: i32, contrast: i32, warmth: i32) -> Result<(), CommandError> {
-    host.inner().set_webcam_image(brightness, contrast, warmth)
+async fn set_webcam_image(host: State<'_, Arc<AppHost>>, brightness: i32, contrast: i32, warmth: i32, tint: i32) -> Result<(), CommandError> {
+    host.inner().set_webcam_image(brightness, contrast, warmth, tint)
 }
 
 #[tauri::command]

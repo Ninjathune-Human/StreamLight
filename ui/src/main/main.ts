@@ -7,7 +7,7 @@ import { safeSvgDataUrl } from './qr';
 import { initProfils } from './profils';
 import { sceneDeTouche, vignetteDe } from './vignette';
 import { avancerVu, dbDe, etatVuInitial, type EtatVu } from './vumetre';
-import { bornerSplit, ecrireSplit, lireSplit } from './split';
+import { SPLITH_DEFAUT, bornerSplit, bornerSplitH, ecrireSplit, ecrireSplitH, lireSplit, lireSplitH } from './split';
 import { currentScene, initialState, reduce, MAX_SCENE_NAME, MAX_TEXT, type Action, type State } from './scenes';
 
 const STATUS_POLL_MS = 2000;
@@ -2591,22 +2591,23 @@ function main(): void {
     replacer(transitionMenu);
   }
 
-  // Image de la webcam : trois curseurs (-100 à 100) envoyés au fil du geste, par la caméra choisie.
+  // Image de la webcam : quatre curseurs (-100 à 100) envoyés au fil du geste, par la caméra choisie.
   const IMAGE_REGLAGES: Array<{ cle: keyof WebcamImage; nom: string }> = [
     { cle: 'brightness', nom: 'Luminosité' },
     { cle: 'contrast', nom: 'Contraste' },
     { cle: 'warmth', nom: 'Balance des blancs' },
+    { cle: 'tint', nom: 'Teinte' },
   ];
   // Image : les trois réglages de la webcam sont dans la section Vidéo du volet de droite (réglage unique, toujours visible).
   const imagePanneau = $('image-panneau');
-  const imageValeurs: WebcamImage = { brightness: 0, contrast: 0, warmth: 0 };
+  const imageValeurs: WebcamImage = { brightness: 0, contrast: 0, warmth: 0, tint: 0 };
   const imageCurseurs = new Map<keyof WebcamImage, HTMLInputElement>();
   let imageEnvoi: ReturnType<typeof setTimeout> | null = null;
   let imageEnvoye = 0;
   function envoyerImage(): void {
     imageEnvoi = null;
     imageEnvoye = Date.now();
-    api.setWebcamImage(imageValeurs.brightness, imageValeurs.contrast, imageValeurs.warmth).catch((e: unknown) => showError(e));
+    api.setWebcamImage(imageValeurs.brightness, imageValeurs.contrast, imageValeurs.warmth, imageValeurs.tint).catch((e: unknown) => showError(e));
   }
   /** Envois limités en cadence (un par 50 ms au plus), le dernier valant toujours. */
   function planifierImage(): void {
@@ -3858,6 +3859,66 @@ function main(): void {
     });
   }
 
+  // Séparateur Plan / réglages de la scène : la part de hauteur du Plan (0,3 à 0,75) s'écrit sur #vue-plan (--plan-part).
+  // Mêmes gestes que le séparateur vertical : souris, doigt et stylet par les événements de pointeur, flèches, double clic.
+  const separateurH = $('separateur-h');
+  const vuePlan = $('vue-plan');
+  let partH = lireSplitH(stockage());
+
+  function appliquerPartH(v: number): void {
+    partH = Math.round(bornerSplitH(v) * 10000) / 10000;
+    vuePlan.style.setProperty('--plan-part', String(partH));
+  }
+
+  /** Place partagée entre le Plan et les réglages : hauteur utile de la vue Plan, moins son en-tête et le séparateur. */
+  function placePartagee(): number {
+    const bas = parseFloat(getComputedStyle(vuePlan).paddingBottom) || 0;
+    return vuePlan.clientHeight - bas - (vuePlan.querySelector<HTMLElement>('.vue-entete')?.offsetHeight ?? 0) - separateurH.offsetHeight;
+  }
+  /** Part vue à l'écran : la zone du Plan épouse son cadre, elle peut être plus courte que la part enregistrée. */
+  function partVue(): number {
+    const total = placePartagee();
+    return total > 0 ? Math.min(partH, $('scene-zone').getBoundingClientRect().height / total) : partH;
+  }
+
+  function startSeparateurH(): void {
+    appliquerPartH(partH);
+    let geste: { id: number; y0: number; part0: number; total: number } | null = null;
+    separateurH.addEventListener('pointerdown', (ev) => {
+      if (ev.button !== 0 || geste !== null) return;
+      const total = placePartagee();
+      if (!(total > 0)) return;
+      ev.preventDefault();
+      geste = { id: ev.pointerId, y0: ev.clientY, part0: partVue(), total };
+      separateurH.setPointerCapture(ev.pointerId);
+      separateurH.dataset.actif = 'true';
+    });
+    separateurH.addEventListener('pointermove', (ev) => {
+      if (geste === null || ev.pointerId !== geste.id) return;
+      appliquerPartH(geste.part0 + (ev.clientY - geste.y0) / geste.total);
+    });
+    const fin = (ev: PointerEvent): void => {
+      if (geste === null || ev.pointerId !== geste.id) return;
+      geste = null;
+      delete separateurH.dataset.actif;
+      ecrireSplitH(stockage(), partH);
+    };
+    separateurH.addEventListener('pointerup', fin);
+    separateurH.addEventListener('pointercancel', fin);
+    separateurH.addEventListener('lostpointercapture', fin);
+    separateurH.addEventListener('keydown', (ev) => {
+      const sens = ev.key === 'ArrowDown' ? 1 : ev.key === 'ArrowUp' ? -1 : 0;
+      if (sens === 0) return;
+      ev.preventDefault();
+      appliquerPartH(partVue() + sens * PAS_CLAVIER);
+      ecrireSplitH(stockage(), partH);
+    });
+    separateurH.addEventListener('dblclick', () => {
+      appliquerPartH(SPLITH_DEFAUT);
+      ecrireSplitH(stockage(), partH);
+    });
+  }
+
   function startResultFrame(): void {
     let scheduled = false;
     const schedule = (): void => {
@@ -3920,6 +3981,7 @@ function main(): void {
     window.setInterval(() => void refreshStatus(), STATUS_POLL_MS);
     startUpdatePolling();
     startSeparateur();
+    startSeparateurH();
     startResultFrame();
     startLevels();
     api.listWebcams().then((w) => {
