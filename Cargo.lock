@@ -2418,6 +2418,7 @@ dependencies = [
  "libobs",
  "libobs-simple",
  "libobs-wrapper",
+ "studio-chat-render",
  "studio-core",
 ]
 

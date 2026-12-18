@@ -34,13 +34,23 @@ pub const MIN_BITRATE_KBPS: u32 = 500;
 /// Débit vidéo maximal accepté, en kbit/s.
 pub const MAX_BITRATE_KBPS: u32 = 20_000;
 
-/// Texte d'une scène tel qu'appliqué à la vidéo : police et taille en pixels du canevas.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Texte d'une scène tel qu'appliqué à la vidéo : police et taille (pixels d'un canevas de 1080 px de haut), couleur
+/// et mise en page de l'image dessinée (largeur du cadre, lignes, hauteur).
+#[derive(Debug, Clone, PartialEq)]
 pub struct AppliedText {
     pub text: String,
     pub face: String,
     pub size: u32,
     pub countdown: bool,
+    /// Style définitif (taille calculée si l'ancien calque n'en avait pas).
+    pub style: studio_core::text_style::TextStyle,
+    pub color: [u8; 3],
+    /// Largeur du cadre en pixels du canevas, et hauteur du canevas.
+    pub width: u32,
+    pub canvas_height: u32,
+    pub lines: usize,
+    pub line_height: u32,
+    pub height: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -268,6 +278,9 @@ pub trait StreamEngine {
     fn set_alert_name(&mut self, _image: Option<std::path::PathBuf>) {}
     /// Dossier des musiques (`%APPDATA%\obs-leger\musiques`) : les éléments `Music` y désignent un fichier par son nom.
     fn set_music_dir(&mut self, _dir: std::path::PathBuf) {}
+    /// Dossier où sont écrites les images des textes (deux fichiers PNG alternés par calque). À donner avant la
+    /// construction des scènes ; à défaut, un dossier temporaire.
+    fn set_text_dir(&mut self, _dir: std::path::PathBuf) {}
     /// Règle le calque du tchat à l'antenne : affiché ou non, et boîte commune à toutes les scènes (fractions du
     /// cadre). Un changement d'affichage lance le glissement latéral, que `tick_chat` fait avancer.
     fn set_chat_layer(&mut self, _shown: bool, _rect: Transform) {}

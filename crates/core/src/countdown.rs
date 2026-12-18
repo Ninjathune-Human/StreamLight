@@ -1,5 +1,7 @@
 use std::time::{Duration, SystemTime};
 
+use crate::text_style::TextStyle;
+
 /// Durée par défaut d'un compte à rebours : 5 minutes.
 pub const DEFAULT_DURATION: Duration = Duration::from_secs(300);
 /// Durée maximale : 24 heures.
@@ -10,11 +12,13 @@ pub const MAX_DURATION_SECS: u64 = 86_400;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Countdown {
     pub duration: Duration,
+    /// Style du texte (taille, police, couleur...), les mêmes réglages que le calque Texte.
+    pub style: TextStyle,
 }
 
 impl Countdown {
     pub fn new(duration: Duration) -> Self {
-        Self { duration }
+        Self { duration, style: TextStyle::default() }
     }
 
     /// Temps restant : toute la durée sans départ (ou si l'horloge recule avant le départ), puis décroissant,

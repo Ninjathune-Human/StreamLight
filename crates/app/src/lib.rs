@@ -13,6 +13,8 @@ pub mod chat_load;
 pub mod chat_overlay;
 mod core;
 pub mod dto;
+pub mod dto_style;
+pub mod text_preview;
 pub mod error;
 pub mod host;
 pub mod net;
@@ -27,6 +29,8 @@ pub use crate::core::{
 };
 pub use chat::{ChatBackend, HttpChatBackend};
 pub use dto::*;
+pub use dto_style::{StyledSceneDto, TextStyleDto};
+pub use text_preview::{TextPreviewDto, TextPreviewRequest};
 pub use error::CommandError;
 pub use host::{production_core, AppHost, ConfigDto, CoreFactory, TWITCH_API_URL};
 pub use net::lan_address;

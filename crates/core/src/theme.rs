@@ -51,6 +51,8 @@ pub struct Theme {
     /// Identifiant de l'effet (dossier `shaders/<id>/`) qui dessine les écrans du thème ; `None` pour un thème vidéo.
     /// Dans un thème shader, le `video` de chaque boucle est un chemin vide : seule l'affiche existe.
     pub shader: Option<String>,
+    /// Couleur de texte du thème (`#rrggbb`), donnée aux textes du fond qui n'ont pas de couleur à eux.
+    pub text_color: Option<String>,
     pub clips: BTreeMap<String, ThemeClip>,
 }
 
@@ -80,6 +82,8 @@ struct Manifest {
     /// Identifiant de l'effet, exigé pour `render: shader`.
     #[serde(default)]
     effect: Option<String>,
+    #[serde(default)]
+    text_color: Option<String>,
     scenes: BTreeMap<String, ClipFiles>,
 }
 
@@ -159,7 +163,7 @@ pub fn load_theme(dir: &Path) -> Result<Theme, String> {
             ThemeClip { video: video.map(|v| dir.join(v)).unwrap_or_default(), poster: files.poster.as_ref().map(|p| dir.join(p)) },
         );
     }
-    Ok(Theme { id: m.id, name: m.name.fr.trim().to_string(), dir: dir.to_path_buf(), personal: m.personal, shader, clips })
+    Ok(Theme { id: m.id, name: m.name.fr.trim().to_string(), dir: dir.to_path_buf(), personal: m.personal, shader, text_color: m.text_color.as_deref().and_then(crate::text_style::normalize_hex), clips })
 }
 
 /// Thèmes d'un dossier parent ; les invalides sont ignorés et décrits dans `log`.
@@ -197,4 +201,12 @@ pub fn load_catalog(builtin: &[PathBuf], user: Option<&Path>, log: &mut Vec<Stri
         }
     }
     by_id.into_values().collect()
+}
+
+/// Couleur de texte du thème du fond d'une scène (premier élément `Background`), si le catalogue la connaît.
+pub fn background_text_color<'a>(items: &[crate::scene::SceneItem], themes: &'a [Theme]) -> Option<&'a str> {
+    items.iter().find_map(|i| match &i.kind {
+        crate::scene::ItemKind::Background { theme, .. } => themes.iter().find(|t| &t.id == theme).and_then(|t| t.text_color.as_deref()),
+        _ => None,
+    })
 }

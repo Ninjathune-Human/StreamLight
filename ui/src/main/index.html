@@ -176,6 +176,42 @@
                 <span class="reglage-lib" id="outil-miroir-lib">Miroir</span>
                 <button id="outil-miroir" class="calque-interrupteur" type="button" role="switch" aria-checked="false" aria-labelledby="outil-miroir-lib"><span class="interrupteur-piste" aria-hidden="true"></span></button>
               </div>
+              <div id="reglages-texte" class="reglages-texte" role="group" aria-label="Réglages du texte" hidden>
+                <div class="reglage">
+                  <label class="reglage-lib" for="texte-taille">Taille</label>
+                  <div class="reglage-champ"><input id="texte-taille" class="champ champ-nombre" type="number" min="8" max="400" step="1" inputmode="numeric" autocomplete="off"><span class="reglage-unite" aria-hidden="true">px</span></div>
+                </div>
+                <div class="reglage">
+                  <span class="reglage-lib" id="texte-police-lib">Police</span>
+                  <div class="ancre ancre-pastille">
+                    <button id="texte-police-bouton" class="btn pastille-bouton" data-variant="secondaire" type="button" aria-labelledby="texte-police-lib texte-police-nom" aria-expanded="false" aria-controls="texte-police-menu"><span id="texte-police-nom" class="police-nom"></span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+                  </div>
+                </div>
+                <div class="reglage">
+                  <span class="reglage-lib" id="texte-style-lib">Style</span>
+                  <div class="reglage-groupe" role="group" aria-labelledby="texte-style-lib">
+                    <button id="texte-gras" class="btn btn-style" data-variant="secondaire" type="button" aria-pressed="true" aria-label="Gras"><span class="style-gras" aria-hidden="true">G</span></button>
+                    <button id="texte-italique" class="btn btn-style" data-variant="secondaire" type="button" aria-pressed="false" aria-label="Italique"><span class="style-italique" aria-hidden="true">I</span></button>
+                    <button id="texte-souligne" class="btn btn-style" data-variant="secondaire" type="button" aria-pressed="false" aria-label="Souligné"><span class="style-souligne" aria-hidden="true">S</span></button>
+                  </div>
+                </div>
+                <div class="reglage">
+                  <label class="reglage-lib" for="texte-couleur-hex">Couleur</label>
+                  <div class="reglage-groupe">
+                    <input id="texte-couleur" class="texte-couleur" type="color" aria-label="Choisir la couleur du texte" value="#f2efe9">
+                    <input id="texte-couleur-hex" class="champ champ-hex" type="text" maxlength="7" autocomplete="off" spellcheck="false" placeholder="#rrggbb" aria-describedby="texte-couleur-aide">
+                    <span id="texte-couleur-aide" class="visuellement-cache">Six chiffres hexadécimaux ; vide : couleur du thème</span>
+                  </div>
+                </div>
+                <div class="reglage">
+                  <span class="reglage-lib" id="texte-alignement-lib">Alignement</span>
+                  <div id="texte-alignement" class="reglage-groupe" role="radiogroup" aria-labelledby="texte-alignement-lib">
+                    <button class="btn btn-style" data-variant="secondaire" data-align="left" type="button" role="radio" aria-checked="false" aria-label="À gauche"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.33 5h13.34M3.33 10h8.34M3.33 15h11.67"/></svg></button>
+                    <button class="btn btn-style" data-variant="secondaire" data-align="center" type="button" role="radio" aria-checked="true" aria-label="Centré"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.33 5h13.34M6.67 10h6.66M4.17 15h11.66"/></svg></button>
+                    <button class="btn btn-style" data-variant="secondaire" data-align="right" type="button" role="radio" aria-checked="false" aria-label="À droite"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.33 5h13.34M8.33 10h8.34M5 15h11.67"/></svg></button>
+                  </div>
+                </div>
+              </div>
               <div class="actions-ligne">
                 <button id="outil-supprimer" class="btn btn-supprimer" data-variant="discret" type="button"><span>Supprimer</span></button>
               </div>
@@ -195,6 +231,10 @@
             <div id="theme-menu" class="popover" role="listbox" aria-label="Choix du thème" hidden></div>
             <div id="musique-menu" class="popover" role="listbox" aria-label="Choix du fichier de musique" hidden></div>
             <div id="transition-menu" class="popover" role="listbox" aria-label="Choix de la transition" hidden></div>
+            <div id="texte-police-menu" class="popover police-menu" role="group" aria-label="Choix de la police" hidden>
+              <input id="texte-police-filtre" class="champ" type="search" autocomplete="off" spellcheck="false" aria-label="Filtrer les polices" placeholder="Filtrer">
+              <div id="texte-police-liste" class="police-liste" role="listbox" aria-label="Polices"></div>
+            </div>
           </div>
         </section>
         <button id="separateur" class="separateur" type="button" aria-label="Redimensionner le plan et le résultat. Double-clic : parts égales"><span aria-hidden="true"></span></button>

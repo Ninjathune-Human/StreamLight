@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 use studio_core::config::Config;
 use studio_core::scene::{default_scenes, ensure_ids, migrate_v1_to_v2, Scene};
 
-use crate::dto::{validate_scene_list, SceneDto};
+use crate::dto::validate_scene_list;
+use crate::dto_style::StyledSceneDto;
 use crate::error::CommandError;
 
 static TMP_COUNTER: AtomicUsize = AtomicUsize::new(0);
@@ -24,7 +25,8 @@ const FORMAT_VERSION: u32 = 2;
 #[derive(Serialize, Deserialize)]
 struct FileFormat {
     version: u32,
-    scenes: Vec<SceneDto>,
+    /// Chaque scène porte, en plus, le style de ses textes (`styles`, facultatif : absent des anciens fichiers).
+    scenes: Vec<StyledSceneDto>,
 }
 
 /// Résultat du chargement : les scènes à utiliser et, le cas échéant, un avertissement affichable.
@@ -95,7 +97,7 @@ fn read(path: &Path) -> Result<(Vec<Scene>, bool, bool), ReadError> {
     let mut scenes = file
         .scenes
         .into_iter()
-        .map(SceneDto::into_scene)
+        .map(StyledSceneDto::into_scene)
         .collect::<Result<Vec<_>, _>>()
         .map_err(corrupt)?;
     validate_scene_list(&scenes).map_err(corrupt)?;
@@ -159,7 +161,7 @@ fn save_error() -> CommandError {
 
 /// Écrit les scènes de façon atomique et crée les dossiers parents.
 pub fn save_scenes(path: &Path, scenes: &[Scene]) -> Result<(), CommandError> {
-    let file = FileFormat { version: FORMAT_VERSION, scenes: scenes.iter().map(SceneDto::from).collect() };
+    let file = FileFormat { version: FORMAT_VERSION, scenes: scenes.iter().map(StyledSceneDto::from).collect() };
     let json = serde_json::to_string_pretty(&file).map_err(|_| save_error())?;
     let dir = match path.parent() {
         Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),

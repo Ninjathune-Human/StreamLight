@@ -26,6 +26,8 @@ export class ApiError extends Error {
   }
 }
 
+import { mockRenderText, MOCK_FONTS } from './mock-texte';
+
 const GENERIC_ERROR = 'Une erreur est survenue';
 
 /** Message affichable d'une erreur quelconque (Error, texte, objet `{ message }` du backend). */
@@ -64,12 +66,59 @@ export interface Transform {
   h: number;
 }
 
+/**
+ * Réglages d'un texte ou d'un compte à rebours (menu « Texte »). Tout est facultatif : une valeur absente garde son défaut
+ * (gras, centré, couleur du thème, Segoe UI). `size` est en pixels d'un canevas de 1080 px de haut, de 8 à 400 ; absente, le
+ * moteur choisit la taille qui reproduit l'ancien affichage. Le style voyage à côté des éléments (tableau `styles` de la
+ * scène, crates/app/src/dto_style.rs) : `tauriApi` le remet dans l'élément à la lecture et le sépare à l'écriture.
+ */
+export interface TextStyle {
+  size?: number;
+  font?: string;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  /** `#rrggbb` ; absente : couleur de texte du thème du fond. */
+  color?: string;
+  align?: 'left' | 'center' | 'right';
+}
+
+/** Taille minimale et maximale du texte (pixels du canevas, mêmes bornes que crates/core/src/text_style.rs). */
+export const TEXT_SIZE_MIN = 8;
+export const TEXT_SIZE_MAX = 400;
+
+/** Ce que `render_text` reçoit : le texte à dessiner (pour un compte à rebours, la durée écrite) et la largeur du cadre. */
+export interface TextRenderRequest {
+  text: string;
+  style: TextStyle;
+  /** Largeur du cadre, en fraction de l'image diffusée. */
+  w: number;
+  /** Hauteur enregistrée du cadre : ne sert qu'aux anciens éléments sans taille. */
+  h: number;
+  /** Thème du fond de la scène (couleur de texte par défaut). */
+  theme?: string;
+}
+
+/** Le texte tel que le moteur le dessine à l'antenne : l'image du Plan est celle-ci. */
+export interface TextRender {
+  /** Image PNG en base64, à la taille du cadre en pixels de l'image diffusée. */
+  png: string;
+  width: number;
+  height: number;
+  lines: number;
+  lineHeight: number;
+  /** Taille définitive en pixels du canevas (celle du style, ou la taille calculée d'un ancien élément). */
+  size: number;
+  /** Couleur dessinée, `#rrggbb`. */
+  color: string;
+}
+
 export type ItemKind =
   | { type: 'Screen' }
   | { type: 'Webcam' }
-  | { type: 'Text'; text: string }
+  | { type: 'Text'; text: string; style?: TextStyle }
   /** Durée en secondes (0 à 86400). Hors direct le compte à rebours affiche la durée entière, figée. */
-  | { type: 'Countdown'; durationSecs: number }
+  | { type: 'Countdown'; durationSecs: number; style?: TextStyle }
   /** Fond plein cadre d'un thème (boucle `clip` : starting, pause ou ending), au plus bas, non déplaçable. */
   | { type: 'Background'; theme: string; clip: string }
   /** Musique de la scène : nom d'un fichier du dossier des musiques ; une seule par scène, sans boîte (transform ignoré). */
@@ -270,6 +319,10 @@ export interface LoginPoll {
 export interface Api {
   /** Commande `list_scenes` -> Scene[] */
   listScenes(): Promise<Scene[]>;
+  /** Commande `render_text { request }` : dessine un texte comme à l'antenne (même moteur), pour la vue Plan. */
+  renderText(request: TextRenderRequest): Promise<TextRender>;
+  /** Commande `list_fonts` -> noms des polices proposées (celles du système et Archivo). */
+  listFonts(): Promise<string[]>;
   /** Commande `apply_scene { name }` : met la scène à l'antenne. */
   applyScene(name: string): Promise<void>;
   /** Commande `save_scene { scene }` : enregistre la scène modifiée (et la ré-applique si elle est active). */
@@ -426,6 +479,42 @@ export interface TauriGlobal {
 /** Extensions acceptées par « Importer… » (mêmes que le côté Rust : crates/app/src/theme_import.rs). */
 export const BACKGROUND_EXTENSIONS = ['zip', 'mp4', 'webm', 'mov', 'mkv', 'png', 'jpg', 'jpeg', 'gif'];
 
+/** Scène telle que le backend l'échange : le style des textes est dans le tableau `styles`, parallèle à `items`. */
+type WireScene = Scene & { styles?: (TextStyle | null)[] };
+
+/** Remet le style de chaque texte dans son élément (un tableau absent ou invalide est ignoré). */
+function fromWire(list: WireScene[] | null): Scene[] {
+  if (!Array.isArray(list)) return list as unknown as Scene[];
+  return list.map((w) => {
+    const { styles, ...scene } = w;
+    if (!Array.isArray(styles)) return scene;
+    return {
+      ...scene,
+      items: scene.items.map((it, i) => {
+        const st = styles[i];
+        if (!st || typeof st !== 'object' || (it.kind.type !== 'Text' && it.kind.type !== 'Countdown')) return it;
+        return { ...it, kind: { ...it.kind, style: st } };
+      }),
+    };
+  });
+}
+
+/** Sépare le style des éléments ; sans aucun style, la scène part telle quelle (forme d'avant les styles). */
+function toWire(scene: Scene): WireScene {
+  if (!scene.items.some((it) => (it.kind.type === 'Text' || it.kind.type === 'Countdown') && it.kind.style !== undefined)) return scene;
+  const styles: (TextStyle | null)[] = [];
+  const items = scene.items.map((it) => {
+    if (it.kind.type !== 'Text' && it.kind.type !== 'Countdown') {
+      styles.push(null);
+      return it;
+    }
+    const { style, ...kind } = it.kind;
+    styles.push(style ?? null);
+    return { ...it, kind } as SceneItem;
+  });
+  return { ...scene, items, styles };
+}
+
 /**
  * Appelle `window.__TAURI__.core.invoke`, présent si `app.withGlobalTauri` vaut true.
  * Tauri convertit les clés camelCase des arguments en paramètres snake_case de Rust
@@ -438,9 +527,11 @@ export function tauriApi(tauri: TauriGlobal): Api {
       throw toError(e);
     });
   return {
-    listScenes: () => call('list_scenes'),
+    listScenes: async () => fromWire(await call<WireScene[] | null>('list_scenes')),
+    renderText: (request) => call('render_text', { request }),
+    listFonts: () => call('list_fonts'),
     applyScene: (name) => call('apply_scene', { name }),
-    saveScene: (scene) => call('save_scene', { scene }),
+    saveScene: (scene) => call('save_scene', { scene: toWire(scene) }),
     deleteScene: (name) => call('delete_scene', { name }),
     getVolume: (channel) => call('get_volume', { channel }),
     setVolume: (channel, v) => call('set_volume', { channel, v }),
@@ -1166,6 +1257,15 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     async listScenes() {
       log('list_scenes');
       return clone(scenes);
+    },
+    async renderText(request) {
+      log('render_text', { request });
+      const canvasWidth = outputFormat === '4:3' ? 1440 : outputFormat === '21:9' ? 2560 : 1920;
+      return mockRenderText(request, canvasWidth);
+    },
+    async listFonts() {
+      log('list_fonts');
+      return [...MOCK_FONTS];
     },
     async applyScene(name) {
       log('apply_scene', { name });

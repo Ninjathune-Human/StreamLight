@@ -642,16 +642,24 @@ test('un texte contenant du HTML reste du texte (XSS)', async ({ page }) => {
   await expect(page.locator('#cadre .texte img, #cadre script')).toHaveCount(0);
 });
 
-test('un texte très long est rogné dans son cadre sans agrandir l\'élément', async ({ page }) => {
+test('un texte très long passe sur plusieurs lignes dans la largeur de son cadre, sans changer la taille des lettres', async ({ page }) => {
   await open(page);
   await sceneBtn(page, 'Fin').click();
   const txt = item(page, 'text');
   const before = await box(txt);
   await selectItem(page, 'text');
+  // La taille est réglée dans le menu Texte : le texte ne rétrécit plus pour tenir sur une ligne, il passe sur plusieurs lignes.
+  await page.locator('#texte-taille').fill('40');
+  await page.locator('#texte-taille').press('Enter');
+  await expect(txt).toHaveAttribute('data-taille', '40');
+  const taille = await txt.getAttribute('data-taille');
   await page.locator('#outil-champ').fill('Mot'.repeat(60) + ' ' + 'phrase très longue '.repeat(10));
+  await expect(txt).toHaveAttribute('data-lignes', /^([2-9]|\d\d)/);
   const after = await box(txt);
-  // La page peut défiler pendant la saisie : on compare la taille, pas la position à l'écran.
-  expect({ width: after.width, height: after.height }).toEqual({ width: before.width, height: before.height });
+  // La largeur du cadre ne bouge pas, la hauteur suit le texte, et la taille des lettres reste celle d'avant.
+  expect(after.width).toBe(before.width);
+  expect(after.height).toBeGreaterThan(before.height);
+  expect(await txt.getAttribute('data-taille')).toBe(taille);
   const contenu = txt.locator('.item-contenu');
   expect(await contenu.evaluate((e) => getComputedStyle(e).overflow)).toBe('hidden');
   const inner = await contenu.evaluate((e) => ({ sw: e.scrollWidth, cw: e.clientWidth }));

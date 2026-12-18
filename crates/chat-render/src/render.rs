@@ -7,8 +7,8 @@ use tiny_skia::{FilterQuality, Paint, PathBuilder, Pixmap, PixmapPaint, Transfor
 use crate::color::{name_color, PANEL_ALPHA, PANEL_RGB, TEXT_RGB};
 use crate::image::{Image, ImageStore};
 
-const REGULAR_TTF: &[u8] = include_bytes!("../fonts/Archivo-Regular.ttf");
-const SEMIBOLD_TTF: &[u8] = include_bytes!("../fonts/Archivo-SemiBold.ttf");
+pub(crate) const REGULAR_TTF: &[u8] = include_bytes!("../fonts/Archivo-Regular.ttf");
+pub(crate) const SEMIBOLD_TTF: &[u8] = include_bytes!("../fonts/Archivo-SemiBold.ttf");
 
 /// Longueur maximale d'un message dessiné, en caractères (le maximum de Twitch est 500).
 pub const MAX_MESSAGE_CHARS: usize = 500;
@@ -100,7 +100,7 @@ impl Default for ChatRenderer {
     }
 }
 
-fn embedded_source(data: &'static [u8]) -> fontdb::Source {
+pub(crate) fn embedded_source(data: &'static [u8]) -> fontdb::Source {
     fontdb::Source::Binary(Arc::new(data))
 }
 
@@ -393,7 +393,7 @@ fn clean(s: &str, max_chars: usize) -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn blend_rect(data: &mut [u8], cw: i32, ch: i32, x: i32, y: i32, w: u32, h: u32, c: Color) {
+pub(crate) fn blend_rect(data: &mut [u8], cw: i32, ch: i32, x: i32, y: i32, w: u32, h: u32, c: Color) {
     let a = c.a() as u32;
     if a == 0 {
         return;
@@ -451,7 +451,7 @@ fn fill_rounded(pm: &mut Pixmap, radius: f32) {
     pm.fill_path(&path, &paint, tiny_skia::FillRule::Winding, Transform::identity(), None);
 }
 
-fn unpremultiply(data: &[u8]) -> Vec<u8> {
+pub(crate) fn unpremultiply(data: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(data.len());
     for px in data.chunks_exact(4) {
         let a = px[3] as u32;

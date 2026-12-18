@@ -44,13 +44,12 @@ const CANVAS_FPS: u32 = 60;
 const SCENE_CHANNEL: u32 = 0;
 
 // La CI de la tâche 12 doit vérifier la création des sources à l'exécution (ids dshow_input,
-// text_gdiplus, wasapi_* ; clés text et device_id), pas seulement `cargo check`.
+// image_source, wasapi_* ; clés file et device_id), pas seulement `cargo check`.
 // TODO(gate-windows) : identifiants de sources OBS et clés de réglages non confirmés par les
 // crates (seul "monitor_capture" apparaît dans libobs-simple). Valeurs issues du fonctionnement
 // habituel d'OBS Studio sous Windows ; à vérifier à l'exécution.
 const SRC_SCREEN: &str = "monitor_capture";
 const SRC_WEBCAM: &str = "dshow_input";
-const SRC_TEXT: &str = "text_gdiplus";
 const SRC_MEDIA: &str = "ffmpeg_source";
 const SRC_COLOR: &str = "color_source";
 const SRC_IMAGE: &str = "image_source";
@@ -139,11 +138,26 @@ struct Slot {
     shader_bgs: Vec<(i64, String, ObsSourceRef)>,
     /// Piscine des emotes animées (GIF) : un élément par source partagée, masqué tant qu'il n'est pas utilisé.
     chat_emotes: Vec<SourceItem>,
-    /// Textes de compte à rebours, mis à jour par `update_countdowns`.
-    /// Chaque compte à rebours garde la taille de police calculée pour sa boîte : la mise à jour du texte ne la change pas.
-    countdowns: Vec<(Countdown, SourceItem, u32)>,
+    /// Textes de la scène (Texte et Compte à rebours), dessinés par le moteur de texte de StreamLight et posés en image.
+    /// Les comptes à rebours sont redessinés par `update_countdowns` : seul le texte change, jamais le style ni la largeur.
+    texts: Vec<TextLayer>,
+    /// Couleur de texte du thème du fond de la scène (texte sans couleur propre).
+    theme_color: Option<String>,
     /// Sources qui ne produiront rien (périphérique absent), en français, pour l'interface.
     issues: Vec<String>,
+}
+
+/// Un texte de la scène : l'élément image qui le montre et de quoi le redessiner.
+struct TextLayer {
+    item: SourceItem,
+    /// Début du nom des deux fichiers PNG alternés de ce calque.
+    stem: String,
+    countdown: Option<Countdown>,
+    style: studio_core::text_style::TextStyle,
+    color: [u8; 3],
+    frame: crate::text::TextFrame,
+    /// Texte actuellement dessiné (un compte à rebours n'est redessiné que s'il change).
+    shown: RefCell<String>,
 }
 
 pub struct ObsEngine {
@@ -164,6 +178,9 @@ pub struct ObsEngine {
     music: f32,
     /// Dossier des musiques de l'utilisateur.
     music_dir: Option<std::path::PathBuf>,
+    /// Dossier des images des textes, et prochain fichier (`false` : `-a`, `true` : `-b`) de chaque calque.
+    text_dir: Option<std::path::PathBuf>,
+    text_next: RefCell<HashMap<String, bool>>,
     last_error: Option<String>,
     /// Faux quand la dernière scène à webcam n'a trouvé aucune caméra.
     webcam_found: Cell<bool>,
@@ -315,6 +332,8 @@ impl ObsEngine {
             voice: 1.0,
             music: 1.0,
             music_dir: None,
+            text_dir: None,
+            text_next: RefCell::new(HashMap::new()),
             last_error: None,
             webcam_found: Cell::new(true),
             webcam_pref: None,
@@ -378,18 +397,73 @@ impl ObsEngine {
     pub fn update_countdowns(&mut self, now: SystemTime) -> Result<(), EngineError> {
         let Some(key) = self.current.clone() else { return Ok(()) };
         let Some(slot) = self.slots.get(&key) else { return Ok(()) };
-        for (countdown, item, size) in &slot.countdowns {
-            let settings = Self::text_settings(slot.scene.runtime(), &countdown.display(self.countdown_start, now), *size)?;
-            item.inner_source().update_settings(settings).map_err(backend)?;
+        for layer in &slot.texts {
+            let Some(countdown) = &layer.countdown else { continue };
+            let shown = countdown.display(self.countdown_start, now);
+            if *layer.shown.borrow() == shown {
+                continue;
+            }
+            let path = self.draw_text(&layer.stem, &shown, &layer.style, layer.color, layer.frame.width)?;
+            self.set_text_file(layer.item.inner_source(), &path)?;
+            *layer.shown.borrow_mut() = shown;
         }
         Ok(())
     }
 
-    /// Réglages d'un texte : texte, police Segoe UI Semibold à la taille de sa boîte (`text::font_size_for_transform`),
-    /// anticrénelage. Construits depuis du JSON : libobs-wrapper n'a pas de setter d'objet imbriqué (`font`).
-    /// La police et la taille sont toujours réécrites avec le texte, jamais seulement le texte.
-    fn text_settings(runtime: &libobs_wrapper::runtime::ObsRuntime, text: &str, size: u32) -> Result<libobs_wrapper::data::ObsData, EngineError> {
-        libobs_wrapper::data::ObsData::from_json(&crate::text::text_settings_json(text, size), runtime.clone()).map_err(backend)
+    /// Dessine un texte avec le moteur de texte de StreamLight (le même que la vue Plan), l'écrit dans le fichier alterné
+    /// du calque (jamais de fichier lu à moitié écrit) et rend son chemin.
+    fn draw_text(&self, stem: &str, text: &str, style: &studio_core::text_style::TextStyle, color: [u8; 3], width: u32) -> Result<std::path::PathBuf, EngineError> {
+        let dir = self.text_dir.clone().unwrap_or_else(|| std::env::temp_dir().join("obs-leger-textes"));
+        let out = {
+            let mut r = studio_chat_render::shared_text_renderer().lock().unwrap_or_else(|e| e.into_inner());
+            crate::text::render_text(&mut r, &crate::text::TextDraw { text, style, color, width, canvas_height: self.canvas.1 })
+        };
+        let second = {
+            let mut next = self.text_next.borrow_mut();
+            let flag = next.entry(stem.to_string()).or_insert(false);
+            let current = *flag;
+            *flag = !current;
+            current
+        };
+        crate::text::write_text_png(&dir, stem, second, &out.image).map_err(EngineError::Backend)
+    }
+
+    /// Pointe la source image d'un texte sur ce fichier PNG (changer la valeur recharge l'image sur-le-champ).
+    fn set_text_file(&self, src: &ObsSourceRef, path: &std::path::Path) -> Result<(), EngineError> {
+        let mut data = self.context.data().map_err(backend)?;
+        data.bulk_update().set_string("file", path.to_string_lossy().into_owned()).apply().map_err(backend)?;
+        src.update_settings(data).map_err(backend)
+    }
+
+    /// Calque Texte ou Compte à rebours : image dessinée à la taille exacte du cadre (largeur du cadre, hauteur du
+    /// texte), posée à son coin haut gauche à l'échelle 1, sans cadrage par libobs : jamais agrandie ni réduite.
+    /// `image_source` : mêmes clés que le tchat (`file`, `unload` faux, `linear_alpha` faux).
+    #[allow(clippy::too_many_arguments)]
+    fn add_text(&self, slot: &mut Slot, name: String, stem: String, it: &SceneItem, text: String, style: &studio_core::text_style::TextStyle, countdown: Option<Countdown>) -> Result<(), EngineError> {
+        let (style, frame) = {
+            let mut r = studio_chat_render::shared_text_renderer().lock().unwrap_or_else(|e| e.into_inner());
+            (crate::text::effective_style(&mut r, &text, style, it.transform, self.canvas), crate::text::text_frame(it.transform, self.canvas))
+        };
+        let color = studio_core::text_style::resolve_color(&style, slot.theme_color.as_deref());
+        let path = self.draw_text(&stem, &text, &style, color, frame.width)?;
+        let mut settings = self.context.data().map_err(backend)?;
+        settings
+            .bulk_update()
+            .set_string("file", path.to_string_lossy().into_owned())
+            .set_bool("unload", false)
+            .set_bool("linear_alpha", false)
+            .apply()
+            .map_err(backend)?;
+        let item = self.add_source(&mut slot.scene, SRC_IMAGE, name, Some(settings)).map_err(backend)?;
+        let info = ObsTransformInfoBuilder::new()
+            .set_pos(Vec2::new(frame.x as f32, frame.y as f32))
+            .set_scale(Vec2::new(1.0, 1.0))
+            .set_bounds_type(ObsBoundsType::None)
+            .set_alignment(ObsAlignment::LEFT | ObsAlignment::TOP)
+            .build(self.canvas.0, self.canvas.1);
+        item.set_transform_info(&info).map_err(backend)?;
+        slot.texts.push(TextLayer { item, stem, countdown, style, color, frame, shown: RefCell::new(text) });
+        Ok(())
     }
 
     fn device_settings(&self) -> Result<libobs_wrapper::data::ObsData, EngineError> {
@@ -516,7 +590,8 @@ impl ObsEngine {
         slot.alert_name = None;
         slot.alert = None;
         slot.chat_emotes.clear();
-        slot.countdowns.clear();
+        slot.texts.clear();
+        slot.theme_color = studio_core::theme::background_text_color(&s.items, &self.themes).map(str::to_string);
         slot.issues.clear();
         slot.slide_items.clear();
         slot.slid = false;
@@ -608,9 +683,9 @@ impl ObsEngine {
     /// Donne au shader le premier compte à rebours de la scène à l'antenne (visible : l'application ne transmet pas les
     /// calques masqués), ou rien. Le rendu calcule lui-même le temps restant à chaque image.
     fn sync_shader_countdown(&self) {
-        let first = self.current.as_ref().and_then(|k| self.slots.get(k)).and_then(|s| s.countdowns.first());
+        let first = self.current.as_ref().and_then(|k| self.slots.get(k)).and_then(|s| s.texts.iter().find_map(|t| t.countdown.as_ref()));
         match first {
-            Some((countdown, _, _)) => crate::shader_state::global().set_countdown(Some(countdown.duration), self.countdown_start),
+            Some(countdown) => crate::shader_state::global().set_countdown(Some(countdown.duration), self.countdown_start),
             None => crate::shader_state::global().set_countdown(None, None),
         }
     }
@@ -1072,25 +1147,16 @@ impl ObsEngine {
                 slot.slide_items.push((index, item, it.mirror));
                 Ok(())
             }
-            ItemKind::Text(text) => {
-                let size = crate::text::font_size_for_transform(it.transform, self.canvas.1);
-                let settings = Self::text_settings(slot.scene.runtime(), text, size)?;
-                let item = self
-                    .add_source(&mut slot.scene, SRC_TEXT, name, Some(settings))
-                    .map_err(backend)?;
-                self.place(&item, &it.transform, false)
+            ItemKind::Text(body) => {
+                let stem = crate::text::stem_for(key, index);
+                self.add_text(slot, name, stem, it, body.text.clone(), &body.style, None)
             }
             ItemKind::Background { theme, clip } => self.add_background(slot, key, name, it, theme, clip),
             ItemKind::Music { file } => self.add_music(slot, key, name, file),
             ItemKind::Countdown(c) => {
-                let size = crate::text::font_size_for_transform(it.transform, self.canvas.1);
-                let settings = Self::text_settings(slot.scene.runtime(), &c.display(self.countdown_start, SystemTime::now()), size)?;
-                let item = self
-                    .add_source(&mut slot.scene, SRC_TEXT, name, Some(settings))
-                    .map_err(backend)?;
-                self.place(&item, &it.transform, false)?;
-                slot.countdowns.push((c.clone(), item, size));
-                Ok(())
+                let stem = crate::text::stem_for(key, index);
+                let text = c.display(self.countdown_start, SystemTime::now());
+                self.add_text(slot, name, stem, it, text, &c.style, Some(c.clone()))
             }
         }
     }
@@ -1557,6 +1623,10 @@ impl StreamEngine for ObsEngine {
         self.music_dir = Some(dir);
     }
 
+    fn set_text_dir(&mut self, dir: std::path::PathBuf) {
+        self.text_dir = Some(dir);
+    }
+
     fn play_transition(&mut self, video: &std::path::Path) -> bool {
         let Some(src) = self.transition_src.borrow().clone() else {
             diag::warn("transition : aucune scène construite, le volet n'existe pas encore");
@@ -1825,7 +1895,8 @@ impl StreamEngine for ObsEngine {
                     alert_name: None,
                     alert: None,
                     chat_emotes: Vec::new(),
-                    countdowns: Vec::new(),
+                    texts: Vec::new(),
+                    theme_color: None,
                     issues: Vec::new(),
                 },
             };

@@ -8,6 +8,7 @@ pub mod profiles;
 pub mod scene;
 pub mod shader;
 pub mod slide;
+pub mod text_style;
 pub mod theme;
 pub mod format;
 pub mod transition;

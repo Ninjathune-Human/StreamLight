@@ -1,5 +1,5 @@
 // Réducteur pur de l'état des scènes : aucune écriture dans l'état reçu, aucun accès au DOM.
-import type { Scene, SceneItem, Transform } from './api';
+import type { Scene, SceneItem, TextStyle, Transform } from './api';
 import { clampTransform } from './geometry';
 
 export interface State {
@@ -29,6 +29,8 @@ export type Action =
   | { type: 'moveItem'; index: number; to: number }
   | { type: 'renameScene'; name: string }
   | { type: 'setCountdown'; index: number; durationSecs: number }
+  /** Réglages du texte (menu « Texte ») : chaque clé donnée remplace la valeur, `null` la retire (retour au défaut). */
+  | { type: 'setStyle'; index: number; patch: { [K in keyof TextStyle]?: TextStyle[K] | null } }
   | { type: 'setTheme'; index: number; theme: string }
   | { type: 'deleteItem'; index: number };
 
@@ -161,7 +163,7 @@ export function reduce(s: State, a: Action): State {
     case 'setText': {
       if (!valid(a.index) || items[a.index]!.kind.type !== 'Text') return s;
       const next = items.map((it, i) =>
-        i === a.index ? { ...it, kind: { type: 'Text' as const, text: a.text.slice(0, MAX_TEXT) } } : it,
+        i === a.index ? { ...it, kind: { ...it.kind, type: 'Text' as const, text: a.text.slice(0, MAX_TEXT) } } : it,
       );
       return withItems(s, next, s.selected);
     }
@@ -177,8 +179,21 @@ export function reduce(s: State, a: Action): State {
     case 'setCountdown': {
       if (!valid(a.index) || items[a.index]!.kind.type !== 'Countdown') return s;
       const next = items.map((it, i) =>
-        i === a.index ? { ...it, kind: { type: 'Countdown' as const, durationSecs: a.durationSecs } } : it,
+        i === a.index ? { ...it, kind: { ...it.kind, type: 'Countdown' as const, durationSecs: a.durationSecs } } : it,
       );
+      return withItems(s, next, s.selected);
+    }
+    case 'setStyle': {
+      const it = items[a.index];
+      if (!valid(a.index) || (it?.kind.type !== 'Text' && it?.kind.type !== 'Countdown')) return s;
+      const style: Record<string, unknown> = { ...(it.kind.style ?? {}) };
+      for (const [k, v] of Object.entries(a.patch)) {
+        if (v === null || v === undefined) delete style[k];
+        else style[k] = v;
+      }
+      const { style: _ancien, ...kind } = it.kind;
+      const nextKind = Object.keys(style).length === 0 ? kind : { ...kind, style: style as TextStyle };
+      const next = items.map((x, i) => (i === a.index ? { ...x, kind: nextKind as SceneItem['kind'] } : x));
       return withItems(s, next, s.selected);
     }
     case 'setTheme': {

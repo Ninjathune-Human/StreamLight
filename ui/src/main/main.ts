@@ -1,4 +1,4 @@
-import { DEFAULT_CHAT_LAYER, TEXT_SCALE_MAX, TEXT_SCALE_MIN, TEXT_SCALE_STEP, clampTextScale, errorCode, errorMessage, selectApi, toError, type Api, type Channel, type ChatLayer, type SubAlert, type Config, type WebcamImage, type ResultFrame, type Scene, type SceneItem, type StatsSnapshot, type Status, type ThemeChain, type ThemeInfo, type UpdateInfo } from './api';
+import { DEFAULT_CHAT_LAYER, TEXT_SCALE_MAX, TEXT_SCALE_MIN, TEXT_SCALE_STEP, clampTextScale, errorCode, errorMessage, selectApi, toError, type Api, type Channel, type ChatLayer, type SubAlert, type Config, type WebcamImage, type ResultFrame, type Scene, type SceneItem, type StatsSnapshot, type Status, type TextRender, type TextStyle, type ThemeChain, type ThemeInfo, type UpdateInfo, TEXT_SIZE_MAX, TEXT_SIZE_MIN } from './api';
 import { formatCountdown, formatDuration, minutesFromSeconds, secondsFromMinutes, DEFAULT_MINUTES } from './clock';
 import { ArmedConfirm } from './confirm';
 import { HANDLES, SNAP_PX, moveRect, resizeRect, snapMove, snapResize, type Handle, type Rect } from './geometry';
@@ -39,6 +39,10 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
 }
 
 const kindKey = (it: SceneItem): 'screen' | 'webcam' | 'text' | 'countdown' | 'background' | 'music' => it.kind.type.toLowerCase() as 'screen';
+/** Élément dessiné par le moteur de texte : un texte ou un compte à rebours. */
+const isTextual = (it: SceneItem | undefined): it is SceneItem & { kind: { type: 'Text' | 'Countdown' } } => it?.kind.type === 'Text' || it?.kind.type === 'Countdown';
+/** Un texte n'a que deux poignées : la largeur du cadre. Sa hauteur suit le texte. */
+const TEXT_HANDLES: readonly Handle[] = ['w', 'e'];
 const pct = (v: number): string => `${(v * 100).toFixed(4)}%`;
 
 function withTimeout<T>(p: Promise<T>, ms = REQUEST_TIMEOUT_MS): Promise<T> {
@@ -554,8 +558,10 @@ function main(): void {
     e.style.setProperty('left', pct(t.x));
     e.style.setProperty('top', pct(t.y));
     e.style.setProperty('width', pct(t.w));
-    e.style.setProperty('height', pct(t.h));
-    const small = t.w * cadre.clientWidth < SMALL_ITEM_PX || t.h * cadre.clientHeight < SMALL_ITEM_PX;
+    // Un texte a la hauteur de son image (le texte dessiné par le moteur) tant qu'elle est connue.
+    const h = e.dataset.hauteur !== undefined ? Number(e.dataset.hauteur) : t.h;
+    e.style.setProperty('height', pct(h));
+    const small = t.w * cadre.clientWidth < SMALL_ITEM_PX || h * cadre.clientHeight < SMALL_ITEM_PX;
     e.dataset.petit = String(small);
   }
 
@@ -568,6 +574,100 @@ function main(): void {
       case 'Background': return 'Fond';
       case 'Music': return 'Musique';
     }
+  }
+
+  // ---------------------------------------------------------------- textes dessinés par le moteur
+
+  /** Texte écrit d'un élément : le texte lui-même, ou la durée d'un compte à rebours (figée hors direct). */
+  function texteDe(it: SceneItem): string {
+    return it.kind.type === 'Text' ? it.kind.text : it.kind.type === 'Countdown' ? formatCountdown(it.kind.durationSecs) : '';
+  }
+
+  /** Images déjà dessinées, par demande : redessiner le même texte (retour à un réglage, aller-retour d'une poignée) ne coûte rien. */
+  const rendus = new Map<string, TextRender>();
+  const RENDUS_MAX = 120;
+  interface TravailTexte {
+    /** Un dessin est en cours : le suivant attend (le dernier demandé seul est dessiné). */
+    occupe: boolean;
+    encore: boolean;
+    /** Largeur demandée (fraction du cadre) ; absente : celle de l'élément. */
+    w?: number;
+  }
+  const travaux = new WeakMap<HTMLElement, TravailTexte>();
+
+  /** Thème du fond de la scène : sa couleur de texte sert aux textes sans couleur propre. */
+  function themeDuFond(): string | undefined {
+    const fond = currentScene(state)?.items.find((i) => i.kind.type === 'Background');
+    return fond?.kind.type === 'Background' ? fond.kind.theme : undefined;
+  }
+
+  /**
+   * Dessine l'élément par la commande `render_text` : la même image que le moteur pose à l'antenne. Une demande à la fois par
+   * élément, la plus récente seule compte (le glissement d'une poignée suit à la cadence du moteur, sans file d'attente).
+   * `w` : largeur du cadre en cours de glissement (fraction du cadre) ; absente, la largeur enregistrée.
+   */
+  function drawText(e: HTMLElement, w?: number): void {
+    const job = travaux.get(e) ?? { occupe: false, encore: false };
+    travaux.set(e, job);
+    job.w = w;
+    if (job.occupe) {
+      job.encore = true;
+      return;
+    }
+    const run = (): void => {
+      const it = currentScene(state)?.items[Number(e.dataset.index)];
+      // L'élément peut ne pas être encore dans la page (il y entre juste après sa création) : l'image n'est posée qu'à l'arrivée.
+      if (!isTextual(it)) return;
+      const request = { text: texteDe(it), style: it.kind.style ?? {}, w: job.w ?? it.transform.w, h: it.transform.h, theme: themeDuFond() };
+      const cle = JSON.stringify(request);
+      job.occupe = true;
+      job.encore = false;
+      const cached = rendus.get(cle);
+      (cached ? Promise.resolve(cached) : api.renderText(request)).then((res) => {
+        if (!cached) {
+          rendus.set(cle, res);
+          if (rendus.size > RENDUS_MAX) rendus.delete(rendus.keys().next().value!);
+        }
+        if (e.isConnected) applyRender(e, res);
+      }).catch(showError).finally(() => {
+        job.occupe = false;
+        if (job.encore) run();
+      });
+    };
+    run();
+  }
+
+  /** Pose l'image du moteur dans l'élément ; sa hauteur est celle du texte (le cadre suit le texte, sans dépasser le bas de l'image). */
+  function applyRender(e: HTMLElement, res: TextRender): void {
+    // L'image est un PNG en base64 : rien d'autre ne peut entrer dans l'adresse.
+    if (!/^[A-Za-z0-9+/=]+$/.test(res.png)) return;
+    const image = e.querySelector<HTMLElement>('.texte-image');
+    const index = Number(e.dataset.index);
+    const it = currentScene(state)?.items[index];
+    if (!image || !isTextual(it)) return;
+    image.style.setProperty('background-image', `url("data:image/png;base64,${res.png}")`);
+    e.dataset.lignes = String(res.lines);
+    e.dataset.taille = String(res.size);
+    e.dataset.couleur = res.color;
+    e.dataset.hauteur = String(Math.min(res.height / (FORMAT_SIZES[status.outputFormat] ?? FORMAT_SIZES['16:9']!).h, Math.max(0.01, 1 - it.transform.y)));
+    setGeometry(e, drag?.el === e ? drag.raw : it.transform);
+    if (index === state.selected) syncReglagesTexte(it);
+  }
+
+  /** Redessine tous les textes de la Plan (format de l'image, thème du fond). */
+  function redrawTexts(): void {
+    for (const e of itemEls()) if (e.dataset.kind === 'text' || e.dataset.kind === 'countdown') drawText(e);
+  }
+
+  /**
+   * Un ancien élément sans taille garde celle qu'on lui voit avant qu'on le redimensionne : changer la largeur du cadre ne doit
+   * jamais changer la taille des lettres.
+   */
+  function pinSize(index: number, e: HTMLElement): void {
+    const it = currentScene(state)?.items[index];
+    const size = Number(e.dataset.taille);
+    if (!isTextual(it) || it.kind.style?.size !== undefined || !Number.isFinite(size)) return;
+    dispatch({ type: 'setStyle', index, patch: { size } });
   }
 
   /** Remplit le contenu d'un élément avec des nœuds de texte seulement (jamais de HTML). */
@@ -585,23 +685,20 @@ function main(): void {
         inner.replaceChildren(el('span', 'etiquette', absent ? 'Webcam absente' : 'Webcam'));
         break;
       }
-      case 'Text': {
-        let t = inner.querySelector<HTMLElement>('.texte');
-        if (!t) {
-          t = el('span', 'texte');
-          inner.replaceChildren(t);
-        }
-        t.textContent = it.kind.text;
-        break;
-      }
+      case 'Text':
       case 'Countdown': {
-        let t = inner.querySelector<HTMLElement>('.chrono');
-        if (!t) {
-          t = el('span', 'chrono');
-          inner.replaceChildren(t);
-        }
+        // L'image vient du moteur (commande render_text), la même qu'à l'antenne ; le texte reste en clair pour la lecture d'écran.
         // Hors direct la durée entière reste figée ; le défilement se voit dans « Résultat » (image réelle du moteur).
-        t.textContent = formatCountdown(it.kind.durationSecs);
+        const classe = it.kind.type === 'Text' ? 'texte' : 'chrono';
+        let t = inner.querySelector<HTMLElement>(`.${classe}`);
+        if (!t) {
+          t = el('span', `${classe} visuellement-cache`);
+          const image = el('div', 'texte-image');
+          image.setAttribute('aria-hidden', 'true');
+          inner.replaceChildren(image, t);
+        }
+        t.textContent = texteDe(it);
+        drawText(e);
         break;
       }
       case 'Background': {
@@ -1299,7 +1396,7 @@ function main(): void {
       const has = e.querySelector('.poignee') !== null;
       const fixe = e.dataset.kind === 'background';
       if (sel && !has && !fixe) {
-        for (const h of HANDLES) {
+        for (const h of e.dataset.kind === 'text' || e.dataset.kind === 'countdown' ? TEXT_HANDLES : HANDLES) {
           const p = el('div', 'poignee');
           p.dataset.handle = h;
           e.append(p);
@@ -1395,6 +1492,9 @@ function main(): void {
     if (scene?.items[index]?.kind.type === 'Background') return;
     const start = scene?.items[index]?.transform;
     if (!start) return;
+    if (isTextual(scene?.items[index]) && handle) pinSize(index, itemEl);
+    // La hauteur d'un texte est celle de son image : le geste part de la boîte que l'on voit.
+    if (itemEl.dataset.hauteur !== undefined) start.h = Number(itemEl.dataset.hauteur);
     const f = cadre.getBoundingClientRect();
     const holder = (handle ? (target.closest('.poignee') as HTMLElement) : itemEl);
     holder.setPointerCapture(ev.pointerId);
@@ -1432,6 +1532,7 @@ function main(): void {
     const ndy = dy / d.fh;
     d.raw = d.op === 'move' ? moveRect(d.start, ndx, ndy) : resizeRect(d.start, d.op, ndx, ndy);
     setGeometry(e, d.raw);
+    if (d.op !== 'move' && e.dataset.hauteur !== undefined) drawText(e, d.raw.w);
     const tolX = SNAP_PX / d.fw;
     const tolY = SNAP_PX / d.fh;
     const snap = d.op === 'move' ? snapMove(d.raw, tolX, tolY) : snapResize(d.raw, d.op, tolX, tolY);
@@ -1455,6 +1556,7 @@ function main(): void {
       const changes = Math.abs(final.x - d.raw.x) + Math.abs(final.y - d.raw.y) + Math.abs(final.w - d.raw.w) + Math.abs(final.h - d.raw.h) > 1e-6;
       e.classList.toggle('depose', changes);
       setGeometry(e, final);
+      if (e.dataset.hauteur !== undefined) drawText(e);
       persist();
     }
     endDrag();
@@ -1715,6 +1817,7 @@ function main(): void {
   const outilChamp = $<HTMLInputElement>('outil-champ');
   const outilSupprimer = $('outil-supprimer');
   const outilMiroir = $('outil-miroir');
+  const reglagesTexte = $('reglages-texte');
 
   function selectedItem(): SceneItem | undefined {
     return state.selected === null ? undefined : currentScene(state)?.items[state.selected];
@@ -1736,6 +1839,8 @@ function main(): void {
       outilChamp.inputMode = 'text';
       if (refill) outilChamp.value = k.text;
     }
+    reglagesTexte.hidden = !isTextual(it);
+    if (isTextual(it)) syncReglagesTexte(it);
     // Les réglages viennent d'apparaître : la ligne dépliée est ramenée entièrement dans la vue.
     const ouvert = calquesListe.querySelector<HTMLElement>(':scope > li[data-ouvert="true"]');
     if (ouvert) faireVoir(ouvert);
@@ -1756,7 +1861,13 @@ function main(): void {
     formatBouton.setAttribute('aria-disabled', String(status.streaming));
     formatRaison.hidden = !status.streaming;
     if (status.streaming) closeMenu(format);
+    // Le format change la largeur du cadre en pixels de l'image : les retours à la ligne sont à refaire.
+    if (formatDessine !== status.outputFormat) {
+      formatDessine = status.outputFormat;
+      redrawTexts();
+    }
   }
+  let formatDessine = '';
   function fillFormats(): void {
     formatMenu.replaceChildren(...Object.keys(FORMAT_SIZES).map((id) => {
       const b = document.createElement('button');
@@ -2163,6 +2274,171 @@ function main(): void {
     }
   }, true);
 
+  // ---------------------------------------------------------------- réglages du texte (menu « Texte »)
+
+  const texteTaille = $<HTMLInputElement>('texte-taille');
+  const policeBouton = $('texte-police-bouton');
+  const policeNom = $('texte-police-nom');
+  const policeMenu = $('texte-police-menu');
+  const policeFiltre = $<HTMLInputElement>('texte-police-filtre');
+  const policeListe = $('texte-police-liste');
+  const texteGras = $('texte-gras');
+  const texteItalique = $('texte-italique');
+  const texteSouligne = $('texte-souligne');
+  const texteCouleur = $<HTMLInputElement>('texte-couleur');
+  const texteHex = $<HTMLInputElement>('texte-couleur-hex');
+  const texteAlignement = $('texte-alignement');
+  const DEFAULT_FONT = 'Segoe UI';
+  const DEFAULT_TEXT_COLOR = '#f2efe9';
+  /** Champs en cours de saisie : un dessin qui arrive ne les réécrit pas. */
+  const saisie = new Set<HTMLElement>();
+
+  /** `#rrggbb` en minuscules d'une saisie (`#rgb` accepté, `#` facultatif), sinon `null`. */
+  function lireCouleur(v: string): string | null {
+    const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(v.trim());
+    if (!m) return null;
+    const h = m[1]!.toLowerCase();
+    return `#${h.length === 3 ? [...h].map((c) => c + c).join('') : h}`;
+  }
+
+  /** Les champs montrent ce qui est enregistré ; sans valeur enregistrée, ce que le moteur dessine (taille et couleur par défaut). */
+  function syncReglagesTexte(it: SceneItem): void {
+    if (!isTextual(it)) return;
+    const st: TextStyle = it.kind.style ?? {};
+    const e = state.selected === null ? undefined : itemAt(state.selected);
+    const taille = st.size ?? (e && Number.isFinite(Number(e.dataset.taille)) ? Number(e.dataset.taille) : undefined);
+    if (!saisie.has(texteTaille)) texteTaille.value = taille === undefined ? '' : String(taille);
+    const police = st.font ?? DEFAULT_FONT;
+    poserNom(policeBouton, policeNom, police);
+    policeNom.style.setProperty('font-family', `"${police.replace(/["\\]/g, '')}", sans-serif`);
+    texteGras.setAttribute('aria-pressed', String(st.bold !== false));
+    texteItalique.setAttribute('aria-pressed', String(st.italic === true));
+    texteSouligne.setAttribute('aria-pressed', String(st.underline === true));
+    const couleur = st.color ?? e?.dataset.couleur ?? DEFAULT_TEXT_COLOR;
+    if (!saisie.has(texteHex)) texteHex.value = couleur;
+    texteCouleur.value = lireCouleur(couleur) ?? DEFAULT_TEXT_COLOR;
+    for (const b of texteAlignement.querySelectorAll<HTMLElement>('[data-align]')) b.setAttribute('aria-checked', String(b.dataset.align === (st.align ?? 'center')));
+  }
+
+  /** Applique un réglage à l'élément choisi : redessin par le moteur, puis enregistrement (`enregistrer` faux : en cours de saisie). */
+  function appliquer(patch: { [K in keyof TextStyle]?: TextStyle[K] | null }, enregistrer = true): void {
+    const index = state.selected;
+    const it = selectedItem();
+    if (index === null || !isTextual(it)) return;
+    const e = itemAt(index);
+    // Un ancien élément sans taille la reçoit au premier réglage : ce que l'on voit ne change pas.
+    const taille = Number(e?.dataset.taille);
+    const complet = it.kind.style?.size === undefined && patch.size === undefined && Number.isFinite(taille) ? { size: taille, ...patch } : patch;
+    dispatch({ type: 'setStyle', index, patch: complet });
+    if (e) drawText(e);
+    const now = selectedItem();
+    if (now) syncReglagesTexte(now);
+    if (enregistrer) persist();
+    else textDirty = true;
+  }
+
+  const tailleDe = (v: string): number | null => (v.trim() === '' || !Number.isFinite(Number(v)) ? null : Math.round(Number(v)));
+  texteTaille.addEventListener('input', () => {
+    saisie.add(texteTaille);
+    const v = tailleDe(texteTaille.value);
+    if (v !== null && v >= TEXT_SIZE_MIN && v <= TEXT_SIZE_MAX) appliquer({ size: v }, false);
+  });
+  texteTaille.addEventListener('change', () => {
+    saisie.delete(texteTaille);
+    const v = tailleDe(texteTaille.value);
+    // Une saisie qui n'est pas un nombre rend la dernière valeur ; un nombre trop grand ou trop petit est ramené aux bornes.
+    if (v !== null) appliquer({ size: Math.min(TEXT_SIZE_MAX, Math.max(TEXT_SIZE_MIN, v)) });
+    const it = selectedItem();
+    if (it) syncReglagesTexte(it);
+  });
+
+  for (const [bouton, cle] of [[texteGras, 'bold'], [texteItalique, 'italic'], [texteSouligne, 'underline']] as const) {
+    bouton.addEventListener('click', () => appliquer({ [cle]: bouton.getAttribute('aria-pressed') !== 'true' }));
+  }
+  for (const b of texteAlignement.querySelectorAll<HTMLElement>('[data-align]')) {
+    b.addEventListener('click', () => appliquer({ align: b.dataset.align as TextStyle['align'] }));
+  }
+  texteAlignement.addEventListener('keydown', (ev) => {
+    const boutons = [...texteAlignement.querySelectorAll<HTMLElement>('[data-align]')];
+    const i = boutons.indexOf(document.activeElement as HTMLElement);
+    if (i < 0 || (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight')) return;
+    ev.preventDefault();
+    const to = boutons[(i + (ev.key === 'ArrowRight' ? 1 : boutons.length - 1)) % boutons.length]!;
+    to.focus();
+    to.click();
+  });
+
+  texteCouleur.addEventListener('input', () => appliquer({ color: texteCouleur.value.toLowerCase() }, false));
+  texteCouleur.addEventListener('change', () => {
+    flushText();
+  });
+  texteHex.addEventListener('input', () => saisie.add(texteHex));
+  texteHex.addEventListener('change', () => {
+    saisie.delete(texteHex);
+    const v = texteHex.value.trim();
+    const couleur = lireCouleur(v);
+    // Vide : la couleur du thème ; ni l'un ni l'autre : la valeur enregistrée est rétablie.
+    if (v === '') appliquer({ color: null });
+    else if (couleur !== null) appliquer({ color: couleur });
+    const it = selectedItem();
+    if (it) syncReglagesTexte(it);
+  });
+
+  // Police : un menu qui se déplie, filtrable, où chaque nom est écrit dans sa police.
+  let polices: string[] | null = null;
+  const police: Menu = { button: policeBouton, panel: policeMenu, flottant: true, onOpen: () => void ouvrirPolices() };
+  menus.push(police);
+  policeBouton.addEventListener('click', () => toggle(police));
+  async function ouvrirPolices(): Promise<void> {
+    try {
+      polices ??= await api.listFonts();
+    } catch (e) {
+      closeMenu(police);
+      showError(e);
+      return;
+    }
+    policeFiltre.value = '';
+    remplirPolices();
+    replacer(police);
+    policeFiltre.focus({ preventScroll: true });
+  }
+  function remplirPolices(): void {
+    const q = policeFiltre.value.trim().toLowerCase();
+    const it = selectedItem();
+    const courante = (isTextual(it) ? it.kind.style?.font : undefined) ?? DEFAULT_FONT;
+    policeListe.replaceChildren(...(polices ?? []).filter((n) => n.toLowerCase().includes(q)).map((nom) => {
+      const b = el('button', 'btn');
+      b.type = 'button';
+      b.dataset.variant = 'discret';
+      b.dataset.font = nom;
+      b.setAttribute('role', 'option');
+      b.setAttribute('aria-selected', String(nom === courante));
+      const lib = el('span', '', nom);
+      lib.style.setProperty('font-family', `"${nom.replace(/["\\]/g, '')}", sans-serif`);
+      b.append(lib);
+      b.addEventListener('click', () => {
+        closeMenu(police, true);
+        appliquer({ font: nom });
+      });
+      return b;
+    }));
+  }
+  policeFiltre.addEventListener('input', () => {
+    remplirPolices();
+    replacer(police);
+  });
+  policeMenu.addEventListener('keydown', (ev) => {
+    const rangs = [policeFiltre, ...policeListe.querySelectorAll<HTMLElement>('[role="option"]')];
+    const i = rangs.indexOf(document.activeElement as HTMLElement);
+    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+      ev.preventDefault();
+      rangs[Math.min(rangs.length - 1, Math.max(0, i + (ev.key === 'ArrowDown' ? 1 : -1)))]?.focus();
+    } else if (ev.key === 'Enter' && document.activeElement === policeFiltre) {
+      ev.preventDefault();
+      rangs[1]?.click();
+    }
+  });
+
   // Thème du fond sélectionné : une ligne par thème (affiche et nom), un clic.
   const themeMenu: Menu = { button: $('theme-bouton'), panel: $('theme-menu'), onOpen: () => void fillThemes(), flottant: true };
   menus.push(themeMenu);
@@ -2199,6 +2475,7 @@ function main(): void {
         const index = indexDe('Background');
         if (index < 0) return;
         dispatch({ type: 'setTheme', index, theme: t.id });
+        redrawTexts();
         const e = itemAt(index);
         const now = currentScene(state)?.items[index];
         if (e && now) paintContent(e, now);
@@ -2269,6 +2546,7 @@ function main(): void {
           const index = indexDe('Background');
           if (index < 0) return;
           dispatch({ type: 'setTheme', index, theme: imported.id });
+          redrawTexts();
           const e = itemAt(index);
           const now = currentScene(state)?.items[index];
           if (e && now) paintContent(e, now);

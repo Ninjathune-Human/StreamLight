@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use studio_app::{
     AppHost, ChannelDto, ChatPairingDto, CommandError, ConfigDto, DeviceCodeDto, LevelsDto, LoginPollDto, MicrophonesDto, ProfilesDto, CategoryDto, VoiceOutputsDto,
-    ChatLayerFullDto, PauseMuteDto, PreviewWindowDto, SceneDto, StatsDto, StatusDto, SubAlertDto, ThemeDto, UpdateDto, WebcamsDto,
+    ChatLayerFullDto, PauseMuteDto, PreviewWindowDto, StatsDto, StyledSceneDto, StatusDto, SubAlertDto, ThemeDto, UpdateDto, WebcamsDto,
 };
 use tauri::{Manager, State};
 
@@ -16,8 +16,8 @@ use tauri::{Manager, State};
 pub const PREVIEW_LABEL: &str = "apercu-natif";
 
 #[tauri::command]
-async fn list_scenes(host: State<'_, Arc<AppHost>>) -> Result<Vec<SceneDto>, CommandError> {
-    Ok(host.core()?.list_scenes())
+async fn list_scenes(host: State<'_, Arc<AppHost>>) -> Result<Vec<StyledSceneDto>, CommandError> {
+    Ok(host.core()?.list_scenes_styled())
 }
 
 #[tauri::command]
@@ -26,8 +26,8 @@ async fn apply_scene(host: State<'_, Arc<AppHost>>, name: String) -> Result<(), 
 }
 
 #[tauri::command]
-async fn save_scene(host: State<'_, Arc<AppHost>>, scene: SceneDto) -> Result<(), CommandError> {
-    host.core()?.save_scene(scene)
+async fn save_scene(host: State<'_, Arc<AppHost>>, scene: StyledSceneDto) -> Result<(), CommandError> {
+    host.core()?.save_scene_styled(scene)
 }
 
 #[tauri::command]
@@ -565,6 +565,8 @@ pub fn handlers<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
     // Les deux commandes de l'enchainement du theme Faisceau vivent dans `commands_theme` : leur gestionnaire est
     // ajoute a celui-ci (un seul `invoke_handler`), sans changer la liste ci-dessous.
     let theme = crate::commands_theme::handler::<R>();
+    // De même, `render_text` et `list_fonts` (textes dessinés par le moteur de StreamLight) vivent dans `commands_text`.
+    let texte = crate::commands_text::handler::<R>();
     let principal = crate::commands_theme::typer::<R, _>(tauri::generate_handler![
         list_scenes,
         apply_scene,
@@ -630,6 +632,8 @@ pub fn handlers<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
     builder.invoke_handler(move |invoke| {
         if crate::commands_theme::est_theme(invoke.message.command()) {
             theme(invoke)
+        } else if crate::commands_text::est_texte(invoke.message.command()) {
+            texte(invoke)
         } else {
             principal(invoke)
         }

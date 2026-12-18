@@ -5,7 +5,6 @@ use studio_core::scene::{ItemKind, Scene, Transform};
 
 use crate::chat_layer::{ChatFrame, ChatLayer};
 
-use crate::text::{font_size_for_transform, TEXT_FACE};
 use crate::{clamp_volume, AudioChannel, EngineError, EngineStats, StreamConfig, StreamEngine};
 
 /// Appel de glissement vu par le moteur factice.
@@ -55,6 +54,8 @@ pub struct FakeEngine {
     texts: Arc<Mutex<Vec<String>>>,
     /// Texte, police et taille de chaque texte de la scène à l'antenne, comme appliqués par le vrai moteur.
     fonts: Arc<Mutex<Vec<crate::AppliedText>>>,
+    /// Catalogue des thèmes (couleur de texte du fond).
+    themes: Vec<studio_core::theme::Theme>,
     chat_layer: ChatLayer,
     chat: Arc<Mutex<ChatRecord>>,
     chat_emotes: Vec<crate::chat_layer::ChatEmoteSlot>,
@@ -102,7 +103,7 @@ const FAKE_STATS: EngineStats = EngineStats {
 impl FakeEngine {
     /// Moteur avec webcam disponible.
     pub fn new() -> Self {
-        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, native_rect: None, mic_choice: None, voice_choice: None, voice_volume: 1.0, muted: [false; 4], music_volume: 1.0, music_on_air: false, music_dir: None, transition_plays: Arc::new(Mutex::new(Vec::new())), shader_styles: Arc::default(), theme_chain: Arc::default(), slide_log: Arc::default(), alert: Arc::default(), format: Arc::default(), webcam_filter: Arc::default(), webcam_images: Arc::default(), camera: Default::default(), shared: Default::default(), countdowns: Vec::new(), countdown_start: None, texts: Arc::default(), fonts: Arc::default(), chat_layer: ChatLayer::new(), chat: Arc::default(), chat_emotes: Vec::new(), output_frames: Arc::default() }
+        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, native_rect: None, mic_choice: None, voice_choice: None, voice_volume: 1.0, muted: [false; 4], music_volume: 1.0, music_on_air: false, music_dir: None, transition_plays: Arc::new(Mutex::new(Vec::new())), shader_styles: Arc::default(), theme_chain: Arc::default(), slide_log: Arc::default(), alert: Arc::default(), format: Arc::default(), webcam_filter: Arc::default(), webcam_images: Arc::default(), camera: Default::default(), shared: Default::default(), countdowns: Vec::new(), countdown_start: None, texts: Arc::default(), fonts: Arc::default(), themes: Vec::new(), chat_layer: ChatLayer::new(), chat: Arc::default(), chat_emotes: Vec::new(), output_frames: Arc::default() }
     }
 
     /// Moteur dont la scène à l'antenne signale ces problèmes de sources.
@@ -305,17 +306,19 @@ impl StreamEngine for FakeEngine {
             .collect();
         let start = self.countdown_start;
         let now = std::time::SystemTime::now();
-        let canvas_h = self.format.lock().unwrap().size().1;
+        let canvas = self.format.lock().unwrap().size();
+        let theme_color = studio_core::theme::background_text_color(&s.items, &self.themes).map(str::to_string);
+        let mut renderer = studio_chat_render::shared_text_renderer().lock().unwrap_or_else(|e| e.into_inner());
         *self.fonts.lock().unwrap() = s
             .items
             .iter()
             .filter_map(|i| {
-                let size = font_size_for_transform(i.transform, canvas_h);
-                match &i.kind {
-                    ItemKind::Text(t) => Some(crate::AppliedText { text: t.clone(), face: TEXT_FACE.to_string(), size, countdown: false }),
-                    ItemKind::Countdown(c) => Some(crate::AppliedText { text: c.display(start, now), face: TEXT_FACE.to_string(), size, countdown: true }),
-                    _ => None,
-                }
+                let (text, style, countdown) = match &i.kind {
+                    ItemKind::Text(t) => (t.text.clone(), t.style.clone(), false),
+                    ItemKind::Countdown(c) => (c.display(start, now), c.style.clone(), true),
+                    _ => return None,
+                };
+                Some(applied_text(&mut renderer, text, &style, i.transform, canvas, theme_color.as_deref(), countdown))
             })
             .collect();
         Ok(())
@@ -508,11 +511,14 @@ impl StreamEngine for FakeEngine {
         self.last_tick = Some(now);
         let start = self.countdown_start;
         *self.texts.lock().unwrap() = self.countdowns.iter().map(|c| c.display(start, now)).collect();
-        // Comme le vrai moteur : seul le texte est mis à jour, la police et la taille restent.
+        // Comme le vrai moteur : seul le texte est redessiné, la police, la taille et la largeur restent.
         let mut shown = self.countdowns.iter().map(|c| c.display(start, now));
+        let mut renderer = studio_chat_render::shared_text_renderer().lock().unwrap_or_else(|e| e.into_inner());
         for t in self.fonts.lock().unwrap().iter_mut().filter(|t| t.countdown) {
             if let Some(text) = shown.next() {
                 t.text = text;
+                let layout = renderer.layout(&studio_chat_render::TextRequest { text: &t.text, style: &t.style, width: t.width, canvas_height: t.canvas_height, color: t.color });
+                (t.lines, t.line_height, t.height) = (layout.lines, layout.line_height, layout.height);
             }
         }
     }
@@ -521,11 +527,44 @@ impl StreamEngine for FakeEngine {
         self.countdown_start = start;
     }
 
+    fn set_theme_catalog(&mut self, themes: Vec<studio_core::theme::Theme>) {
+        self.themes = themes;
+    }
+
     fn stats(&self) -> EngineStats {
         if self.streaming {
             FAKE_STATS
         } else {
             EngineStats::default()
         }
+    }
+}
+
+/// Texte tel que le vrai moteur le dessinerait : style définitif, couleur, cadre et mise en page.
+fn applied_text(
+    r: &mut studio_chat_render::TextRenderer,
+    text: String,
+    style: &studio_core::text_style::TextStyle,
+    t: Transform,
+    canvas: (u32, u32),
+    theme_color: Option<&str>,
+    countdown: bool,
+) -> crate::AppliedText {
+    let style = crate::text::effective_style(r, &text, style, t, canvas);
+    let color = studio_core::text_style::resolve_color(&style, theme_color);
+    let frame = crate::text::text_frame(t, canvas);
+    let layout = r.layout(&studio_chat_render::TextRequest { text: &text, style: &style, width: frame.width, canvas_height: canvas.1, color });
+    crate::AppliedText {
+        face: style.font.clone(),
+        size: style.size_or_default(),
+        countdown,
+        color,
+        width: frame.width,
+        canvas_height: canvas.1,
+        lines: layout.lines,
+        line_height: layout.line_height,
+        height: layout.height,
+        style,
+        text,
     }
 }

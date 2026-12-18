@@ -1,74 +1,90 @@
-//! Texte de la vidéo : la source `text_gdiplus` est rendue à sa taille finale, jamais agrandie.
+//! Texte de la vidéo : les calques Texte et Compte à rebours sont dessinés par le moteur de texte de StreamLight
+//! (`studio-chat-render` : cosmic-text, tiny-skia, polices Archivo embarquées plus celles du système), pas par la
+//! source de texte de Windows. L'image, à la taille exacte du cadre, est posée par une `image_source` sans mise à
+//! l'échelle, comme le panneau du tchat (deux fichiers PNG alternés : jamais de fichier lu à moitié écrit).
 //!
-//! Sans réglage de police, libobs rend le texte avec sa police par défaut (petite) puis l'élément est agrandi à
-//! sa boîte (`ScaleInner`) : le texte devient flou. On choisit donc une taille de police telle que la source
-//! rendue soit au moins aussi haute que la boîte ; l'ajustement ne fait alors que réduire.
-//!
-//! Lu dans libobs 32.1.0 (`plugins/obs-text/gdiplus/obs-text.cpp`) : l'objet `font` porte `face`, `size`, `flags`
-//! (bit 1 gras, bit 2 italique...) et `style` (non lu par la source) ; `size` devient `lfHeight` d'un LOGFONT
-//! (hauteur de cellule positive), la clé `antialiasing` vaut vrai par défaut. Le rapport entre la hauteur de la
-//! source rendue et `size` est pris à 1,0 : c'est la borne basse (avec une police sans interligne, la hauteur de
-//! ligne GDI+ vaut la hauteur de cellule ; elle peut être plus grande, jamais plus petite). Se tromper dans ce
-//! sens ne fait que réduire un peu plus le texte, il reste net.
+//! Ce module est pur (sans libobs) : cadre en pixels, taille calculée pour un ancien calque, écriture du PNG.
 
+use std::path::{Path, PathBuf};
+
+use studio_chat_render::{encode_png, Image, TextRenderer, TextRequest};
 use studio_core::scene::Transform;
+use studio_core::text_style::{TextStyle, DEFAULT_FONT, MAX_SIZE, MIN_SIZE};
 
 use crate::to_canvas_rect;
 
-/// Police des titres, sous-titres et comptes à rebours (présente sur Windows 10 et 11).
-pub const TEXT_FACE: &str = "Segoe UI Semibold";
-/// Style annoncé avec la police (information, non lue par la source).
-pub const TEXT_STYLE: &str = "Regular";
-/// Taille de police minimale et maximale, en pixels du canevas.
-pub const MIN_FONT_PX: u32 = 8;
-pub const MAX_FONT_PX: u32 = 1024;
-/// Hauteur de la source rendue divisée par la taille de police (borne basse).
-pub const LINE_HEIGHT_RATIO: f32 = 1.0;
+/// Police par défaut des textes (voir `studio_core::text_style`).
+pub const TEXT_FACE: &str = DEFAULT_FONT;
+/// Taille minimale et maximale, en pixels d'un canevas de 1080 px de haut.
+pub const MIN_FONT_PX: u32 = MIN_SIZE;
+pub const MAX_FONT_PX: u32 = MAX_SIZE;
 
-/// Hauteur, en pixels, que la source rendue aura au moins pour cette taille de police.
-pub fn rendered_height(size: u32) -> f32 {
-    size as f32 * LINE_HEIGHT_RATIO
+/// Position du cadre (coin haut gauche) et largeur, en pixels du canevas. La hauteur n'en fait pas partie : elle suit
+/// le texte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextFrame {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
 }
 
-/// Taille de police pour une boîte de cette hauteur en pixels du canevas. Valeur non finie ou nulle : minimum.
-pub fn font_size_for_box(box_height_px: f32) -> u32 {
-    if !box_height_px.is_finite() || box_height_px <= 0.0 {
-        return MIN_FONT_PX;
+/// Cadre d'un élément (transform normalisé) sur un canevas ; la largeur est d'au moins un pixel.
+pub fn text_frame(t: Transform, canvas: (u32, u32)) -> TextFrame {
+    let (x, y, w, _) = to_canvas_rect(t, canvas.0, canvas.1);
+    TextFrame { x: x as i32, y: y as i32, width: (w as u32).max(1) }
+}
+
+/// Style à dessiner : la taille réglée si elle existe, sinon (ancien calque) la plus grande taille dont la ligne tient dans la
+/// hauteur du cadre et pour laquelle le texte tient sur une ligne dans sa largeur.
+pub fn effective_style(r: &mut TextRenderer, text: &str, style: &TextStyle, t: Transform, canvas: (u32, u32)) -> TextStyle {
+    if style.size.is_some() {
+        return style.clone().normalized();
     }
-    let size = (box_height_px / LINE_HEIGHT_RATIO).ceil();
-    (size as u32).clamp(MIN_FONT_PX, MAX_FONT_PX)
+    let (_, _, w, h) = to_canvas_rect(t, canvas.0, canvas.1);
+    let size = r.fit_size(text, style, (w as u32).max(1), (h as u32).max(1), canvas.1);
+    TextStyle { size: Some(size), ..style.clone() }.normalized()
 }
 
-/// Taille de police pour la boîte d'un élément (transform normalisé) sur un canevas de cette hauteur.
-pub fn font_size_for_transform(t: Transform, canvas_h: u32) -> u32 {
-    let (_, _, _, h) = to_canvas_rect(t, 1, canvas_h);
-    font_size_for_box(h)
+/// Un texte prêt à dessiner : style définitif, couleur et cadre.
+pub struct TextDraw<'a> {
+    pub text: &'a str,
+    pub style: &'a TextStyle,
+    pub color: [u8; 3],
+    pub width: u32,
+    pub canvas_height: u32,
 }
 
-fn push_json_string(out: &mut String, s: &str) {
-    out.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
+/// Dessine un texte avec le moteur de texte donné.
+pub fn render_text(r: &mut TextRenderer, d: &TextDraw<'_>) -> studio_chat_render::TextRender {
+    r.render(&TextRequest { text: d.text, style: d.style, width: d.width, canvas_height: d.canvas_height, color: d.color })
+}
+
+/// Nom de fichier sûr : lettres, chiffres et tirets seulement (les autres caractères deviennent des tirets).
+fn safe_stem(stem: &str) -> String {
+    let s: String = stem.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' }).collect();
+    if s.is_empty() {
+        "texte".to_string()
+    } else {
+        s
     }
-    out.push('"');
 }
 
-/// Réglages JSON de `text_gdiplus` : texte, police (objet `font`) et anticrénelage.
-pub fn text_settings_json(text: &str, size: u32) -> String {
-    let mut out = String::from("{\"text\":");
-    push_json_string(&mut out, text);
-    out.push_str(",\"font\":{\"face\":");
-    push_json_string(&mut out, TEXT_FACE);
-    out.push_str(",\"style\":");
-    push_json_string(&mut out, TEXT_STYLE);
-    out.push_str(&format!(",\"size\":{size},\"flags\":0}},\"antialiasing\":true}}"));
-    out
+/// Écrit l'image dans `<dossier>/<nom>-a.png` ou `-b.png` (`b` : second fichier) et rend le chemin. Le dossier est créé
+/// au besoin ; le nom ne peut jamais en sortir.
+pub fn write_text_png(dir: &Path, stem: &str, second: bool, img: &Image) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("dossier des textes : {e}"))?;
+    let path = dir.join(format!("{}-{}.png", safe_stem(stem), if second { "b" } else { "a" }));
+    let bytes = encode_png(img)?;
+    std::fs::write(&path, bytes).map_err(|e| format!("écriture du texte : {e}"))?;
+    Ok(path)
+}
+
+/// Début du nom des fichiers d'un calque : un condensat de la clé de la scène (jamais de caractère douteux, deux scènes
+/// ne partagent pas de fichier) suivi du rang du calque.
+pub fn stem_for(scene_key: &str, index: usize) -> String {
+    let mut h: u32 = 0x811c_9dc5;
+    for b in scene_key.bytes() {
+        h = (h ^ u32::from(b)).wrapping_mul(0x0100_0193);
+    }
+    format!("t{h:08x}-{index}")
 }

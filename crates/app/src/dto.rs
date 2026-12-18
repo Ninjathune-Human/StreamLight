@@ -145,7 +145,7 @@ impl From<&Scene> for SceneDto {
                     kind: match &i.kind {
                         ItemKind::Screen => ItemKindDto::Screen,
                         ItemKind::Webcam => ItemKindDto::Webcam,
-                        ItemKind::Text(t) => ItemKindDto::Text { text: t.clone() },
+                        ItemKind::Text(t) => ItemKindDto::Text { text: t.text.clone() },
                         ItemKind::Background { theme, clip } => ItemKindDto::Background { theme: theme.clone(), clip: clip.clone() },
                         ItemKind::Music { file } => ItemKindDto::Music { file: file.clone() },
                         ItemKind::Countdown(c) => ItemKindDto::Countdown { duration_secs: c.duration.as_secs().min(MAX_DURATION_SECS) },
@@ -191,7 +191,7 @@ impl SceneDto {
                     if text.chars().count() > MAX_TEXT_CHARS {
                         return invalid(format!("Un texte ne peut pas dépasser {MAX_TEXT_CHARS} caractères."));
                     }
-                    ItemKind::Text(text)
+                    ItemKind::Text(text.into())
                 }
                 ItemKindDto::Background { theme, clip } => {
                     if !studio_core::theme::is_valid_id(&theme) {

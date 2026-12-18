@@ -2,6 +2,7 @@
 //! délèguent à `studio-app`. Aucune logique métier ici.
 
 mod commands;
+mod commands_text;
 mod commands_theme;
 mod engine;
 

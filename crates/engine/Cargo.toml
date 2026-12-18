@@ -12,6 +12,7 @@ name = "studio_engine"
 
 [dependencies]
 studio-core = { version = "0.1.0", path = "../core" }
+studio-chat-render = { version = "0.1.0", path = "../chat-render" }
 
 # Moteur libobs : Windows uniquement. Absent des builds Linux (aucun libobs requis pour les tests).
 # Versions fixées, voir orchestrator/DECISIONS.md (API instable, licence GPL-3.0).

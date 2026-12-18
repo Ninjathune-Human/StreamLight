@@ -643,6 +643,8 @@ impl AppCore {
         engine.set_theme_chain(theme_chain);
         let music_dir = deps.scenes_path.with_file_name("musiques");
         engine.set_music_dir(music_dir.clone());
+        // Images des textes de l'antenne : deux fichiers PNG alternés par calque, à côté de ceux du tchat.
+        engine.set_text_dir(deps.scenes_path.with_file_name("cache").join("textes"));
         let profiles_path = deps.scenes_path.with_file_name("profils.json");
         let profile_book = studio_core::profiles::ProfileBook::load(&profiles_path);
         let art_fetcher: Arc<dyn crate::chat_images::ImageFetcher> = deps.image_fetcher.take().unwrap_or_else(|| {
@@ -660,6 +662,12 @@ impl AppCore {
         let shortcuts = crate::shortcuts::Shortcuts::new(deps.scenes_path.with_file_name("raccourcis"));
         let scene_file = SceneFile::new(deps.scenes_path);
         let mut loaded = scene_file.load();
+        // Anciens calques de texte sans taille : taille calculée pour reproduire l'affichage d'avant, enregistrée tout de suite.
+        if crate::text_preview::migrate_sizes(&mut loaded.scenes, output_format.size()) {
+            studio_engine::diag::info("scènes : taille des textes calculée pour les anciens calques");
+            // Réécrit seulement un fichier existant : les scènes livrées d'un premier lancement ne créent rien sur le disque.
+            loaded.ids_added = loaded.ids_added || scene_file.path().is_file();
+        }
         // Une musique dont le fichier a disparu n'est pas une erreur : avertissement dans le bandeau et ligne de journal.
         let missing = missing_music(&loaded.scenes, &music_dir);
         if !missing.is_empty() {
@@ -774,6 +782,24 @@ impl AppCore {
     /// Commande `list_scenes`.
     pub fn list_scenes(&self) -> Vec<SceneDto> {
         lock(&self.book).scenes.iter().map(SceneDto::from).collect()
+    }
+
+    /// Commande `list_scenes` : les scènes avec le style de leurs textes (tableau `styles`, facultatif).
+    pub fn list_scenes_styled(&self) -> Vec<crate::dto_style::StyledSceneDto> {
+        lock(&self.book).scenes.iter().map(crate::dto_style::StyledSceneDto::from).collect()
+    }
+
+    /// Commande `render_text` : l'image d'un calque Texte ou Compte à rebours pour la vue Plan, dessinée comme à
+    /// l'antenne (voir `text_preview`).
+    pub fn render_text(&self, req: crate::text_preview::TextPreviewRequest) -> Result<crate::text_preview::TextPreviewDto, CommandError> {
+        let canvas = lock(&self.output_format).size();
+        let themes = lock(&self.themes).clone();
+        crate::text_preview::render_preview(&req, canvas, &themes)
+    }
+
+    /// Commande `list_fonts` : polices proposées (celles du système et Archivo).
+    pub fn list_fonts(&self) -> Vec<String> {
+        crate::text_preview::font_list()
     }
 
     /// Nom de la scène qui porte cet identifiant (l'adresse d'un raccourci), s'il existe.
@@ -1366,9 +1392,22 @@ impl AppCore {
     /// scène si elle est à l'antenne (une webcam absente est alors signalée, la scène reste
     /// enregistrée).
     pub fn save_scene(&self, dto: SceneDto) -> Result<(), CommandError> {
-        let mut scene = dto
+        let scene = dto
             .into_scene()
             .map_err(|e| CommandError::new("scene_invalide", e.to_string()))?;
+        self.save_scene_inner(scene, true)
+    }
+
+    /// Comme `save_scene`, avec le style des textes (commande `save_scene` de la fenêtre).
+    pub fn save_scene_styled(&self, dto: crate::dto_style::StyledSceneDto) -> Result<(), CommandError> {
+        let scene = dto
+            .into_scene()
+            .map_err(|e| CommandError::new("scene_invalide", e.to_string()))?;
+        self.save_scene_inner(scene, false)
+    }
+
+    /// `keep_styles` : la forme ancienne n'envoie pas de style, celui des calques de même rang déjà enregistrés est gardé.
+    fn save_scene_inner(&self, mut scene: Scene, keep_styles: bool) -> Result<(), CommandError> {
         let (active, list) = {
             let mut book = lock(&self.book);
             let mut list = book.scenes.clone();
@@ -1381,6 +1420,9 @@ impl AppCore {
             match slot {
                 Some(i) => {
                     scene.id = list[i].id.clone();
+                    if keep_styles {
+                        crate::dto_style::keep_existing_styles(&mut scene, &list[i]);
+                    }
                     if list[i].name != scene.name {
                         renamed_from = Some(list[i].name.clone());
                     }

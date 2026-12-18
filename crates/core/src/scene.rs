@@ -1,4 +1,5 @@
 use crate::countdown::Countdown;
+use crate::text_style::TextBody;
 
 /// Rectangle in normalized frame coordinates (0.0 to 1.0).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -29,7 +30,7 @@ impl Transform {
 pub enum ItemKind {
     Screen,
     Webcam,
-    Text(String),
+    Text(TextBody),
     Countdown(Countdown),
     /// Fond animé plein cadre, toujours au plus bas : boucle `clip` (starting, pause ou ending) du thème `theme`.
     Background { theme: String, clip: String },
