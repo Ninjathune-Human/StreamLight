@@ -545,7 +545,7 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .scene-reglage .btn-menu, .reglage .btn-menu { inline-size: 100%; }
 /* Section Raccourci : même construction que la section Scène (grille, écart de 24 px avant le titre), le champ de saisie est une saisie en creux de la charte */
 .raccourci-colonne { position: relative; min-inline-size: 0; }
-.champ-raccourci { position: relative; padding-inline: 12px 34px; cursor: pointer; font-size: var(--t-3); font-variant-numeric: tabular-nums; text-overflow: ellipsis; caret-color: transparent; -webkit-user-select: none; user-select: none; }
+.champ-raccourci { position: relative; padding-inline: 12px 34px; cursor: pointer; font-size: var(--t-3); font-variant-numeric: tabular-nums; text-overflow: ellipsis; caret-color: transparent; }
 .champ-raccourci[data-vide="true"] { color: var(--text-3); }
 .champ.champ-raccourci[data-saisie="true"] { box-shadow: var(--filet-ouvert); }
 .champ-raccourci[data-saisie="true"][data-vide="true"] { color: var(--text-2); }
