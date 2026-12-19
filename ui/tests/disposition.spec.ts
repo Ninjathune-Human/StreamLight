@@ -312,7 +312,8 @@ test('image webcam : le curseur Teinte (-100 à 100) est sous la Balance des bla
   const bal = await docBox(curseur(page, 'Balance des blancs'));
   const teinte = curseur(page, 'Teinte');
   const t = await docBox(teinte);
-  expect(t.y).toBeGreaterThan(bal.y + bal.height - 1);
+  // Les zones de toucher de 44 px de deux lignes voisines (pas de 36 px) se recouvrent de 8 px : « sous » se lit sur le centre du curseur.
+  expect(t.y + t.height / 2).toBeGreaterThan(bal.y + bal.height / 2 + 8);
   await expect(teinte).toHaveAttribute('min', '-100');
   await expect(teinte).toHaveAttribute('max', '100');
   await expect(teinte).toHaveValue('0');

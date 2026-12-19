@@ -29,7 +29,7 @@ const docBox = (l: Locator) => l.evaluate((e) => { const r = e.getBoundingClient
 
 // ---- Taille du texte -----------------------------------------------------------------------------------------
 
-test('taille : la ligne Tchat choisie se déplie et montre « Taille du texte », un curseur de 75 à 200 par pas de 5 à 100 %', async ({ page }) => {
+test('taille : la ligne Tchat choisie se déplie et montre « Taille », un curseur de 75 à 200 par pas de 5 à 100 %', async ({ page }) => {
   await open(page, '?tchat=1');
   await expect(rangTchat(page)).toHaveAttribute('data-depliable', 'true');
   await expect(rangTchat(page)).toHaveAttribute('data-ouvert', 'false');
@@ -39,22 +39,20 @@ test('taille : la ligne Tchat choisie se déplie et montre « Taille du texte »
   await expect(nomTchat(page)).toHaveAttribute('aria-expanded', 'true');
   const ligne = rangTchat(page).locator('.calque-panneau .image-ligne');
   await expect(ligne).toHaveCount(1);
-  await expect(ligne.locator('label')).toHaveText('Taille du texte');
+  await expect(ligne.locator('label')).toHaveText('Taille');
   await expect(ligne.locator('output')).toHaveText('100 %');
   await expect(curseur(page)).toHaveAttribute('min', '75');
   await expect(curseur(page)).toHaveAttribute('max', '200');
   await expect(curseur(page)).toHaveAttribute('step', '5');
   await expect(curseur(page)).toHaveValue('100');
   await expect(curseur(page)).toHaveAccessibleName('Taille du texte');
-  // Le dessin de la section Vidéo : libellé à gauche, valeur à droite, curseur pleine largeur dessous.
+  // Le dessin de la section Vidéo : libellé à gauche, curseur au milieu, valeur à droite, sur une ligne.
   const l = await docBox(ligne.locator('label'));
   const o = await docBox(ligne.locator('output'));
   const c = await docBox(curseur(page));
-  const p = await docBox(ligne);
-  expect(l.x).toBeLessThan(o.x);
-  expect(Math.abs(l.y - o.y)).toBeLessThan(8);
-  expect(c.y).toBeGreaterThanOrEqual(l.y + l.height - 1);
-  expect(c.width).toBeGreaterThanOrEqual(p.width - 1);
+  expect(l.x).toBeLessThan(c.x);
+  expect(c.x + c.width).toBeLessThanOrEqual(o.x + 0.5);
+  expect(Math.abs(l.y + l.height / 2 - (c.y + c.height / 2))).toBeLessThan(8);
   expect(c.height).toBeGreaterThanOrEqual(43.9);
   // Choisir de nouveau la ligne la replie.
   await nomTchat(page).click();

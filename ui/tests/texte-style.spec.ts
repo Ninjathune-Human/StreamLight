@@ -103,7 +103,7 @@ test('chaque réglage est enregistré avec la scène et relu au retour', async (
   await expect(page.locator('#texte-gras')).toHaveAttribute('aria-pressed', 'false');
   await expect(page.locator('#texte-italique')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('#texte-souligne')).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.locator('#texte-couleur-hex')).toHaveValue('#ff8800');
+  await expect(page.locator('#texte-couleur-hex')).toHaveValue('#FF8800');
   await expect(page.locator('#texte-alignement [data-align="left"]')).toHaveAttribute('aria-checked', 'true');
 });
 
@@ -226,9 +226,9 @@ test('une couleur invalide est refusée, une zone vide rend la couleur du thème
   await expect.poll(async () => (await styleOf(page, 'Text'))?.color).toBe('#00aaff');
   await hex.fill('rouge');
   await hex.press('Enter');
-  await expect(hex).toHaveValue('#00aaff');
+  await expect(hex).toHaveValue('#00AAFF');
   await hex.fill('');
   await hex.press('Enter');
   await expect.poll(async () => (await styleOf(page, 'Text'))?.color).toBeUndefined();
-  await expect(hex).toHaveValue('#f2efe9');
+  await expect(hex).toHaveValue('#F2EFE9');
 });

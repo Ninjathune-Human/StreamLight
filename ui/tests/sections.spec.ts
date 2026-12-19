@@ -88,7 +88,7 @@ test('1. trois titres de section dans l\'ordre ; Tchat et Alerte sans poignée d
   for (const li of await page.locator('#calques > li.calque-item').all()) await expect(li.locator('.calque-poignee')).toHaveCount(1);
   // Le Fond n'est plus un rang : ni dans la liste, ni sur Jeu + Webcam ; il est dans la section Scène, avant la musique et la transition.
   await expect(page.locator('#calques > li.calque-background')).toHaveCount(0);
-  await expect(page.locator('#calques > li')).toHaveCount(5);
+  await expect(page.locator('#calques > li.calque')).toHaveCount(5);
   const scene = page.locator('#scene-reglages');
   await expect(scene.locator('h3')).toHaveText('Scène');
   const y = async (sel: string) => (await page.locator(sel).evaluate((e) => e.getBoundingClientRect().top));
@@ -192,7 +192,7 @@ test('4. Fond : le menu de la section Scène affiche le thème ; « Aucun » le 
   const sans = await enregistree(page, (s) => !s.items.some((i) => i.kind.type === 'Background'));
   expect(sans.name).toBe('Démarrage');
   await expect(page.locator('#cadre .item[data-kind="background"]')).toHaveCount(0);
-  await expect(page.locator('#calques > li')).toHaveCount(5);
+  await expect(page.locator('#calques > li.calque')).toHaveCount(5);
   // Sans Fond, « Aucun » est coché ; choisir un thème l'ajoute, tout en bas de la pile, puis l'applique.
   await bouton.click();
   await expect(menu.locator('[data-aucun]')).toHaveAttribute('aria-selected', 'true');

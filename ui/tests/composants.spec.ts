@@ -86,9 +86,9 @@ for (const pointeur of ['souris', 'toucher'] as const) {
     await expect(app.locator('#scenes .scene-btn')).toHaveCount(6);
     await app.evaluate(() => document.fonts.ready.then(() => undefined));
     await scene(app, 'Jeu + Webcam').click();
-    // Ligne Webcam de « Jeu + Webcam » : la troisieme (Tchat, Alerte de sub, puis Webcam ; Musique et Transition sont dans la section Scene).
-    await expect(app.locator('#calques > li:nth-child(3) .calque-bouton')).toHaveText('Webcam');
-    const racineApp = '#calques > li:nth-child(3) .calque-ligne > .calque-interrupteur';
+    // Ligne Webcam de « Jeu + Webcam » : la quatrieme (Tchat, Alerte de sub, le titre « Calques », puis Webcam ; Musique et Transition sont dans la section Scene).
+    await expect(app.locator('#calques > li:nth-child(4) .calque-bouton')).toHaveText('Webcam');
+    const racineApp = '#calques > li:nth-child(4) .calque-ligne > .calque-interrupteur';
     const a = await mesurerInterrupteur(app, { racine: racineApp, piste: '.interrupteur-piste', bouton: '', surBouton: true }, '--blanc');
     expect(await app.locator(racineApp).getAttribute('aria-checked')).toBe('true');
     // Page de tchat (meme pointeur), options ouvertes.

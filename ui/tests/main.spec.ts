@@ -2979,11 +2979,11 @@ test('scènes : la vignette de la scène choisie suit les modifications du Plan'
 // ---------------------------------------------------------------------------
 // Calques et réglage de l'élément (reprise Régie, lot R1)
 
-const rang = (page: Page, i: number) => page.locator('#calques > li:not(.calque-tchat):not(.calque-alerte)').nth(i);
+const rang = (page: Page, i: number) => page.locator('#calques > li.calque-item').nth(i);
 
 test('calques : un rang par élément, le plus haut de l\'empilement en premier, avec son icône, son libellé et sa pastille', async ({ page }) => {
   await open(page);
-  const rangs = page.locator('#calques > li:not(.calque-tchat):not(.calque-alerte)');
+  const rangs = page.locator('#calques > li.calque-item');
   await expect(rangs).toHaveCount(3);
   // Le texte du résumé suit la police et la taille ; la taille du second texte est ajustée au cadre, elle varie d'un pixel selon les polices de la machine.
   const lignes = await rangs.evaluateAll((els) => els.map((e) => [e.querySelector('.calque-bouton')!.textContent, (e.querySelector('.calque-detail')?.textContent ?? null)?.replace(/^(Segoe UI · )(?:11[3-6]) px$/, '$1~114 px') ?? null]));
@@ -2991,10 +2991,10 @@ test('calques : un rang par élément, le plus haut de l\'empilement en premier,
   await expect(rang(page, 0).locator('.calque-bouton')).toHaveAccessibleName('Texte : Bienvenue');
   await expect(rangs.locator('.calque-icone svg')).toHaveCount(3);
   await sceneBtn(page, 'Jeu + Webcam').click();
-  const l2 = await page.locator('#calques > li:not(.calque-tchat):not(.calque-alerte)').evaluateAll((els) => els.map((e) => [e.querySelector('.calque-bouton')!.textContent, e.querySelector('.calque-detail')?.textContent ?? null]));
+  const l2 = await page.locator('#calques > li.calque-item').evaluateAll((els) => els.map((e) => [e.querySelector('.calque-bouton')!.textContent, e.querySelector('.calque-detail')?.textContent ?? null]));
   expect(l2).toEqual([['Webcam', ''], ['Écran', '']]);
   // Les lignes de calque : le nom (qui déplie) et l'interrupteur afficher / masquer ; les fixes ont aussi leur pastille.
-  await expect(page.locator('#calques > li:not(.calque-tchat):not(.calque-alerte) button')).toHaveCount(4);
+  await expect(page.locator('#calques > li.calque-item button')).toHaveCount(4);
   await expect(page.locator('#calques .calque-interrupteur')).toHaveCount(4); // Tchat, Alerte de sub, Webcam, Écran
 });
 
@@ -3031,7 +3031,7 @@ test('calques : le clavier sélectionne un rang (Entrée) et Suppr supprime l\'�
   await expect(page.locator('#cadre .item[data-selected="true"]')).toHaveCount(1);
   await page.keyboard.press('Delete');
   await expect(page.locator('#cadre .item')).toHaveCount(3);
-  await expect(page.locator('#calques > li:not(.calque-tchat):not(.calque-alerte)')).toHaveCount(2);
+  await expect(page.locator('#calques > li.calque-item')).toHaveCount(2);
   expect((await lastSaved(page)).items).toHaveLength(3);
 });
 
@@ -3066,7 +3066,7 @@ test('calques : le réglage de l\'élément est dans sa ligne dépliée, sous so
 test('calques : rang de 36 px à la souris et 44 px au toucher, zone de clic de 44 px au moins', async ({ page }, info) => {
   await open(page);
   const attendu = info.project.name === 'main-desktop' ? 36 : 44;
-  for (const li of await page.locator('#calques > li').all()) {
+  for (const li of await page.locator('#calques > li.calque').all()) {
     const b = await docBox(li.locator('.calque-ligne'));
     expect(b.height).toBe(attendu);
     expect((await hit(li.locator('.calque-bouton'))).height).toBeGreaterThanOrEqual(43.9);
@@ -5392,7 +5392,7 @@ test('retouche de la fiche : mêmes abscisses, au pixel, des interrupteurs, des 
     await expect(page.locator('#fiche-nom')).toHaveText(nom);
     const m = await page.evaluate(() => {
       const x = (e: Element, droite = false) => { const r = e.getBoundingClientRect(); return Math.round((droite ? r.right : r.left) * 100) / 100; };
-      const lis = [...document.querySelectorAll('#calques > li')];
+      const lis = [...document.querySelectorAll('#calques > li.calque')];
       return {
         // Tchat et Alerte (communs à toutes les scènes) n'ont plus de poignée ni d'épingle : seules les poignées des calques sont comparées.
         poignee: lis.map((li) => li.querySelector('.calque-poignee')).filter((e) => e !== null).map((e) => x(e!)),
@@ -5414,7 +5414,7 @@ test('retouche de la fiche : la hauteur d\'une ligne repliée est constante dans
   await open(page, '?scene=Pause');
   const h = hauteurLigne(info);
   const mesure = async (etat: string) => {
-    const hs = await page.locator('#calques > li > .calque-ligne').evaluateAll((es) => es.map((e) => e.getBoundingClientRect().height));
+    const hs = await page.locator('#calques > li.calque > .calque-ligne').evaluateAll((es) => es.map((e) => e.getBoundingClientRect().height));
     expect(new Set(hs.map((v) => Math.round(v * 100) / 100)), `${etat} : ${hs.join(', ')}`).toEqual(new Set([h]));
   };
   await mesure('tout replié');
@@ -5450,7 +5450,7 @@ test('retouche de la fiche : les boutons compacts des panneaux font 28 px (36 px
       expect(b.height, `${nom} : hauteur du bouton`).toBe(hp);
       const rayon = await p.evaluate((e) => parseFloat(getComputedStyle(e).borderTopLeftRadius));
       expect(rayon).toBeGreaterThanOrEqual(hp / 2 - 0.5);
-      for (const l of await page.locator('#calques > li > .calque-ligne').all()) {
+      for (const l of await page.locator('#calques > li.calque > .calque-ligne').all()) {
         expect(croise(b, await docBox(l)), `${nom} : bouton et ligne voisine`).toBe(false);
       }
       bs.push(b);

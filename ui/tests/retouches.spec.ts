@@ -65,7 +65,7 @@ for (const nomScene of ['Jeu + Webcam', 'Démarrage']) {
     await ouvrir(page, '?tchat=1');
     await scene(page, nomScene).click();
     await fini(page);
-    const lignes = page.locator('#calques > li');
+    const lignes = page.locator('#calques > li.calque');
     const n = await lignes.count();
     const rendu = (l: Locator) => l.evaluate((li) => {
       const c = getComputedStyle(li);
@@ -172,14 +172,15 @@ test('4. le volet de droite : Audio (le mixeur) puis Video (trois curseurs et Re
     await expect(c, `${nom} : visible sans calque Webcam`).toBeVisible();
     expect((await c.boundingBox())!.height).toBeGreaterThanOrEqual(43.9);
     await expect(volet.locator(`output[data-valeur="${nom}"]`)).toHaveText('0');
-    // Libelle a gauche, valeur a droite, curseur pleine largeur dessous.
+    // Libelle a gauche, curseur au milieu, valeur a droite, sur une seule ligne.
     const g = await volet.locator('.image-ligne', { has: page.getByRole('slider', { name: nom }) }).evaluate((l) => {
       const q = (s: string) => l.querySelector(s)!.getBoundingClientRect();
       return { lib: q('label'), val: q('output'), cur: q('input'), ligne: l.getBoundingClientRect() };
     });
-    expect(g.lib.x).toBeLessThan(g.val.x);
-    expect(g.cur.y).toBeGreaterThanOrEqual(g.lib.bottom - 1);
-    expect(g.cur.width).toBeGreaterThanOrEqual(g.ligne.width - 1);
+    expect(g.lib.x).toBeLessThan(g.cur.x);
+    expect(g.cur.x).toBeGreaterThanOrEqual(g.lib.right - 0.5);
+    expect(g.val.x).toBeGreaterThanOrEqual(g.cur.right - 0.5);
+    expect(Math.abs((g.cur.top + g.cur.bottom) / 2 - (g.lib.top + g.lib.bottom) / 2)).toBeLessThanOrEqual(1);
   }
   await expect(volet.locator('#image-reinit')).toBeVisible();
   expect((await volet.locator('#image-reinit').boundingBox())!.height, 'Reinitialiser : hauteur d\'une commande de panneau (28 px a la souris, 36 au toucher)').toBeGreaterThanOrEqual(27.5);

@@ -140,6 +140,15 @@ test('1. inventaire des rayons : chaque forme visible a un rayon de la charte, d
   await page.locator('#pf-cat-champ').fill('wo');
   await expect(page.locator('#pf-cat-liste .pf-cat-opt').first()).toBeVisible();
   await noter('menu des profils, choix de la catégorie');
+  // Panneau de connexion Twitch ouvert (code affiché) et ligne « Mise à jour disponible » en tête de Paramètres.
+  await open(page, '?login=0&maj=disponible');
+  await page.locator('#connexion-bouton').click();
+  await expect(page.locator('#connexion-code')).toHaveText('ABCD-EFGH');
+  await noter('panneau de connexion');
+  await page.keyboard.press('Escape');
+  await page.locator('#reglages-bouton').click();
+  await expect(page.locator('#maj-ligne')).toBeVisible();
+  await noter('ligne de mise à jour');
   expect(ecarts, `rayons hors charte (${ecarts.length}) :\n${ecarts.join('\n')}\n`).toEqual([]);
 });
 
@@ -269,6 +278,16 @@ test('4. hauteurs : 28 px (36 au toucher) pour toute commande de panneau, de vol
   await page.locator('#theme-bouton').click();
   await expect(page.locator('#theme-menu')).toBeVisible();
   vus += await mesurer('menu du Fond, volet');
+  await page.keyboard.press('Escape');
+  await open(page, '?login=0&maj=disponible');
+  await page.locator('#connexion-bouton').click();
+  await expect(page.locator('#connexion-code')).toHaveText('ABCD-EFGH');
+  vus += await mesurer('panneau de connexion');
+  await page.keyboard.press('Escape');
+  await page.locator('#reglages-bouton').click();
+  await expect(page.locator('#maj-ligne')).toBeVisible();
+  vus += await mesurer('ligne de mise à jour');
+  expect((await page.locator('#maj-ligne').boundingBox())!.height, 'ligne de mise à jour').toBeCloseTo(compact, 0);
   expect(vus, 'des commandes ont bien été mesurées').toBeGreaterThan(40);
   expect(ecarts, ecarts.join('\n')).toEqual([]);
 });

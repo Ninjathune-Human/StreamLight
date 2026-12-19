@@ -34,7 +34,7 @@ const lastSaved = async (page: Page) => (await calls(page, 'save_scene')).at(-1)
 };
 
 const sceneBtn = (page: Page, name: string) => page.locator(`#scenes .scene-btn[data-scene="${name}"]`);
-const rangs = (page: Page) => page.locator('#calques > li');
+const rangs = (page: Page) => page.locator('#calques > li.calque');
 const rangDe = (page: Page, classe: string) => page.locator(`#calques > li.${classe}`);
 
 /** Abscisse (gauche) d'un élément, dans la fenêtre. */

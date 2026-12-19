@@ -836,7 +836,7 @@ function main(): void {
     if (spec.detail !== undefined) {
       const d = el('span', 'calque-detail');
       if (spec.detailAlerte) d.append(el('span', 'calque-point'));
-      d.append(document.createTextNode(spec.detail));
+      d.append(el('span', 'calque-resume-texte', spec.detail));
       d.title = spec.detail;
       rang.append(d);
     }
@@ -1008,7 +1008,7 @@ function main(): void {
     const d = li?.querySelector<HTMLElement>(':scope > .calque-ligne > .calque-detail');
     if (!it || !d) return;
     const texte = resumeDe(it, itemAt(index));
-    d.lastChild!.textContent = texte;
+    d.querySelector('.calque-resume-texte')!.textContent = texte;
     d.title = texte;
     ajusterResumes();
   }
@@ -1019,9 +1019,16 @@ function main(): void {
    */
   function ajusterResumes(): void {
     const details = [...calquesListe.querySelectorAll<HTMLElement>(':scope > li > .calque-ligne > .calque-detail')];
-    for (const d of details) delete d.dataset.coupe;
+    for (const d of details) {
+      delete d.dataset.coupe;
+      delete d.dataset.reduit;
+    }
     const coupes = details.filter((d) => d.scrollWidth > d.clientWidth + 0.5);
-    for (const d of coupes) d.dataset.coupe = 'true';
+    // Un état (point coloré et texte) ne disparaît jamais : il se réduit à son point, le texte reste en infobulle et dans le nom du rang.
+    for (const d of coupes) {
+      if (d.querySelector('.calque-point')) d.dataset.reduit = 'true';
+      else d.dataset.coupe = 'true';
+    }
   }
 
   /** Le Fond affiché par le menu de la section Scène : « Aucun » quand la scène n'en a pas ou qu'il est masqué (scène ancienne), sinon le thème, suivi de l'enchaînement pour Faisceau. */
@@ -1048,11 +1055,14 @@ function main(): void {
     $('transition-bouton').title = trans;
   }
 
-  /** Titre de la section « Calques » (Tchat et l'Alerte, communs à toutes les scènes, ont le leur au-dessus de la liste). */
-  function titreSection(texte: string, id?: string): HTMLHeadingElement {
-    const h = el('h3', 'rubrique section-titre', texte);
-    if (id) h.id = id;
-    return h;
+  /** Titre de la section « Calques » : un vrai titre, de même niveau que « Toutes les scènes » et « Scène », posé entre l'Alerte et les calques (un élément de la liste, sans rôle de rang). */
+  function titreSection(texte: string, id: string): HTMLLIElement {
+    const li = el('li', 'section-entete');
+    li.setAttribute('role', 'presentation');
+    const h = el('h3', 'rubrique', texte);
+    h.id = id;
+    li.append(h);
+    return li;
   }
 
   function renderCalques(): void {
@@ -1110,14 +1120,13 @@ function main(): void {
       onChoisir: () => choisirFixe('alerte'),
       // Un résumé seulement quand il y a quelque chose à dire.
       detail: !subAlert.available ? 'Non installée' : alerteReconnexion ? 'Reconnexion requise' : undefined,
-      detailAlerte: alerteReconnexion,
+      detailAlerte: !subAlert.available || alerteReconnexion,
       interrupteur: commutateur({ on: subAlert.enabled, libelle: "Activer l'alerte de sub", inactif: !subAlert.available, onBascule: basculerAlerte }),
       masque: !subAlert.enabled,
     });
     alerte.querySelector('.calque-panneau')!.append(reglagesAlerte());
-    // Titre de la section « Calques » : la liste ne contient que des rangs, il est posé sous le rang Alerte, qui lui réserve sa place.
-    alerte.append(titreSection('Calques', 'calques-titre'));
     calquesListe.append(alerte);
+    calquesListe.append(titreSection('Calques', 'calques-titre'));
     for (let i = items.length - 1; i >= 0; i -= 1) {
       const it = items[i]!;
       // Le Fond et la Musique n'ont pas de position dans la pile : ils sont dans la section Scène.
@@ -1344,7 +1353,7 @@ function main(): void {
   /** Rang sélectionné et déplié : suit la sélection du Plan sans recréer la liste (le focus clavier reste en place). */
   function syncCalques(): void {
     let ouvert: HTMLElement | null = null;
-    for (const li of calquesListe.querySelectorAll<HTMLElement>(':scope > li')) {
+    for (const li of calquesListe.querySelectorAll<HTMLElement>(':scope > li.calque')) {
       const fixe = LIGNES_FIXES.includes(li.dataset.cle ?? '');
       const sel = li.classList.contains('calque-tchat') ? chatSelected : fixe ? li.dataset.cle === ligneChoisie : li.dataset.index !== undefined && Number(li.dataset.index) === state.selected;
       if (sel) li.setAttribute('aria-current', 'true');
@@ -1718,7 +1727,7 @@ function main(): void {
   function curseurTaille(): HTMLElement {
     const panneau = el('div', 'image-panneau');
     const ligne = el('div', 'image-ligne');
-    const label = el('label', '', 'Taille du texte');
+    const label = el('label', '', 'Taille');
     label.htmlFor = 'tchat-taille';
     const sortie = el('output', '', `${chat.textScale} %`);
     sortie.dataset.valeur = 'Taille du texte';
@@ -1737,7 +1746,7 @@ function main(): void {
       sortie.textContent = `${v} %`;
       planifierTaille();
     });
-    ligne.append(label, sortie, c);
+    ligne.append(label, c, sortie);
     panneau.append(ligne);
     return panneau;
   }
@@ -2365,7 +2374,7 @@ function main(): void {
     texteItalique.setAttribute('aria-pressed', String(st.italic === true));
     texteSouligne.setAttribute('aria-pressed', String(st.underline === true));
     const couleur = st.color ?? e?.dataset.couleur ?? DEFAULT_TEXT_COLOR;
-    if (!saisie.has(texteHex)) texteHex.value = couleur;
+    if (!saisie.has(texteHex)) texteHex.value = /^#[0-9a-f]{3,8}$/i.test(couleur) ? couleur.toUpperCase() : couleur;
     texteCouleur.value = lireCouleur(couleur) ?? DEFAULT_TEXT_COLOR;
     for (const b of texteAlignement.querySelectorAll<HTMLElement>('[data-align]')) b.setAttribute('aria-checked', String(b.dataset.align === (st.align ?? 'center')));
   }
@@ -2743,7 +2752,7 @@ function main(): void {
       planifierImage();
     });
     imageCurseurs.set(cle, c);
-    ligne.append(label, sortie, c);
+    ligne.append(label, c, sortie);
     return ligne;
   }), (() => {
     const b = el('button', 'btn', '');
