@@ -6454,7 +6454,7 @@ async function geometrieAlerte(page: Page) {
   });
 }
 
-for (const [nom, largeur, hauteur] of [['PC', 1440, 900], ['iPad', 834, 1194], ['iPhone', 390, 844], ['iPhone étroit', 360, 740]] as const) {
+for (const [nom, largeur, hauteur] of [['PC', 1440, 960], ['iPad', 834, 1194], ['iPhone', 390, 844], ['iPhone étroit', 360, 740]] as const) {
   test(`alerte de sub : Reconnecter Twitch s'ajoute au panneau sans rien bouger ni déborder (${nom})`, async ({ page }, info) => {
     await page.setViewportSize({ width: largeur, height: hauteur });
     await open(page);

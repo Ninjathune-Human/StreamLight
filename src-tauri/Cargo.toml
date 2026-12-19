@@ -36,6 +36,7 @@ tauri-plugin-drag = { git = "https://github.com/crabnebula-dev/drag-rs", rev = "
 tauri-plugin-deep-link = "2.6.3"
 # `generate_context!` y lit la configuration des plugins (schéma deep-link) : la crate doit être une dépendance normale.
 serde_json = "1"
+tauri-plugin-global-shortcut = "2"
 
 [dev-dependencies]
 studio-twitch = { path = "../crates/twitch" }

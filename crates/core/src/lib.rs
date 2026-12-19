@@ -7,6 +7,7 @@ pub mod music;
 pub mod profiles;
 pub mod scene;
 pub mod shader;
+pub mod shortcut;
 pub mod slide;
 pub mod text_style;
 pub mod theme;

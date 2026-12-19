@@ -567,6 +567,8 @@ pub fn handlers<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
     let theme = crate::commands_theme::handler::<R>();
     // De même, `render_text` et `list_fonts` (textes dessinés par le moteur de StreamLight) vivent dans `commands_text`.
     let texte = crate::commands_text::handler::<R>();
+    // Les deux commandes des raccourcis clavier globaux des scènes vivent dans `commands_raccourcis`.
+    let raccourcis = crate::commands_raccourcis::handler::<R>();
     let principal = crate::commands_theme::typer::<R, _>(tauri::generate_handler![
         list_scenes,
         apply_scene,
@@ -634,6 +636,8 @@ pub fn handlers<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
             theme(invoke)
         } else if crate::commands_text::est_texte(invoke.message.command()) {
             texte(invoke)
+        } else if crate::commands_raccourcis::est_raccourcis(invoke.message.command()) {
+            raccourcis(invoke)
         } else {
             principal(invoke)
         }

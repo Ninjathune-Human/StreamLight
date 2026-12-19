@@ -119,6 +119,9 @@ pub struct SceneDto {
     /// Transition jouée à l'arrivée sur la scène ; absente : coupe franche (les anciens fichiers se lisent tels quels).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transition: Option<String>,
+    /// Raccourci clavier global de la scène (`Ctrl+Alt+Digit1`) ; absent : aucun (les anciens fichiers se lisent tels quels).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shortcut: Option<String>,
 }
 
 /// Arrondi à six décimales : évite d'afficher `0.7200000286102295` après le passage par `f32`.
@@ -138,6 +141,7 @@ impl From<&Scene> for SceneDto {
             id: s.id.clone(),
             name: s.name.clone(),
             transition: s.transition.clone(),
+            shortcut: s.shortcut.clone(),
             items: s
                 .items
                 .iter()
@@ -238,7 +242,9 @@ impl SceneDto {
         // Un identifiant de transition mal formé est écarté (coupe franche) ; un identifiant bien formé mais inconnu est
         // gardé tel quel et vaut Aucune au moment de jouer.
         let transition = self.transition.filter(|t| !t.is_empty() && t.len() <= 40 && t.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'));
-        Ok(Scene { id, name, items, transition })
+        // Un raccourci invalide (fichier modifié à la main) est écarté ; l'enregistrement d'une scène par l'interface le refuse avant.
+        let shortcut = self.shortcut.and_then(|c| studio_core::shortcut::normalize(&c).ok());
+        Ok(Scene { id, name, items, transition, shortcut })
     }
 }
 

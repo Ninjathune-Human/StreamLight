@@ -140,6 +140,8 @@ export interface Scene {
   items: SceneItem[];
   /** Transition jouée à l'arrivée sur la scène (`tuiles`, `briques`, `faisceau`, `glissement`, `rubans`, `sable`, `lumiere`) ; absente : coupe franche. */
   transition?: string;
+  /** Raccourci clavier global qui choisit la scène (`Ctrl+Alt+Digit1` : touches physiques, voir `raccourci.ts`) ; absent : aucun. */
+  shortcut?: string;
 }
 
 export interface EngineStats {
@@ -446,6 +448,10 @@ export interface Api {
   openShortcutsFolder(): Promise<void>;
   /** Commande `take_scene_request` : nom de la scène demandée par une adresse reçue (touche du Stream Deck), une seule fois ; `null` s'il n'y en a pas. */
   takeSceneRequest(): Promise<string | null>;
+  /** Commande `get_scene_shortcut_refusals` : identifiants des scènes dont le raccourci est refusé par le système (déjà pris par une autre application). */
+  getSceneShortcutRefusals(): Promise<string[]>;
+  /** Commande `set_scene_shortcuts_suspended { suspended }` : suspend les raccourcis globaux pendant la saisie d'un raccourci, ou les rétablit. */
+  setSceneShortcutsSuspended(suspended: boolean): Promise<void>;
   /** Lance le glisser-déposer natif du fichier (plugin `tauri-plugin-drag`), avec l'icône (`data:image/png`) comme image. */
   startSceneDrag(file: string, icon: string): Promise<void>;
   /** `handler` est appelé quand une adresse de scène arrive : l'interface demande alors la scène par `takeSceneRequest`. */
@@ -604,6 +610,8 @@ export function tauriApi(tauri: TauriGlobal): Api {
     setSceneIcon: (id, png) => call('set_scene_icon', { id, png }),
     openShortcutsFolder: () => call('open_shortcuts_folder'),
     takeSceneRequest: async () => (await call<string | null>('take_scene_request')) ?? null,
+    getSceneShortcutRefusals: async () => (await call<string[] | null>('get_scene_shortcut_refusals')) ?? [],
+    setSceneShortcutsSuspended: (suspended) => call('set_scene_shortcuts_suspended', { suspended }),
     startSceneDrag: async (file, icon) => {
       const drag = tauri.drag;
       if (!drag) throw new ApiError("Le glisser vers le Stream Deck n'est pas disponible ici : ouvrez le dossier des raccourcis.", 'glisser');
@@ -750,6 +758,8 @@ export interface MockOptions {
   channelPrefill?: boolean;
   /** Réponse de Twitch aux envois : `ok` (défaut), `hors` (injoignable), `refus` (tag refusé) ou `reconnexion` (jusqu'à la reconnexion). */
   profileSend?: 'ok' | 'hors' | 'refus' | 'reconnexion';
+  /** Scènes (identifiants, séparés par des virgules dans l'adresse) dont le raccourci est refusé par le système : « Pris par une autre application ». */
+  shortcutRefused?: string[];
   /** Mise à jour simulée : `aucune` (défaut, recherche à la main : à jour), `disponible`, `jour` (même chose que `aucune`), `hors` (recherche impossible), `nouvelle` (rien au départ, la recherche à la main en trouve une), `echec` (installation refusée), `installee` (vient d'être installée). */
   updateMode?: 'aucune' | 'disponible' | 'jour' | 'hors' | 'nouvelle' | 'echec' | 'installee';
 }
@@ -1128,6 +1138,13 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       pendingScene = null;
       return scenes.find((s) => s.id === id)?.name ?? null;
     },
+    async getSceneShortcutRefusals() {
+      log('get_scene_shortcut_refusals');
+      return scenes.filter((s) => s.shortcut !== undefined && (o.shortcutRefused ?? []).includes(s.id ?? '')).map((s) => s.id ?? '');
+    },
+    async setSceneShortcutsSuspended(suspended) {
+      log('set_scene_shortcuts_suspended', { suspended });
+    },
     async startSceneDrag(file, icon) {
       log('start_drag', { item: [file], icon });
     },
@@ -1280,6 +1297,9 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     },
     async saveScene(scene) {
       log('save_scene', { scene });
+      // Comme le backend : une combinaison déjà prise par une autre scène est refusée, avec le nom de cette scène.
+      const autre = scene.shortcut === undefined ? undefined : scenes.find((s) => s.shortcut === scene.shortcut && (scene.id ? s.id !== scene.id : s.name !== scene.name));
+      if (autre) throw Object.assign(new Error(`Cette combinaison sert déjà à « ${autre.name} ».`), { code: 'raccourci_pris' });
       // Comme le backend : la scène se retrouve par son identifiant (un renommage la garde), à défaut par son nom ; une scène neuve reçoit le sien.
       const i = scenes.findIndex((s) => (scene.id ? s.id === scene.id : s.name === scene.name));
       if (i >= 0) {
@@ -1425,6 +1445,7 @@ export function selectApi(): Api | null {
       profiles: ((m) => (['trois', 'long', 'actif-vide'].includes(m ?? '') ? m : 'aucun') as MockOptions['profiles'])(q.get('profils')),
       channelPrefill: q.get('chaine') === 'oui',
       profileSend: ((m) => (['hors', 'refus', 'reconnexion'].includes(m ?? '') ? m : 'ok') as MockOptions['profileSend'])(q.get('envoi')),
+      shortcutRefused: q.get('refusSysteme')?.split(',').filter(Boolean),
       updateMode: ((m) => (['aucune', 'disponible', 'jour', 'hors', 'nouvelle', 'echec', 'installee'].includes(m ?? '') ? m : undefined) as MockOptions['updateMode'])(q.get('maj')),
       importMode: q.get('import') === 'refus' ? 'refus' : q.get('import') === 'annule' ? 'annule' : 'ok',
       pairingError: q.get('ipad') === 'erreur' ? 'Connexion à Twitch nécessaire : connectez-vous d\'abord.' : undefined,

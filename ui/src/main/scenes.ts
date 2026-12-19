@@ -20,6 +20,7 @@ export type Action =
   | { type: 'addMusic'; file: string }
   | { type: 'setMusic'; index: number; file: string }
   | { type: 'setTransition'; transition: string | null }
+  | { type: 'setShortcut'; shortcut: string | null }
   | { type: 'setText'; index: number; text: string }
   | { type: 'setMirror'; index: number; mirror: boolean }
   | { type: 'setVisible'; index: number; visible: boolean }
@@ -158,6 +159,12 @@ export function reduce(s: State, a: Action): State {
       if (!scene) return s;
       const { transition: _ancienne, ...reste } = scene;
       const next: Scene = a.transition === null ? reste : { ...reste, transition: a.transition };
+      return { ...s, scenes: s.scenes.map((x) => (x.name === s.current ? next : x)) };
+    }
+    case 'setShortcut': {
+      if (!scene) return s;
+      const { shortcut: _ancien, ...reste } = scene;
+      const next: Scene = a.shortcut === null ? reste : { ...reste, shortcut: a.shortcut };
       return { ...s, scenes: s.scenes.map((x) => (x.name === s.current ? next : x)) };
     }
     case 'setText': {

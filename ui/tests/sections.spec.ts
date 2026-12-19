@@ -66,8 +66,8 @@ async function deplierTexte(page: Page): Promise<Locator> {
 test('1. trois titres de section dans l\'ordre ; Tchat et Alerte sans poignée dans la première, une poignée sur chaque calque, le Fond n\'est plus un rang', async ({ page }) => {
   await open(page);
   const titres = page.locator('.calques-zone h3');
-  expect((await titres.allTextContents()).map((t) => t.trim())).toEqual(['Toutes les scènes', 'Calques', 'Scène']);
-  await expect(titres).toHaveCount(3);
+  expect((await titres.allTextContents()).map((t) => t.trim())).toEqual(['Toutes les scènes', 'Calques', 'Scène', 'Raccourci']);
+  await expect(titres).toHaveCount(4);
   // L'ordre du document : titre 1, Tchat, Alerte, titre 2, les calques, titre 3 (la section Scène).
   const ordre = await page.evaluate(() => {
     const h = [...document.querySelectorAll<HTMLElement>('.calques-zone h3')];

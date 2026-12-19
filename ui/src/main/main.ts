@@ -5,6 +5,7 @@ import { HANDLES, SNAP_PX, moveRect, resizeRect, snapMove, snapResize, type Hand
 import { courbe, etatFlux, type EtatFlux, type Mesure } from './flux';
 import { safeSvgDataUrl } from './qr';
 import { initProfils } from './profils';
+import { CODES_MODIFICATEURS, libelleCombinaison, lire, nomTouche } from './raccourci';
 import { sceneDeTouche, vignetteDe } from './vignette';
 import { avancerVu, dbDe, etatVuInitial, type EtatVu } from './vumetre';
 import { SPLITH_DEFAUT, bornerSplit, bornerSplitH, ecrireSplit, ecrireSplitH, lireSplit, lireSplitH } from './split';
@@ -489,10 +490,10 @@ function main(): void {
     buttons[to]!.focus();
   });
 
-  // Touches 1 à 9 : choix de la scène correspondante, sauf dans un champ de saisie, avec un modificateur,
-  // pendant une boîte de dialogue ou tant que l'écran de première configuration est affiché.
+  // Touches 1 à 9 : choix de la scène correspondante, sauf dans un champ de saisie, avec un modificateur, pendant la saisie
+  // d'un raccourci, pendant une boîte de dialogue ou tant que l'écran de première configuration est affiché.
   document.addEventListener('keydown', (ev) => {
-    if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey || ev.repeat || ev.isComposing) return;
+    if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey || ev.repeat || ev.isComposing || saisieRaccourci !== null) return;
     const i = sceneDeTouche(ev.key, state.scenes.length);
     if (i === null) return;
     const a = document.activeElement;
@@ -1053,6 +1054,7 @@ function main(): void {
     const trans = transitionNom(currentScene(state)?.transition);
     $('transition-nom').textContent = trans;
     $('transition-bouton').title = trans;
+    syncRaccourci();
   }
 
   /** Titre d'une section de la liste (« Toutes les scènes », « Calques ») : un vrai titre, de même niveau que « Scène » (un élément de la liste, sans rôle de rang). */
@@ -1292,6 +1294,8 @@ function main(): void {
     if (!scene) return;
     const copie = JSON.parse(JSON.stringify(scene)) as Scene;
     delete copie.id;
+    // Un raccourci est unique : la copie n'a pas celui de la scène d'origine.
+    delete copie.shortcut;
     copie.name = nomDeCopie(scene.name);
     try {
       await saving;
@@ -2693,6 +2697,211 @@ function main(): void {
     );
     replacer(transitionMenu);
   }
+
+  // ---------------------------------------------------------------- raccourci clavier de la scène
+
+  // Raccourci global de la scène (section « Raccourci ») : une combinaison de touches physiques, enregistrée avec la scène.
+  // Le champ s'ouvre par un clic, un toucher ou Entrée ; la combinaison est validée au premier relâchement d'une touche
+  // qui n'est pas un modificateur. Pendant la saisie les raccourcis globaux sont suspendus (rétablis dans tous les cas).
+  const raccourciBouton = $<HTMLInputElement>('raccourci-bouton');
+  const raccourciEffacer = $<HTMLButtonElement>('raccourci-effacer');
+  const raccourciEtat = $('raccourci-etat');
+  interface Saisie {
+    scene: string;
+    mods: { ctrl: boolean; alt: boolean; shift: boolean };
+    /** La touche principale appuyée (avec les modificateurs tenus à ce moment), validée à son relâchement. */
+    touche: { ctrl: boolean; alt: boolean; shift: boolean; code: string } | null;
+  }
+  let saisieRaccourci: Saisie | null = null;
+  /** Dernier refus affiché, pour la scène où il a eu lieu : il reste jusqu'à la saisie suivante ou un changement de scène. */
+  let refusRaccourci: { scene: string; texte: string } | null = null;
+  /** Scènes dont le raccourci est refusé par le système (« Pris par une autre application »). */
+  let raccourcisPris = new Set<string>();
+  /** Disposition du clavier de l'utilisateur (nom de chaque touche physique), quand le navigateur la donne. */
+  let dispositionClavier: ReadonlyMap<string, string> | null = null;
+  /** Repli : ce que chaque touche a donné (`KeyboardEvent.key`) depuis l'ouverture de la fenêtre. */
+  const touchesVues = new Map<string, string>();
+  const nomDeTouche = (code: string): string => nomTouche(code, dispositionClavier, touchesVues);
+
+  interface ClavierNavigateur {
+    getLayoutMap?: () => Promise<ReadonlyMap<string, string>>;
+    addEventListener?: (type: string, handler: () => void) => void;
+  }
+  function lireDisposition(): void {
+    const clavier = (navigator as unknown as { keyboard?: ClavierNavigateur }).keyboard;
+    if (!clavier?.getLayoutMap) return;
+    clavier.getLayoutMap().then((carte) => {
+      dispositionClavier = carte;
+      syncRaccourci();
+    }).catch(() => undefined);
+  }
+  lireDisposition();
+  (navigator as unknown as { keyboard?: ClavierNavigateur }).keyboard?.addEventListener?.('layoutchange', lireDisposition);
+
+  /** Les suspensions partent dans l'ordre : le rétablissement ne passe jamais devant la suspension. */
+  let suspension: Promise<void> = Promise.resolve();
+  function suspendreRaccourcis(suspendu: boolean): void {
+    suspension = suspension.then(() => api.setSceneShortcutsSuspended(suspendu)).catch(showError);
+  }
+
+  async function rafraichirRaccourcisPris(): Promise<void> {
+    try {
+      raccourcisPris = new Set(await api.getSceneShortcutRefusals());
+    } catch {
+      raccourcisPris = new Set();
+    }
+    syncRaccourci();
+  }
+
+  function syncRaccourci(): void {
+    const scene = currentScene(state);
+    const valeur = scene?.shortcut ?? null;
+    if (refusRaccourci && refusRaccourci.scene !== scene?.name) refusRaccourci = null;
+    if (saisieRaccourci && saisieRaccourci.scene !== scene?.name) annulerSaisieRaccourci();
+    const saisie = saisieRaccourci;
+    let texte: string;
+    let vide = false;
+    if (saisie) {
+      const t = saisie.touche;
+      const m = t ?? saisie.mods;
+      const parts = [m.ctrl && 'Ctrl', m.alt && 'Alt', m.shift && 'Shift', t?.code].filter((x): x is string => typeof x === 'string');
+      vide = parts.length === 0;
+      texte = vide ? 'Appuie sur une combinaison…' : libelleCombinaison(parts.join('+'), nomDeTouche);
+    } else if (valeur) {
+      texte = libelleCombinaison(valeur, nomDeTouche);
+    } else {
+      texte = 'Aucun';
+      vide = true;
+    }
+    raccourciBouton.value = texte;
+    raccourciBouton.dataset.vide = String(vide);
+    if (saisie) raccourciBouton.dataset.saisie = 'true';
+    else delete raccourciBouton.dataset.saisie;
+    raccourciEffacer.hidden = saisie !== null || valeur === null;
+    // L'état sous le champ ne se masque jamais : un refus de la saisie, sinon « Pris par une autre application ».
+    const message = refusRaccourci?.texte ?? (valeur !== null && scene?.id !== undefined && raccourcisPris.has(scene.id) ? 'Pris par une autre application' : null);
+    raccourciEtat.hidden = message === null || saisie !== null;
+    if (message !== null) {
+      const ligne = el('span', '');
+      ligne.append(el('i', 'calque-point'), document.createTextNode(message));
+      raccourciEtat.replaceChildren(ligne);
+    }
+  }
+
+  function demarrerSaisieRaccourci(): void {
+    const scene = currentScene(state);
+    if (saisieRaccourci || !scene) return;
+    if (dispositionClavier === null) lireDisposition();
+    refusRaccourci = null;
+    saisieRaccourci = { scene: scene.name, mods: { ctrl: false, alt: false, shift: false }, touche: null };
+    suspendreRaccourcis(true);
+    syncRaccourci();
+  }
+
+  function terminerSaisieRaccourci(): void {
+    if (!saisieRaccourci) return;
+    saisieRaccourci = null;
+    suspendreRaccourcis(false);
+    syncRaccourci();
+  }
+  function annulerSaisieRaccourci(): void {
+    terminerSaisieRaccourci();
+  }
+
+  /** Enregistre le raccourci de la scène courante (`null` : l'efface) avec la scène. Un refus du backend revient sous le champ. */
+  function poserRaccourci(valeur: string | null): void {
+    const scene = currentScene(state);
+    if (!scene) return;
+    const nom = scene.name;
+    const avant = scene.shortcut ?? null;
+    if (avant === valeur) return;
+    dispatch({ type: 'setShortcut', shortcut: valeur });
+    syncRaccourci();
+    const copie = JSON.parse(JSON.stringify(currentScene(state))) as Scene;
+    saving = saving
+      .then(() => api.saveScene(copie))
+      .then(() => rafraichirRaccourcisPris())
+      .catch((e: unknown) => {
+        if (state.current === nom) dispatch({ type: 'setShortcut', shortcut: avant });
+        refusRaccourci = { scene: nom, texte: errorMessage(e) };
+        syncRaccourci();
+      });
+  }
+
+  function validerSaisieRaccourci(t: NonNullable<Saisie['touche']>): void {
+    const l = lire(t.ctrl, t.alt, t.shift, false, t.code);
+    const nom = saisieRaccourci?.scene ?? state.current;
+    terminerSaisieRaccourci();
+    if ('refus' in l) {
+      refusRaccourci = { scene: nom, texte: l.refus };
+      syncRaccourci();
+      return;
+    }
+    const autre = state.scenes.find((s) => s.name !== nom && s.shortcut === l.valeur);
+    if (autre) {
+      refusRaccourci = { scene: nom, texte: `${libelleCombinaison(l.valeur, nomDeTouche)} sert déjà à « ${autre.name} »` };
+      syncRaccourci();
+      return;
+    }
+    poserRaccourci(l.valeur);
+  }
+
+  raccourciBouton.addEventListener('click', () => demarrerSaisieRaccourci());
+  raccourciBouton.addEventListener('blur', () => annulerSaisieRaccourci());
+  raccourciBouton.addEventListener('keydown', (ev) => {
+    const saisie = saisieRaccourci;
+    if (!saisie) {
+      // Entrée ouvre la saisie (un champ n'a pas de clic au clavier).
+      if (ev.key === 'Enter' && !ev.repeat && !ev.ctrlKey && !ev.altKey && !ev.shiftKey && !ev.metaKey) {
+        ev.preventDefault();
+        demarrerSaisieRaccourci();
+      }
+      return;
+    }
+    // Pendant la saisie, aucune frappe ne fait autre chose que composer la combinaison.
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (ev.repeat || ev.isComposing) return;
+    saisie.mods = { ctrl: ev.ctrlKey, alt: ev.altKey, shift: ev.shiftKey };
+    if (CODES_MODIFICATEURS.has(ev.code)) {
+      syncRaccourci();
+      return;
+    }
+    const seule = !ev.ctrlKey && !ev.altKey && !ev.shiftKey && !ev.metaKey;
+    if (seule && ev.code === 'Escape') {
+      annulerSaisieRaccourci();
+      return;
+    }
+    if (seule && (ev.code === 'Backspace' || ev.code === 'Delete')) {
+      terminerSaisieRaccourci();
+      poserRaccourci(null);
+      return;
+    }
+    if (ev.metaKey) {
+      // La touche Windows : refus tout de suite, la combinaison ne peut pas être lue ici.
+      const nom = saisie.scene;
+      terminerSaisieRaccourci();
+      refusRaccourci = { scene: nom, texte: 'Combinaison réservée par Windows' };
+      syncRaccourci();
+      return;
+    }
+    if (ev.key.length === 1 && !ev.ctrlKey && !ev.altKey) touchesVues.set(ev.code, ev.key);
+    saisie.touche = { ctrl: ev.ctrlKey, alt: ev.altKey, shift: ev.shiftKey, code: ev.code };
+    syncRaccourci();
+  });
+  raccourciBouton.addEventListener('keyup', (ev) => {
+    const saisie = saisieRaccourci;
+    if (!saisie) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    saisie.mods = { ctrl: ev.ctrlKey, alt: ev.altKey, shift: ev.shiftKey };
+    if (saisie.touche && ev.code === saisie.touche.code) validerSaisieRaccourci(saisie.touche);
+    else syncRaccourci();
+  });
+  raccourciEffacer.addEventListener('click', () => {
+    poserRaccourci(null);
+    raccourciBouton.focus();
+  });
 
   // Image de la webcam : quatre curseurs (-100 à 100) envoyés au fil du geste, par la caméra choisie.
   const IMAGE_REGLAGES: Array<{ cle: keyof WebcamImage; nom: string }> = [
@@ -4098,6 +4307,7 @@ function main(): void {
     }).catch(() => undefined);
     api.getPauseMute().then(showPauseMute).catch(() => undefined);
     rafraichirChaine();
+    void rafraichirRaccourcisPris();
   }
 
   void (async () => {

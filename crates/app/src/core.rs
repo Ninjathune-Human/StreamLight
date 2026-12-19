@@ -142,6 +142,8 @@ pub struct AppDeps {
     pub settings: AppSettings,
     /// Téléchargeur des jaquettes de catégories (production : HTTP, délai de 5 s) ; les tests en donnent un faux.
     pub image_fetcher: Option<Arc<dyn crate::chat_images::ImageFetcher>>,
+    /// Enregistreur des raccourcis clavier globaux des scènes (production : le plugin de l'enveloppe Tauri) ; sans lui, aucun.
+    pub global_shortcuts: Option<Arc<dyn crate::global_shortcuts::GlobalShortcuts>>,
 }
 
 impl AppDeps {
@@ -165,6 +167,7 @@ impl AppDeps {
             clock: Arc::new(SystemTime::now),
             settings: AppSettings::default(),
             image_fetcher: None,
+            global_shortcuts: None,
         }
     }
 }
@@ -176,6 +179,36 @@ pub const CHAT_SHORTCUT_ID: &str = "tchat";
 fn sync_shortcuts(shortcuts: &crate::shortcuts::Shortcuts, scenes: &[Scene]) {
     if let Err(e) = shortcuts.sync(scenes) {
         studio_engine::diag::warn(&format!("raccourcis : dossier non mis à jour ({e})"));
+    }
+}
+
+/// Remplace les raccourcis globaux enregistrés par ceux des scènes (aucun pendant une saisie : `suspended`). Rend les
+/// scènes dont la combinaison est refusée par le système : une ligne au journal, rien n'est bloqué.
+fn register_global(
+    registrar: &Option<Arc<dyn crate::global_shortcuts::GlobalShortcuts>>,
+    scenes: &[Scene],
+    suspended: bool,
+) -> Vec<String> {
+    let Some(registrar) = registrar else { return Vec::new() };
+    let entries = if suspended { Vec::new() } else { studio_core::shortcut::registrations(scenes) };
+    let refused = registrar.replace_all(&entries);
+    for id in &refused {
+        studio_engine::diag::warn(&format!("raccourcis : combinaison de la scène « {id} » refusée par le système (déjà prise ?)"));
+    }
+    refused
+}
+
+/// État des raccourcis globaux : suspendus pendant la saisie d'un raccourci, et scènes refusées par le système.
+struct GlobalState {
+    suspended: bool,
+    refused: Vec<String>,
+}
+
+/// Refuse (avant de convertir la scène) un raccourci que l'interface n'aurait pas dû envoyer.
+fn check_shortcut(shortcut: Option<&str>) -> Result<(), CommandError> {
+    match shortcut.map(studio_core::shortcut::normalize) {
+        Some(Err(refusal)) => Err(CommandError::new("raccourci_invalide", refusal.message())),
+        _ => Ok(()),
     }
 }
 
@@ -229,6 +262,9 @@ pub struct AppCore {
     scene_file: SceneFile,
     /// Dossier des raccourcis de scènes (glisser vers le Stream Deck), à côté des scènes.
     shortcuts: crate::shortcuts::Shortcuts,
+    /// Raccourcis clavier globaux des scènes : enregistreur du système (absent : aucun) et son état.
+    global_shortcuts: Option<Arc<dyn crate::global_shortcuts::GlobalShortcuts>>,
+    global_state: Mutex<GlobalState>,
     /// Fichier du choix de caméra (à côté des scènes) et choix courant.
     webcam_path: PathBuf,
     /// Réglages audio (micro choisi) à côté de webcam.json.
@@ -692,6 +728,8 @@ impl AppCore {
             let _ = scene_file.save(&loaded.scenes);
         }
         sync_shortcuts(&shortcuts, &loaded.scenes);
+        let global_shortcuts = deps.global_shortcuts.take();
+        let refused = register_global(&global_shortcuts, &loaded.scenes, false);
         // Le compte à rebours par défaut vise « maintenant + 5 minutes » à chaque lancement (la cible enregistrée
         // d'une session passée est périmée).
         let filter = Arc::new(Mutex::new(BotFilter::new(
@@ -704,6 +742,8 @@ impl AppCore {
             book: Mutex::new(SceneBook { scenes: loaded.scenes, current: None, warning: loaded.warning }),
             scene_file,
             shortcuts,
+            global_shortcuts,
+            global_state: Mutex::new(GlobalState { suspended: false, refused }),
             webcam_path,
             audio_path,
             image_path,
@@ -841,6 +881,30 @@ impl AppCore {
             .map_err(|_| CommandError::new("icone", "L'image de la vignette est illisible."))?;
         let saved = if id == CHAT_SHORTCUT_ID { self.shortcuts.set_chat_icon_png(&png) } else { self.shortcuts.set_icon_png(id, &png) };
         saved.map_err(|e| CommandError::new("icone", e))
+    }
+
+    /// Commande `get_scene_shortcut_refusals` : les scènes dont le raccourci est refusé par le système (déjà pris par une
+    /// autre application). La combinaison reste enregistrée avec la scène.
+    pub fn shortcut_refusals(&self) -> Vec<String> {
+        lock(&self.global_state).refused.clone()
+    }
+
+    /// Commande `set_scene_shortcuts_suspended` : suspend les raccourcis globaux (saisie d'un raccourci dans l'interface,
+    /// pour qu'une combinaison déjà prise ne change pas de scène) ou les rétablit. Sans effet si l'état ne change pas.
+    pub fn set_shortcuts_suspended(&self, suspended: bool) {
+        let scenes = lock(&self.book).scenes.clone();
+        let mut state = lock(&self.global_state);
+        if state.suspended == suspended {
+            return;
+        }
+        state.suspended = suspended;
+        state.refused = register_global(&self.global_shortcuts, &scenes, suspended);
+    }
+
+    /// Met les raccourcis globaux à jour après un changement de la liste des scènes.
+    fn sync_global_shortcuts(&self, scenes: &[Scene]) {
+        let mut state = lock(&self.global_state);
+        state.refused = register_global(&self.global_shortcuts, scenes, state.suspended);
     }
 
     /// Commande `open_shortcuts_folder` : le dossier des raccourcis, créé et à jour (l'enveloppe l'ouvre).
@@ -1394,6 +1458,7 @@ impl AppCore {
     /// scène si elle est à l'antenne (une webcam absente est alors signalée, la scène reste
     /// enregistrée).
     pub fn save_scene(&self, dto: SceneDto) -> Result<(), CommandError> {
+        check_shortcut(dto.shortcut.as_deref())?;
         let scene = dto
             .into_scene()
             .map_err(|e| CommandError::new("scene_invalide", e.to_string()))?;
@@ -1402,6 +1467,7 @@ impl AppCore {
 
     /// Comme `save_scene`, avec le style des textes (commande `save_scene` de la fenêtre).
     pub fn save_scene_styled(&self, dto: crate::dto_style::StyledSceneDto) -> Result<(), CommandError> {
+        check_shortcut(dto.scene.shortcut.as_deref())?;
         let scene = dto
             .into_scene()
             .map_err(|e| CommandError::new("scene_invalide", e.to_string()))?;
@@ -1418,6 +1484,13 @@ impl AppCore {
                 .iter()
                 .position(|s| !scene.id.is_empty() && s.id == scene.id)
                 .or_else(|| list.iter().position(|s| s.name == scene.name));
+            // Une combinaison déjà prise par une autre scène est refusée, avec le nom de cette scène.
+            if let Some(combo) = &scene.shortcut {
+                let own = slot.map(|i| list[i].id.as_str()).unwrap_or_default();
+                if let Some(other) = studio_core::shortcut::conflict(&list, own, combo) {
+                    return Err(CommandError::new("raccourci_pris", format!("Cette combinaison sert déjà à « {} ».", other.name)));
+                }
+            }
             let mut renamed_from = None;
             match slot {
                 Some(i) => {
@@ -1455,6 +1528,7 @@ impl AppCore {
             (book.current.as_deref() == Some(scene.name.as_str()), list)
         };
         sync_shortcuts(&self.shortcuts, &list);
+        self.sync_global_shortcuts(&list);
         if active {
             let mut engine = lock(&self.engine);
             self.put_on_air(&mut **engine, &scene)?;
@@ -1493,6 +1567,7 @@ impl AppCore {
             list
         };
         sync_shortcuts(&self.shortcuts, &list);
+        self.sync_global_shortcuts(&list);
         Ok(())
     }
 

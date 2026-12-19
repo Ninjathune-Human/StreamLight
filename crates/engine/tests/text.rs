@@ -12,7 +12,7 @@ fn renderer() -> studio_chat_render::TextRenderer {
 }
 
 fn scene_with(items: Vec<SceneItem>) -> Scene {
-    Scene { id: "t".into(), name: "T".into(), items, transition: None }
+    Scene { id: "t".into(), name: "T".into(), items, transition: None, shortcut: None }
 }
 
 fn text_item(text: &str, style: TextStyle, t: Transform) -> SceneItem {

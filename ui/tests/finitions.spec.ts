@@ -82,8 +82,8 @@ test('2. titres de section : même abscisse, même taille, même graisse, aucun 
   await open(page);
   await calme(page);
   const titres = page.locator('.calques-zone h3');
-  await expect(titres).toHaveCount(3);
-  expect((await titres.allTextContents()).map((t) => t.trim())).toEqual(['Toutes les scènes', 'Calques', 'Scène']);
+  await expect(titres).toHaveCount(4);
+  expect((await titres.allTextContents()).map((t) => t.trim())).toEqual(['Toutes les scènes', 'Calques', 'Scène', 'Raccourci']);
   const m = await titres.evaluateAll((hs) => hs.map((h) => {
     const c = getComputedStyle(h);
     const r = h.getBoundingClientRect();

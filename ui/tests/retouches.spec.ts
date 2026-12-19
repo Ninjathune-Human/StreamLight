@@ -26,7 +26,7 @@ const DANGER = [255, 68, 51];
 // ---- 1. Calques : aucun defilement quand tout tient --------------------------------------------------------------
 for (const [w, h] of [[1440, 900], [2560, 1080], [3440, 1440]] as const) {
   for (const deplie of [false, true]) {
-    test(`1. calques ${w} x ${h}${deplie ? ' Webcam depliee' : ''} : quand tout tient, scrollHeight = clientHeight et la molette ne defile pas`, async ({ page }) => {
+    test(`1. calques ${w} x ${h}${deplie ? ' Webcam depliee' : ''} : quand tout tient, scrollHeight = clientHeight et la molette ne defile pas`, async ({ page }, info) => {
       await page.setViewportSize({ width: w, height: h });
       await ouvrir(page);
       await scene(page, 'Jeu + Webcam').click();
@@ -55,7 +55,8 @@ for (const [w, h] of [[1440, 900], [2560, 1080], [3440, 1440]] as const) {
         expect(m.sh).toBeGreaterThan(m.ch);
       }
       // Garde : aux tailles ou la liste a de la place (3440 x 1440), le cas « tout tient » est bien celui mesure.
-      if (w === 3440) expect(m.naturel).toBeLessThanOrEqual(m.ch + 0.5);
+      // Exception : en commandes tactiles (36 px) avec la Webcam depliee, la section « Raccourci » ajoutee sous « Scene » prend la place : le defilement reste alors possible (branche else ci-dessus).
+      if (w === 3440 && !(deplie && info.project.name === 'main-ipad')) expect(m.naturel).toBeLessThanOrEqual(m.ch + 0.5);
     });
   }
 }

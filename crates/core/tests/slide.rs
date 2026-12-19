@@ -20,7 +20,7 @@ fn item(kind: ItemKind, t: Transform, visible: bool, mirror: bool) -> SceneItem 
     SceneItem { kind, transform: t, mirror, visible }
 }
 fn custom(name: &str, items: Vec<SceneItem>) -> Scene {
-    Scene { id: name.into(), name: name.into(), items, transition: None }
+    Scene { id: name.into(), name: name.into(), items, transition: None, shortcut: None }
 }
 fn frames_of(steps: &[Step]) -> Vec<Frame> {
     steps.iter().filter_map(|s| if let Step::Frames(f) = s { Some(f.clone()) } else { None }).flatten().collect()

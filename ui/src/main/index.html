@@ -193,6 +193,18 @@
                 <div id="transition-ancre" class="ancre"><button id="transition-bouton" class="btn btn-menu btn-compact" data-variant="secondaire" type="button" aria-labelledby="transition-lib transition-nom" aria-expanded="false" aria-controls="transition-menu"><span id="transition-nom" class="btn-menu-nom">Aucune</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button></div>
               </div>
             </section>
+            <section id="raccourci-section" class="scene-reglages" aria-labelledby="raccourci-titre">
+              <div class="calques-entete"><h3 id="raccourci-titre" class="rubrique">Raccourci</h3></div>
+              <div class="scene-reglage">
+                <span class="calque-icone" aria-hidden="true"><svg viewBox="0 0 20 20"><rect x="2.5" y="5" width="15" height="10" rx="1.67"/><path d="M5.83 8.33h.01M8.33 8.33h.01M10.83 8.33h.01M13.33 8.33h.01M6.67 11.67h6.66"/></svg></span>
+                <span id="raccourci-lib" class="scene-reglage-lib">Touche</span>
+                <div class="raccourci-colonne">
+                  <label class="zone-champ"><input id="raccourci-bouton" class="champ champ-raccourci" type="text" readonly inputmode="none" autocomplete="off" spellcheck="false" value="Aucun" aria-labelledby="raccourci-lib" aria-describedby="raccourci-etat"></label>
+                  <button id="raccourci-effacer" class="btn fiche-icone raccourci-effacer" data-variant="discret" type="button" aria-label="Effacer le raccourci" title="Effacer le raccourci" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5.83 5.83l8.34 8.34M14.17 5.83l-8.34 8.34"/></svg></button>
+                </div>
+              </div>
+              <p id="raccourci-etat" class="raccourci-etat" role="status" hidden></p>
+            </section>
           </div>
           <!-- Réserve : les réglages d'un calque et les pastilles vivent ici tant qu'aucune ligne ne les accueille ; renderCalques et syncCalques les posent dans leur ligne. -->
           <div id="reserve" class="reserve" hidden>

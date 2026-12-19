@@ -62,6 +62,7 @@ fn la_migration_ajoute_pause_et_fonds_sans_rien_toucher_d_autre() {
     use studio_core::scene::{migrate_v1_to_v2, Scene, SceneItem};
     let plain = |name: &str, kind: ItemKind| Scene {
         transition: None,
+        shortcut: None,
         id: String::new(),
         name: name.into(),
         items: vec![SceneItem { kind, transform: Transform::FULL, mirror: false, visible: true }],
@@ -106,7 +107,7 @@ fn un_identifiant_valide_est_court_et_sans_caractere_special() {
 #[test]
 fn ensure_ids_complete_sans_toucher_aux_identifiants_existants() {
     use studio_core::scene::{ensure_ids, Scene};
-    let s = |id: &str, name: &str| Scene { id: id.into(), name: name.into(), items: vec![], transition: None };
+    let s = |id: &str, name: &str| Scene { id: id.into(), name: name.into(), items: vec![], transition: None, shortcut: None };
     let mut scenes = vec![s("", "Jeu"), s("mien", "Ma scène"), s("", "Autre"), s("mien", "Doublon"), s("Majuscule", "Fin")];
     let mut n = 0;
     let changed = ensure_ids(&mut scenes, || {
@@ -124,7 +125,7 @@ fn ensure_ids_complete_sans_toucher_aux_identifiants_existants() {
 #[test]
 fn ensure_ids_ne_reprend_pas_un_identifiant_fixe_deja_pris() {
     use studio_core::scene::{ensure_ids, Scene};
-    let s = |id: &str, name: &str| Scene { id: id.into(), name: name.into(), items: vec![], transition: None };
+    let s = |id: &str, name: &str| Scene { id: id.into(), name: name.into(), items: vec![], transition: None, shortcut: None };
     // Une scène de l'utilisateur a déjà pris « jeu » : la scène « Jeu » reçoit un identifiant tiré.
     let mut scenes = vec![s("jeu", "Autre nom"), s("", "Jeu")];
     ensure_ids(&mut scenes, || "tire".into());

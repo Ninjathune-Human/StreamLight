@@ -36,6 +36,15 @@ pub fn production_core(
     config: Config,
     engine: Box<dyn StreamEngine + Send>,
 ) -> Result<AppCore, CommandError> {
+    production_core_with(config, engine, None)
+}
+
+/// Comme `production_core`, avec l'enregistreur des raccourcis clavier globaux des scènes (celui du plugin de l'enveloppe Tauri).
+pub fn production_core_with(
+    config: Config,
+    engine: Box<dyn StreamEngine + Send>,
+    global_shortcuts: Option<Arc<dyn crate::global_shortcuts::GlobalShortcuts>>,
+) -> Result<AppCore, CommandError> {
     let scenes_path = default_scenes_path().ok_or_else(|| {
         CommandError::new("configuration", "Le système n'indique aucun dossier de configuration.")
     })?;
@@ -48,7 +57,9 @@ pub fn production_core(
     ));
     let chat = Arc::new(HttpChatBackend::new(twitch.clone()));
     let store = Arc::new(KeyringStore::default());
-    Ok(AppCore::new(AppDeps::new(engine, twitch, chat, store, config, scenes_path)))
+    let mut deps = AppDeps::new(engine, twitch, chat, store, config, scenes_path);
+    deps.global_shortcuts = global_shortcuts;
+    Ok(AppCore::new(deps))
 }
 
 /// Plus longue valeur acceptée pour l'identifiant client.
@@ -85,6 +96,8 @@ pub struct AppHost {
     activated: AtomicBool,
     /// Identifiant de scène demandé par une adresse `streamlight://scene/<id>` et pas encore montré.
     pending_scene: Mutex<Option<String>>,
+    /// Répétitions d'un raccourci clavier maintenu : ignorées.
+    press_guard: Mutex<crate::global_shortcuts::PressGuard>,
     /// Mise à jour de l'application : indépendante de la configuration Twitch.
     updater: Arc<crate::update::Updater>,
 }
@@ -187,6 +200,7 @@ impl AppHost {
             state: Mutex::new(state),
             activated: AtomicBool::new(false),
             pending_scene: Mutex::new(None),
+            press_guard: Mutex::new(crate::global_shortcuts::PressGuard::new(Duration::from_secs(1))),
             updater,
         }
     }
@@ -211,6 +225,28 @@ impl AppHost {
                 false
             }
         }
+    }
+
+    /// Un événement du raccourci clavier global d'une scène (appui ou relâchement). Un appui qui n'est pas la répétition
+    /// d'une touche maintenue retient la demande exactement comme une adresse `streamlight://scene/<id>` reçue, et rend
+    /// vrai : l'enveloppe prévient alors l'interface, qui la prend par `take_scene_request`.
+    pub fn scene_shortcut_event(&self, scene_id: &str, pressed: bool) -> bool {
+        if !lock(&self.press_guard).event(scene_id, pressed, std::time::Instant::now()) {
+            return false;
+        }
+        *lock(&self.pending_scene) = Some(scene_id.to_string());
+        true
+    }
+
+    /// Commande `get_scene_shortcut_refusals`.
+    pub fn shortcut_refusals(&self) -> Result<Vec<String>, CommandError> {
+        Ok(self.core()?.shortcut_refusals())
+    }
+
+    /// Commande `set_scene_shortcuts_suspended`.
+    pub fn set_shortcuts_suspended(&self, suspended: bool) -> Result<(), CommandError> {
+        self.core()?.set_shortcuts_suspended(suspended);
+        Ok(())
     }
 
     /// Vrai si les arguments portent l'adresse `streamlight://tchat` (touche du tchat) : rien n'est retenu, l'enveloppe

@@ -2,9 +2,11 @@
 //! délèguent à `studio-app`. Aucune logique métier ici.
 
 mod commands;
+mod commands_raccourcis;
 mod commands_text;
 mod commands_theme;
 mod engine;
+mod global_shortcuts;
 
 pub use commands::{handlers, install, preview_window_event, PREVIEW_LABEL};
 pub use engine::{make_engine, DEV_NOTICE};
@@ -25,15 +27,13 @@ pub fn run() {
 
     use tauri::{Emitter, Manager};
     use tauri_plugin_deep_link::DeepLinkExt;
-    use studio_app::{production_core, AppHost, CoreFactory};
+    use studio_app::{production_core_with, AppHost, CoreFactory};
     use studio_core::config::Config;
 
     let Some(config_path) = Config::default_path() else {
         eprintln!("Aucun dossier de configuration sur ce système : impossible de démarrer.");
         std::process::exit(1);
     };
-    let factory: CoreFactory = Box::new(|config| production_core(config, make_engine()?));
-
     // L'`AppHost` démarre libobs : il n'est construit que dans `setup`, après les plugins. Un second lancement (touche
     // du Stream Deck) se termine pendant l'initialisation de l'instance unique, avant d'avoir rien démarré.
     commands::handlers(tauri::Builder::default())
@@ -69,10 +69,17 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_deep_link::init())
+        // Raccourcis clavier globaux des scènes : enregistrés par `PluginShortcuts` (les appuis suivent le chemin d'une adresse de scène).
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_drag::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
+            let handle = app.handle().clone();
+            let factory: CoreFactory = Box::new(move |config| {
+                let registrar: Arc<dyn studio_app::global_shortcuts::GlobalShortcuts> = Arc::new(global_shortcuts::PluginShortcuts::new(handle.clone()));
+                production_core_with(config, make_engine()?, Some(registrar))
+            });
             let host = Arc::new(AppHost::new(config_path, factory, DEV_NOTICE.map(str::to_string)));
             // Application fermée : la touche du Stream Deck la lance avec l'adresse en argument ; la scène est
             // montrée dès que l'interface la demande (`take_scene_request`).

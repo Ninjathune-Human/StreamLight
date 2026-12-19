@@ -58,6 +58,7 @@ fn dto_with(kind: ItemKindDto, t: [f64; 4]) -> SceneDto {
         name: "S".into(),
         items: vec![SceneItemDto { kind, transform: TransformDto { x: t[0], y: t[1], w: t[2], h: t[3] }, mirror: false, visible: true }],
         transition: None,
+        shortcut: None,
     }
 }
 
@@ -112,7 +113,7 @@ fn un_ancien_fichier_a_echeance_absolue_reste_lisible_avec_cinq_minutes() {
 #[test]
 fn validation_des_noms_du_texte_et_du_nombre_d_elements() {
     let item = || SceneItemDto { kind: ItemKindDto::Screen, transform: TransformDto { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, mirror: false, visible: true };
-    let named = |n: &str| SceneDto { id: String::new(), name: n.into(), items: vec![], transition: None };
+    let named = |n: &str| SceneDto { id: String::new(), name: n.into(), items: vec![], transition: None, shortcut: None };
     assert!(named("").into_scene().is_err());
     assert!(named("   ").into_scene().is_err());
     assert!(named(&"é".repeat(MAX_NAME_CHARS)).into_scene().is_ok());
@@ -132,7 +133,7 @@ fn validation_des_noms_du_texte_et_du_nombre_d_elements() {
 
 #[test]
 fn liste_de_scenes_noms_vides_ou_en_double_refuses() {
-    let s = |n: &str| Scene { id: String::new(), name: n.into(), items: vec![], transition: None };
+    let s = |n: &str| Scene { id: String::new(), name: n.into(), items: vec![], transition: None, shortcut: None };
     assert!(validate_scene_list(&[s("A"), s("B")]).is_ok());
     assert!(validate_scene_list(&[s("A"), s("A")]).is_err());
     assert!(validate_scene_list(&[s("A"), s(" ")]).is_err());
@@ -607,6 +608,7 @@ fn scene_dto(name: &str) -> SceneDto {
         name: name.into(),
         items: vec![SceneItemDto { kind: ItemKindDto::Screen, transform: TransformDto { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, mirror: false, visible: true }],
         transition: None,
+        shortcut: None,
     }
 }
 
@@ -815,12 +817,14 @@ async fn save_scene_refuse_les_scenes_invalides_sans_rien_changer() {
         name: "Texte".into(),
         items: vec![SceneItemDto { kind: ItemKindDto::Text { text: "a".repeat(501) }, transform: TransformDto { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, mirror: false, visible: true }],
         transition: None,
+        shortcut: None,
     };
     let nan = SceneDto {
         id: String::new(),
         name: "Nan".into(),
         items: vec![SceneItemDto { kind: ItemKindDto::Screen, transform: TransformDto { x: f64::NAN, y: 0.0, w: 1.0, h: 1.0 }, mirror: false, visible: true }],
         transition: None,
+        shortcut: None,
     };
     for bad in [scene_dto(""), scene_dto("   "), too_many, long_text, nan] {
         let err = e.app.save_scene(bad).unwrap_err();
@@ -1626,8 +1630,8 @@ async fn les_noms_de_scene_sont_rognes_et_comparés_rognes() {
     assert_eq!(names.len(), 6, "« Jeu  » remplace « Jeu », pas de doublon");
     assert!(names.iter().all(|n| n == n.trim()));
     let two = [
-        studio_core::scene::Scene { id: String::new(), name: "A".into(), items: vec![], transition: None },
-        studio_core::scene::Scene { id: String::new(), name: "A ".into(), items: vec![], transition: None },
+        studio_core::scene::Scene { id: String::new(), name: "A".into(), items: vec![], transition: None, shortcut: None },
+        studio_core::scene::Scene { id: String::new(), name: "A ".into(), items: vec![], transition: None, shortcut: None },
     ];
     assert!(validate_scene_list(&two).is_err());
 }
@@ -1916,6 +1920,7 @@ fn music_scene(name: &str, file: &str) -> SceneDto {
         name: name.into(),
         items: vec![SceneItemDto { kind: ItemKindDto::Music { file: file.into() }, transform: TransformDto { x: 0.3, y: 0.3, w: 0.2, h: 0.2 }, mirror: true, visible: true }],
         transition: None,
+        shortcut: None,
     }
 }
 

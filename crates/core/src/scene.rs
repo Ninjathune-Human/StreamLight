@@ -58,10 +58,13 @@ pub struct Scene {
     pub items: Vec<SceneItem>,
     /// Transition jouée à l'arrivée sur cette scène (identifiant d'un dossier `transitions/`) ; `None` : coupe franche.
     pub transition: Option<String>,
+    /// Raccourci clavier global qui choisit cette scène, même quand un jeu a le focus : combinaison de touches physiques
+    /// (`Ctrl+Alt+Digit1`, voir `crate::shortcut`) ; `None` : aucun.
+    pub shortcut: Option<String>,
 }
 
 impl Scene {
-    /// Même contenu à l'antenne : seule la transition d'arrivée peut différer (elle ne reconstruit pas la scène).
+    /// Même contenu à l'antenne : seuls la transition d'arrivée et le raccourci peuvent différer (elle ne reconstruit pas la scène).
     pub fn same_content(&self, other: &Scene) -> bool {
         self.id == other.id && self.name == other.name && self.items == other.items
     }
@@ -72,7 +75,7 @@ fn item(kind: ItemKind, transform: Transform) -> SceneItem {
 }
 
 fn scene(name: &str, items: Vec<SceneItem>) -> Scene {
-    Scene { id: default_id_for(name).unwrap_or_default().to_string(), name: name.to_string(), items, transition: None }
+    Scene { id: default_id_for(name).unwrap_or_default().to_string(), name: name.to_string(), items, transition: None, shortcut: None }
 }
 
 /// Longueur maximale d'un identifiant de scène.
