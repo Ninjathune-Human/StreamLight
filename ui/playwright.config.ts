@@ -67,8 +67,8 @@ export default defineConfig({
     { name: 'ipad-portrait', testMatch: /chat\.spec\.ts/, use: ipad('iPad Pro 11') },
     { name: 'ipad-paysage', testMatch: /chat\.spec\.ts/, use: ipad('iPad Pro 11 landscape'), grep: /@paysage/ },
     // Fenêtre principale (tâche 11b)
-    { name: 'main-desktop', testMatch: /(^|\/)(main|fondations|composants|sensation|retouches|tchat-taille|faisceau-ui|texte-style|disposition|unification|charte)\.spec\.ts$/, use: desktop() },
-    { name: 'main-ipad', testMatch: /(^|\/)(main|fondations|composants|sensation|retouches|tchat-taille|faisceau-ui|texte-style|disposition|unification|charte)\.spec\.ts$/, use: ipad('iPad Pro 11') },
+    { name: 'main-desktop', testMatch: /(^|\/)(main|fondations|composants|sensation|retouches|tchat-taille|faisceau-ui|texte-style|disposition|unification|charte|sections)\.spec\.ts$/, use: desktop() },
+    { name: 'main-ipad', testMatch: /(^|\/)(main|fondations|composants|sensation|retouches|tchat-taille|faisceau-ui|texte-style|disposition|unification|charte|sections)\.spec\.ts$/, use: ipad('iPad Pro 11') },
     { name: 'main-ipad-paysage', testMatch: /(^|\/)main\.spec\.ts$/, use: ipad('iPad Pro 11 landscape'), grep: /@paysage/ },
     // Shader du thème Faisceau (page WebGL d'outillage, sans serveur)
     { name: 'shader', testMatch: /shader-faisceau\.spec\.ts$/, use: shader() },

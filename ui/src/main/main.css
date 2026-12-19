@@ -16,6 +16,8 @@
   --dur-appui: .1s; --dur-etat: .15s; --dur-surface: .2s;
   --ease-out: cubic-bezier(.23, 1, .32, 1); --ease-in-out: cubic-bezier(.77, 0, .175, 1);
   --h-compact: 28px; --h: 36px;
+  /* Filet unique de toutes les commandes (champs, zones de texte, groupes, menus déroulants, boutons secondaires) : 1,5 px intérieur en --line-2 ; menu ouvert, même épaisseur en accent. Saisie en creux (--surface-2), action en relief (--surface). */
+  --filet: inset 0 0 0 1.5px var(--line-2); --filet-ouvert: inset 0 0 0 1.5px var(--accent);
   /* Couleurs (A3) : aucune couleur litterale hors de ce :root */
   --text-3: #8a9199; --line-2: #5b6169; --blanc: #fff; --noir: #000; --creux: #0f1011;
   --capuchon: #f4f5f6; --capuchon-2: #c9ccd1; --capuchon-ombre: #17181a;
@@ -116,7 +118,7 @@ h1, h2, p, dl, dd { margin: 0; }
 .btn::before { content: ""; position: absolute; inset-block: min(0px, calc((100% - 44px) / 2)); inset-inline: min(0px, calc((100% - 44px) / 2)); }
 .btn > svg { inline-size: var(--btn-icon); block-size: var(--btn-icon); flex: none; }
 .btn:has(> svg:last-child) { padding-inline-end: var(--btn-pad-icon); }
-.btn[data-variant="secondaire"] { --btn-bg: var(--surface); --btn-fg: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
+.btn[data-variant="secondaire"] { --btn-bg: var(--surface); --btn-fg: var(--text); box-shadow: var(--filet); }
 .btn[data-variant="discret"] { --btn-bg: transparent; --btn-fg: var(--text); }
 .btn[data-variant="destructif"] { --btn-bg: var(--danger); --btn-fg: var(--on-danger); }
 @media (hover: hover) { .btn:not([aria-disabled="true"]):hover { background: color-mix(in oklab, var(--btn-bg), var(--btn-fg) 8%); } }
@@ -140,7 +142,7 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
    Les boutons des panneaux, des listes et du menu Paramètres sont compacts (28 px, 36 au doigt). */
 .btn-menu { justify-content: space-between; gap: .5rem; }
 .btn-menu > .btn-menu-nom { flex: 1 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start; }
-.btn-menu[aria-expanded="true"] { box-shadow: inset 0 0 0 1px var(--accent); }
+.btn-menu[aria-expanded="true"] { box-shadow: var(--filet-ouvert); }
 .btn-compact { --btn-h: var(--h-compact); --btn-icon: 16px; font-size: var(--t-3); }
 .btn-menu.btn-compact { padding-inline-start: 10px; }
 
@@ -159,7 +161,7 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .etat-twitch { display: inline-flex; align-items: center; gap: 8px; font-size: var(--t-4); color: var(--text-2); }
 .pastille { inline-size: 8px; block-size: 8px; border-radius: 50%; background: var(--ok); flex: none; }
 /* Pastille Twitch : le nom du profil actif quand il y en a un ; l'encoche pivote avec le panneau */
-.etat-nom { min-inline-size: 0; max-inline-size: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.etat-nom { min-inline-size: 0; max-inline-size: 18rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .etat-twitch[data-profil] { color: var(--text); font-weight: 650; font-size: var(--t-4); }
 
 /* Panneau des profils de stream (popover de la pastille) : 24 rem, rangs de 36 px (44 au doigt), pastilles de tag de 28 px (32) */
@@ -207,9 +209,9 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .pf-menu > #pf-supprimer { --btn-fg: var(--danger-texte); }
 .pf-menu > #pf-supprimer[data-etat="arme"] { --btn-fg: var(--on-danger); }
 #pf-menu { inset-inline-end: 2px; min-inline-size: 9rem; }
-.pf-titre { display: block; inline-size: 100%; min-block-size: 64px; padding: 10px 14px; border: 0; border-radius: calc(var(--h-compact) / 2); background: var(--surface-2); color: var(--text); font: inherit; line-height: 1.35; resize: none; overflow: hidden; outline: none; box-shadow: inset 0 0 0 1px var(--line); }
+.pf-titre { display: block; inline-size: 100%; min-block-size: 64px; padding: 10px 14px; border: 0; border-radius: calc(var(--h-compact) / 2); background: var(--surface-2); color: var(--text); font: inherit; line-height: 1.35; resize: none; overflow: hidden; outline: none; box-shadow: var(--filet); }
 .pf-titre:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
-.pf-cat { display: grid; grid-template-columns: 30px minmax(0, 1fr) 18px; gap: 12px; align-items: center; block-size: 52px; padding: 0 12px 0 6px; border: 0; border-radius: var(--r-rang); background: var(--surface-2); color: var(--text); font: inherit; font-weight: 500; text-align: start; cursor: pointer; box-shadow: inset 0 0 0 1px var(--line); }
+.pf-cat { display: grid; grid-template-columns: 30px minmax(0, 1fr) 18px; gap: 12px; align-items: center; block-size: 52px; padding: 0 12px 0 6px; border: 0; border-radius: var(--r-rang); background: var(--surface-2); color: var(--text); font: inherit; font-weight: 500; text-align: start; cursor: pointer; box-shadow: var(--filet); }
 .pf-cat:focus-visible, .pf-cat[aria-expanded="true"] { outline: none; box-shadow: inset 0 0 0 2px var(--focus); }
 .pf-cat > .encoche { inline-size: 18px; block-size: 18px; color: var(--text-2); }
 .pf-cat-nom { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -240,7 +242,7 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 @media (hover: hover) { .pf-croix:hover { color: var(--text); } }
 .pf-croix { transition: scale var(--dur-appui) var(--ease-out); }
 .pf-croix:active { scale: .97; }
-.pf-tag-champ { inline-size: 7rem; min-inline-size: 0; block-size: var(--pf-tag); padding: 0 12px; border: 0; border-radius: var(--r-pilule); background: transparent; box-shadow: inset 0 0 0 1px var(--line-2); color: var(--text); font: inherit; font-size: var(--t-3); outline: none; appearance: none; -webkit-appearance: none; }
+.pf-tag-champ { inline-size: 7rem; min-inline-size: 0; block-size: var(--pf-tag); padding: 0 12px; border: 0; border-radius: var(--r-pilule); background: var(--surface-2); box-shadow: var(--filet); color: var(--text); font: inherit; font-size: var(--t-3); outline: none; appearance: none; -webkit-appearance: none; }
 .pf-tag-champ::placeholder { color: var(--text-2); }
 .pf-tag-champ:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
 .pf-etat { display: grid; grid-template-columns: 8px minmax(0, 1fr); align-items: start; gap: 4px 8px; min-block-size: 22px; font-size: var(--t-3); line-height: 1.4; color: var(--text-2); }
@@ -251,7 +253,7 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .pf-etat[data-etat="sending"] > .pastille { background: var(--text-2); }
 .pf-etat[data-etat="failed"] > .pastille { background: var(--danger); }
 .pf-etat-texte { min-inline-size: 0; overflow-wrap: anywhere; }
-.btn.pf-reconnecter { --btn-h: var(--h-compact); color: var(--text); font-size: var(--t-3); box-shadow: inset 0 0 0 1px var(--line); }
+.btn.pf-reconnecter { --btn-h: var(--h-compact); color: var(--text); font-size: var(--t-3); box-shadow: var(--filet); }
 .pf-pied { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-block-size: var(--pf-rang); font-size: var(--t-3); color: var(--text-2); }
 .pf-pied-etat { color: var(--text); font-weight: 500; }
 .pf-pied > .btn { --btn-h: var(--h-compact); font-size: var(--t-3); color: var(--text-2); }
@@ -436,7 +438,7 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .guide[data-axe="y"] { inset-inline: 0; block-size: 1px; translate: 0 -.5px; }
 
 /* Calques : une liste sous le Plan, un rang par élément, le plus haut de l'empilement en premier */
-.calques-zone { flex: 0 1 auto; min-block-size: 0; display: flex; flex-direction: column; margin-block-start: 0; --rang-h: var(--h); }
+.calques-zone { flex: 0 1 auto; min-block-size: 0; display: flex; flex-direction: column; margin-block-start: 0; --rang-h: var(--h); --titre-h: 18px; }
 .calques-zone .rubrique { margin: 0 0 4px; flex: none; }
 .calques { --fh: 0px; --fb: 0px; list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; min-block-size: 0; overflow-y: auto; scrollbar-width: none;
   -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fh), #000 calc(100% - var(--fb)), transparent 100%); mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fh), #000 calc(100% - var(--fb)), transparent 100%); }
@@ -448,10 +450,10 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 /* La zone de clic de 44 px du dernier rang dépasse de 4 px : la liste prend ces 4 px en réserve (rendus à la barre d'ajout, dont la marge haute baisse d'autant) pour qu'ils ne comptent pas dans la hauteur de défilement */
 .calques { padding-block-end: 4px; }
 .calque { flex: none; display: block; border-radius: var(--r-rang); transition: background-color var(--dur-etat) var(--ease-out), box-shadow var(--dur-etat) var(--ease-out), transform var(--dur-etat) var(--ease-out); }
-/* Grille unique de toutes les lignes : poignée ou épingle | icône | nom | résumé | bascule | chevron. Aucune pastille : le résumé est un texte en lecture seule, les réglages sont dans le panneau déplié.
+/* Grille unique de toutes les lignes : poignée (vide pour Tchat et l'Alerte) | icône | nom | résumé | bascule | chevron. Aucune pastille : le résumé est un texte en lecture seule, les réglages sont dans le panneau déplié.
    Le nom passe avant le résumé : il prend sa largeur entière, le résumé se contente du reste et n'est pas affiché s'il ne tient pas en entier (data-coupe, posé par le script). */
 .calque-ligne { display: grid; grid-template-columns: 20px 20px minmax(0, max-content) minmax(0, 1fr) 44px 28px; grid-template-rows: minmax(0, 1fr); align-items: center; column-gap: 6px; padding-inline: 4px 11px; block-size: var(--rang-h); }
-.calque-ligne > .calque-poignee, .calque-ligne > .calque-epingle { grid-column: 1; }
+.calque-ligne > .calque-poignee { grid-column: 1; }
 .calque-ligne > .calque-icone { grid-column: 2; }
 .calque-ligne > .calque-bouton { grid-column: 3; }
 .calque-ligne > .calque-detail { grid-column: 4; justify-self: end; }
@@ -464,9 +466,6 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .calque-poignee::before { content: ""; position: absolute; inset-inline: min(0px, calc((100% - 44px) / 2)); inset-block: min(0px, calc((100% - 44px) / 2)); }
 @media (hover: hover) { .calque-poignee:hover { color: var(--text); } }
 .calque-poignee:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; color: var(--text); }
-/* Épingle : le calque garde sa place (premier plan ou fond) ; un pictogramme, jamais une commande */
-.calque-epingle { inline-size: 20px; block-size: 100%; display: grid; place-items: center; color: var(--line-2); pointer-events: none; }
-.calque-epingle > svg { inline-size: 14px; block-size: 14px; }
 .calque[data-leve="true"] { position: relative; z-index: 6; background: var(--surface); box-shadow: var(--ombre-ligne-levee), inset 0 0 0 1px var(--accent); transition: none; cursor: grabbing; }
 .calque[data-leve="true"] > .calque-panneau, .calque[data-depose="true"] > .calque-panneau { display: none; }
 .calque[data-depose="true"] { transition: transform var(--dur-etat) var(--ease-out); }
@@ -519,11 +518,13 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .ajouter { flex: none; display: flex; padding-block: 6px 0; }
 #ajouter-menu .btn { justify-content: flex-start; }
 .ajouter-deja { margin-inline-start: auto; padding-inline-start: 16px; color: var(--text-3); font-size: var(--t-3); font-weight: 400; }
-/* Titres des zones : le titre, puis sa légende sur sa propre ligne (elle peut aller à la ligne) */
+/* Titres des sections : « Toutes les scènes » (Tchat, Alerte), « Calques », « Scène ». Le premier et le dernier sont des en-têtes de la zone ; le deuxième vit dans la liste, qui ne contient que des rangs : il est posé hors du flux, sous le rang Alerte, qui lui réserve sa place par sa marge. */
 .calques-entete { flex: none; display: grid; gap: 2px; min-inline-size: 0; margin: 0 0 4px; }
 .calques-zone .calques-entete .rubrique { margin: 0; }
-.rubrique-legende { margin: 0; line-height: 1.3; min-inline-size: 0; font-size: var(--t-3); color: var(--text-3); }
-/* Section Scène : ce qui n'est pas un calque (Musique, Transition d'entrée), toujours visible sous la liste qui défile */
+.section-titre { position: absolute; inset-inline: 4px; margin: 0; block-size: var(--titre-h); line-height: var(--titre-h); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.calque-alerte { position: relative; margin-block-end: calc(var(--titre-h) + 16px); }
+.calque-alerte > .section-titre { inset-block-start: calc(100% + 12px); }
+/* Section Scène : ce qui n'a pas de position dans la pile (Fond, Musique, Transition d'entrée), toujours visible sous la liste qui défile */
 .scene-reglages { flex: none; display: grid; gap: 6px; margin-block-start: 10px; padding-block-start: 10px; border-block-start: 1px solid var(--line); }
 .scene-reglages .calques-entete { margin: 0; }
 .scene-reglage { display: grid; grid-template-columns: 20px minmax(7.5rem, 1fr) minmax(0, 17rem); align-items: center; column-gap: 6px; padding-inline: 30px 8px; min-block-size: var(--h-compact); }
@@ -546,6 +547,8 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .reglage-lib { grid-column: 1; color: var(--text-2); font-size: var(--t-4); }
 .reglage > :not(.reglage-lib) { grid-column: 2; min-inline-size: 0; }
 .reglages-texte { display: grid; gap: 8px; min-inline-size: 0; }
+/* Paire de réglages : deux commandes sur la ligne d'un libellé quand la seconde se lit sans libellé (groupe d'icônes, pastille de couleur). 8 px entre les deux ; si la seconde ne tient pas, elle passe à la ligne dans la colonne des commandes. */
+.reglage > .reglage-paire { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-inline-size: 0; }
 /* Une action sans libellé (Tester l'alerte, Reconnecter) se place dans la colonne des commandes, une par ligne */
 .actions-alerte { display: grid; justify-items: start; gap: 8px; padding-inline-start: 96px; }
 .btn-reconnecter { --btn-fg: var(--danger-texte); box-shadow: inset 0 0 0 1px var(--danger); }
@@ -567,7 +570,7 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .reglage-champ > .champ::-webkit-inner-spin-button, .reglage-champ > .champ::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .reglage-unite { position: absolute; inset-block: 0; inset-inline-end: 12px; display: grid; place-items: center; color: var(--text-2); font-size: var(--t-3); pointer-events: none; }
 /* Groupe de boutons (Style, Alignement) : une pilule de 28 px, fond --surface-2, filet --line, écart intérieur de 2 px ; segments de 24 x 32 px, rayon 12 (concentrique), le segment actif en accent */
-.groupe { display: flex; align-items: center; inline-size: max-content; max-inline-size: 100%; block-size: var(--h-compact); padding: 2px; border-radius: var(--r-pilule); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
+.groupe { display: flex; align-items: center; inline-size: max-content; max-inline-size: 100%; block-size: var(--h-compact); padding: 2px; border-radius: var(--r-pilule); background: var(--surface-2); box-shadow: var(--filet); }
 .segment {
   position: relative; flex: none; display: grid; place-items: center; inline-size: 32px; block-size: calc(var(--h-compact) - 4px); padding: 0; border: 0;
   border-radius: calc(var(--h-compact) / 2 - 2px); background: transparent; color: var(--text); font: inherit; font-size: var(--t-3); line-height: 1; cursor: pointer;
@@ -580,12 +583,13 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .segment:active:not([aria-pressed="true"], [aria-checked="true"]) { background: color-mix(in srgb, var(--text) 14%, transparent); }
 .segment:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 @media (pointer: coarse) { .segment { inline-size: 44px; } }
-.champ-couleur { display: flex; align-items: center; gap: 0; inline-size: 11rem; max-inline-size: 100%; block-size: var(--h-compact); border-radius: var(--r-pilule); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
+.champ-couleur { display: flex; align-items: center; gap: 0; inline-size: max-content; max-inline-size: 100%; block-size: var(--h-compact); border-radius: var(--r-pilule); background: var(--surface-2); box-shadow: var(--filet); }
 .champ-couleur:focus-within { box-shadow: inset 0 0 0 2px var(--focus); }
-.champ-couleur > .zone-champ { flex: 1; }
+.champ-couleur > .zone-champ { flex: none; inline-size: 4.25rem; }
+@media (pointer: coarse) { .champ-couleur > .zone-champ { inline-size: 5rem; } }
 .champ-couleur .champ { padding-inline: 2px 12px; background: transparent; box-shadow: none; font-variant-numeric: tabular-nums; }
 /* Pastille de couleur : un cercle de 18 px posé à 5 px du bord du champ (concentrique), dans une boîte de toucher de 44 px */
-.texte-couleur { flex: none; inline-size: 44px; block-size: 44px; margin-block: calc((var(--h-compact) - 44px) / 2); margin-inline: calc((var(--h-compact) - 18px) / 2 - 13px) 0; padding: 13px; border: 0; border-radius: var(--r-pilule); background: none; cursor: pointer; appearance: none; -webkit-appearance: none; }
+.texte-couleur { flex: none; inline-size: 44px; block-size: 44px; margin-block: calc((var(--h-compact) - 44px) / 2); margin-inline: calc((var(--h-compact) - 18px) / 2 - 13px); padding: 13px; border: 0; border-radius: var(--r-pilule); background: none; cursor: pointer; appearance: none; -webkit-appearance: none; }
 .texte-couleur::-webkit-color-swatch-wrapper { padding: 0; }
 .texte-couleur::-webkit-color-swatch { border: 0; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--line-2); }
 .texte-couleur:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -600,8 +604,8 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .police-liste .btn > span { overflow: hidden; text-overflow: ellipsis; }
 .champ {
   flex: 1; min-inline-size: 0; block-size: var(--h-compact); padding: 0 12px; border: 0; border-radius: var(--r-pilule);
-  background: var(--surface); color: var(--text); font: inherit; outline: none; appearance: none; -webkit-appearance: none;
-  box-shadow: inset 0 0 0 1px var(--line);
+  background: var(--surface-2); color: var(--text); font: inherit; outline: none; appearance: none; -webkit-appearance: none;
+  box-shadow: var(--filet);
 }
 .champ:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
 .zone-champ:has(> .champ[hidden]) + .btn { margin-inline-start: auto; }

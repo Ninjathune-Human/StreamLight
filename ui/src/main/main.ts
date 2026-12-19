@@ -795,20 +795,9 @@ function main(): void {
     etat?: string;
     /** Le rang se réordonne : une poignée le saisit. */
     poignee?: boolean;
-    /** Le rang garde sa place : une épingle remplace la poignée (premier plan ou fond). */
-    epingle?: 'avant' | 'fond';
   }
 
-  /** Épingle d'un calque qui garde sa place : un pictogramme, jamais une commande. */
-  const EPINGLE = (): SVGSVGElement => {
-    const svg = pictogramme([
-      ['path', { d: 'M7.5 3.33h5l-.83 4.17 2.5 2.5v1.25H5.83V10l2.5 -2.5z' }],
-      ['path', { d: 'M10 11.25v5.42' }],
-    ]);
-    return svg;
-  };
-
-  /** Rang d'un calque, sur la grille commune : poignée ou épingle, icône, nom, résumé, bascule, chevron. */
+  /** Rang d'un calque, sur la grille commune : poignée (calques seulement), icône, nom, résumé, bascule, chevron. */
   function ligne(spec: LigneSpec): HTMLLIElement {
     const li = el('li', `calque ${spec.classe}`);
     li.dataset.cle = spec.cle;
@@ -827,10 +816,9 @@ function main(): void {
     nom.append(el('span', 'calque-nom', spec.nom));
     nom.addEventListener('click', () => spec.onChoisir?.());
     if (spec.onAppui) nom.addEventListener('pointerdown', (ev) => spec.onAppui!(ev));
-    // Colonne 1 : la poignée d'un calque qui se réordonne, l'épingle de celui qui garde sa place.
-    let tete: HTMLElement;
+    // Colonne 1 : la poignée d'un calque qui se réordonne ; Tchat et l'Alerte, communs à toutes les scènes, la laissent vide.
     if (spec.poignee) {
-      tete = el('span', 'calque-poignee');
+      const tete = el('span', 'calque-poignee');
       tete.setAttribute('role', 'button');
       tete.tabIndex = 0;
       tete.setAttribute('aria-label', `Déplacer « ${spec.nom} » (flèches haut et bas)`);
@@ -842,13 +830,9 @@ function main(): void {
         ev.preventDefault();
         deplacerAuClavier(Number(li.dataset.index), ev.key === 'ArrowUp');
       });
-    } else {
-      tete = el('span', 'calque-epingle');
-      tete.setAttribute('role', 'img');
-      tete.setAttribute('aria-label', spec.epingle === 'fond' ? 'Épinglé au fond' : 'Épinglé au premier plan');
-      tete.append(EPINGLE());
+      rang.append(tete);
     }
-    rang.append(tete, icone, nom);
+    rang.append(icone, nom);
     if (spec.detail !== undefined) {
       const d = el('span', 'calque-detail');
       if (spec.detailAlerte) d.append(el('span', 'calque-point'));
@@ -1012,11 +996,6 @@ function main(): void {
     switch (it.kind.type) {
       case 'Text': return resumeTexte(it, e);
       case 'Countdown': return `${minutesFromSeconds(it.kind.durationSecs)} min`;
-      case 'Background': {
-        const theme = it.kind.theme;
-        const nom = themes.find((t) => t.id === theme)?.name ?? theme;
-        return theme === 'faisceau' ? `${nom} · ${ENCHAINEMENTS.find((c) => c.id === chaineCourante)?.name ?? ''}` : nom;
-      }
       case 'Webcam': return it.mirror === true ? 'Miroir' : '';
       default: return '';
     }
@@ -1045,9 +1024,21 @@ function main(): void {
     for (const d of coupes) d.dataset.coupe = 'true';
   }
 
-  /** Section « Scène » : le fichier de la musique (« Aucune » quand elle manque ou qu'elle est masquée) et la transition d'entrée. */
+  /** Le Fond affiché par le menu de la section Scène : « Aucun » quand la scène n'en a pas ou qu'il est masqué (scène ancienne), sinon le thème, suivi de l'enchaînement pour Faisceau. */
+  function fondDe(items: SceneItem[]): { nom: string; theme: string | null } {
+    const fond = items.find((it) => it.kind.type === 'Background' && it.visible !== false);
+    if (!fond || fond.kind.type !== 'Background') return { nom: 'Aucun', theme: null };
+    const theme = fond.kind.theme;
+    const nom = themes.find((t) => t.id === theme)?.name ?? theme;
+    return { nom: theme === 'faisceau' ? `${nom} · ${ENCHAINEMENTS.find((c) => c.id === chaineCourante)?.name ?? ''}` : nom, theme };
+  }
+
+  /** Section « Scène » : le fond, le fichier de la musique (« Aucune » quand elle manque ou qu'elle est masquée) et la transition d'entrée. */
   function syncScene(): void {
     const items = currentScene(state)?.items ?? [];
+    const fondNom = fondDe(items).nom;
+    $('theme-nom').textContent = fondNom;
+    $('theme-bouton').title = fondNom;
     const m = items.find((it) => it.kind.type === 'Music' && it.visible !== false);
     const fichier = m && m.kind.type === 'Music' ? m.kind.file : 'Aucune';
     $('musique-nom').textContent = fichier;
@@ -1055,6 +1046,13 @@ function main(): void {
     const trans = transitionNom(currentScene(state)?.transition);
     $('transition-nom').textContent = trans;
     $('transition-bouton').title = trans;
+  }
+
+  /** Titre de la section « Calques » (Tchat et l'Alerte, communs à toutes les scènes, ont le leur au-dessus de la liste). */
+  function titreSection(texte: string, id?: string): HTMLHeadingElement {
+    const h = el('h3', 'rubrique section-titre', texte);
+    if (id) h.id = id;
+    return h;
   }
 
   function renderCalques(): void {
@@ -1073,7 +1071,7 @@ function main(): void {
       m.panel.remove();
       menus.splice(menus.indexOf(m), 1);
     }
-    for (const a of [outilsActif, $('theme-ancre')]) if (a.parentElement !== reserve) reserve.append(a);
+    if (outilsActif.parentElement !== reserve) reserve.append(outilsActif);
     const items = currentScene(state)?.items ?? [];
     renderFiche();
     syncScene();
@@ -1084,7 +1082,7 @@ function main(): void {
       cle: 'tchat',
       icone: TCHAT,
       nom: 'Tchat',
-      libelle: 'Tchat : toutes les scènes',
+      libelle: 'Tchat',
       depliable: true,
       onChoisir: () => {
         if (!chat.shown) return;
@@ -1092,10 +1090,8 @@ function main(): void {
         else selectChat();
       },
       onAppui: (ev) => commencerAppui(ev, () => calquesListe.parentElement ?? calquesListe, () => void dragShortcutOut('tchat', chatIconPng)),
-      detail: 'Toutes les scènes',
       interrupteur: commutateur({ on: chat.shown, libelle: 'Afficher le tchat', onBascule: basculerTchat }),
       masque: !chat.shown,
-      epingle: 'avant',
     }));
     // Alerte de sub : toujours là, sous Tchat, commune à toutes les scènes ; son panneau la teste, l'interrupteur l'active.
     const alerteReconnexion = subAlert.available && subAlert.reconnectRequired;
@@ -1109,21 +1105,23 @@ function main(): void {
         ? 'Alerte de sub : non installée'
         : alerteReconnexion
           ? 'Alerte de sub : reconnexion requise'
-          : 'Alerte de sub : toutes les scènes',
+          : 'Alerte de sub',
       depliable: true,
       onChoisir: () => choisirFixe('alerte'),
-      detail: !subAlert.available ? 'Non installée' : alerteReconnexion ? 'Reconnexion requise' : 'Toutes les scènes',
+      // Un résumé seulement quand il y a quelque chose à dire.
+      detail: !subAlert.available ? 'Non installée' : alerteReconnexion ? 'Reconnexion requise' : undefined,
       detailAlerte: alerteReconnexion,
       interrupteur: commutateur({ on: subAlert.enabled, libelle: "Activer l'alerte de sub", inactif: !subAlert.available, onBascule: basculerAlerte }),
       masque: !subAlert.enabled,
-      epingle: 'avant',
     });
     alerte.querySelector('.calque-panneau')!.append(reglagesAlerte());
+    // Titre de la section « Calques » : la liste ne contient que des rangs, il est posé sous le rang Alerte, qui lui réserve sa place.
+    alerte.append(titreSection('Calques', 'calques-titre'));
     calquesListe.append(alerte);
     for (let i = items.length - 1; i >= 0; i -= 1) {
       const it = items[i]!;
-      if (it.kind.type === 'Music') continue;
-      const fond = it.kind.type === 'Background';
+      // Le Fond et la Musique n'ont pas de position dans la pile : ils sont dans la section Scène.
+      if (it.kind.type === 'Music' || it.kind.type === 'Background') continue;
       const rang = ligne({
         classe: `calque-item calque-${kindKey(it)}`,
         cle: `i${i}`,
@@ -1136,18 +1134,10 @@ function main(): void {
         detail: resumeDe(it, itemAt(i)),
         interrupteur: interrupteur(i, it),
         masque: it.visible === false,
-        poignee: !fond,
-        epingle: fond ? 'fond' : undefined,
+        poignee: true,
       });
       const panneau = rang.querySelector<HTMLElement>(':scope > .calque-panneau')!;
       if (it.kind.type === 'Countdown') panneau.append(reglageDuree(i, it as SceneItem & { kind: { type: 'Countdown'; durationSecs: number } }));
-      else if (fond) {
-        const nomTheme = themes.find((t) => t.id === (it.kind as { theme: string }).theme)?.name ?? (it.kind as { theme: string }).theme;
-        $('theme-nom').textContent = nomTheme;
-        $('theme-bouton').setAttribute('aria-label', `Thème du fond : ${nomTheme}`);
-        $('theme-bouton').title = nomTheme;
-        panneau.append(reglageLigne('Thème', $('theme-ancre')));
-      }
       calquesListe.append(rang);
     }
     syncAjouter();
@@ -1409,10 +1399,10 @@ function main(): void {
   void document.fonts.ready.then(ajusterResumes);
   new MutationObserver(majFondu).observe(calquesListe, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'data-ouvert'] });
 
-  /** Menu d'ajout : Écran, Webcam et Fond une fois chacun par scène ; une option dont le calque existe déjà est désactivée. */
+  /** Menu d'ajout : Écran et Webcam une fois chacun par scène ; une option dont le calque existe déjà est désactivée. */
   function syncAjouter(): void {
     const items = currentScene(state)?.items ?? [];
-    for (const [id, type] of [['ajouter-ecran', 'Screen'], ['ajouter-webcam', 'Webcam'], ['ajouter-fond', 'Background']] as const) {
+    for (const [id, type] of [['ajouter-ecran', 'Screen'], ['ajouter-webcam', 'Webcam']] as const) {
       const o = $(id);
       const present = items.some((it) => it.kind.type === type);
       o.setAttribute('aria-disabled', String(present));
@@ -2500,10 +2490,57 @@ function main(): void {
     }
   });
 
-  // Thème du fond sélectionné : une ligne par thème (affiche et nom), un clic.
+  // Fond de la scène : un menu de la section Scène. « Aucun » retire le Fond ; un thème l'ajoute (tout en bas de la pile) quand la scène n'en a pas,
+  // ou le rend visible s'il était masqué (scène enregistrée avant le retrait de sa bascule), puis l'applique.
   const themeMenu: Menu = { button: $('theme-bouton'), panel: $('theme-menu'), onOpen: () => void fillThemes(), flottant: true };
   menus.push(themeMenu);
   themeMenu.button.addEventListener('click', () => toggle(themeMenu));
+
+  /** Choisit le thème du Fond ; sans Fond (ou avec un Fond masqué), il est ajouté (ou rendu visible) d'abord. */
+  function choisirTheme(theme: string): void {
+    abortDrag();
+    flushText();
+    let index = indexDe('Background');
+    let structure = false;
+    if (index < 0) {
+      // Ajout par le menu : la ligne dépliée reste dépliée (le Fond se glisse en tête, les indices suivants montent d'un cran).
+      const avant = state.selected;
+      dispatch({ type: 'addBackground' });
+      dispatch({ type: 'selectItem', index: avant === null ? null : avant + 1 });
+      index = 0;
+      structure = true;
+    }
+    dispatch({ type: 'setTheme', index, theme });
+    if (currentScene(state)?.items[index]?.visible === false) {
+      dispatch({ type: 'setVisible', index, visible: true });
+      structure = true;
+    }
+    if (structure) renderItems();
+    else {
+      const e = itemAt(index);
+      const now = currentScene(state)?.items[index];
+      if (e && now) paintContent(e, now);
+    }
+    redrawTexts();
+    renderCalques();
+    renderTools(false);
+    renderMode();
+    persist();
+  }
+
+  /** Retire le Fond de la scène. */
+  function retirerFond(): void {
+    const index = indexDe('Background');
+    if (index < 0) return;
+    abortDrag();
+    flushText();
+    dispatch({ type: 'deleteItem', index });
+    renderItems();
+    renderTools(true);
+    renderMode();
+    persist();
+  }
+
   async function fillThemes(): Promise<void> {
     try {
       themes = await api.listThemes();
@@ -2513,9 +2550,22 @@ function main(): void {
     }
     const fond = indexDe('Background');
     const it = fond >= 0 ? currentScene(state)?.items[fond] : undefined;
-    if (it?.kind.type !== 'Background') return;
-    const { theme, clip } = it.kind;
-    themeMenu.panel.replaceChildren(...themes.map((t) => {
+    const present = it?.kind.type === 'Background' && it.visible !== false;
+    const theme = present && it.kind.type === 'Background' ? it.kind.theme : null;
+    const clip = it?.kind.type === 'Background' ? it.kind.clip : 'pause';
+    const aucun = document.createElement('button');
+    aucun.type = 'button';
+    aucun.className = 'btn';
+    aucun.dataset.variant = 'discret';
+    aucun.dataset.aucun = 'true';
+    aucun.setAttribute('role', 'option');
+    aucun.setAttribute('aria-selected', String(!present));
+    aucun.append(el('span', '', 'Aucun'));
+    aucun.addEventListener('click', () => {
+      closeMenu(themeMenu, true);
+      retirerFond();
+    });
+    themeMenu.panel.replaceChildren(aucun, ...themes.map((t) => {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'btn theme-ligne';
@@ -2533,16 +2583,7 @@ function main(): void {
       b.append(el('span', '', t.name));
       b.addEventListener('click', () => {
         closeMenu(themeMenu, true);
-        const index = indexDe('Background');
-        if (index < 0) return;
-        dispatch({ type: 'setTheme', index, theme: t.id });
-        redrawTexts();
-        const e = itemAt(index);
-        const now = currentScene(state)?.items[index];
-        if (e && now) paintContent(e, now);
-        renderCalques();
-        renderTools(false);
-        persist();
+        choisirTheme(t.id);
       });
       return b;
     }), ...(theme === 'faisceau' ? [await enchainementGroupe()] : []), el('hr', 'filet'), importerLigne());
@@ -2584,7 +2625,7 @@ function main(): void {
     return g;
   }
 
-  // « Importer… » : dialogue natif, import (pack, vidéo ou image), puis le thème obtenu est appliqué au Fond sélectionné.
+  // « Importer… » : dialogue natif, import (pack, vidéo ou image), puis le thème obtenu est appliqué au Fond (ajouté si la scène n'en a pas).
   function importerLigne(): HTMLButtonElement {
     const b = document.createElement('button');
     b.type = 'button';
@@ -2603,16 +2644,7 @@ function main(): void {
           const imported = await api.importBackground(path);
           themes = await api.listThemes();
           closeMenu(themeMenu, true);
-          const index = indexDe('Background');
-          if (index < 0) return;
-          dispatch({ type: 'setTheme', index, theme: imported.id });
-          redrawTexts();
-          const e = itemAt(index);
-          const now = currentScene(state)?.items[index];
-          if (e && now) paintContent(e, now);
-          renderCalques();
-          renderTools(false);
-          persist();
+          choisirTheme(imported.id);
         } catch (e) {
           showError(e);
         } finally {
@@ -2801,7 +2833,7 @@ function main(): void {
     replacer(musiqueMenu);
   }
 
-  // Ajouter : un seul bouton sous la liste des calques ; son menu propose les cinq calques. Le calque ajouté est sélectionné, donc déplié.
+  // Ajouter : un seul bouton sous la liste des calques ; son menu propose les quatre calques. Le calque ajouté est sélectionné, donc déplié.
   const ajouterMenu: Menu = { button: $('ajouter-bouton'), panel: $('ajouter-menu'), flottant: true };
   menus.push(ajouterMenu);
   ajouterMenu.button.addEventListener('click', () => toggle(ajouterMenu));
@@ -2833,7 +2865,6 @@ function main(): void {
   ajouter('ajouter-webcam', () => dispatch({ type: 'addWebcam' }));
   ajouter('ajouter-texte', () => dispatch({ type: 'addText' }));
   ajouter('ajouter-chrono', () => dispatch({ type: 'addCountdown', durationSecs: secondsFromMinutes(DEFAULT_MINUTES) }));
-  ajouter('ajouter-fond', () => dispatch({ type: 'addBackground' }));
   menus.push(sceneMenu);
 
 

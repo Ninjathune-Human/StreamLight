@@ -728,6 +728,8 @@ export interface MockOptions {
   musicFiles?: string[];
   /** La scène Jeu porte une Musique masquée (`visible: false`), comme une scène enregistrée avant le retrait de la bascule. */
   hiddenMusic?: boolean;
+  /** La scène Démarrage porte un Fond masqué (`visible: false`), comme une scène enregistrée avant le retrait de sa bascule. */
+  hiddenBackground?: boolean;
   /** Noms volontairement longs (musique, thème importé, catégorie « Tom… ») pour vérifier que rien ne déborde. */
   longNames?: boolean;
   /** Sortie Vocal déjà choisie au démarrage (la tranche Vocal est affichée). */
@@ -934,6 +936,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   let chatHandler: (() => void) | null = null;
   // Demande de scène en attente (id) : posée au lancement ou à l'arrivée d'une adresse, consommée par `takeSceneRequest`.
   if (o.hiddenMusic) scenes.find((s) => s.id === 'jeu')?.items.push({ kind: { type: 'Music', file: 'Ambiance.ogg' }, transform: { x: 0, y: 0, w: 1, h: 1 }, visible: false });
+  if (o.hiddenBackground) for (const it of scenes.find((s) => s.id === 'demarrage')?.items ?? []) if (it.kind.type === 'Background') it.visible = false;
   let pendingScene: string | null = o.sceneRequest ?? null;
 
   return {
@@ -1411,6 +1414,7 @@ export function selectApi(): Api | null {
       sceneRequest: q.get('demande') ?? undefined,
       musicFiles: q.get('musiques') === 'aucune' ? [] : undefined,
       hiddenMusic: q.get('musiqueMasquee') === '1',
+      hiddenBackground: q.get('fondMasque') === '1',
       longNames: q.get('long') === '1',
       faisceau: q.get('faisceau') === '1',
       chain: ((m) => (m === 'sable' || m === 'lumiere' ? m : undefined) as MockOptions['chain'])(q.get('enchainement')),

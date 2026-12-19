@@ -168,10 +168,13 @@ export function initProfils(ctx: ProfilsContext): Profils {
 
   function peindrePastille(): void {
     const p = actif();
-    pastilleNom.textContent = p ? p.name : 'Twitch connecté';
+    // « Session Stream · » puis la catégorie du profil actif ; sans catégorie (ou sans profil), « Session Stream » seul.
+    const categorie = p?.category?.name.trim() ?? '';
+    const libelle = categorie === '' ? 'Session Stream' : `Session Stream · ${categorie}`;
+    pastilleNom.textContent = libelle;
     if (p) {
       pastille.dataset.profil = 'oui';
-      pastille.setAttribute('aria-label', `Twitch connecté, profil ${p.name}`);
+      pastille.setAttribute('aria-label', `${libelle}. Twitch connecté, profil ${p.name}`);
     } else {
       delete pastille.dataset.profil;
       pastille.removeAttribute('aria-label');

@@ -16,7 +16,7 @@
   <header class="entete">
     <h1 class="titre">StreamLight</h1>
     <div class="ancre ancre-twitch">
-      <button id="twitch-etat" class="btn btn-menu etat-twitch" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="twitch-menu" hidden><span class="pastille" aria-hidden="true"></span><span id="twitch-nom" class="etat-nom">Twitch connecté</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+      <button id="twitch-etat" class="btn btn-menu etat-twitch" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="twitch-menu" hidden><span class="pastille" aria-hidden="true"></span><span id="twitch-nom" class="etat-nom">Session Stream</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
       <section id="twitch-menu" class="popover popover-droite pf-panneau" hidden aria-label="Profils de stream">
         <span class="pf-voile pf-voile-haut" aria-hidden="true"></span>
         <div id="pf-defile" class="pf-defile">
@@ -175,13 +175,18 @@
                 </div>
               </div>
             </div>
-            <div class="calques-entete"><h3 id="calques-titre" class="rubrique">Calques</h3><p class="rubrique-legende">Du premier plan au fond. Les calques épinglés gardent leur place.</p></div>
+            <div class="calques-entete"><h3 id="communs-titre" class="rubrique">Toutes les scènes</h3></div>
             <ul id="calques" class="calques" aria-labelledby="calques-titre"></ul>
             <div id="ajouter" class="ajouter">
               <button id="ajouter-bouton" class="btn btn-menu btn-compact" data-variant="secondaire" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="ajouter-menu"><svg class="plus" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.17v11.67M4.17 10h11.67"/></svg><span class="btn-menu-nom">Ajouter un calque</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
             </div>
             <section id="scene-reglages" class="scene-reglages" aria-labelledby="scene-titre">
-              <div class="calques-entete"><h3 id="scene-titre" class="rubrique">Scène</h3><p class="rubrique-legende">Ce qui n'est pas un calque.</p></div>
+              <div class="calques-entete"><h3 id="scene-titre" class="rubrique">Scène</h3></div>
+              <div class="scene-reglage">
+                <span class="calque-icone" aria-hidden="true"><svg viewBox="0 0 20 20"><rect x="2.5" y="3.75" width="15" height="12.5" rx="1.67"/><circle cx="7.08" cy="7.92" r="1.33"/><path d="M2.92 14.17l4.17 -3.75 3.33 2.92 2.5 -2.08 4.17 3.33"/></svg></span>
+                <span id="theme-lib" class="scene-reglage-lib">Fond</span>
+                <div id="theme-ancre" class="ancre"><button id="theme-bouton" class="btn btn-menu btn-compact" data-variant="secondaire" type="button" aria-labelledby="theme-lib theme-nom" aria-expanded="false" aria-controls="theme-menu"><span id="theme-nom" class="btn-menu-nom">Aucun</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button></div>
+              </div>
               <div class="scene-reglage">
                 <span class="calque-icone" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M7.5 15V4.17l9.17 -1.67v10.83"/><circle cx="5.42" cy="15" r="2.08"/><circle cx="14.58" cy="13.33" r="2.08"/></svg></span>
                 <span id="musique-lib" class="scene-reglage-lib">Musique</span>
@@ -214,39 +219,34 @@
                 </div>
                 <div class="reglage reglage-taille">
                   <label class="reglage-lib" for="texte-taille">Taille</label>
-                  <label class="reglage-champ zone-champ"><input id="texte-taille" class="champ champ-nombre" type="number" min="8" max="400" step="1" inputmode="numeric" autocomplete="off"><span class="reglage-unite" aria-hidden="true">px</span></label>
-                </div>
-                <div class="reglage">
-                  <span class="reglage-lib" id="texte-style-lib">Style</span>
-                  <div class="groupe" role="group" aria-labelledby="texte-style-lib">
-                    <button id="texte-gras" class="segment" type="button" aria-pressed="true" aria-label="Gras"><span class="style-gras" aria-hidden="true">G</span></button>
-                    <button id="texte-italique" class="segment" type="button" aria-pressed="false" aria-label="Italique"><span class="style-italique" aria-hidden="true">I</span></button>
-                    <button id="texte-souligne" class="segment" type="button" aria-pressed="false" aria-label="Souligné"><span class="style-souligne" aria-hidden="true">S</span></button>
+                  <div class="reglage-paire">
+                    <label class="reglage-champ zone-champ"><input id="texte-taille" class="champ champ-nombre" type="number" min="8" max="400" step="1" inputmode="numeric" autocomplete="off"><span class="reglage-unite" aria-hidden="true">px</span></label>
+                    <div class="groupe" role="group" aria-label="Style du texte" title="Style du texte">
+                      <button id="texte-gras" class="segment" type="button" aria-pressed="true" aria-label="Gras"><span class="style-gras" aria-hidden="true">G</span></button>
+                      <button id="texte-italique" class="segment" type="button" aria-pressed="false" aria-label="Italique"><span class="style-italique" aria-hidden="true">I</span></button>
+                      <button id="texte-souligne" class="segment" type="button" aria-pressed="false" aria-label="Souligné"><span class="style-souligne" aria-hidden="true">S</span></button>
+                    </div>
                   </div>
                 </div>
                 <div class="reglage">
                   <span class="reglage-lib" id="texte-alignement-lib">Alignement</span>
-                  <div id="texte-alignement" class="groupe" role="radiogroup" aria-labelledby="texte-alignement-lib">
-                    <button class="segment" data-align="left" type="button" role="radio" aria-checked="false" aria-label="À gauche"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.33 5h13.34M3.33 10h8.34M3.33 15h11.67"/></svg></button>
-                    <button class="segment" data-align="center" type="button" role="radio" aria-checked="true" aria-label="Centré"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.33 5h13.34M6.67 10h6.66M4.17 15h11.66"/></svg></button>
-                    <button class="segment" data-align="right" type="button" role="radio" aria-checked="false" aria-label="À droite"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.33 5h13.34M8.33 10h8.34M5 15h11.67"/></svg></button>
-                  </div>
-                </div>
-                <div class="reglage">
-                  <label class="reglage-lib" for="texte-couleur-hex">Couleur</label>
-                  <div class="champ-couleur">
-                    <input id="texte-couleur" class="texte-couleur" type="color" aria-label="Choisir la couleur du texte" value="#f2efe9">
-                    <label class="zone-champ"><input id="texte-couleur-hex" class="champ champ-hex" type="text" maxlength="7" autocomplete="off" spellcheck="false" placeholder="#rrggbb" aria-describedby="texte-couleur-aide"></label>
-                    <span id="texte-couleur-aide" class="visuellement-cache">Six chiffres hexadécimaux ; vide : couleur du thème</span>
+                  <div class="reglage-paire">
+                    <div id="texte-alignement" class="groupe" role="radiogroup" aria-labelledby="texte-alignement-lib">
+                      <button class="segment" data-align="left" type="button" role="radio" aria-checked="false" aria-label="À gauche"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.33 5h13.34M3.33 10h8.34M3.33 15h11.67"/></svg></button>
+                      <button class="segment" data-align="center" type="button" role="radio" aria-checked="true" aria-label="Centré"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.33 5h13.34M6.67 10h6.66M4.17 15h11.66"/></svg></button>
+                      <button class="segment" data-align="right" type="button" role="radio" aria-checked="false" aria-label="À droite"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.33 5h13.34M8.33 10h8.34M5 15h11.67"/></svg></button>
+                    </div>
+                    <div class="champ-couleur" title="Couleur du texte">
+                      <input id="texte-couleur" class="texte-couleur" type="color" aria-label="Choisir la couleur du texte" value="#f2efe9">
+                      <label class="zone-champ"><input id="texte-couleur-hex" class="champ champ-hex" type="text" maxlength="7" autocomplete="off" spellcheck="false" placeholder="#rrggbb" aria-label="Couleur du texte" title="Couleur du texte" aria-describedby="texte-couleur-aide"></label>
+                      <span id="texte-couleur-aide" class="visuellement-cache">Six chiffres hexadécimaux ; vide : couleur du thème</span>
+                    </div>
                   </div>
                 </div>
               </div>
               <div class="actions-ligne">
                 <button id="outil-supprimer" class="btn btn-compact btn-supprimer" data-variant="discret" type="button"><span>Supprimer le calque</span></button>
               </div>
-            </div>
-            <div id="theme-ancre" class="ancre">
-              <button id="theme-bouton" class="btn btn-menu btn-compact" data-variant="secondaire" type="button" aria-label="Thème du fond" aria-expanded="false" aria-controls="theme-menu"><span id="theme-nom" class="btn-menu-nom">Nocturne</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
             </div>
           </div>
           <!-- Menus déroulants des calques et de la scène : hors de la liste (qui défile), placés sous ou sur leur bouton à l'ouverture. -->
@@ -256,7 +256,6 @@
               <button id="ajouter-webcam" class="btn" data-variant="discret" type="button" role="menuitem"><span>Webcam</span></button>
               <button id="ajouter-texte" class="btn" data-variant="discret" type="button" role="menuitem"><span>Texte</span></button>
               <button id="ajouter-chrono" class="btn" data-variant="discret" type="button" role="menuitem"><span>Compte à rebours</span></button>
-              <button id="ajouter-fond" class="btn" data-variant="discret" type="button" role="menuitem"><span>Fond</span></button>
             </div>
             <div id="theme-menu" class="popover" role="listbox" aria-label="Choix du thème" hidden></div>
             <div id="musique-menu" class="popover" role="listbox" aria-label="Choix du fichier de musique" hidden></div>

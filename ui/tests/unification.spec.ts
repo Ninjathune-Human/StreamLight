@@ -89,31 +89,23 @@ for (const scene of ['Démarrage', 'Jeu + Webcam']) {
   });
 }
 
-// 2. Épingles et poignées.
-test('épingles : Tchat, Alerte de sub et Fond sont épinglés (image, non focalisable) ; les autres calques ont leur poignée', async ({ page }) => {
+// 2. Poignées : plus d'épingle ; Tchat et Alerte (communs à toutes les scènes) n'en ont pas, tous les calques ont la leur.
+test('poignées : plus aucune épingle ; Tchat et Alerte de sub n\'ont pas de poignée, tous les autres calques ont la leur', async ({ page }) => {
   await open(page);
-  const attendus: [string, string][] = [['calque-tchat', 'Épinglé au premier plan'], ['calque-alerte', 'Épinglé au premier plan'], ['calque-background', 'Épinglé au fond']];
-  for (const [classe, libelle] of attendus) {
-    const rang = rangDe(page, classe);
-    const epingle = rang.locator('.calque-ligne > .calque-epingle');
-    await expect(epingle, classe).toHaveCount(1);
-    await expect(epingle).toHaveAttribute('role', 'img');
-    await expect(epingle).toHaveAttribute('aria-label', libelle);
-    expect(await epingle.evaluate((e) => (e as HTMLElement).tabIndex), `${classe} : épingle non focalisable`).toBe(-1);
-    await expect(rang.locator('.calque-poignee')).toHaveCount(0);
-  }
+  await expect(page.locator('#calques .calque-epingle')).toHaveCount(0);
+  for (const classe of ['calque-tchat', 'calque-alerte']) await expect(rangDe(page, classe).locator('.calque-poignee')).toHaveCount(0);
+  await expect(rangDe(page, 'calque-background')).toHaveCount(0);
   for (const classe of ['calque-text', 'calque-countdown']) {
     const rang = rangDe(page, classe).first();
     await expect(rang.locator('.calque-poignee')).toHaveCount(1);
-    await expect(rang.locator('.calque-epingle')).toHaveCount(0);
   }
-  // Épingle et poignée occupent la même colonne.
-  const x = await rangs(page).evaluateAll((lis) => lis.map((li) => li.querySelector<HTMLElement>(':scope > .calque-ligne > :first-child')!.getBoundingClientRect().left));
+  // Les poignées occupent la même colonne.
+  const x = await page.locator('#calques .calque-poignee').evaluateAll((es) => es.map((e) => e.getBoundingClientRect().left));
+  expect(x.length).toBeGreaterThan(0);
   for (const v of x) expect(Math.abs(v - x[0]!)).toBeLessThanOrEqual(0.5);
-  // L'ordre : Tchat, Alerte en tête, Fond en dernier.
+  // L'ordre : Tchat, Alerte en tête.
   const cles = await rangs(page).evaluateAll((lis) => lis.map((li) => (li as HTMLElement).dataset.cle));
   expect(cles.slice(0, 2)).toEqual(['tchat', 'alerte']);
-  expect(cles.at(-1)).toBe(`i0`);
 });
 
 // 3. Plus aucune pastille sur un rang.
@@ -133,13 +125,13 @@ test('rangs : aucune pastille ; les seules commandes sont la poignée, le nom, l
 });
 
 // 4. Résumés en lecture seule.
-test('résumés : Tchat, Alerte (trois états), Texte, Compte à rebours, Fond et Webcam', async ({ page }) => {
+test('résumés : Tchat et Alerte sans résumé, puis Texte, Compte à rebours et Webcam', async ({ page }) => {
   await open(page);
   const detail = (classe: string) => rangDe(page, classe).first().locator('.calque-ligne > .calque-detail');
-  await expect(detail('calque-tchat')).toHaveText('Toutes les scènes');
-  await expect(detail('calque-alerte')).toHaveText('Toutes les scènes');
+  // « Toutes les scènes » est le titre d'une section, plus un résumé de ligne.
+  await expect(detail('calque-tchat')).toHaveCount(0);
+  await expect(detail('calque-alerte')).toHaveCount(0);
   await expect(detail('calque-countdown')).toHaveText('5 min');
-  await expect(detail('calque-background')).toHaveText('Nocturne');
   // Texte : police et taille, mis à jour par le panneau.
   await rangDe(page, 'calque-text').first().locator('.calque-bouton').click();
   await page.locator('#texte-taille').fill('72');
@@ -181,13 +173,12 @@ test('résumés : Alerte de sub « Reconnexion requise » (point d\'alerte) et �
   await expect(page.locator('#calques > li.calque-alerte .calque-ligne > .calque-detail')).toHaveText('Non installée');
 });
 
-test('résumé du Fond : le nom du thème, puis l\'enchaînement pour Faisceau', async ({ page }) => {
+test('menu du Fond : le nom du thème, puis l\'enchaînement pour Faisceau', async ({ page }) => {
   await open(page, '?faisceau=1');
-  const detail = rangDe(page, 'calque-background').locator('.calque-ligne > .calque-detail');
-  await rangDe(page, 'calque-background').locator('.calque-bouton').click();
+  const nom = page.locator('#theme-nom');
   await page.locator('#theme-bouton').click();
   await page.locator('#theme-menu [data-theme="faisceau"]').click();
-  await expect(detail).toHaveText('Faisceau · Rubans');
+  await expect(nom).toHaveText('Faisceau · Rubans');
 });
 
 // 5. Alerte de sub dépliable.
@@ -217,7 +208,7 @@ test('alerte de sub : « Reconnecter Twitch » est dans le panneau quand la reco
 });
 
 // 6. Un seul bouton Ajouter un calque.
-test('ajouter : un seul bouton, un menu de cinq options, les calques présents désactivés, choisir Texte ajoute un texte', async ({ page }) => {
+test('ajouter : un seul bouton, un menu de quatre options, les calques présents désactivés, choisir Texte ajoute un texte', async ({ page }) => {
   await open(page);
   await expect(page.locator('#ajouter > button')).toHaveCount(1);
   const bouton = page.locator('#ajouter-bouton');
@@ -229,17 +220,13 @@ test('ajouter : un seul bouton, un menu de cinq options, les calques présents d
   const menu = page.locator('#couche-menus [role="menu"]');
   await expect(menu).toBeVisible();
   const ids = await menu.locator('[role="menuitem"]').evaluateAll((els) => els.map((e) => e.id));
-  expect(ids).toEqual(['ajouter-ecran', 'ajouter-webcam', 'ajouter-texte', 'ajouter-chrono', 'ajouter-fond']);
-  // Démarrage : un Fond, ni Écran ni Webcam.
-  await expect(page.locator('#ajouter-fond')).toHaveAttribute('aria-disabled', 'true');
-  await expect(page.locator('#ajouter-fond')).toContainText('déjà dans la scène');
+  expect(ids).toEqual(['ajouter-ecran', 'ajouter-webcam', 'ajouter-texte', 'ajouter-chrono']);
+  // Le Fond n'est plus une option de ce menu : il se choisit dans la section Scène.
+  await expect(page.locator('#ajouter-fond')).toHaveCount(0);
   await expect(page.locator('#ajouter-ecran')).not.toHaveAttribute('aria-disabled', 'true');
   await expect(page.locator('#ajouter-webcam')).not.toHaveAttribute('aria-disabled', 'true');
   await expect(page.locator('#ajouter-texte')).not.toHaveAttribute('aria-disabled', 'true');
-  // Un choix désactivé ne fait rien et laisse le menu ouvert.
   const avant = await rangs(page).count();
-  await page.locator('#ajouter-fond').click({ force: true });
-  await expect(rangs(page)).toHaveCount(avant);
   // Échap ferme le menu et rend le focus à son bouton.
   await page.keyboard.press('Escape');
   await expect(menu).toBeHidden();
@@ -251,13 +238,12 @@ test('ajouter : un seul bouton, un menu de cinq options, les calques présents d
   await expect(rangs(page)).toHaveCount(avant + 1);
   await expect(page.locator('#calques > li.calque-text')).toHaveCount(3);
   expect((await lastSaved(page)).items.filter((i) => i.kind.type === 'Text')).toHaveLength(3);
-  // Jeu + Webcam : Écran et Webcam sont déjà là, Fond ne l'est pas.
+  // Jeu + Webcam : Écran et Webcam sont déjà là.
   await sceneBtn(page, 'Jeu + Webcam').click();
   await bouton.click();
   await expect(page.locator('#ajouter-ecran')).toHaveAttribute('aria-disabled', 'true');
   await expect(page.locator('#ajouter-webcam')).toHaveAttribute('aria-disabled', 'true');
   await expect(page.locator('#ajouter-ecran')).toContainText('déjà dans la scène');
-  await expect(page.locator('#ajouter-fond')).not.toHaveAttribute('aria-disabled', 'true');
 });
 
 // 7. Section Scène : Musique et Transition.
@@ -267,7 +253,9 @@ test('section Scène : Musique et Transition sont des menus, sans bascule ; « A
   await expect(page.locator('#calques > li.calque-musique, #calques > li.calque-transition')).toHaveCount(0);
   const section = page.locator('#scene-reglages');
   await expect(section.locator('h3')).toHaveText('Scène');
-  await expect(section).toContainText('Ce qui n\'est pas un calque.');
+  // La légende a disparu ; le Fond est le premier réglage de la section.
+  await expect(section).not.toContainText('Ce qui n\'est pas un calque.');
+  await expect(section.locator('#theme-bouton')).toBeVisible();
   await expect(section.locator('#musique-bouton')).toBeVisible();
   await expect(section.locator('#transition-bouton')).toBeVisible();
   await expect(section.locator('[role="switch"]')).toHaveCount(0);
@@ -365,7 +353,7 @@ test('Paramètres : quatre rubriques, réglages alignés dans une colonne fixe, 
 });
 
 // 10. Panneau Texte.
-test('panneau Texte : un réglage par ligne, dans l\'ordre Texte, Police, Taille, Style, Alignement, Couleur (charte des formes, section 5)', async ({ page }) => {
+test('panneau Texte : un réglage par ligne, sauf Taille et Style puis Alignement et Couleur qui vont par paire, dans l\'ordre Texte, Police, Taille, Alignement (charte des formes, section 5)', async ({ page }) => {
   await open(page);
   await rangDe(page, 'calque-text').first().locator('.calque-bouton').click();
   const panneau = page.locator('#calques > li.calque-text[data-ouvert="true"] > .calque-panneau');
@@ -378,7 +366,10 @@ test('panneau Texte : un réglage par ligne, dans l\'ordre Texte, Police, Taille
     await centreY('#outil-champ'), await centreY('#texte-police-bouton'), await centreY('#texte-taille'),
     await centreY('#texte-gras'), await centreY('#texte-alignement [data-align="center"]'), await centreY('#texte-couleur-hex'), await centreY('#outil-supprimer'),
   ];
-  const ordre = [champ, police, taille, gras, align, couleur, supprimer];
+  // Quatre lignes : Texte, Police, Taille avec Style, Alignement avec Couleur ; puis Supprimer.
+  expect(Math.abs(taille - gras), 'Taille et Style sur la même ligne').toBeLessThan(4);
+  expect(Math.abs(align - couleur), 'Alignement et Couleur sur la même ligne').toBeLessThan(4);
+  const ordre = [champ, police, taille, align, supprimer];
   for (let i = 1; i < ordre.length; i += 1) expect(ordre[i]! - ordre[i - 1]!, `ligne ${i} sous la précédente`).toBeGreaterThan(25);
   await expect(page.locator('#outil-supprimer')).toHaveText('Supprimer le calque');
   // Le champ « Texte » prend toute la colonne des commandes.

@@ -252,9 +252,8 @@ test('3. surfaces flottantes : fond, filet, ombre et rayon identiques sur chaque
     await page.locator(`#${id}-bouton`).click();
   }
   await page.keyboard.press('Escape');
-  // Menus de la section Scene (Transition, Musique) et du panneau du Fond (Theme, visible une fois la ligne depliee).
+  // Menus de la section Scene (Transition, Musique, Fond).
   await scene(page, 'Pause').click();
-  await page.locator('#calques > li.calque-background .calque-bouton').click();
   for (const id of ['transition', 'musique', 'theme']) {
     await page.locator(`#${id}-bouton`).click();
     await expect(page.locator(`#${id}-menu`)).toBeVisible();

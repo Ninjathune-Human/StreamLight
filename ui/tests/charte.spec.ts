@@ -124,7 +124,6 @@ test('1. inventaire des rayons : chaque forme visible a un rayon de la charte, d
   await noter('menu Ajouter');
   // Menu du thème.
   await open(page);
-  await rangDe(page, 'calque-background').locator('.calque-bouton').click();
   await page.locator('#theme-bouton').click();
   await expect(page.locator('#theme-menu')).toBeVisible();
   await noter('menu du thème');
@@ -267,9 +266,9 @@ test('4. hauteurs : 28 px (36 au toucher) pour toute commande de panneau, de vol
   await page.locator('#fiche-menu-bouton').click();
   vus += await mesurer('menu de la scène');
   await page.keyboard.press('Escape');
-  await rangDe(page, 'calque-background').locator('.calque-bouton').click();
-  await expect(page.locator('#image-panneau')).toBeVisible();
-  vus += await mesurer('calque Fond déplié, volet');
+  await page.locator('#theme-bouton').click();
+  await expect(page.locator('#theme-menu')).toBeVisible();
+  vus += await mesurer('menu du Fond, volet');
   expect(vus, 'des commandes ont bien été mesurées').toBeGreaterThan(40);
   expect(ecarts, ecarts.join('\n')).toEqual([]);
 });
@@ -340,7 +339,7 @@ test('5. groupes : Style et Alignement sont une pilule de 28 px (36) qui porte d
 // ---------------------------------------------------------------------------------------------------------------------
 // 6. Libellés
 
-test('6. libellés : un réglage par ligne, libellé à gauche dans une colonne fixe, commandes alignées, « Supprimer le calque » sur les libellés', async ({ page }) => {
+test('6. libellés : une ligne par réglage ou par paire, libellé à gauche dans une colonne fixe, commandes alignées, « Supprimer le calque » sur les libellés', async ({ page }) => {
   await open(page, '?alerte=reconnexion');
   await deplierTexte(page);
   const panneau = page.locator('#calques > li.calque-text[data-ouvert="true"]');
@@ -349,7 +348,7 @@ test('6. libellés : un réglage par ligne, libellé à gauche dans une colonne 
     const cmd = [...r.children].find((c) => !c.classList.contains('reglage-lib'))!.getBoundingClientRect();
     return { nom: r.querySelector('.reglage-lib')!.textContent!, libGauche: lib.left, libDroite: lib.right, libY: lib.top + lib.height / 2, cmdGauche: cmd.left, cmdDroite: cmd.right, cmdY: cmd.top + cmd.height / 2 };
   }));
-  expect(lignes.map((l) => l.nom)).toEqual(['Texte', 'Police', 'Taille', 'Style', 'Alignement', 'Couleur']);
+  expect(lignes.map((l) => l.nom)).toEqual(['Texte', 'Police', 'Taille', 'Alignement']);
   const nomX = await panneau.locator('.calque-nom').first().evaluate((e) => e.getBoundingClientRect().left);
   const rang = (await panneau.boundingBox())!;
   for (const l of lignes) {
@@ -364,10 +363,10 @@ test('6. libellés : un réglage par ligne, libellé à gauche dans une colonne 
   // La police remplit la colonne des commandes, jusqu'à 8 px du bord du rang.
   const police = lignes.find((l) => l.nom === 'Police')!;
   expect(Math.abs(police.cmdDroite - (rang.x + rang.width - 8)), 'Police : jusqu\'au bord de la colonne').toBeLessThanOrEqual(0.5);
-  // Police et Taille, Style et Alignement : jamais sur la même ligne.
+  // Police et Taille, Taille et Alignement : jamais sur la même ligne (les paires sont Taille avec G I S, Alignement avec la couleur).
   const y = (n: string) => lignes.find((l) => l.nom === n)!.libY;
   expect(Math.abs(y('Police') - y('Taille')), 'Police et Taille sur deux lignes').toBeGreaterThanOrEqual(30);
-  expect(Math.abs(y('Style') - y('Alignement')), 'Style et Alignement sur deux lignes').toBeGreaterThanOrEqual(30);
+  expect(Math.abs(y('Taille') - y('Alignement')), 'Taille et Alignement sur deux lignes').toBeGreaterThanOrEqual(30);
   // Pas de 36 px (44 au toucher : commande de 36 + 8) entre deux réglages consécutifs.
   for (let i = 1; i < lignes.length; i += 1) expect(lignes[i]!.libY - lignes[i - 1]!.libY, `pas entre ${lignes[i - 1]!.nom} et ${lignes[i]!.nom}`).toBeCloseTo((await tactile(page)) ? 44 : 36, 0);
   // Plus aucun libellé au-dessus d'une commande.
@@ -404,11 +403,9 @@ test('7. résumés : le nom passe avant le résumé ; un résumé qui ne tient p
     const r = d.getBoundingClientRect();
     return { visible: c.visibility !== 'hidden' && c.display !== 'none' && r.width > 0, coupe: d.scrollWidth > d.clientWidth + 0.5, ellipse: c.textOverflow === 'ellipsis', texte: d.textContent };
   });
-  // « Alerte de sub » : « Toutes les scènes » en entier.
-  const alerte = await affiche(resume('calque-alerte'));
-  expect(alerte.texte).toBe('Toutes les scènes');
-  expect(alerte.visible, 'Alerte de sub : le résumé est affiché').toBe(true);
-  expect(alerte.coupe, 'Alerte de sub : le résumé est entier').toBe(false);
+  // « Alerte de sub » et Tchat, en règle : aucun résumé.
+  await expect(resume('calque-alerte')).toHaveCount(0);
+  await expect(resume('calque-tchat')).toHaveCount(0);
   // Un calque texte au nom long : pas de résumé, le nom prend la place.
   await rangDe(page, 'calque-text').locator('.calque-bouton').click();
   await page.locator('#outil-champ').fill('Un nom de calque texte vraiment très long, qui ne tient pas sur une ligne de la liste');
