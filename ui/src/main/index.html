@@ -63,7 +63,7 @@
         <p class="legende">puis saisissez le code</p>
         <p id="connexion-code" class="code" aria-live="polite"></p>
         <p id="connexion-etat" class="legende" role="status"></p>
-        <button id="modifier-id-connexion" class="btn" data-variant="secondaire" type="button"><span>Modifier l'identifiant</span></button>
+        <button id="modifier-id-connexion" class="btn btn-compact" data-variant="secondaire" type="button"><span>Modifier l'identifiant</span></button>
       </section>
     </div>
     <div class="ancre ancre-reglages">
@@ -141,9 +141,9 @@
     <p id="config-legende" class="legende">Créez une application Twitch de type Public sur la console des développeurs Twitch (dev.twitch.tv/console), puis recopiez son identifiant client et le nom de votre chaîne. Cette saisie n'est demandée qu'une fois.</p>
     <form id="config-form" class="config-form" novalidate>
       <label for="config-id">Identifiant client Twitch</label>
-      <input id="config-id" class="champ" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="100" required>
+      <label class="zone-champ"><input id="config-id" class="champ" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="100" required></label>
       <label for="config-chaine">Nom de la chaîne</label>
-      <input id="config-chaine" class="champ" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="40" required>
+      <label class="zone-champ"><input id="config-chaine" class="champ" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="40" required></label>
       <p id="config-erreur" class="config-erreur" role="alert" hidden></p>
       <button id="config-valider" class="btn" type="submit"><span>Enregistrer et continuer</span></button>
       <button id="config-annuler" class="btn" data-variant="secondaire" type="button" hidden><span>Annuler</span></button>
@@ -164,7 +164,7 @@
             <div id="fiche-entete" class="fiche-entete">
               <span class="fiche-touche" aria-hidden="true"></span>
               <span id="fiche-nom" class="fiche-nom"></span>
-              <input id="fiche-champ" class="champ" type="text" autocomplete="off" spellcheck="false" maxlength="100" aria-label="Nom de la scène" hidden>
+              <label class="zone-champ"><input id="fiche-champ" class="champ" type="text" autocomplete="off" spellcheck="false" maxlength="100" aria-label="Nom de la scène" hidden></label>
               <button id="fiche-renommer" class="btn fiche-icone" data-variant="discret" type="button" aria-label="Renommer la scène"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.33 16.67l.83 -3.33L13.75 3.75a1.67 1.67 0 0 1 2.5 2.5L6.67 15.83zM12.08 5.42l2.5 2.5"/></svg></button>
               <div class="ancre">
                 <button id="fiche-menu-bouton" class="btn fiche-icone" data-variant="discret" type="button" aria-label="Options de la scène" aria-expanded="false" aria-controls="fiche-menu"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="4.58" cy="10" r="1"/><circle cx="10" cy="10" r="1"/><circle cx="15.42" cy="10" r="1"/></svg><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
@@ -199,48 +199,44 @@
             <div id="outils-actif" class="outils-actif" hidden>
               <div id="reglage-champ" class="reglage" hidden>
                 <label id="outil-label" class="reglage-lib" for="outil-champ">Texte</label>
-                <input id="outil-champ" class="champ" type="text" autocomplete="off" spellcheck="false" maxlength="200">
+                <label class="zone-champ"><input id="outil-champ" class="champ" type="text" autocomplete="off" spellcheck="false" maxlength="200"></label>
               </div>
               <div id="reglage-miroir" class="reglage" hidden>
                 <span class="reglage-lib" id="outil-miroir-lib">Miroir</span>
                 <button id="outil-miroir" class="calque-interrupteur interrupteur-ligne" type="button" role="switch" aria-checked="false" aria-labelledby="outil-miroir-lib"><span class="interrupteur-piste" aria-hidden="true"></span></button>
               </div>
               <div id="reglages-texte" class="reglages-texte" role="group" aria-label="Réglages du texte" hidden>
-                <div class="reglage-paire">
-                  <div class="reglage">
-                    <span class="reglage-lib" id="texte-police-lib">Police</span>
-                    <div class="ancre">
-                      <button id="texte-police-bouton" class="btn btn-menu btn-compact" data-variant="secondaire" type="button" aria-labelledby="texte-police-lib texte-police-nom" aria-expanded="false" aria-controls="texte-police-menu"><span id="texte-police-nom" class="btn-menu-nom police-nom"></span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
-                    </div>
-                  </div>
-                  <div class="reglage reglage-taille">
-                    <label class="reglage-lib" for="texte-taille">Taille</label>
-                    <div class="reglage-champ"><input id="texte-taille" class="champ champ-nombre" type="number" min="8" max="400" step="1" inputmode="numeric" autocomplete="off"><span class="reglage-unite" aria-hidden="true">px</span></div>
+                <div class="reglage">
+                  <span class="reglage-lib" id="texte-police-lib">Police</span>
+                  <div class="ancre">
+                    <button id="texte-police-bouton" class="btn btn-menu btn-compact" data-variant="secondaire" type="button" aria-labelledby="texte-police-lib texte-police-nom" aria-expanded="false" aria-controls="texte-police-menu"><span id="texte-police-nom" class="btn-menu-nom police-nom"></span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
                   </div>
                 </div>
-                <div class="reglage-paire">
-                  <div class="reglage">
-                    <span class="reglage-lib" id="texte-style-lib">Style</span>
-                    <div class="reglage-groupe" role="group" aria-labelledby="texte-style-lib">
-                      <button id="texte-gras" class="btn btn-style" data-variant="secondaire" type="button" aria-pressed="true" aria-label="Gras"><span class="style-gras" aria-hidden="true">G</span></button>
-                      <button id="texte-italique" class="btn btn-style" data-variant="secondaire" type="button" aria-pressed="false" aria-label="Italique"><span class="style-italique" aria-hidden="true">I</span></button>
-                      <button id="texte-souligne" class="btn btn-style" data-variant="secondaire" type="button" aria-pressed="false" aria-label="Souligné"><span class="style-souligne" aria-hidden="true">S</span></button>
-                    </div>
+                <div class="reglage reglage-taille">
+                  <label class="reglage-lib" for="texte-taille">Taille</label>
+                  <label class="reglage-champ zone-champ"><input id="texte-taille" class="champ champ-nombre" type="number" min="8" max="400" step="1" inputmode="numeric" autocomplete="off"><span class="reglage-unite" aria-hidden="true">px</span></label>
+                </div>
+                <div class="reglage">
+                  <span class="reglage-lib" id="texte-style-lib">Style</span>
+                  <div class="groupe" role="group" aria-labelledby="texte-style-lib">
+                    <button id="texte-gras" class="segment" type="button" aria-pressed="true" aria-label="Gras"><span class="style-gras" aria-hidden="true">G</span></button>
+                    <button id="texte-italique" class="segment" type="button" aria-pressed="false" aria-label="Italique"><span class="style-italique" aria-hidden="true">I</span></button>
+                    <button id="texte-souligne" class="segment" type="button" aria-pressed="false" aria-label="Souligné"><span class="style-souligne" aria-hidden="true">S</span></button>
                   </div>
-                  <div class="reglage">
-                    <span class="reglage-lib" id="texte-alignement-lib">Alignement</span>
-                    <div id="texte-alignement" class="reglage-groupe" role="radiogroup" aria-labelledby="texte-alignement-lib">
-                      <button class="btn btn-style" data-variant="secondaire" data-align="left" type="button" role="radio" aria-checked="false" aria-label="À gauche"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.33 5h13.34M3.33 10h8.34M3.33 15h11.67"/></svg></button>
-                      <button class="btn btn-style" data-variant="secondaire" data-align="center" type="button" role="radio" aria-checked="true" aria-label="Centré"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.33 5h13.34M6.67 10h6.66M4.17 15h11.66"/></svg></button>
-                      <button class="btn btn-style" data-variant="secondaire" data-align="right" type="button" role="radio" aria-checked="false" aria-label="À droite"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.33 5h13.34M8.33 10h8.34M5 15h11.67"/></svg></button>
-                    </div>
+                </div>
+                <div class="reglage">
+                  <span class="reglage-lib" id="texte-alignement-lib">Alignement</span>
+                  <div id="texte-alignement" class="groupe" role="radiogroup" aria-labelledby="texte-alignement-lib">
+                    <button class="segment" data-align="left" type="button" role="radio" aria-checked="false" aria-label="À gauche"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.33 5h13.34M3.33 10h8.34M3.33 15h11.67"/></svg></button>
+                    <button class="segment" data-align="center" type="button" role="radio" aria-checked="true" aria-label="Centré"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.33 5h13.34M6.67 10h6.66M4.17 15h11.66"/></svg></button>
+                    <button class="segment" data-align="right" type="button" role="radio" aria-checked="false" aria-label="À droite"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.33 5h13.34M8.33 10h8.34M5 15h11.67"/></svg></button>
                   </div>
                 </div>
                 <div class="reglage">
                   <label class="reglage-lib" for="texte-couleur-hex">Couleur</label>
                   <div class="champ-couleur">
                     <input id="texte-couleur" class="texte-couleur" type="color" aria-label="Choisir la couleur du texte" value="#f2efe9">
-                    <input id="texte-couleur-hex" class="champ champ-hex" type="text" maxlength="7" autocomplete="off" spellcheck="false" placeholder="#rrggbb" aria-describedby="texte-couleur-aide">
+                    <label class="zone-champ"><input id="texte-couleur-hex" class="champ champ-hex" type="text" maxlength="7" autocomplete="off" spellcheck="false" placeholder="#rrggbb" aria-describedby="texte-couleur-aide"></label>
                     <span id="texte-couleur-aide" class="visuellement-cache">Six chiffres hexadécimaux ; vide : couleur du thème</span>
                   </div>
                 </div>
@@ -266,7 +262,7 @@
             <div id="musique-menu" class="popover" role="listbox" aria-label="Choix du fichier de musique" hidden></div>
             <div id="transition-menu" class="popover" role="listbox" aria-label="Choix de la transition" hidden></div>
             <div id="texte-police-menu" class="popover police-menu" role="group" aria-label="Choix de la police" hidden>
-              <input id="texte-police-filtre" class="champ" type="search" autocomplete="off" spellcheck="false" aria-label="Filtrer les polices" placeholder="Filtrer">
+              <label class="zone-champ"><input id="texte-police-filtre" class="champ" type="search" autocomplete="off" spellcheck="false" aria-label="Filtrer les polices" placeholder="Filtrer"></label>
               <div id="texte-police-liste" class="police-liste" role="listbox" aria-label="Polices"></div>
             </div>
           </div>

@@ -213,6 +213,18 @@ async function audit44(page: Page, label: string): Promise<void> {
         if (r.height < 43.99 && parseFloat(b.height) < 43.9) out.push(`CALQUE zone ${b.height}`);
         continue;
       }
+      if (el.matches('input, textarea') && el.closest('label.zone-champ')) {
+        // Champ de saisie : sa zone de toucher de 44 px est le ::before du label qui l'enveloppe (charte des formes, section 3).
+        const b = getComputedStyle(el.closest('label.zone-champ')!, '::before');
+        if (parseFloat(b.height) < 43.9) out.push(`CHAMP zone ${b.height} ${el.id}`);
+        continue;
+      }
+      if (el.classList.contains('segment')) {
+        // Segment d'un groupe (24 x 32 px) : zone de 44 px de haut (::before) ; sa largeur reste celle du segment, pour ne jamais recouvrir son voisin.
+        const b = getComputedStyle(el, '::before');
+        if (parseFloat(b.height) < 43.9 || parseFloat(b.width) < r.width - 0.5) out.push(`SEGMENT zone ${b.width}x${b.height} ${el.id}`);
+        continue;
+      }
       if (el.classList.contains('item')) {
         // Contenu de l'aperçu : le dessin garde la géométrie du flux, la zone d'appui (::before) s'étend à 44 px.
         const b = getComputedStyle(el, '::before');
@@ -2592,7 +2604,7 @@ test.describe('séparateur : rectangle du Résultat envoyé en pixels physiques'
 // ---------------------------------------------------------------------------
 // Bande de scènes en vignettes (reprise Régie, lot R1)
 
-test('scènes : chaque scène est un moniteur (témoin, image au rapport de la sortie, socle avec touche et nom), coins de 8 px, même taille pour toutes', async ({ page }) => {
+test('scènes : chaque scène est un moniteur (témoin, image au rapport de la sortie, socle avec touche et nom), coins de 10 px (--r-rang), même taille pour toutes', async ({ page }) => {
   await open(page);
   const boutons = page.locator('#scenes button.scene-btn');
   await expect(boutons).toHaveCount(6);
@@ -2622,12 +2634,12 @@ test('scènes : chaque scène est un moniteur (témoin, image au rapport de la s
     const c = getComputedStyle(e), n = getComputedStyle(e.querySelector('.scene-nom')!), k = getComputedStyle(e.querySelector('.scene-numero')!);
     return { rayon: parseFloat(c.borderTopLeftRadius), fond: c.backgroundColor, rogne: c.overflow, nom: n.fontSize, graisse: n.fontWeight, touche: k.borderTopLeftRadius, toucheFond: k.backgroundColor, chiffres: k.fontVariantNumeric };
   });
-  expect(st.rayon).toBe(8);
+  expect(st.rayon).toBe(10);
   expect(st.fond).toBe('rgb(26, 27, 29)');
   expect(st.rogne).toBe('hidden');
   expect(st.nom).toBe('14px');
   expect(st.graisse, 'nom d\'une scène non choisie : 500 (le nom de la scène choisie est à 650)').toBe('500');
-  expect(st.touche).toBe('4px');
+  expect(st.touche).toBe('6px');
   expect(st.toucheFond).toBe('rgb(46, 49, 54)');
   expect(st.chiffres).toContain('tabular-nums');
   await expect(sceneBtn(page, 'Démarrage').locator('img.vignette-affiche')).toHaveAttribute('src', /^data:image\/png;base64,/);
@@ -2722,8 +2734,8 @@ test("scènes : l'état violet (focus clavier et survol) suit l'arrondi du monit
   });
   expect(etat.couleur).toBe('rgb(169, 139, 255)');
   expect(etat.largeur).toBe('2px');
-  expect(etat.rayon).toBe('8px');
-  expect(etat.rayonTrace).toBe('8px');
+  expect(etat.rayon).toBe('10px');
+  expect(etat.rayonTrace).toBe('10px');
   expect(etat.outline, 'un seul tracé, pas de contour en plus').toBe('none');
   const focus = await docBox(sceneBtn(page, 'Jeu'));
   for (const k of ['x', 'y', 'width', 'height'] as const) expect(focus[k], `moniteur ${k}`).toBeCloseTo(repos[k], 1);
@@ -3116,7 +3128,7 @@ test('Plan : Calques juste sous le cadre, puis la barre d\'ajout ; le vide va en
   const calques = await docBox(page.locator('#calques'));
   const bloc = await docBox(page.locator('.calques-zone'));
   expect(calques.y - (zone.y + zone.height)).toBeGreaterThanOrEqual(0);
-  expect(calques.y - (zone.y + zone.height)).toBeLessThan(24 + 56); // l'en-tête de la fiche (44 px) est entre le cadre et la liste
+  expect(calques.y - (zone.y + zone.height)).toBeLessThan(24 + 56 + 44); // l'en-tête de la fiche (44 px) et, sous le titre Calques, sa légende sur deux lignes au plus sont entre le cadre et la liste
   expect(bloc.y - (zone.y + zone.height)).toBeLessThan(12.5);
   // La barre d'ajout suit la liste, sans vide entre les deux.
   const ajout = await docBox(page.locator('#ajouter'));
@@ -3142,7 +3154,7 @@ test('Plan : avec douze éléments c\'est la liste des calques qui défile, pas 
   expect(ajout.y + ajout.height).toBeLessThanOrEqual(vue.y + vue.height + 1);
   const zone = await docBox(page.locator('#scene-zone'));
   const calques = await docBox(liste);
-  expect(calques.y - (zone.y + zone.height)).toBeLessThan(24 + 56); // l'en-tête de la fiche (44 px) est entre le cadre et la liste
+  expect(calques.y - (zone.y + zone.height)).toBeLessThan(24 + 56 + 44); // l'en-tête de la fiche (44 px) et la légende des calques (sur sa propre ligne) sont entre le cadre et la liste
 });
 
 test('mixeur : les boutons On et Off ne portent que leur libellé (la colonne de 70 px ne loge pas une icône en plus)', async ({ page }) => {
@@ -3546,7 +3558,7 @@ test('Paramètres : « Couper le micro en Pause » est désactivé par défaut, 
 // ---------------------------------------------------------------------------
 // Régie R1, tâche 1 : jetons, Archivo, bouton
 
-test('habillage : Archivo, sombre seul, bouton de 36 px à la souris et 44 px au toucher', async ({ page }, info) => {
+test('habillage : Archivo, sombre seul, bouton de 28 px à la souris et 36 px au toucher (--h-compact, charte des formes)', async ({ page }, info) => {
   await page.emulateMedia({ colorScheme: 'light' });
   await open(page);
   const body = await page.evaluate(() => ({
@@ -3562,7 +3574,7 @@ test('habillage : Archivo, sombre seul, bouton de 36 px à la souris et 44 px au
   expect(body.schema).toBe('dark');
   for (const f of body.familles) expect(f).not.toMatch(/Fraunces|Inter/);
   const h = (await box(page.locator('#resultat-detacher'))).height;
-  expect(h).toBe(info.project.name === 'main-desktop' ? 36 : 44);
+  expect(h).toBe(info.project.name === 'main-desktop' ? 28 : 36);
 });
 
 // ---------------------------------------------------------------------------
@@ -4176,11 +4188,11 @@ test('vignettes : un bloc plein cadre n\'a ni liseré ni rayon propres, un bloc 
   expect(st.bord).toBe('0px');
   expect(st.rayon).toBe('0px');
   expect(st.rogne).toBe('hidden');
-  expect(st.rayonVignette, 'le moniteur rogne les coins, la vignette est droite').toBe('0px');
+  expect(st.rayonVignette, 'la vignette prend le rayon de la carte sur ses coins communs (--r-rang)').toBe('10px');
   const med = sceneBtn(page, 'Jeu + Webcam').locator('.bloc[data-type="webcam"]');
   const m = await med.evaluate((e) => ({ ombre: getComputedStyle(e).boxShadow, rayon: parseFloat(getComputedStyle(e).borderTopLeftRadius) }));
   expect(m.ombre).not.toBe('none');
-  expect(m.rayon, 'rayon des blocs : --r-1').toBe(4);
+  expect(m.rayon, 'miniature fidèle du Plan : angles vifs (charte des formes)').toBe(0);
   const jeu = await sceneBtn(page, 'Jeu').locator('.bloc[data-type="screen"]').evaluate((e) => ({ ombre: getComputedStyle(e).boxShadow, rayon: getComputedStyle(e).borderTopLeftRadius }));
   expect(jeu.rayon).toBe('0px');
 });
@@ -5516,8 +5528,8 @@ test('retouche de la fiche : le compte à rebours déplié n\'a pas de champ de 
   await ligneDe(page, 'Retour dans').locator('.calque-bouton').click();
   const champ = await docBox(page.locator('#outil-champ'));
   const panneau = await docBox(page.locator('#calques > li[data-ouvert="true"] .calque-panneau'));
-  // Le champ prend toute la colonne à droite de l'étiquette (88 px) : il suit le panneau.
-  expect(champ.width).toBeGreaterThan(panneau.width - 150);
+  // Le champ prend toute la colonne à droite de l'étiquette (88 px, le panneau commence à l'abscisse du nom du calque) : il suit le panneau.
+  expect(champ.width).toBeGreaterThan(panneau.width - 170);
   expect(champ.x + champ.width).toBeGreaterThan(panneau.x + panneau.width - 20);
   await sceneBtn(page, 'Jeu + Webcam').click();
   await ligneDe(page, 'Webcam').locator('.calque-bouton').click();
@@ -6602,7 +6614,8 @@ async function texteDansForme(page: Page, texteSel: string, formeSel: string): P
       const nom = `${t} « ${(e.textContent ?? '').trim().slice(0, 30)} »`;
       if (r.left < s.left - 0.75 || r.right > s.right + 0.75 || r.top < s.top - 0.75 || r.bottom > s.bottom + 0.75) defauts.push(`${nom} sort de sa forme`);
       const cs = getComputedStyle(e);
-      if (e.scrollWidth > e.clientWidth + 1 && !(cs.overflowX !== 'visible' && cs.textOverflow === 'ellipsis')) defauts.push(`${nom} déborde sans ellipse`);
+      // Charte des formes : un résumé qui ne tient pas n'est pas affiché (data-coupe) plutôt que coupé par une ellipse.
+      if (e.scrollWidth > e.clientWidth + 1 && !(cs.overflowX !== 'visible' && cs.textOverflow === 'ellipsis') && !(e instanceof HTMLElement && e.dataset.coupe === 'true' && cs.visibility === 'hidden')) defauts.push(`${nom} déborde sans ellipse`);
       // Pas de chevauchement avec le frère suivant ou précédent.
       for (const v of [e.previousElementSibling, e.nextElementSibling]) {
         if (!(v instanceof HTMLElement) || v.hidden || getComputedStyle(v).position === 'absolute') continue;

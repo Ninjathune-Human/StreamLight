@@ -193,7 +193,7 @@ test('2. Parametres : Camera, Micro et Vocal ont la meme hauteur, le meme rayon 
 
 // ---- 3. Surface flottante ---------------------------------------------------------------------------------------
 
-test('3. surfaces flottantes : fond, filet, ombre et rayon identiques sur chaque menu ouvert ; marge de 4 px et options de rayon 8 pour un menu d\'options, 16 px pour un panneau', async ({ page }) => {
+test('3. surfaces flottantes : fond, filet, ombre et rayon identiques sur chaque menu ouvert ; rayon 16, marge de 6 px et options de rayon 10 (concentrique) pour un menu d\'options, 16 px pour un panneau', async ({ page }) => {
   const vus: string[] = [];
   const lire = async (sel: string, nom: string, genre: 'options' | 'panneau') => {
     const r = await page.evaluate(async (sel) => {
@@ -214,13 +214,13 @@ test('3. surfaces flottantes : fond, filet, ombre et rayon identiques sur chaque
     }, sel);
     vus.push(nom);
     expect(r.fond, `${nom} : fond --surface`).toBe(r.surface);
-    expect(r.rayon, `${nom} : rayon --r-3`).toBe('12px');
+    expect(r.rayon, `${nom} : rayon --r-surface`).toBe('16px');
     if (genre === 'options') {
-      expect(r.padding, `${nom} : marge de 4 px`).toEqual(['4px', '4px', '4px', '4px']);
+      expect(r.padding, `${nom} : marge de 6 px`).toEqual(['6px', '6px', '6px', '6px']);
       expect(r.gap, `${nom} : ecart de 2 px`).toBe('2px');
       expect(r.options.length, `${nom} : des options`).toBeGreaterThan(0);
       for (const o of r.options) {
-        expect(o.rayon, `${nom} : options de rayon --r-2`).toBe('8px');
+        expect(o.rayon, `${nom} : options de rayon --r-rang (16 moins 6)`).toBe('10px');
       }
     } else {
       expect(r.padding.slice(0, 2), `${nom} : marge de 16 px en haut et a droite`).toEqual(['16px', '16px']);

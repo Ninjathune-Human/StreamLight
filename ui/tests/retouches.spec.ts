@@ -182,7 +182,7 @@ test('4. le volet de droite : Audio (le mixeur) puis Video (trois curseurs et Re
     expect(g.cur.width).toBeGreaterThanOrEqual(g.ligne.width - 1);
   }
   await expect(volet.locator('#image-reinit')).toBeVisible();
-  expect((await volet.locator('#image-reinit').boundingBox())!.height, 'Reinitialiser : hauteur d\'un bouton (36 px a la souris, 44 au toucher)').toBeGreaterThanOrEqual(35.5);
+  expect((await volet.locator('#image-reinit').boundingBox())!.height, 'Reinitialiser : hauteur d\'une commande de panneau (28 px a la souris, 36 au toucher)').toBeGreaterThanOrEqual(27.5);
   // Une valeur changee est appliquee et enregistree comme avant.
   await volet.getByRole('slider', { name: 'Luminosité' }).focus();
   await page.keyboard.press('ArrowRight');
@@ -250,7 +250,7 @@ test('5. curseurs de la Video : capuchon et piste a 0,6 fois la v0.1.93 (22 x 40
 });
 
 // ---- 6. Touche On/Off a 0,85 x la largeur et 0,80 x la hauteur ----------------------------------------------------------------
-test('6. touche On/Off : 0,85 de la largeur et 0,80 de la hauteur de la v0.1.93, texte, halo et largeur egale inchanges', async ({ page, isMobile, hasTouch }) => {
+test('6. touche On/Off : 0,85 de la largeur de la v0.1.93 et la hauteur d\'une commande de panneau (28 / 36), texte, halo et largeur egale inchanges', async ({ page, isMobile, hasTouch }) => {
   await ouvrir(page, '?vocal=oui');
   const lire = () => page.locator('.btn-muet').evaluateAll((bs) => bs.map((b) => {
     const r = b.getBoundingClientRect();
@@ -263,7 +263,7 @@ test('6. touche On/Off : 0,85 de la largeur et 0,80 de la hauteur de la v0.1.93,
   const tactile = isMobile || hasTouch;
   for (const b of on) {
     expect(Math.abs(b.w - 0.85 * b.pied), `${b.id} largeur`).toBeLessThanOrEqual(0.5);
-    expect(Math.abs(b.h - (tactile ? 35 : 29)), `${b.id} hauteur (0,80 x ${tactile ? 44 : 36})`).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(b.h - (tactile ? 36 : 28)), `${b.id} hauteur (--h-compact : ${tactile ? 36 : 28})`).toBeLessThanOrEqual(0.5);
     expect(b.fs, 'texte inchange').toBe('14px');
     expect(b.zw).toBeGreaterThanOrEqual(43.9);
     expect(b.zh).toBeGreaterThanOrEqual(43.9);

@@ -72,7 +72,10 @@ for (const nom of Object.keys(FEUILLES) as (keyof typeof FEUILLES)[]) {
     });
 
     test('2. tout border-radius vaut 0, 50 %, inherit ou un jeton --r-* (ou --btn-r)', () => {
-      const OK = /^(0|50%|inherit|var\(--(r-[1-4]|r-pilule|btn-r)\))$/;
+      // main.css suit la charte des formes (pilule, 50 %, --r-surface, --r-rang, --r-objet, 0 et valeurs concentriques calculées) ; chat.css garde les jetons --r-1 à --r-4.
+      const OK = nom === 'main.css'
+        ? /^(0|50%|inherit|var\(--(r-surface|r-rang|r-objet|r-pilule|btn-r)\)|calc\(var\(--(r-rang|h-compact)\) ?(\/ 2|- [0-9]+px|\/ 2 - [0-9]+px)\))$/
+        : /^(0|50%|inherit|var\(--(r-[1-4]|r-pilule|btn-r)\))$/;
       const fautes = decls(nom)
         .filter((d) => /radius$/.test(d.prop) && !d.prop.startsWith('--'))
         .filter((d) => decouper(d.val, /\s/).some((v) => !OK.test(v)))
@@ -138,7 +141,8 @@ for (const nom of Object.keys(FEUILLES) as (keyof typeof FEUILLES)[]) {
 }
 
 test('6. les jetons d\'echelle (rayons, texte, mouvement, hauteurs) sont identiques dans main.css et chat.css', () => {
-  const ECHELLE = /^--(r-[1-4]|r-pilule|t-[1-7]|dur-(appui|etat|surface)|ease-(out|in-out)|h|h-compact)$/;
+  // Les rayons de main.css suivent la charte des formes (--r-surface, --r-rang, --r-objet) ; chat.css garde --r-1 à --r-4 : seule --r-pilule est commune.
+  const ECHELLE = /^--(r-pilule|t-[1-7]|dur-(appui|etat|surface)|ease-(out|in-out)|h|h-compact)$/;
   const jetons = (nom: keyof typeof FEUILLES) => {
     const m: Record<string, string> = {};
     for (const d of decls(nom)) if (enRacine(d) && ECHELLE.test(d.prop)) m[`${d.ctx.join(' ')} ${d.prop}`.trim()] = d.val.replace(/\s+/g, ' ');
@@ -146,10 +150,12 @@ test('6. les jetons d\'echelle (rayons, texte, mouvement, hauteurs) sont identiq
   };
   const a = jetons('main.css');
   const b = jetons('chat.css');
-  const attendus = ['--r-1', '--r-2', '--r-3', '--r-4', '--r-pilule', '--t-1', '--t-2', '--t-3', '--t-4', '--t-5', '--t-6', '--t-7', '--dur-appui', '--dur-etat', '--dur-surface', '--ease-out', '--ease-in-out', '--h', '--h-compact'];
+  const attendus = ['--r-pilule', '--t-1', '--t-2', '--t-3', '--t-4', '--t-5', '--t-6', '--t-7', '--dur-appui', '--dur-etat', '--dur-surface', '--ease-out', '--ease-in-out', '--h', '--h-compact'];
   for (const j of attendus) expect(Object.keys(a), `main.css definit ${j}`).toContain(j);
   expect(Object.keys(a).filter((k) => k.startsWith('@media')), 'surcharges tactiles de --h et --h-compact').toHaveLength(2);
   expect(b).toEqual(a);
+  for (const j of ['--r-surface', '--r-rang', '--r-objet']) expect(decls('main.css').some((d) => enRacine(d) && d.prop === j), `main.css definit ${j}`).toBe(true);
+  for (const j of ['--r-1', '--r-2', '--r-3', '--r-4']) expect(decls('main.css').some((d) => enRacine(d) && d.prop === j), `main.css ne definit plus ${j}`).toBe(false);
 });
 
 test('A3. les jetons de couleur du cahier existent dans le :root de main.css', () => {

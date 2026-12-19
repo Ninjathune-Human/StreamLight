@@ -344,11 +344,11 @@ test('Paramètres : quatre rubriques, réglages alignés dans une colonne fixe, 
   const xs: number[] = [];
   for (const id of ids) xs.push(await gauche(page.locator(id)));
   for (const [i, x] of xs.entries()) expect(Math.abs(x - xs[0]!), ids[i]).toBeLessThanOrEqual(0.5);
-  // Colonne de 15 rem pour les menus.
+  // Les menus occupent toute la colonne des commandes : panneau de 26 rem, retrait de 16 px, libellés de 120 px et écart de 12 px (charte des formes, section 7).
   const rem = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
   for (const id of ['#camera-bouton', '#micro-bouton', '#vocal-bouton', '#format-bouton']) {
     const b = await page.locator(id).boundingBox();
-    expect(b!.width, id).toBeCloseTo(15 * rem, 0);
+    expect(b!.width, id).toBeCloseTo(26 * rem - 2 * 16 - 120 - 12, 0);
   }
   expect((await page.locator('#ipad-qr').boundingBox())!.width).toBeGreaterThanOrEqual(111.5);
   // Bascule : rôle, état, appel.
@@ -365,7 +365,7 @@ test('Paramètres : quatre rubriques, réglages alignés dans une colonne fixe, 
 });
 
 // 10. Panneau Texte.
-test('panneau Texte : Police et Taille sur une même ligne, Style et Alignement sur une autre', async ({ page }) => {
+test('panneau Texte : un réglage par ligne, dans l\'ordre Texte, Police, Taille, Style, Alignement, Couleur (charte des formes, section 5)', async ({ page }) => {
   await open(page);
   await rangDe(page, 'calque-text').first().locator('.calque-bouton').click();
   const panneau = page.locator('#calques > li.calque-text[data-ouvert="true"] > .calque-panneau');
@@ -378,15 +378,11 @@ test('panneau Texte : Police et Taille sur une même ligne, Style et Alignement 
     await centreY('#outil-champ'), await centreY('#texte-police-bouton'), await centreY('#texte-taille'),
     await centreY('#texte-gras'), await centreY('#texte-alignement [data-align="center"]'), await centreY('#texte-couleur-hex'), await centreY('#outil-supprimer'),
   ];
-  expect(Math.abs(police - taille)).toBeLessThanOrEqual(2);
-  expect(Math.abs(gras - align)).toBeLessThanOrEqual(2);
-  expect(champ).toBeLessThan(police - 10);
-  expect(gras).toBeGreaterThan(police + 10);
-  expect(couleur).toBeGreaterThan(gras + 10);
-  expect(supprimer).toBeGreaterThan(couleur + 10);
+  const ordre = [champ, police, taille, gras, align, couleur, supprimer];
+  for (let i = 1; i < ordre.length; i += 1) expect(ordre[i]! - ordre[i - 1]!, `ligne ${i} sous la précédente`).toBeGreaterThan(25);
   await expect(page.locator('#outil-supprimer')).toHaveText('Supprimer le calque');
-  // Le champ « Texte » prend toute la largeur du panneau.
+  // Le champ « Texte » prend toute la colonne des commandes.
   const p = (await panneau.boundingBox())!;
   const c = (await panneau.locator('#outil-champ').boundingBox())!;
-  expect(c.width).toBeGreaterThan(p.width * 0.6);
+  expect(c.width).toBeGreaterThan(p.width * 0.5);
 });

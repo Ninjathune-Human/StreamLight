@@ -1031,6 +1031,18 @@ function main(): void {
     const texte = resumeDe(it, itemAt(index));
     d.lastChild!.textContent = texte;
     d.title = texte;
+    ajusterResumes();
+  }
+
+  /**
+   * Le nom passe avant le résumé : un résumé qui ne tient pas en entier dans la place que le nom lui laisse n'est pas affiché
+   * (il reste lisible dans le panneau déplié). Mesuré au dessin, à la saisie du nom et au redimensionnement de la liste.
+   */
+  function ajusterResumes(): void {
+    const details = [...calquesListe.querySelectorAll<HTMLElement>(':scope > li > .calque-ligne > .calque-detail')];
+    for (const d of details) delete d.dataset.coupe;
+    const coupes = details.filter((d) => d.scrollWidth > d.clientWidth + 0.5);
+    for (const d of coupes) d.dataset.coupe = 'true';
   }
 
   /** Section « Scène » : le fichier de la musique (« Aucune » quand elle manque ou qu'elle est masquée) et la transition d'entrée. */
@@ -1140,6 +1152,7 @@ function main(): void {
     }
     syncAjouter();
     syncCalques();
+    ajusterResumes();
     // La liste garde sa position de défilement : redessiner n'est pas défiler.
     calquesListe.scrollTop = defilement;
     if (focus) {
@@ -1392,6 +1405,8 @@ function main(): void {
   }
   calquesListe.addEventListener('scroll', majFondu, { passive: true });
   new ResizeObserver(majFondu).observe(calquesListe);
+  new ResizeObserver(ajusterResumes).observe(calquesListe);
+  void document.fonts.ready.then(ajusterResumes);
   new MutationObserver(majFondu).observe(calquesListe, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'data-ouvert'] });
 
   /** Menu d'ajout : Écran, Webcam et Fond une fois chacun par scène ; une option dont le calque existe déjà est désactivée. */
@@ -1992,6 +2007,7 @@ function main(): void {
     const li = calquesListe.querySelector<HTMLElement>(`:scope > li[data-index="${state.selected}"]`);
     if (li && now) {
       li.querySelector('.calque-nom')!.textContent = nomDe(now);
+      ajusterResumes();
       li.querySelector('.calque-interrupteur')?.setAttribute('aria-label', `Afficher « ${now.kind.type === 'Text' ? now.kind.text : itemLabel(now)} »`);
     }
   });
@@ -2941,6 +2957,7 @@ function main(): void {
     }
     pairingUrl = url;
     ipadUrl.textContent = url;
+    ipadUrl.title = url;
     const src = safeSvgDataUrl(qrSvg);
     if (src) ipadQr.src = src;
     else ipadQr.removeAttribute('src');
