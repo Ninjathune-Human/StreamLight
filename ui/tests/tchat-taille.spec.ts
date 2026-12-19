@@ -62,7 +62,7 @@ test('taille : la ligne Tchat choisie se déplie et montre « Taille », un curs
 
 test('taille : la ligne garde sa place, son interrupteur et sa règle (on ne la choisit que si le tchat est affiché)', async ({ page }) => {
   await open(page);
-  await expect(page.locator('#calques > li').first()).toHaveClass(/calque-tchat/);
+  await expect(page.locator('#calques > li.calque').first()).toHaveClass(/calque-tchat/);
   const avant = await docBox(bascule(page));
   await nomTchat(page).click();
   await expect(rangTchat(page)).toHaveAttribute('data-ouvert', 'false');

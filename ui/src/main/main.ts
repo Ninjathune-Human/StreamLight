@@ -1055,7 +1055,7 @@ function main(): void {
     $('transition-bouton').title = trans;
   }
 
-  /** Titre de la section « Calques » : un vrai titre, de même niveau que « Toutes les scènes » et « Scène », posé entre l'Alerte et les calques (un élément de la liste, sans rôle de rang). */
+  /** Titre d'une section de la liste (« Toutes les scènes », « Calques ») : un vrai titre, de même niveau que « Scène » (un élément de la liste, sans rôle de rang). */
   function titreSection(texte: string, id: string): HTMLLIElement {
     const li = el('li', 'section-entete');
     li.setAttribute('role', 'presentation');
@@ -1086,6 +1086,8 @@ function main(): void {
     renderFiche();
     syncScene();
     calquesListe.replaceChildren();
+    // Titre de la première section : un élément de la liste comme « Calques », il défile avec ses rangs.
+    calquesListe.append(titreSection('Toutes les scènes', 'communs-titre'));
     // Tchat : toujours là, commun à toutes les scènes ; son interrupteur l'affiche ou le masque à l'antenne.
     calquesListe.append(ligne({
       classe: 'calque-tchat',

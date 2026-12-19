@@ -3836,7 +3836,7 @@ test('tchat : masqué, rien dans le Plan et la ligne Tchat est là, éteinte ; a
   const g = await boite(page).evaluate((e) => [e.style.left, e.style.top, e.style.width, e.style.height]);
   expect(g).toEqual(['2%', '52%', '26%', '44%']);
   await expect(rangTchat(page)).toHaveCount(1);
-  await expect(page.locator('#calques > li').first()).toHaveClass(/calque-tchat/);
+  await expect(page.locator('#calques > li.calque').first()).toHaveClass(/calque-tchat/);
   await expect(rangTchat(page).locator('.calque-bouton')).toHaveText('Tchat');
   await expect(rangTchat(page).locator('.calque-detail')).toHaveCount(0);
   // Toujours au-dessus des éléments de la scène.
@@ -4900,7 +4900,7 @@ test('fiche de scène : captures de l\'en-tête, des interrupteurs et du menu (P
 // ---------------------------------------------------------------------------
 // Fiche de scène (tranche 2a) : lignes qui se déplient sur place, pastilles, ajout en bas, tchat et musique en interrupteur
 
-const lignes = (page: Page) => page.locator('#calques > li');
+const lignes = (page: Page) => page.locator('#calques > li.calque');
 const ligneDe = (page: Page, nom: string | RegExp) => page.locator('#calques > li', { has: page.locator('.calque-bouton', { hasText: nom }) });
 const ajoutBarre = (page: Page) => page.locator('#ajouter');
 

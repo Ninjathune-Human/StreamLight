@@ -528,11 +528,13 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .ajouter { flex: none; display: flex; padding-block: 6px 0; }
 #ajouter-menu .btn { justify-content: flex-start; }
 .ajouter-deja { margin-inline-start: auto; padding-inline-start: 16px; color: var(--text-3); font-size: var(--t-3); font-weight: 400; }
-/* Titres des sections : « Toutes les scènes » (Tchat, Alerte), « Calques », « Scène ». Le premier et le dernier sont des en-têtes de la zone ; le deuxième vit dans la liste, qui ne contient que des rangs : il est posé hors du flux, sous le rang Alerte, qui lui réserve sa place par sa marge. */
+/* Titres des sections : « Toutes les scènes » (Tchat, Alerte), « Calques », « Scène ». Les deux premiers sont des éléments de la liste et défilent avec leurs rangs ; « Scène » est l'en-tête de sa section, fixe sous la liste. */
 .calques-entete, .section-entete { flex: none; display: grid; gap: 2px; min-inline-size: 0; margin: 0 0 var(--ecart-titre); }
 .calques-zone .calques-entete .rubrique, .calques-zone .section-entete .rubrique { margin: 0; }
-/* Le titre « Calques » est un élément de la liste, de même niveau que les deux autres : même style, même abscisse, mêmes écarts avec sa liste (4 px) et avec la section précédente (16 px) */
+/* Les titres de la liste, de même niveau que « Scène » : même style, même abscisse, mêmes écarts avec sa liste (4 px) et avec la section précédente (16 px) */
 .section-entete { list-style: none; margin-block-start: var(--ecart-section); }
+/* Le premier titre ouvre la liste : pas d'écart au-dessus */
+.section-entete:first-child { margin-block-start: 0; }
 /* Section Scène : ce qui n'a pas de position dans la pile (Fond, Musique, Transition d'entrée), toujours visible sous la liste qui défile */
 .scene-reglages { flex: none; display: grid; gap: 0; margin-block-start: calc(var(--ecart-section) / 2); padding-block-start: calc(var(--ecart-section) / 2 - 1px); border-block-start: 1px solid var(--line); }
 .scene-reglage + .scene-reglage { margin-block-start: 6px; }
