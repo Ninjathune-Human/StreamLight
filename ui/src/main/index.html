@@ -123,10 +123,6 @@
     </div>
     <button id="direct" class="btn btn-direct" type="button"><span id="direct-texte">Démarrer le direct</span></button>
   </header>
-  <div id="avis" class="avis" role="status" hidden>
-    <p id="avis-texte" class="avis-texte"></p>
-    <button id="avis-fermer" class="btn" data-variant="discret" type="button"><span>Masquer</span></button>
-  </div>
   <div id="fermeture" class="fermeture" role="alertdialog" aria-modal="true" aria-labelledby="fermeture-titre" hidden>
     <div class="fermeture-carte">
       <p id="fermeture-titre" class="fermeture-titre">Le direct est en cours. Arrêter le direct et quitter ?</p>
@@ -264,9 +260,6 @@
         <section id="vue-resultat" class="vue" aria-labelledby="resultat-titre">
           <div class="vue-entete">
             <h2 id="resultat-titre" class="rubrique">Résultat</h2>
-            <div class="vue-actions">
-              <button id="resultat-detacher" class="btn" data-variant="discret" type="button"><span>Détacher</span></button>
-            </div>
           </div>
           <div class="moniteur-zone">
             <div class="moniteur">
@@ -359,6 +352,10 @@
         <h2 id="video-titre" class="rubrique">Vidéo</h2>
         <div id="image-panneau" class="image-panneau" role="group" aria-label="Image de la webcam"></div>
       </section>
+      <div id="avis" class="avis" role="status" hidden>
+        <p id="avis-texte" class="avis-texte"></p>
+        <button id="avis-fermer" class="btn" data-variant="discret" type="button"><span>Masquer</span></button>
+      </div>
     </aside>
   </div>
   <div id="alerte" class="alerte" role="alert" hidden></div>

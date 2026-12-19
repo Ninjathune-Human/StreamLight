@@ -256,10 +256,9 @@ test('4. hauteurs : 28 px (36 au toucher) pour toute commande de panneau, de vol
   let vus = 0;
   await open(page, '?profils=trois&vocal=oui&alerte=reconnexion');
   vus += await mesurer('défaut');
-  // Fiche de scène : crayon et menu « … » ; boutons On du mixeur, Détacher.
+  // Fiche de scène : crayon et menu « … » ; boutons On du mixeur.
   expect((await page.locator('#fiche-renommer').boundingBox())!.height, 'crayon').toBeCloseTo(compact, 0);
   expect((await page.locator('#fiche-menu-bouton').boundingBox())!.height, '« … »').toBeCloseTo(compact, 0);
-  expect((await page.locator('#resultat-detacher').boundingBox())!.height, 'Détacher').toBeCloseTo(compact, 0);
   for (const id of ['#muet-mic', '#muet-bureau']) expect((await page.locator(id).boundingBox())!.height, `On ${id}`).toBeCloseTo(compact, 0);
   await page.locator('#twitch-etat').click();
   await page.locator('#pf-liste .pf-radio').first().click();

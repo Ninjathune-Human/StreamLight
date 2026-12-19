@@ -68,7 +68,7 @@ h1, h2, p, dl, dd { margin: 0; }
 .vues { flex: 1; min-block-size: 0; display: grid; grid-template-columns: minmax(0, 1fr); padding-inline: 8px; --bandeau-h: 48px; --plan: .36fr; --resultat: .64fr; }
 .vue { --vue-pad: 12px; min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column; padding: 0 var(--vue-pad) 16px; }
 .separateur, .separateur-h { display: none; }
-.lateral { min-inline-size: 0; display: grid; align-content: start; gap: 28px; padding: 16px 20px 20px; }
+.lateral { min-inline-size: 0; display: flex; flex-direction: column; gap: 28px; padding: 16px 20px 20px; }
 @media (max-width: 959.98px) {
   .regie { display: flex; flex-direction: column; }
   .atelier, .vues { display: contents; }
@@ -445,7 +445,7 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .guide[data-axe="y"] { inset-inline: 0; block-size: 1px; translate: 0 -.5px; }
 
 /* Calques : une liste sous le Plan, un rang par élément, le plus haut de l'empilement en premier */
-.calques-zone { flex: 0 1 auto; min-block-size: 0; display: flex; flex-direction: column; margin-block-start: 0; --rang-h: var(--h); --ecart-section: 16px; --ecart-titre: 4px; }
+.calques-zone { flex: 0 1 auto; min-block-size: 0; display: flex; flex-direction: column; margin-block-start: 0; --rang-h: var(--h); --ecart-section: 24px; --ecart-titre: 4px; }
 .calques-zone .rubrique { margin: 0 0 4px; flex: none; }
 .calques { --fh: 0px; --fb: 0px; list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; min-block-size: 0; overflow-y: auto; scrollbar-width: none;
   -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fh), #000 calc(100% - var(--fb)), transparent 100%); mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fh), #000 calc(100% - var(--fb)), transparent 100%); }
@@ -533,10 +533,10 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .calques-zone .calques-entete .rubrique, .calques-zone .section-entete .rubrique { margin: 0; }
 /* Les titres de la liste, de même niveau que « Scène » : même style, même abscisse, mêmes écarts avec sa liste (4 px) et avec la section précédente (16 px) */
 .section-entete { list-style: none; margin-block-start: var(--ecart-section); }
-/* Le premier titre ouvre la liste : pas d'écart au-dessus */
-.section-entete:first-child { margin-block-start: 0; }
+/* Le premier titre ouvre la liste : 24 px en tout sous l'en-tête de la scène, dont 2 px de sa marge */
+.section-entete:first-child { margin-block-start: calc(var(--ecart-section) - 2px); }
 /* Section Scène : ce qui n'a pas de position dans la pile (Fond, Musique, Transition d'entrée), toujours visible sous la liste qui défile */
-.scene-reglages { flex: none; display: grid; gap: 0; margin-block-start: calc(var(--ecart-section) / 2); padding-block-start: calc(var(--ecart-section) / 2 - 1px); border-block-start: 1px solid var(--line); }
+.scene-reglages { flex: none; display: grid; gap: 0; padding-block-start: var(--ecart-section); }
 .scene-reglage + .scene-reglage { margin-block-start: 6px; }
 .scene-reglage { display: grid; grid-template-columns: 20px minmax(7.5rem, 1fr) minmax(0, 17rem); align-items: center; column-gap: 6px; padding-inline: 30px 8px; min-block-size: var(--h-compact); }
 .scene-reglage > .calque-icone { margin-inline-start: -26px; }
@@ -727,10 +727,12 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 
 /* Avertissement du backend : bandeau sobre, une seule action */
 .avis {
-  display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 0 var(--gouttiere) 16px;
-  padding: 8px 8px 8px 20px; border-radius: var(--r-pilule); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line);
+  margin-block-start: auto; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-inline-size: 0; min-block-size: 4.5rem; flex-shrink: 1; overflow: hidden;
+  padding: 12px; border-radius: var(--r-rang); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line);
 }
-.avis-texte { font-size: var(--t-4); color: var(--text-2); overflow-wrap: anywhere; }
+.avis .btn { --btn-h: var(--h-compact); margin-inline-start: calc(-1 * var(--btn-pad-text)); }
+.avis-texte { font-size: var(--t-4); color: var(--text-2); overflow-wrap: anywhere; min-block-size: 0; overflow-y: auto; scrollbar-width: thin; }
+.avis .btn { flex: none; }
 .avis-texte::before { content: ""; display: inline-block; inline-size: 10px; block-size: 10px; margin-inline-end: 10px; background: var(--warn); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 
 /* Premier lancement : deux champs, un bouton */
@@ -896,13 +898,6 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 /* Plan et Résultat */
 .vue-entete { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-block-size: 48px; flex: none; }
 .vue-entete .rubrique { margin: 0; }
-.vue-actions { display: flex; align-items: center; gap: 8px; }
-#resultat-detacher { --btn-h: var(--h-compact); min-inline-size: 8.5rem; }
-/* Étroit (iPhone) : le bouton de l'en-tête et le titre tiennent sur une ligne. */
-@media (max-width: 480px) {
-  #resultat-detacher { min-inline-size: 0; }
-  .vue-actions { gap: 6px; }
-}
 /* Boîte du tchat à l'antenne dans le Plan : schématique, au-dessus de tous les éléments, la même dans chaque scène. */
 .tchat-boite {
   position: absolute; z-index: 3; touch-action: none; cursor: grab; outline: 0; box-sizing: border-box;

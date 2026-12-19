@@ -3243,48 +3243,14 @@ test('Résultat : masqué tant qu\'un menu ou une boîte de dialogue recouvre le
   expect((await frameCalls(page)).at(-1)!.visible).toBe(true);
 });
 
-test('Détacher et Rattacher : même bouton au même endroit, l\'état suit le backend', async ({ page }) => {
+test('le Résultat est toujours dans la fenêtre principale : une fenêtre détachée annoncée par le backend est refermée et le cadre repart', async ({ page }) => {
   await open(page);
-  const bouton = page.locator('#resultat-detacher');
-  await expect(bouton).toHaveText('Détacher');
-  expect((await hit(bouton)).height).toBeGreaterThanOrEqual(43.9);
-  const place = await box(bouton);
-  await bouton.click();
-  await expect.poll(async () => (await calls(page, 'open_preview_window')).length).toBe(1);
-  await expect(bouton).toHaveText('Rattacher');
-  expect(await box(bouton)).toEqual(place);
-  await expect(page.locator('#resultat-etat')).toHaveText('Le résultat est affiché dans la fenêtre détachée.');
-  // Détaché : plus aucun rectangle n'est envoyé, même si la fenêtre change de taille.
-  await page.waitForTimeout(400);
-  const n = (await frameCalls(page)).length;
-  const vp = page.viewportSize()!;
-  await page.setViewportSize({ width: 1100, height: 800 });
-  await page.waitForTimeout(700);
-  expect((await frameCalls(page)).length).toBe(n);
-  await page.setViewportSize(vp);
-  await page.waitForTimeout(300);
-  expect(await box(bouton)).toEqual(place);
-  // Rattaché : la fenêtre se ferme et le rectangle du cadre repart.
-  await bouton.click();
-  await expect.poll(async () => (await calls(page, 'close_preview_window')).length).toBe(1);
-  await expect(bouton).toHaveText('Détacher');
-  expect(await box(bouton)).toEqual(place);
-  await expect.poll(async () => (await frameCalls(page)).length).toBeGreaterThan(n);
-  await expect(page.locator('#resultat-etat')).toHaveText('');
-  // Détaché de nouveau, puis fermé par l'utilisateur dans la fenêtre elle-même : l'état est rattrapé.
-  await bouton.click();
-  await expect(bouton).toHaveText('Rattacher');
-  await page.evaluate(() => (window as unknown as { __mock: { closeDetachedByUser(): void } }).__mock.closeDetachedByUser());
-  await expect(bouton).toHaveText('Détacher', { timeout: 9000 });
   await expect.poll(async () => (await frameCalls(page)).at(-1)?.visible).toBe(true);
-});
-
-test('Détacher : l\'échec d\'ouverture est dit clairement et le cadre reste en place', async ({ page }) => {
-  await open(page);
-  await page.evaluate(() => (window as unknown as { __mock: { setPreviewWindowError(m: string): void } }).__mock.setPreviewWindowError("La fenêtre d'aperçu n'a pas pu s'ouvrir : test."));
-  await page.locator('#resultat-detacher').click();
-  await expect(page.locator('#resultat-etat')).toHaveText("La fenêtre d'aperçu n'a pas pu s'ouvrir : test.");
-  await expect(page.locator('#resultat-detacher')).toHaveText('Détacher');
+  expect((await calls(page, 'close_preview_window')).length).toBe(0);
+  await page.evaluate(() => void (window as unknown as { __mock: { openPreviewWindow(): Promise<void> } }).__mock.openPreviewWindow());
+  await expect.poll(async () => (await calls(page, 'close_preview_window')).length, { timeout: 9000 }).toBe(1);
+  await expect(page.locator('#resultat-etat')).toHaveText('');
+  await expect.poll(async () => (await frameCalls(page)).at(-1)?.visible).toBe(true);
 });
 
 // ---------------------------------------------------------------------------
@@ -3564,7 +3530,7 @@ test('habillage : Archivo, sombre seul, bouton de 28 px à la souris et 36 px au
   expect(body.fond).toBe('rgb(35, 37, 40)');
   expect(body.schema).toBe('dark');
   for (const f of body.familles) expect(f).not.toMatch(/Fraunces|Inter/);
-  const h = (await box(page.locator('#resultat-detacher'))).height;
+  const h = (await box(page.locator('#fiche-renommer'))).height;
   expect(h).toBe(info.project.name === 'main-desktop' ? 28 : 36);
 });
 
@@ -3813,8 +3779,7 @@ test('tchat : l\'interrupteur de la ligne Tchat bascule Afficher / Masquer, sans
   await expect(bascule(page)).toHaveAttribute('role', 'switch');
   await expect(bascule(page)).toHaveAttribute('aria-checked', 'false');
   await expect(bascule(page)).toHaveAccessibleName('Afficher le tchat');
-  await expect(page.locator('#resultat-detacher')).toBeVisible();
-  await expect(page.locator('#vue-resultat .vue-actions button')).toHaveCount(1);
+  await expect(page.locator('#vue-resultat .vue-entete button')).toHaveCount(0);
   const largeurMasque = (await docBox(bascule(page))).width;
   await bascule(page).click();
   await expect(bascule(page)).toHaveAttribute('aria-checked', 'true');
@@ -4093,7 +4058,7 @@ test('mixeur : les boutons On / Off ont la géométrie des boutons, la même typ
   await open(page);
   await ajouterMusique(page, 0);
   await expect(page.locator('#tranche-musique')).toBeVisible();
-  const ref = await page.locator('#resultat-detacher').evaluate((e) => {
+  const ref = await page.locator('#fiche-renommer').evaluate((e) => {
     const c = getComputedStyle(e);
     return { famille: c.fontFamily, taille: c.fontSize, graisse: c.fontWeight, etirement: c.fontStretch, variation: c.fontVariationSettings };
   });

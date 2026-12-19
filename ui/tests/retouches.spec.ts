@@ -34,7 +34,8 @@ for (const [w, h] of [[1440, 900], [2560, 1080], [3440, 1440]] as const) {
       await fini(page);
       const m = await page.locator('#calques').evaluate((ul) => {
         const kids = [...ul.children] as HTMLElement[];
-        const naturel = kids[kids.length - 1]!.getBoundingClientRect().bottom - kids[0]!.getBoundingClientRect().top;
+        // Le premier élément est le titre « Toutes les scènes », qui porte une marge au-dessus ; la liste a aussi un retrait en bas : tous deux comptent dans la hauteur de défilement.
+        const naturel = kids[kids.length - 1]!.getBoundingClientRect().bottom - kids[0]!.getBoundingClientRect().top + parseFloat(getComputedStyle(kids[0]!).marginTop) + parseFloat(getComputedStyle(ul).paddingBottom);
         return { sh: ul.scrollHeight, ch: ul.clientHeight, sw: ul.scrollWidth, cw: ul.clientWidth, naturel, barre: (ul as HTMLElement).offsetWidth - ul.clientWidth };
       });
       expect(m.barre, 'aucun ascenseur visible').toBe(0);

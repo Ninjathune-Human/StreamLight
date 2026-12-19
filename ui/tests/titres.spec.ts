@@ -110,3 +110,104 @@ test('3. les deux titres de la liste ont le même élément, la même abscisse e
   const { margeHaut: _b, ...resteB } = b;
   expect(resteA).toEqual(resteB);
 });
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Écarts entre sections, retrait de « Détacher », messages d'alerte en bas du volet (spec « espacement, Détacher, avis »)
+
+const AVIS_LONG = 'Le micro et la sortie Vocal sont absents : branchez-les ou choisissez un autre appareil dans Paramètres, puis relancez la détection. Ce message est volontairement long pour tenir sur plusieurs lignes dans la largeur du volet Audio et Vidéo.';
+
+test('4. aucun filet avant « Scène » ; 24 px avant chacun des trois titres de section', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page);
+  await calme(page);
+  const m = await page.evaluate(() => {
+    const haut = (s: string) => document.querySelector(s)!.getBoundingClientRect().top;
+    const bas = (s: string) => document.querySelector(s)!.getBoundingClientRect().bottom;
+    const reglages = getComputedStyle(document.querySelector('#scene-reglages')!);
+    const ajouter = getComputedStyle(document.querySelector('#ajouter')!);
+    return {
+      filetReglages: reglages.borderBlockStartWidth,
+      filetAjouter: ajouter.borderBlockEndWidth,
+      hr: document.querySelectorAll('.calques-zone hr, .calques-zone [role="separator"]').length,
+      avantToutes: haut('#communs-titre') - bas('#fiche-entete'),
+      avantCalques: haut('#calques-titre') - bas('#calques > li.calque-alerte'),
+      avantScene: haut('#scene-titre') - bas('#ajouter-bouton'),
+    };
+  });
+  expect(m.filetReglages, 'plus de filet au-dessus de la section Scène').toBe('0px');
+  expect(m.filetAjouter).toBe('0px');
+  expect(m.hr).toBe(0);
+  expect(m.avantToutes, 'écart avant « Toutes les scènes »').toBeCloseTo(24, 0);
+  expect(m.avantCalques, 'écart avant « Calques »').toBeCloseTo(24, 0);
+  expect(m.avantScene, 'écart avant « Scène »').toBeCloseTo(24, 0);
+});
+
+test('5. aucun bouton « Détacher » ni « Rattacher » ; l\'en-tête du Résultat ne contient que son titre', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page);
+  await expect(page.locator('#resultat-detacher')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /détacher|rattacher/i })).toHaveCount(0);
+  const entete = page.locator('#vue-resultat > .vue-entete');
+  await expect(entete.locator('> *')).toHaveCount(1);
+  await expect(entete.locator('> h2')).toHaveText('Résultat');
+  await expect(entete.locator('button')).toHaveCount(0);
+});
+
+test('6. un message d\'alerte s\'affiche en bas du volet Audio et Vidéo sans rien déplacer, et son long texte va à la ligne', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page);
+  await calme(page);
+  const rects = () => page.evaluate(() => {
+    const r = (e: Element) => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map((v) => Math.round(v * 10) / 10); };
+    return {
+      plan: r(document.querySelector('#vue-plan')!),
+      resultat: r(document.querySelector('#vue-resultat')!),
+      reglages: r(document.querySelector('#scene-reglages')!),
+      cartes: [...document.querySelectorAll('#scenes .scene-btn')].map(r),
+      volet: r(document.querySelector('#console')!),
+      video: r(document.querySelector('#console .video')!),
+    };
+  });
+  const avant = await rects();
+  await page.evaluate((w) => {
+    (window as unknown as { __mock: { getStatus: () => Promise<unknown> } }).__mock.getStatus = async () => ({ streaming: false, webcamPresent: true, loggedIn: true, currentScene: 'Démarrage', warning: w });
+  }, AVIS_LONG);
+  await expect(page.locator('#avis')).toBeVisible({ timeout: 6000 });
+  await calme(page);
+  const apres = await rects();
+  expect(apres, 'rien ne bouge ni ne change de taille').toEqual(avant);
+  const g = await page.evaluate(() => {
+    const volet = document.querySelector('#console')!;
+    const vr = volet.getBoundingClientRect();
+    const avis = document.querySelector('#avis')!;
+    const ar = avis.getBoundingClientRect();
+    const video = document.querySelector('#console .video')!.getBoundingClientRect();
+    const texte = document.querySelector('#avis-texte')!.getBoundingClientRect();
+    const bas = document.querySelector('#avis')!.getBoundingClientRect().bottom;
+    const bouton = document.querySelector('#avis-fermer')!.getBoundingClientRect();
+    const etiquette = document.querySelector('#avis-fermer > span')!.getBoundingClientRect();
+    const cs = getComputedStyle(volet);
+    return {
+      dansVolet: volet.contains(avis),
+      sousVideo: ar.top >= video.bottom - 0.5,
+      ecartBas: vr.bottom - ar.bottom,
+      retrait: parseFloat(cs.paddingBottom) + parseFloat(cs.borderBottomWidth) + parseFloat(getComputedStyle(volet).marginBottom) * 0,
+      droiteDansVolet: ar.right <= vr.right + 0.5 && ar.left >= vr.left - 0.5,
+      lignes: Math.round(document.querySelector('#avis-texte')!.scrollHeight / parseFloat(getComputedStyle(document.querySelector('#avis-texte')!).lineHeight)),
+      boutonSousTexte: bouton.top >= texte.bottom - 0.5 && bouton.bottom <= bas + 0.5,
+      alignement: Math.abs(etiquette.left - texte.left),
+      rayon: getComputedStyle(avis).borderTopLeftRadius,
+      boutonH: bouton.height,
+      scrollW: volet.scrollWidth - volet.clientWidth,
+    };
+  });
+  expect(g.dansVolet, 'le bandeau est dans le volet Audio et Vidéo').toBe(true);
+  expect(g.sousVideo, 'sous la section Vidéo').toBe(true);
+  expect(Math.abs(g.ecartBas - g.retrait), 'son bas touche le bas du volet, au retrait près').toBeLessThanOrEqual(1);
+  expect(g.droiteDansVolet, 'il ne dépasse pas du volet').toBe(true);
+  expect(g.scrollW, 'le volet ne s\'élargit pas').toBeLessThanOrEqual(0);
+  expect(g.lignes, 'le message long va à la ligne').toBeGreaterThan(2);
+  expect(g.boutonSousTexte, 'le bouton est sous le texte').toBe(true);
+  expect(g.alignement, 'le texte du bouton s\'aligne sur celui du message').toBeLessThanOrEqual(1.5);
+  expect(g.rayon).toBe('10px');
+});

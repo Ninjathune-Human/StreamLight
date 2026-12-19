@@ -3340,7 +3340,7 @@ function main(): void {
       }
       if (!status.streaming) armedStop.disarm();
       renderStatus();
-      syncDetache(true);
+      rattacherSiBesoin();
       void rafraichirAlerte();
     } catch (e) {
       // L'erreur n'est annoncée qu'au passage en panne, pas à chaque sondage.
@@ -3818,32 +3818,30 @@ function main(): void {
   // l'affichage est masqué le temps qu'il reste ouvert.
   const resultatCadre = $('resultat-cadre');
   const resultatEtat = $('resultat-etat');
-  const resultatBouton = $('resultat-detacher');
-  let detache = false;
   let resultatErreur: string | null = null;
   let frameKey = '';
   let frameBusy = false;
   let frameRetryAt = 0;
-  // Juste après un clic sur Détacher ou Rattacher, l'état du backend (qui suit la fermeture de la fenêtre
-  // avec un léger retard) est ignoré, pour que le bouton ne clignote pas.
-  let detacheGelJusqua = 0;
 
   function paintResultat(): void {
-    (resultatBouton.querySelector('span') as HTMLElement).textContent = detache ? 'Rattacher' : 'Détacher';
-    resultatBouton.setAttribute('aria-label', detache ? 'Rattacher le résultat à la fenêtre' : 'Détacher le résultat dans une fenêtre séparée');
-    resultatCadre.dataset.detache = String(detache);
-    resultatEtat.textContent = resultatErreur ?? (detache ? 'Le résultat est affiché dans la fenêtre détachée.' : '');
+    resultatEtat.textContent = resultatErreur ?? '';
   }
 
-  function syncDetache(fromBackend: boolean): void {
-    if (fromBackend && Date.now() < detacheGelJusqua) return;
-    if (fromBackend && status.previewDetached !== detache) {
-      detache = status.previewDetached;
-      // Rattaché : l'affichage doit être recréé dans le cadre au prochain envoi.
-      frameKey = '';
-      resultatErreur = null;
-    }
-    paintResultat();
+  // Le Résultat est toujours dans la fenêtre principale : si le backend annonce une fenêtre séparée, elle est refermée.
+  let rattachement = false;
+  function rattacherSiBesoin(): void {
+    if (!status.previewDetached || rattachement) return;
+    rattachement = true;
+    api.closePreviewWindow().then(
+      () => {
+        frameKey = '';
+        void sendFrame();
+      },
+      (e: unknown) => {
+        resultatErreur = errorMessage(e);
+        paintResultat();
+      },
+    ).finally(() => { rattachement = false; });
   }
 
   const OVERLAYS = '.popover:not([hidden]), [role="dialog"]:not([hidden]), [role="alertdialog"]:not([hidden]), dialog[open], #alerte:not([hidden])';
@@ -3865,12 +3863,12 @@ function main(): void {
       y,
       width: Math.max(0, Math.round(r.right * dpr) - x),
       height: Math.max(0, Math.round(r.bottom * dpr) - y),
-      visible: !detache && document.visibilityState !== 'hidden' && inView && !overlayCovers(r),
+      visible: document.visibilityState !== 'hidden' && inView && !overlayCovers(r),
     };
   }
 
   async function sendFrame(): Promise<void> {
-    if (detache || frameBusy) return;
+    if (frameBusy) return;
     const f = currentFrame();
     const key = `${f.x},${f.y},${f.width},${f.height},${f.visible}`;
     if (key === frameKey || (resultatErreur !== null && Date.now() < frameRetryAt)) return;
@@ -3891,24 +3889,6 @@ function main(): void {
       frameBusy = false;
     }
   }
-
-  resultatBouton.addEventListener('click', () => {
-    resultatErreur = null;
-    const wasDetached = detache;
-    detacheGelJusqua = Date.now() + 1500;
-    (wasDetached ? api.closePreviewWindow() : api.openPreviewWindow()).then(
-      () => {
-        detache = !wasDetached;
-        frameKey = '';
-        paintResultat();
-        if (!detache) void sendFrame();
-      },
-      (e: unknown) => {
-        resultatErreur = errorMessage(e);
-        paintResultat();
-      },
-    );
-  });
 
   // ---------------------------------------------------------------- séparateur Plan / Résultat
 
