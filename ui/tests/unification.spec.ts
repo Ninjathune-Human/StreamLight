@@ -353,7 +353,7 @@ test('Paramètres : quatre rubriques, réglages alignés dans une colonne fixe, 
 });
 
 // 10. Panneau Texte.
-test('panneau Texte : un réglage par ligne, sauf Taille et Style puis Alignement et Couleur qui vont par paire, dans l\'ordre Texte, Police, Taille, Alignement (charte des formes, section 5)', async ({ page }) => {
+test('panneau Texte : un réglage par ligne, sauf la ligne « Forme » qui regroupe taille, style, alignement et couleur, dans l\'ordre Texte, Police, Forme (charte des formes, section 5)', async ({ page }) => {
   await open(page);
   await rangDe(page, 'calque-text').first().locator('.calque-bouton').click();
   const panneau = page.locator('#calques > li.calque-text[data-ouvert="true"] > .calque-panneau');
@@ -366,10 +366,11 @@ test('panneau Texte : un réglage par ligne, sauf Taille et Style puis Alignemen
     await centreY('#outil-champ'), await centreY('#texte-police-bouton'), await centreY('#texte-taille'),
     await centreY('#texte-gras'), await centreY('#texte-alignement [data-align="center"]'), await centreY('#texte-couleur-hex'), await centreY('#outil-supprimer'),
   ];
-  // Quatre lignes : Texte, Police, Taille avec Style, Alignement avec Couleur ; puis Supprimer.
+  // Trois lignes : Texte, Police, Forme (taille, style, alignement, couleur : la rangée suivante est l'affaire de forme.spec.ts) ; puis Supprimer.
   expect(Math.abs(taille - gras), 'Taille et Style sur la même ligne').toBeLessThan(4);
-  expect(Math.abs(align - couleur), 'Alignement et Couleur sur la même ligne').toBeLessThan(4);
-  const ordre = [champ, police, taille, align, supprimer];
+  const ordre = [champ, police, taille, supprimer];
+  expect(align, 'Alignement après la taille (même rangée ou à la ligne)').toBeGreaterThanOrEqual(taille - 4);
+  expect(couleur, 'Couleur après l\'alignement (même rangée ou à la ligne)').toBeGreaterThanOrEqual(align - 4);
   for (let i = 1; i < ordre.length; i += 1) expect(ordre[i]! - ordre[i - 1]!, `ligne ${i} sous la précédente`).toBeGreaterThan(25);
   await expect(page.locator('#outil-supprimer')).toHaveText('Supprimer le calque');
   // Le champ « Texte » prend toute la colonne des commandes.

@@ -16,6 +16,8 @@
   --dur-appui: .1s; --dur-etat: .15s; --dur-surface: .2s;
   --ease-out: cubic-bezier(.23, 1, .32, 1); --ease-in-out: cubic-bezier(.77, 0, .175, 1);
   --h-compact: 28px; --h: 36px;
+  /* Arrondi doux des commandes : rayon = 0,28 x hauteur, au pixel (8 px à 28, 10 à 36, 12 à 44). Bascules, curseurs, vumètres et poignées restent en pilule. */
+  --k-cmd: .28; --k-btn: .56; --r-cmd: round(calc(var(--h-compact) * var(--k-cmd)), 1px);
   /* Filet unique de toutes les commandes (champs, zones de texte, groupes, menus déroulants, boutons secondaires) : 1,5 px intérieur en --line-2 ; menu ouvert, même épaisseur en accent. Saisie en creux (--surface-2), action en relief (--surface). */
   --filet: inset 0 0 0 1.5px var(--line-2); --filet-ouvert: inset 0 0 0 1.5px var(--accent);
   /* Couleurs (A3) : aucune couleur litterale hors de ce :root */
@@ -78,21 +80,23 @@ h1, h2, p, dl, dd { margin: 0; }
 @media (min-width: 960px) {
   .regie { grid-template-columns: minmax(0, 1fr) 320px; }
   .vues { grid-template-columns: minmax(0, var(--plan)) 12px minmax(0, var(--resultat)); }
-  /* Séparateur : filet et poignée visibles de 12 px ; zone de toucher de 44 px centrée (::before) */
-  .separateur { display: block; position: relative; padding: 0; border: 0; background: transparent; cursor: col-resize; touch-action: none; }
+  /* Séparateur : 12 px visibles, zone de toucher de 44 px centrée (::before). Poignée « Fente » : une pilule de 33 x 5 px posée sur un filet de 1 px. L'épaisseur impaire (5 px) place la rangée centrale de la pilule exactement sur celle du filet, qui tombe sur un pixel entier (5 px dans les 12) ; le filet s'arrête à 3 px de la pilule (liseré de la couleur du fond). */
+  .separateur { display: block; position: relative; isolation: isolate; padding: 0; border: 0; background: transparent; cursor: col-resize; touch-action: none; }
   .separateur::before { content: ""; position: absolute; inset-block: 0; inset-inline: -16px; }
-  .separateur::after { content: ""; position: absolute; inset-block: 12px; inset-inline-start: 5.5px; inline-size: 1px; background: var(--line); }
-  .separateur > span { position: absolute; inset-inline-start: 4px; inset-block-start: calc(50% - 16px); inline-size: 4px; block-size: 32px; border-radius: var(--r-pilule); background: var(--line-2); transition: background-color var(--dur-etat) var(--ease-out); }
+  .separateur::after { content: ""; position: absolute; inset-block: 12px; inset-inline-start: 5px; inline-size: 1px; background: var(--line); transition: background-color var(--dur-etat) var(--ease-out); }
+  .separateur > span { position: absolute; z-index: 1; inset-inline-start: 3px; inset-block-start: calc(50% - 16.5px); inline-size: 5px; block-size: 33px; border-radius: var(--r-pilule); background: var(--line-2); box-shadow: 0 0 0 3px var(--bg); transition: background-color var(--dur-etat) var(--ease-out); }
   .separateur[data-actif="true"] > span { background: var(--accent); }
-  @media (hover: hover) and (pointer: fine) { .separateur:hover > span { background: var(--accent); } }
+  .separateur[data-actif="true"]::after { background: color-mix(in srgb, var(--accent) 50%, transparent); }
+  @media (hover: hover) and (pointer: fine) { .separateur:hover > span { background: var(--accent); } .separateur:hover::after { background: color-mix(in srgb, var(--accent) 50%, transparent); } }
   .separateur:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: var(--r-pilule); }
-  /* Séparateur Plan / réglages : le même, couché ; filet et poignée de 12 px, zone de toucher de 44 px (::before) */
-  .separateur-h { display: block; position: relative; flex: none; block-size: var(--sep-h); padding: 0; border: 0; background: transparent; cursor: row-resize; touch-action: none; }
+  /* Séparateur Plan / réglages : le même, couché */
+  .separateur-h { display: block; position: relative; isolation: isolate; flex: none; block-size: var(--sep-h); padding: 0; border: 0; background: transparent; cursor: row-resize; touch-action: none; }
   .separateur-h::before { content: ""; position: absolute; inset-inline: 0; inset-block: -16px; }
-  .separateur-h::after { content: ""; position: absolute; inset-inline: 12px; inset-block-start: 5.5px; block-size: 1px; background: var(--line); }
-  .separateur-h > span { position: absolute; inset-block-start: 4px; inset-inline-start: calc(50% - 16px); block-size: 4px; inline-size: 32px; border-radius: var(--r-pilule); background: var(--line-2); transition: background-color var(--dur-etat) var(--ease-out); }
+  .separateur-h::after { content: ""; position: absolute; inset-inline: 12px; inset-block-start: 5px; block-size: 1px; background: var(--line); transition: background-color var(--dur-etat) var(--ease-out); }
+  .separateur-h > span { position: absolute; z-index: 1; inset-block-start: 3px; inset-inline-start: calc(50% - 16.5px); block-size: 5px; inline-size: 33px; border-radius: var(--r-pilule); background: var(--line-2); box-shadow: 0 0 0 3px var(--bg); transition: background-color var(--dur-etat) var(--ease-out); }
   .separateur-h[data-actif="true"] > span { background: var(--accent); }
-  @media (hover: hover) and (pointer: fine) { .separateur-h:hover > span { background: var(--accent); } }
+  .separateur-h[data-actif="true"]::after { background: color-mix(in srgb, var(--accent) 50%, transparent); }
+  @media (hover: hover) and (pointer: fine) { .separateur-h:hover > span { background: var(--accent); } .separateur-h:hover::after { background: color-mix(in srgb, var(--accent) 50%, transparent); } }
   .separateur-h:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: var(--r-pilule); }
   .lateral {
     margin: 0 12px 12px 4px; border-radius: var(--r-surface); background: var(--surface-2); overflow-y: auto; scrollbar-width: thin;
@@ -103,9 +107,9 @@ h1, h2, p, dl, dd { margin: 0; }
 
 /* Bouton (cahier des charges design, chapitre 2) : copie de la page de tchat */
 .btn {
-  --btn-h: var(--h); --btn-icon: 1.25rem; --btn-pad: .75rem; --btn-k: 1;
+  --btn-h: var(--h); --btn-icon: 1.25rem; --btn-pad: .75rem; --btn-k: var(--k-btn);
   --btn-bg: var(--accent); --btn-fg: var(--on-accent);
-  --btn-r: calc(var(--btn-k) * var(--btn-h) / 2);
+  --btn-r: round(calc(var(--btn-k) * var(--btn-h) / 2), 1px);
   --btn-pad-icon: calc((var(--btn-h) - var(--btn-icon)) / 2);
   --btn-pad-text: calc(var(--btn-pad) + var(--btn-k) * var(--btn-k) * var(--btn-h) / 2 * (1 - pi / 4));
   position: relative; display: inline-flex; align-items: center; justify-content: center; gap: .5rem;
@@ -197,7 +201,7 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .pf-radio-point { inline-size: 16px; block-size: 16px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--line-2); }
 .pf-profil[data-actif="true"] .pf-radio-point { box-shadow: inset 0 0 0 5px var(--accent); background: var(--on-accent); }
 .pf-nom { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pf-profil .champ { block-size: calc(var(--pf-rang) - 8px); margin-inline: 8px 4px; padding: 0 12px; border-radius: var(--r-pilule); font-size: var(--t-4); }
+.pf-profil .champ { block-size: calc(var(--pf-rang) - 8px); margin-inline: 8px 4px; padding: 0 12px; border-radius: var(--r-cmd); font-size: var(--t-4); }
 .pf-profil .pf-nom-champ { grid-column: 1 / -1; }
 .btn.pf-ico { --btn-h: var(--pf-ico); --btn-icon: 18px; inline-size: var(--pf-ico); min-inline-size: var(--pf-ico); padding: 0; color: var(--text-2); }
 .btn.pf-ico[aria-expanded="true"] { --btn-bg: var(--surface); --btn-fg: var(--text); }
@@ -209,7 +213,7 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .pf-menu > #pf-supprimer { --btn-fg: var(--danger-texte); }
 .pf-menu > #pf-supprimer[data-etat="arme"] { --btn-fg: var(--on-danger); }
 #pf-menu { inset-inline-end: 2px; min-inline-size: 9rem; }
-.pf-titre { display: block; inline-size: 100%; min-block-size: 64px; padding: 10px 14px; border: 0; border-radius: calc(var(--h-compact) / 2); background: var(--surface-2); color: var(--text); font: inherit; line-height: 1.35; resize: none; overflow: hidden; outline: none; box-shadow: var(--filet); }
+.pf-titre { display: block; inline-size: 100%; min-block-size: 64px; padding: 10px 14px; border: 0; border-radius: var(--r-cmd); background: var(--surface-2); color: var(--text); font: inherit; line-height: 1.35; resize: none; overflow: hidden; outline: none; box-shadow: var(--filet); }
 .pf-titre:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
 .pf-cat { display: grid; grid-template-columns: 30px minmax(0, 1fr) 18px; gap: 12px; align-items: center; block-size: 52px; padding: 0 12px 0 6px; border: 0; border-radius: var(--r-rang); background: var(--surface-2); color: var(--text); font: inherit; font-weight: 500; text-align: start; cursor: pointer; box-shadow: var(--filet); }
 .pf-cat:focus-visible, .pf-cat[aria-expanded="true"] { outline: none; box-shadow: inset 0 0 0 2px var(--focus); }
@@ -223,7 +227,7 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .pf-jaq[data-t="3"] { background: var(--jaq-3-fond); color: var(--jaq-3-texte); }
 .pf-jaq > img { inline-size: 100%; block-size: 100%; object-fit: cover; display: block; }
 .pf-menu-cat { position: fixed; overflow-y: auto; scrollbar-width: thin; }
-.pf-rech { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 10px; align-items: center; block-size: var(--h-compact); padding: 0 12px; border-radius: var(--r-pilule); background: var(--surface-2); box-shadow: inset 0 0 0 2px var(--focus); margin-block-end: 4px; cursor: text; }
+.pf-rech { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 10px; align-items: center; block-size: var(--h-compact); padding: 0 12px; border-radius: var(--r-cmd); background: var(--surface-2); box-shadow: inset 0 0 0 2px var(--focus); margin-block-end: 4px; cursor: text; }
 .pf-rech > svg { inline-size: 18px; block-size: 18px; color: var(--text-2); }
 .pf-rech > input { min-inline-size: 0; inline-size: 100%; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; padding: 0; appearance: none; -webkit-appearance: none; }
 .pf-cat-liste { display: grid; gap: 2px; }
@@ -234,7 +238,7 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .pf-cat-etat { padding: 10px 12px; font-size: var(--t-4); color: var(--text-2); }
 .pf-tags { display: flex; flex-wrap: wrap; gap: 6px; min-inline-size: 0; }
 .pf-tags-liste { display: contents; list-style: none; margin: 0; padding: 0; }
-.pf-tag { display: inline-flex; align-items: center; min-inline-size: 0; max-inline-size: 100%; block-size: var(--pf-tag); padding: 0 0 0 12px; border-radius: var(--r-pilule); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); font-size: var(--t-3); }
+.pf-tag { display: inline-flex; align-items: center; min-inline-size: 0; max-inline-size: 100%; block-size: var(--pf-tag); padding: 0 0 0 12px; border-radius: var(--r-cmd); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); font-size: var(--t-3); }
 .pf-tag-texte { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pf-croix { position: relative; flex: none; inline-size: var(--pf-tag); block-size: var(--pf-tag); display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--text-2); cursor: pointer; }
 .pf-croix > svg { inline-size: 14px; block-size: 14px; }
@@ -242,7 +246,7 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 @media (hover: hover) { .pf-croix:hover { color: var(--text); } }
 .pf-croix { transition: scale var(--dur-appui) var(--ease-out); }
 .pf-croix:active { scale: .97; }
-.pf-tag-champ { inline-size: 7rem; min-inline-size: 0; block-size: var(--pf-tag); padding: 0 12px; border: 0; border-radius: var(--r-pilule); background: var(--surface-2); box-shadow: var(--filet); color: var(--text); font: inherit; font-size: var(--t-3); outline: none; appearance: none; -webkit-appearance: none; }
+.pf-tag-champ { inline-size: 7rem; min-inline-size: 0; block-size: var(--pf-tag); padding: 0 12px; border: 0; border-radius: var(--r-cmd); background: var(--surface-2); box-shadow: var(--filet); color: var(--text); font: inherit; font-size: var(--t-3); outline: none; appearance: none; -webkit-appearance: none; }
 .pf-tag-champ::placeholder { color: var(--text-2); }
 .pf-tag-champ:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
 .pf-etat { display: grid; grid-template-columns: 8px minmax(0, 1fr); align-items: start; gap: 4px 8px; min-block-size: 22px; font-size: var(--t-3); line-height: 1.4; color: var(--text-2); }
@@ -462,7 +466,7 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .calque-ligne > .calque-detail { grid-column: 4; justify-self: end; }
 .calque-ligne > .calque-interrupteur { grid-column: 5; }
 .calque-ligne > .calque-chevron { grid-column: 6; }
-.calque[aria-current="true"] { background: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 50%, transparent); }
+.calque[aria-current="true"] { background: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 50%, transparent); }
 /* Poignée de réordonnancement : seule elle retient le geste (touch-action: none), le reste de la ligne laisse défiler la liste au doigt */
 .calque-poignee { position: relative; inline-size: 20px; block-size: 100%; display: grid; place-items: center; color: var(--text-2); cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; border-radius: var(--r-pilule); }
 .calque-poignee > svg { inline-size: 14px; block-size: 14px; fill: currentColor; stroke: none; }
@@ -552,8 +556,11 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .reglage-lib { grid-column: 1; color: var(--text-2); font-size: var(--t-4); }
 .reglage > :not(.reglage-lib) { grid-column: 2; min-inline-size: 0; }
 .reglages-texte { display: grid; gap: 8px; min-inline-size: 0; }
-/* Paire de réglages : deux commandes sur la ligne d'un libellé quand la seconde se lit sans libellé (groupe d'icônes, pastille de couleur). 8 px entre les deux ; si la seconde ne tient pas, elle passe à la ligne dans la colonne des commandes. */
+/* Ligne de commandes : plusieurs commandes sur la ligne d'un libellé (« Forme » : taille, G I S, alignement, couleur), 8 px entre elles ; celles qui ne tiennent pas passent à la ligne dans la colonne des commandes, sans libellé, au pas de 36 px (44 au toucher). */
 .reglage > .reglage-paire { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-inline-size: 0; }
+/* Ligne « Forme » : le libellé se lit sur la première rangée, les commandes qui passent à la ligne n'en ont pas */
+.reglage-forme { align-items: start; }
+.reglage-forme > .reglage-lib { display: flex; align-items: center; min-block-size: var(--h-compact); }
 /* Une action sans libellé (Tester l'alerte, Reconnecter) se place dans la colonne des commandes, une par ligne */
 .actions-alerte { display: grid; justify-items: start; gap: 8px; padding-inline-start: 96px; }
 .btn-reconnecter { --btn-fg: var(--danger-texte); box-shadow: inset 0 0 0 1px var(--danger); }
@@ -566,7 +573,7 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .actions-ligne .btn[data-variant="discret"] { margin-inline-start: calc(-1 * var(--btn-pad-text)); }
 .actions-ligne .btn.btn-supprimer { --btn-fg: var(--danger-texte); }
 .outil-label { font-size: var(--t-4); color: var(--text-2); white-space: nowrap; }
-/* Champs : une boîte de 28 px (36 au doigt), une pilule sans bordure ; leur zone de toucher de 44 px est le ::before du <label> qui les enveloppe (un champ n'a pas de pseudo-élément), invisible, et un appui dessus focalise le champ sans script. */
+/* Champs : une boîte de 28 px (36 au doigt) à coins doux, sans bordure ; leur zone de toucher de 44 px est le ::before du <label> qui les enveloppe (un champ n'a pas de pseudo-élément), invisible, et un appui dessus focalise le champ sans script. */
 .zone-champ { position: relative; display: block; min-inline-size: 0; }
 .zone-champ::before { content: ""; position: absolute; inset-block: min(0px, calc((100% - 44px) / 2)); inset-inline: 0; }
 .zone-champ > .champ { inline-size: 100%; }
@@ -576,11 +583,11 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .reglage-champ > .champ { inline-size: 100%; padding-inline-end: 34px; text-align: end; font-variant-numeric: tabular-nums; -moz-appearance: textfield; appearance: textfield; }
 .reglage-champ > .champ::-webkit-inner-spin-button, .reglage-champ > .champ::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .reglage-unite { position: absolute; inset-block: 0; inset-inline-end: 12px; display: grid; place-items: center; color: var(--text-2); font-size: var(--t-3); pointer-events: none; }
-/* Groupe de boutons (Style, Alignement) : une pilule de 28 px, fond --surface-2, filet --line, écart intérieur de 2 px ; segments de 24 x 32 px, rayon 12 (concentrique), le segment actif en accent */
-.groupe { display: flex; align-items: center; inline-size: max-content; max-inline-size: 100%; block-size: var(--h-compact); padding: 2px; border-radius: var(--r-pilule); background: var(--surface-2); box-shadow: var(--filet); }
+/* Groupe de boutons (Style, Alignement) : 28 px de haut (36 au doigt), rayon doux, fond --surface-2, filet --line-2, écart intérieur de 2 px ; segments de 24 x 32 px, rayon du groupe moins 2 (concentrique), le segment actif en accent */
+.groupe { display: flex; align-items: center; inline-size: max-content; max-inline-size: 100%; block-size: var(--h-compact); padding: 2px; border-radius: var(--r-cmd); background: var(--surface-2); box-shadow: var(--filet); }
 .segment {
   position: relative; flex: none; display: grid; place-items: center; inline-size: 32px; block-size: calc(var(--h-compact) - 4px); padding: 0; border: 0;
-  border-radius: calc(var(--h-compact) / 2 - 2px); background: transparent; color: var(--text); font: inherit; font-size: var(--t-3); line-height: 1; cursor: pointer;
+  border-radius: calc(var(--r-cmd) - 2px); background: transparent; color: var(--text); font: inherit; font-size: var(--t-3); line-height: 1; cursor: pointer;
   transition: background-color var(--dur-etat) var(--ease-out), color var(--dur-etat) var(--ease-out);
 }
 .segment::before { content: ""; position: absolute; inset-inline: 0; inset-block: min(0px, calc((100% - 44px) / 2)); }
@@ -590,7 +597,7 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .segment:active:not([aria-pressed="true"], [aria-checked="true"]) { background: color-mix(in srgb, var(--text) 14%, transparent); }
 .segment:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 @media (pointer: coarse) { .segment { inline-size: 44px; } }
-.champ-couleur { display: flex; align-items: center; gap: 0; inline-size: max-content; max-inline-size: 100%; block-size: var(--h-compact); border-radius: var(--r-pilule); background: var(--surface-2); box-shadow: var(--filet); }
+.champ-couleur { display: flex; align-items: center; gap: 0; inline-size: max-content; max-inline-size: 100%; block-size: var(--h-compact); border-radius: var(--r-cmd); background: var(--surface-2); box-shadow: var(--filet); }
 .champ-couleur:focus-within { box-shadow: inset 0 0 0 2px var(--focus); }
 .champ-couleur > .zone-champ { flex: none; inline-size: 4.25rem; }
 @media (pointer: coarse) { .champ-couleur > .zone-champ { inline-size: 5rem; } }
@@ -610,7 +617,7 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .police-liste .btn[aria-selected="true"] { background: var(--surface-2); font-weight: 650; }
 .police-liste .btn > span { overflow: hidden; text-overflow: ellipsis; }
 .champ {
-  flex: 1; min-inline-size: 0; block-size: var(--h-compact); padding: 0 12px; border: 0; border-radius: var(--r-pilule);
+  flex: 1; min-inline-size: 0; block-size: var(--h-compact); padding: 0 12px; border: 0; border-radius: var(--r-cmd);
   background: var(--surface-2); color: var(--text); font: inherit; outline: none; appearance: none; -webkit-appearance: none;
   box-shadow: var(--filet);
 }
@@ -872,7 +879,7 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 @container (max-width: 599.98px) { .moniteur, .flux { --flux-h: 160px; } }
 @container (max-width: 399.98px) { .moniteur, .flux { --flux-h: 208px; } }
 .flux { block-size: var(--flux-h); overflow: hidden; align-self: stretch; display: flex; flex-wrap: wrap; align-content: flex-start; align-items: flex-end; gap: 8px 22px; padding-block-start: 14px; min-inline-size: 0; }
-.flux-etat { display: flex; align-items: center; gap: 8px; block-size: var(--h-compact); padding: 0 14px 0 12px; border-radius: var(--r-pilule); background: var(--surface); font-size: var(--t-3); font-weight: 650; white-space: nowrap; }
+.flux-etat { display: flex; align-items: center; gap: 8px; block-size: var(--h-compact); padding: 0 14px 0 12px; border-radius: var(--r-cmd); background: var(--surface); font-size: var(--t-3); font-weight: 650; white-space: nowrap; }
 .flux-pastille { inline-size: 8px; block-size: 8px; border-radius: 50%; background: var(--text-2); flex: none; }
 .flux-etat[data-etat="stable"] .flux-pastille { background: var(--ok); }
 .flux-etat[data-etat="pertes"] .flux-pastille { background: var(--warn); }
@@ -911,7 +918,7 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 
 /* Musique : liste des fichiers dans le menu Ajouter, menu du fichier dans le réglage, note au trait sur la vignette */
 .menu-note[hidden] { display: none; }
-.menu-note { margin: 0; padding: 4px calc(.75rem + var(--h) / 2 * (1 - pi / 4)) 8px; max-inline-size: 18rem; font-size: var(--t-3); color: var(--text-2); }
+.menu-note { margin: 0; padding: 4px calc(.75rem + var(--k-btn) * var(--k-btn) * var(--h) / 2 * (1 - pi / 4)) 8px; max-inline-size: 18rem; font-size: var(--t-3); color: var(--text-2); }
 #musique-menu .btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-inline-size: 0; }
 #musique-menu { inline-size: max-content; min-inline-size: max-content; max-inline-size: min(22rem, calc(100vw - 24px)); }
 #transition-menu, .duree-menu { inline-size: max-content; min-inline-size: max-content; max-inline-size: min(22rem, calc(100vw - 24px)); }

@@ -72,9 +72,9 @@ for (const nom of Object.keys(FEUILLES) as (keyof typeof FEUILLES)[]) {
     });
 
     test('2. tout border-radius vaut 0, 50 %, inherit ou un jeton --r-* (ou --btn-r)', () => {
-      // main.css suit la charte des formes (pilule, 50 %, --r-surface, --r-rang, --r-objet, 0 et valeurs concentriques calculées) ; chat.css garde les jetons --r-1 à --r-4.
+      // main.css suit la charte des formes (pilule, 50 %, --r-surface, --r-rang, --r-objet, --r-cmd, 0 et valeurs concentriques calculées) ; chat.css garde les jetons --r-1 à --r-4.
       const OK = nom === 'main.css'
-        ? /^(0|50%|inherit|var\(--(r-surface|r-rang|r-objet|r-pilule|btn-r)\)|calc\(var\(--(r-rang|h-compact)\) ?(\/ 2|- [0-9]+px|\/ 2 - [0-9]+px)\))$/
+        ? /^(0|50%|inherit|var\(--(r-surface|r-rang|r-objet|r-pilule|r-cmd|btn-r)\)|calc\(var\(--(r-rang|r-cmd|h-compact)\) ?(\/ 2|- [0-9]+px|\/ 2 - [0-9]+px)\))$/
         : /^(0|50%|inherit|var\(--(r-[1-4]|r-pilule|btn-r)\))$/;
       const fautes = decls(nom)
         .filter((d) => /radius$/.test(d.prop) && !d.prop.startsWith('--'))

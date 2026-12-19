@@ -217,21 +217,16 @@
                     <button id="texte-police-bouton" class="btn btn-menu btn-compact" data-variant="secondaire" type="button" aria-labelledby="texte-police-lib texte-police-nom" aria-expanded="false" aria-controls="texte-police-menu"><span id="texte-police-nom" class="btn-menu-nom police-nom"></span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
                   </div>
                 </div>
-                <div class="reglage reglage-taille">
-                  <label class="reglage-lib" for="texte-taille">Taille</label>
+                <div class="reglage reglage-forme">
+                  <span class="reglage-lib">Forme</span>
                   <div class="reglage-paire">
-                    <label class="reglage-champ zone-champ"><input id="texte-taille" class="champ champ-nombre" type="number" min="8" max="400" step="1" inputmode="numeric" autocomplete="off"><span class="reglage-unite" aria-hidden="true">px</span></label>
+                    <label class="reglage-champ zone-champ"><input id="texte-taille" class="champ champ-nombre" type="number" min="8" max="400" step="1" inputmode="numeric" autocomplete="off" aria-label="Taille du texte" title="Taille du texte"><span class="reglage-unite" aria-hidden="true">px</span></label>
                     <div class="groupe" role="group" aria-label="Style du texte" title="Style du texte">
                       <button id="texte-gras" class="segment" type="button" aria-pressed="true" aria-label="Gras"><span class="style-gras" aria-hidden="true">G</span></button>
                       <button id="texte-italique" class="segment" type="button" aria-pressed="false" aria-label="Italique"><span class="style-italique" aria-hidden="true">I</span></button>
                       <button id="texte-souligne" class="segment" type="button" aria-pressed="false" aria-label="Souligné"><span class="style-souligne" aria-hidden="true">S</span></button>
                     </div>
-                  </div>
-                </div>
-                <div class="reglage">
-                  <span class="reglage-lib" id="texte-alignement-lib">Alignement</span>
-                  <div class="reglage-paire">
-                    <div id="texte-alignement" class="groupe" role="radiogroup" aria-labelledby="texte-alignement-lib">
+                    <div id="texte-alignement" class="groupe" role="radiogroup" aria-label="Alignement du texte" title="Alignement du texte">
                       <button class="segment" data-align="left" type="button" role="radio" aria-checked="false" aria-label="À gauche"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.33 5h13.34M3.33 10h8.34M3.33 15h11.67"/></svg></button>
                       <button class="segment" data-align="center" type="button" role="radio" aria-checked="true" aria-label="Centré"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.33 5h13.34M6.67 10h6.66M4.17 15h11.66"/></svg></button>
                       <button class="segment" data-align="right" type="button" role="radio" aria-checked="false" aria-label="À droite"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.33 5h13.34M8.33 10h8.34M5 15h11.67"/></svg></button>

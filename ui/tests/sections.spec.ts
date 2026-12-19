@@ -253,7 +253,7 @@ test('5. le menu « Ajouter un calque » propose quatre options : Écran, Webcam
 // ---------------------------------------------------------------------------------------------------------------------
 // 6. Paires de réglages du panneau Texte
 
-test('6. panneau Texte : Taille et G I S sur une ligne, Alignement et la couleur sur une autre ; pas de libellé « Style » ni « Couleur » ; G I S et couleur ont un nom accessible', async ({ page }) => {
+test('6. panneau Texte : taille, G I S, alignement et couleur sur la ligne « Forme » (placement : forme.spec.ts) ; pas de libellé « Taille », « Alignement », « Style » ni « Couleur » ; G I S et couleur ont un nom accessible', async ({ page }) => {
   await open(page);
   const panneau = await deplierTexte(page);
   const boite = async (sel: string) => page.locator(sel).evaluate((e) => {
@@ -267,20 +267,16 @@ test('6. panneau Texte : Taille et G I S sur une ligne, Alignement et la couleur
   const couleur = await page.locator('#texte-couleur-hex').evaluate((e) => { const r = e.closest('.champ-couleur')!.getBoundingClientRect(); return { x: r.left, droite: r.right, haut: r.top, bas: r.bottom, milieu: (r.top + r.bottom) / 2 }; });
   const champTaille = await page.locator('#texte-taille').evaluate((e) => { const r = (e.closest('label') ?? e).getBoundingClientRect(); return { droite: r.right }; });
   const police = await boite('#texte-police-bouton');
-  // Même ligne : mêmes milieux (à 1 px près) ; le second à droite du premier, à 8 px.
-  expect(Math.abs(taille.milieu - groupeGis.milieu), 'Taille et G I S : même ligne').toBeLessThanOrEqual(1);
-  expect(groupeGis.x, 'G I S à droite de Taille').toBeGreaterThan(champTaille.droite);
-  expect(Math.abs(groupeGis.x - champTaille.droite - 8), 'écart de 8 px entre Taille et G I S').toBeLessThanOrEqual(1);
-  expect(Math.abs(alignement.milieu - couleur.milieu), 'Alignement et couleur : même ligne').toBeLessThanOrEqual(1);
-  expect(couleur.x, 'la couleur à droite d\'Alignement').toBeGreaterThan(alignement.droite);
-  expect(Math.abs(couleur.x - alignement.droite - 8), 'écart de 8 px entre Alignement et la couleur').toBeLessThanOrEqual(1);
-  // Les deux lignes sont distinctes, et Police a sa propre ligne.
-  expect(alignement.milieu - taille.milieu, 'deux lignes distinctes').toBeGreaterThanOrEqual(28);
+  // La ligne « Forme » (une seule) regroupe les quatre commandes, dans cet ordre, à 8 px les unes des autres quand elles sont sur la même rangée ;
+  // elle est sous Police. Les cas de panneau large et étroit sont dans forme.spec.ts.
+  expect(groupeGis.x > champTaille.droite || groupeGis.milieu > taille.milieu + 4, 'G I S à droite de la taille, ou à la ligne').toBe(true);
+  expect(couleur.x > alignement.droite || couleur.milieu > alignement.milieu + 4, 'la couleur après l\'alignement, ou à la ligne').toBe(true);
+  expect(alignement.milieu - police.milieu, 'Forme sous Police').toBeGreaterThanOrEqual(28);
   expect(taille.milieu - police.milieu, 'Police sur sa ligne').toBeGreaterThanOrEqual(28);
-  // Libellés : Texte, Police, Taille, Alignement ; « Style » et « Couleur » disparaissent.
+  // Libellés : Texte, Police, Forme ; « Taille », « Alignement », « Style » et « Couleur » disparaissent.
   const libelles = (await panneau.locator('.reglage-lib:visible').allTextContents()).map((t) => t.trim());
-  expect(libelles).toEqual(['Texte', 'Police', 'Taille', 'Alignement']);
-  for (const mot of ['Style', 'Couleur']) await expect(panneau.getByText(mot, { exact: true })).toHaveCount(0);
+  expect(libelles).toEqual(['Texte', 'Police', 'Forme']);
+  for (const mot of ['Taille', 'Alignement', 'Style', 'Couleur']) await expect(panneau.getByText(mot, { exact: true })).toHaveCount(0);
   // Chaque libellé est à gauche de sa commande ; la seconde commande n'a pas de libellé, mais un nom accessible et une infobulle.
   const groupe = page.locator('#texte-gras').locator('xpath=..');
   await expect(groupe).toHaveAttribute('role', 'group');

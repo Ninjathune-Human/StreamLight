@@ -52,8 +52,9 @@ async function ecartsDeRayon(page: Page, etat: string): Promise<string[]> {
   return page.evaluate((etat) => {
     const sortie = new Set<string>();
     const nom = (e: Element) => `${e.tagName.toLowerCase()}${e.id ? '#' + e.id : ''}${typeof e.className === 'string' && e.className.trim() ? '.' + e.className.trim().replace(/\s+/g, '.') : ''}`;
-    // Zone de texte de plusieurs lignes : le rayon d'un champ d'une ligne (14 px à la souris, 18 au toucher).
+    // Zone de texte de plusieurs lignes : le rayon d'un champ d'une ligne (8 px à la souris, 10 au toucher).
     const champ = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--h-compact'));
+    const PILULES = '.interrupteur-piste, .calque-interrupteur, .interrupteur-ligne, .calque-poignee, .texte-couleur, .vu-barre, .fader, .image-curseur, .separateur > span, .separateur-h > span, .avis, .alerte';
     const opaque = (c: string) => !(c === 'transparent' || /rgba\(.*,\s*0\)$/.test(c));
     for (const e of document.body.querySelectorAll<HTMLElement>('*')) {
       const r = e.getBoundingClientRect();
@@ -82,14 +83,19 @@ async function ecartsDeRayon(page: Page, etat: string): Promise<string[]> {
       const segment = e.parentElement?.classList.contains('groupe') === true;
       const jaquette = e.classList.contains('pf-jaq') && e.closest('.pf-cat') !== null;
       const zoneDeTexte = e.tagName === 'TEXTAREA';
+      // Arrondi doux : toute commande a un rayon de 0,28 x sa hauteur (arrondi au pixel) ; seuls bascules, curseurs, vumètres, poignées
+      // et bandeaux gardent la pilule (moitié de la hauteur). Un segment est concentrique à son groupe (rayon du groupe moins 2 px).
+      const pilule = e.matches(PILULES);
+      const doux = Math.round(0.28 * r.height);
+      const douxGroupe = segment ? Math.round(0.28 * e.parentElement!.getBoundingClientRect().height) - 2 : NaN;
       for (const v of effectifs) {
         const permis = [0, 6, 10, 16].some((p) => Math.abs(v - p) <= 0.5)
-          || Math.abs(v - moitie) <= 0.5
-          || (zoneDeTexte && Math.abs(v - champ / 2) <= 0.5)
-          || (segment && Math.abs(v - 12) <= 0.5)
-          || (segment && Math.abs(v - 16) <= 0.5 && Math.abs(v - moitie) <= 0.5)
+          || (pilule && Math.abs(v - moitie) <= 0.5)
+          || Math.abs(v - doux) <= 0.5
+          || (zoneDeTexte && Math.abs(v - Math.round(0.28 * champ)) <= 0.5)
+          || (segment && Math.abs(v - douxGroupe) <= 0.5)
           || (jaquette && Math.abs(v - 4) <= 0.5);
-        if (!permis) sortie.add(`${etat} : ${nom(e)} (${Math.round(r.width)} x ${Math.round(r.height)}) : rayon ${v.toFixed(1)} px, hors de 0, 6, 10, 16 et de la moitié de la hauteur (${moitie.toFixed(1)})`);
+        if (!permis) sortie.add(`${etat} : ${nom(e)} (${Math.round(r.width)} x ${Math.round(r.height)}) : rayon ${v.toFixed(1)} px, hors de 0, 6, 10, 16, de 0,28 x la hauteur (${doux}) et, pour une bascule, un curseur, un vumètre ou une poignée, de la moitié de la hauteur (${moitie.toFixed(1)})`);
       }
     }
     return [...sortie];
@@ -155,7 +161,7 @@ test('1. inventaire des rayons : chaque forme visible a un rayon de la charte, d
 // ---------------------------------------------------------------------------------------------------------------------
 // 2. Une seule courbure par champ
 
-test('2. une seule courbure par champ : boîte visible de 28 px (36 au toucher), rayon égal à la moitié, aucune bordure', async ({ page }) => {
+test('2. une seule courbure par champ : boîte visible de 28 px (36 au toucher), rayon doux de 0,28 x hauteur, aucune bordure', async ({ page }) => {
   await open(page);
   const h = (await tactile(page)) ? 36 : 28;
   const verifier = async (sel: string) => {
@@ -174,7 +180,7 @@ test('2. une seule courbure par champ : boîte visible de 28 px (36 au toucher),
     expect(m.hBoite, `${sel} : hauteur de la boîte qui porte le fond`).toBeCloseTo(h, 0);
     expect(m.bordures, `${sel} : aucune bordure, visible ou transparente`).toEqual([0, 0, 0, 0]);
     for (const r of m.rayons) {
-      expect(Math.min(parseFloat(r), m.h / 2), `${sel} : rayon effectif ${r}`).toBeCloseTo(m.h / 2, 0);
+      expect(parseFloat(r), `${sel} : rayon effectif ${r}`).toBeCloseTo(Math.round(0.28 * m.h), 0);
       expect(r, `${sel} : un rayon unique`).toBe(m.rayons[0]);
     }
   };
@@ -295,7 +301,7 @@ test('4. hauteurs : 28 px (36 au toucher) pour toute commande de panneau, de vol
 // ---------------------------------------------------------------------------------------------------------------------
 // 5. Groupes de boutons
 
-test('5. groupes : Style et Alignement sont une pilule de 28 px (36) qui porte des segments de 24 px (32) à 2 px du bord', async ({ page }) => {
+test('5. groupes : Style et Alignement sont un groupe à coins doux de 28 px (36) qui porte des segments de 24 px (32) à 2 px du bord', async ({ page }) => {
   await open(page);
   const coarse = await tactile(page);
   await deplierTexte(page);
@@ -328,7 +334,7 @@ test('5. groupes : Style et Alignement sont une pilule de 28 px (36) qui porte d
     });
     expect(m.classe, `${nom} : un groupe`).toContain('groupe');
     expect(m.h, `${nom} : hauteur du groupe`).toBeCloseTo(hGroupe, 0);
-    expect(Math.min(m.rayon, m.h / 2), `${nom} : pilule`).toBeCloseTo(m.h / 2, 0);
+    expect(m.rayon, `${nom} : arrondi doux (0,28 x hauteur)`).toBeCloseTo(Math.round(0.28 * m.h), 0);
     expect(m.fond, `${nom} : fond --surface-2`).toBe(m.surface2);
     expect(m.ombre, `${nom} : filet de 1 px`).toMatch(/inset/);
     expect(m.bordures, `${nom} : aucune bordure`).toEqual([0, 0, 0, 0]);
@@ -338,7 +344,7 @@ test('5. groupes : Style et Alignement sont une pilule de 28 px (36) qui porte d
       expect(s.w, `${nom} ${i} : largeur du segment`).toBeGreaterThanOrEqual(31.5);
       expect(s.haut, `${nom} ${i} : écart haut`).toBeCloseTo(2, 0);
       expect(s.bas, `${nom} ${i} : écart bas`).toBeCloseTo(2, 0);
-      expect(s.rayon, `${nom} ${i} : segment concentrique (rayon du groupe moins l'écart)`).toBeCloseTo(m.h / 2 - 2, 0);
+      expect(s.rayon, `${nom} ${i} : segment concentrique (rayon du groupe moins l'écart)`).toBeCloseTo(m.rayon - 2, 0);
       if (i === 0) expect(s.gauche, `${nom} : écart à gauche`).toBeCloseTo(2, 0);
       if (i === m.segments.length - 1) expect(s.droite, `${nom} : écart à droite`).toBeCloseTo(2, 0);
       if (s.actif) {
@@ -358,16 +364,19 @@ test('5. groupes : Style et Alignement sont une pilule de 28 px (36) qui porte d
 // ---------------------------------------------------------------------------------------------------------------------
 // 6. Libellés
 
-test('6. libellés : une ligne par réglage ou par paire, libellé à gauche dans une colonne fixe, commandes alignées, « Supprimer le calque » sur les libellés', async ({ page }) => {
+test('6. libellés : une ligne par réglage (Texte, Police, Forme), libellé à gauche dans une colonne fixe, commandes alignées, « Supprimer le calque » sur les libellés', async ({ page }) => {
   await open(page, '?alerte=reconnexion');
   await deplierTexte(page);
   const panneau = page.locator('#calques > li.calque-text[data-ouvert="true"]');
   const lignes = await panneau.locator('.reglage:visible').evaluateAll((rows) => rows.map((r) => {
     const lib = r.querySelector<HTMLElement>('.reglage-lib')!.getBoundingClientRect();
-    const cmd = [...r.children].find((c) => !c.classList.contains('reglage-lib'))!.getBoundingClientRect();
-    return { nom: r.querySelector('.reglage-lib')!.textContent!, libGauche: lib.left, libDroite: lib.right, libY: lib.top + lib.height / 2, cmdGauche: cmd.left, cmdDroite: cmd.right, cmdY: cmd.top + cmd.height / 2 };
+    const boite = [...r.children].find((c) => !c.classList.contains('reglage-lib'))!;
+    const cmd = boite.getBoundingClientRect();
+    // Ligne « Forme » : les commandes passent à la ligne si la place manque ; le libellé se lit sur la première rangée.
+    const premiere = (boite.classList.contains('reglage-paire') ? boite.firstElementChild! : boite).getBoundingClientRect();
+    return { nom: r.querySelector('.reglage-lib')!.textContent!, libGauche: lib.left, libDroite: lib.right, libY: lib.top + lib.height / 2, cmdGauche: cmd.left, cmdDroite: cmd.right, cmdY: premiere.top + premiere.height / 2 };
   }));
-  expect(lignes.map((l) => l.nom)).toEqual(['Texte', 'Police', 'Taille', 'Alignement']);
+  expect(lignes.map((l) => l.nom)).toEqual(['Texte', 'Police', 'Forme']);
   const nomX = await panneau.locator('.calque-nom').first().evaluate((e) => e.getBoundingClientRect().left);
   const rang = (await panneau.boundingBox())!;
   for (const l of lignes) {
@@ -382,10 +391,9 @@ test('6. libellés : une ligne par réglage ou par paire, libellé à gauche dan
   // La police remplit la colonne des commandes, jusqu'à 8 px du bord du rang.
   const police = lignes.find((l) => l.nom === 'Police')!;
   expect(Math.abs(police.cmdDroite - (rang.x + rang.width - 8)), 'Police : jusqu\'au bord de la colonne').toBeLessThanOrEqual(0.5);
-  // Police et Taille, Taille et Alignement : jamais sur la même ligne (les paires sont Taille avec G I S, Alignement avec la couleur).
+  // Police et Forme : jamais sur la même ligne.
   const y = (n: string) => lignes.find((l) => l.nom === n)!.libY;
-  expect(Math.abs(y('Police') - y('Taille')), 'Police et Taille sur deux lignes').toBeGreaterThanOrEqual(30);
-  expect(Math.abs(y('Taille') - y('Alignement')), 'Taille et Alignement sur deux lignes').toBeGreaterThanOrEqual(30);
+  expect(Math.abs(y('Police') - y('Forme')), 'Police et Forme sur deux lignes').toBeGreaterThanOrEqual(30);
   // Pas de 36 px (44 au toucher : commande de 36 + 8) entre deux réglages consécutifs.
   for (let i = 1; i < lignes.length; i += 1) expect(lignes[i]!.libY - lignes[i - 1]!.libY, `pas entre ${lignes[i - 1]!.nom} et ${lignes[i]!.nom}`).toBeCloseTo((await tactile(page)) ? 44 : 36, 0);
   // Plus aucun libellé au-dessus d'une commande.
@@ -520,7 +528,7 @@ test('8. Paramètres : libellés de 120 px, adresse de l\'iPad sur une ligne, au
 // ---------------------------------------------------------------------------------------------------------------------
 // 9. Poignées des séparateurs
 
-test('9. poignées des séparateurs : 32 x 4 (horizontal) et 4 x 32 (vertical), pilule, --line-2', async ({ page }) => {
+test('9. poignées des séparateurs : 33 x 5 (horizontal) et 5 x 33 (vertical), pilule, --line-2', async ({ page }) => {
   await open(page);
   const large = await page.evaluate(() => innerWidth >= 960);
   test.skip(!large, 'les séparateurs n\'existent pas en dessous de 960 px de large (iPad en portrait)');
@@ -532,13 +540,13 @@ test('9. poignées des séparateurs : 32 x 4 (horizontal) et 4 x 32 (vertical), 
     return { w: r.width, h: r.height, rayon: Math.min(parseFloat(c.borderTopLeftRadius), Math.min(r.width, r.height) / 2), fond: c.backgroundColor, attendu };
   });
   const v = await lire('#separateur > span');
-  expect(v.w).toBeCloseTo(4, 0);
-  expect(v.h).toBeCloseTo(32, 0);
-  expect(v.rayon, 'pilule').toBeCloseTo(2, 0);
+  expect(v.w).toBeCloseTo(5, 0);
+  expect(v.h).toBeCloseTo(33, 0);
+  expect(v.rayon, 'pilule').toBeCloseTo(2.5, 0);
   expect(v.fond).toBe(v.attendu);
   const h = await lire('#separateur-h > span');
-  expect(h.w).toBeCloseTo(32, 0);
-  expect(h.h).toBeCloseTo(4, 0);
-  expect(h.rayon, 'pilule').toBeCloseTo(2, 0);
+  expect(h.w).toBeCloseTo(33, 0);
+  expect(h.h).toBeCloseTo(5, 0);
+  expect(h.rayon, 'pilule').toBeCloseTo(2.5, 0);
   expect(h.fond).toBe(h.attendu);
 });

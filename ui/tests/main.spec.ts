@@ -3018,7 +3018,7 @@ test('calques : cliquer un rang sélectionne l\'élément du Plan et inversement
   // Rang sélectionné : fond et contour d'accent.
   await rang(page, 2).locator('.calque-bouton').click();
   await expect.poll(async () => sRGB(await rang(page, 2).evaluate((e) => getComputedStyle(e).backgroundColor))).toBe('rgba(169, 139, 255, 0.14)');
-  await expect.poll(async () => sRGB(await rang(page, 2).evaluate((e) => getComputedStyle(e).boxShadow))).toMatch(/rgba\(169, 139, 255, 0\.5\) 0px 0px 0px 1px inset/);
+  await expect.poll(async () => sRGB(await rang(page, 2).evaluate((e) => getComputedStyle(e).boxShadow))).toMatch(/rgba\(169, 139, 255, 0\.5\) 0px 0px 0px 1.5px inset/);
   // Le focus clavier reste sur le rang cliqué.
   await expect(rang(page, 2).locator('.calque-bouton')).toBeFocused();
 });
@@ -4119,7 +4119,7 @@ test('mixeur : les boutons On / Off ont la géométrie des boutons, la même typ
       expect(m.margeTexte, `${nom} ${libelle} marge côté texte`).toBeGreaterThanOrEqual(8);
       expect(m.margeDebut, `${nom} ${libelle} marge côté début`).toBeGreaterThanOrEqual(8);
       expect(Math.abs(m.margeDebut - m.margeTexte), `${nom} ${libelle} texte centré`).toBeLessThanOrEqual(1);
-      expect(m.rayon, `${nom} pilule`).toBeGreaterThanOrEqual(m.hauteur / 2 - 0.5);
+      expect(m.rayon, `${nom} arrondi doux (0,28 x hauteur)`).toBeCloseTo(Math.round(0.28 * m.hauteur), 0);
       expect({ famille: m.famille, taille: m.taille, graisse: m.graisse, etirement: m.etirement, variation: m.variation }, `${nom} typographie`)
         .toEqual(ref);
       expect((await hit(b)).height, `${nom} cible tactile`).toBeGreaterThanOrEqual(44);
@@ -4960,7 +4960,7 @@ test('fiche dépliable : une seule ligne dépliée à la fois, avec un chevron q
   await settled(ligneDe(page, 'Compte à rebours'));
   expect(await ligneDe(page, 'Compte à rebours').locator('.calque-chevron .encoche').evaluate((e) => getComputedStyle(e).rotate)).toBe('180deg');
   expect((await docBox(ligneDe(page, 'Compte à rebours').locator('.calque-ligne'))).height).toBe(hauteurRepliee);
-  await expect.poll(async () => sRGB(await ligneDe(page, 'Compte à rebours').evaluate((e) => getComputedStyle(e).boxShadow))).toMatch(/rgba\(169, 139, 255, 0\.5\) 0px 0px 0px 1px inset/);
+  await expect.poll(async () => sRGB(await ligneDe(page, 'Compte à rebours').evaluate((e) => getComputedStyle(e).boxShadow))).toMatch(/rgba\(169, 139, 255, 0\.5\) 0px 0px 0px 1.5px inset/);
   // Les réglages sont dans la ligne dépliée, sous son nom.
   const l = ligneDe(page, 'Compte à rebours');
   await expect(l.locator('#outil-supprimer')).toBeVisible();
@@ -5449,7 +5449,7 @@ test('retouche de la fiche : les boutons compacts des panneaux font 28 px (36 px
       const b = await docBox(p);
       expect(b.height, `${nom} : hauteur du bouton`).toBe(hp);
       const rayon = await p.evaluate((e) => parseFloat(getComputedStyle(e).borderTopLeftRadius));
-      expect(rayon).toBeGreaterThanOrEqual(hp / 2 - 0.5);
+      expect(rayon, 'arrondi doux (0,28 x hauteur)').toBeCloseTo(Math.round(0.28 * hp), 0);
       for (const l of await page.locator('#calques > li.calque > .calque-ligne').all()) {
         expect(croise(b, await docBox(l)), `${nom} : bouton et ligne voisine`).toBe(false);
       }
