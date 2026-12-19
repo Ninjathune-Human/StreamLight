@@ -1488,7 +1488,7 @@ impl AppCore {
             if let Some(combo) = &scene.shortcut {
                 let own = slot.map(|i| list[i].id.as_str()).unwrap_or_default();
                 if let Some(other) = studio_core::shortcut::conflict(&list, own, combo) {
-                    return Err(CommandError::new("raccourci_pris", format!("Cette combinaison sert déjà à « {} ».", other.name)));
+                    return Err(CommandError::new("raccourci_pris", format!("Cette combinaison sert déjà à « {} ».", other.name)));
                 }
             }
             let mut renamed_from = None;

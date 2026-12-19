@@ -45,6 +45,9 @@ test('1. après un défilement de la liste, « Toutes les scènes » se déplace
   await page.locator('#calques > li.calque-text .calque-bouton').first().click();
   await expect(page.locator('#calques > li.calque-text[data-ouvert="true"] > .calque-panneau')).toBeVisible();
   await calme(page);
+  // Depuis que « Scène » et « Raccourci » défilent avec la liste, le panneau déplié est visible sans défiler : on part d'une position défilée.
+  await page.locator('#calques').evaluate((l) => { l.scrollTop = 60; });
+  await calme(page);
   const avant = { titre: await haut(page, '#communs-titre'), tchat: await haut(page, '#calques > li.calque-tchat') };
   // Le dépliage a déjà fait défiler la liste jusqu'au panneau : on la défile de nouveau, vers le haut puis jusqu'à une autre position.
   const scroll = await page.locator('#calques').evaluate((l) => { const d = l.scrollTop; l.scrollTop = Math.max(0, d - 30); return l.scrollTop - d; });

@@ -213,6 +213,16 @@ async fn une_combinaison_deja_prise_par_une_autre_scene_est_refusee_avec_son_nom
 }
 
 #[tokio::test]
+async fn le_message_de_refus_garde_le_nom_colle_a_ses_guillemets() {
+    let rec = Arc::new(Recorder::default());
+    let app = core_in(&temp_dir(), &rec);
+    set_shortcut(&app, "Jeu", Some("Ctrl+Alt+Digit2")).unwrap();
+    let err = set_shortcut(&app, "Pause", Some("Ctrl+Alt+Digit2")).unwrap_err();
+    // Espaces insécables (U+00A0) à l'intérieur des guillemets : le guillemet ne se sépare pas du nom à la coupure de ligne.
+    assert!(err.message.contains("«\u{a0}Jeu\u{a0}»"), "{:?}", err.message);
+}
+
+#[tokio::test]
 async fn une_combinaison_invalide_est_refusee_a_l_enregistrement() {
     let rec = Arc::new(Recorder::default());
     let app = core_in(&temp_dir(), &rec);

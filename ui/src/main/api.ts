@@ -1299,7 +1299,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       log('save_scene', { scene });
       // Comme le backend : une combinaison déjà prise par une autre scène est refusée, avec le nom de cette scène.
       const autre = scene.shortcut === undefined ? undefined : scenes.find((s) => s.shortcut === scene.shortcut && (scene.id ? s.id !== scene.id : s.name !== scene.name));
-      if (autre) throw Object.assign(new Error(`Cette combinaison sert déjà à « ${autre.name} ».`), { code: 'raccourci_pris' });
+      if (autre) throw Object.assign(new Error(`Cette combinaison sert déjà à « ${autre.name} ».`), { code: 'raccourci_pris' });
       // Comme le backend : la scène se retrouve par son identifiant (un renommage la garde), à défaut par son nom ; une scène neuve reçoit le sien.
       const i = scenes.findIndex((s) => (scene.id ? s.id === scene.id : s.name === scene.name));
       if (i >= 0) {

@@ -454,8 +454,8 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 /* Fondu de bord de 16 px : seulement du côté où du contenu est caché, jamais une ligne coupée net */
 .calques[data-fondu-haut="true"] { --fh: 16px; }
 .calques[data-fondu-bas="true"] { --fb: 16px; }
-/* La zone de clic de 44 px du dernier rang dépasse de 4 px : la liste prend ces 4 px en réserve (rendus à la barre d'ajout, dont la marge haute baisse d'autant) pour qu'ils ne comptent pas dans la hauteur de défilement */
-.calques { padding-block-end: 4px; }
+/* La zone de clic de 44 px du dernier rang dépasse de 4 px : la barre d'ajout, premier des blocs de fin, les couvre par sa marge haute (10 px au lieu de 6). La zone de clic de 44 px du champ « Touche » (28 px), dernier élément de la liste, dépasse de 8 px : la liste prend ces 8 px en réserve pour qu'ils ne comptent pas dans la hauteur de défilement */
+.calques { padding-block-end: 8px; }
 .calque { flex: none; display: block; border-radius: var(--r-rang); transition: background-color var(--dur-etat) var(--ease-out), box-shadow var(--dur-etat) var(--ease-out), transform var(--dur-etat) var(--ease-out); }
 /* Grille unique de toutes les lignes : poignée (vide pour Tchat et l'Alerte) | icône | nom | résumé | bascule | chevron. Aucune pastille : le résumé est un texte en lecture seule, les réglages sont dans le panneau déplié.
    Le nom passe avant le résumé : il prend sa largeur entière, le résumé se contente du reste et n'est pas affiché s'il ne tient pas en entier (data-coupe, posé par le script). */
@@ -525,18 +525,19 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .calque-panneau { transition: opacity var(--dur-etat) var(--ease-out); }
 @starting-style { .calque-panneau { opacity: 0; } }
 /* Ajouter : un seul bouton à menu sous la liste ; chaque option dont le calque existe déjà est désactivée */
-.ajouter { flex: none; display: flex; padding-block: 6px 0; }
+.ajouter { flex: none; display: flex; list-style: none; padding-block: 10px 0; overflow-x: clip; }
 #ajouter-menu .btn { justify-content: flex-start; }
 .ajouter-deja { margin-inline-start: auto; padding-inline-start: 16px; color: var(--text-3); font-size: var(--t-3); font-weight: 400; }
-/* Titres des sections : « Toutes les scènes » (Tchat, Alerte), « Calques », « Scène ». Les deux premiers sont des éléments de la liste et défilent avec leurs rangs ; « Scène » est l'en-tête de sa section, fixe sous la liste. */
+/* Titres des sections : « Toutes les scènes » (Tchat, Alerte), « Calques », « Scène ». Les deux premiers sont des éléments de la liste et défilent avec leurs rangs ; « Scène » et « Raccourci » sont les en-têtes de leurs sections, derniers éléments de la liste : ils défilent avec elle. */
 .calques-entete, .section-entete { flex: none; display: grid; gap: 2px; min-inline-size: 0; margin: 0 0 var(--ecart-titre); }
 .calques-zone .calques-entete .rubrique, .calques-zone .section-entete .rubrique { margin: 0; }
 /* Les titres de la liste, de même niveau que « Scène » : même style, même abscisse, mêmes écarts avec sa liste (4 px) et avec la section précédente (16 px) */
 .section-entete { list-style: none; margin-block-start: var(--ecart-section); }
 /* Le premier titre ouvre la liste : 24 px en tout sous l'en-tête de la scène, dont 2 px de sa marge */
 .section-entete:first-child { margin-block-start: calc(var(--ecart-section) - 2px); }
-/* Section Scène : ce qui n'a pas de position dans la pile (Fond, Musique, Transition d'entrée), toujours visible sous la liste qui défile */
-.scene-reglages { flex: none; display: grid; gap: 0; padding-block-start: var(--ecart-section); }
+/* Section Scène : ce qui n'a pas de position dans la pile (Fond, Musique, Transition d'entrée), à la suite de « Ajouter un calque » dans la liste qui défile */
+/* Les zones de toucher de 44 px des boutons étroits dépassent de quelques pixels sur les côtés : coupées à l'horizontale, elles ne créent pas de défilement latéral de la liste */
+.scene-reglages { flex: none; display: grid; gap: 0; list-style: none; padding-block-start: var(--ecart-section); overflow-x: clip; }
 .scene-reglage + .scene-reglage { margin-block-start: 6px; }
 .scene-reglage { display: grid; grid-template-columns: 20px minmax(7.5rem, 1fr) minmax(0, 17rem); align-items: center; column-gap: 6px; padding-inline: 30px 8px; min-block-size: var(--h-compact); }
 .scene-reglage > .calque-icone { margin-inline-start: -26px; }

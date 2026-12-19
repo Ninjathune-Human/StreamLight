@@ -1067,13 +1067,16 @@ function main(): void {
     return li;
   }
 
+  /** Blocs qui terminent la liste qui défile, après les rangs : Ajouter un calque, Scène, Raccourci. Ils ne sont ni des rangs ni des places du glisser-déposer. */
+  const BLOCS_FIN = ['ajouter', 'scene-reglages', 'raccourci-section'];
+
   function renderCalques(): void {
     // La position de défilement se lit avant que les réglages quittent leur ligne (la liste raccourcirait et la ramènerait en arrière).
     const defilement = calquesListe.scrollTop;
     // Le focus survit au nouveau dessin : on retient la ligne (sa clé) et la partie touchée.
     const actif = document.activeElement;
     let focus: { cle: string; part: string; el: HTMLElement } | null = null;
-    if (actif instanceof HTMLElement && calquesListe.contains(actif) && !outilsActif.contains(actif)) {
+    if (actif instanceof HTMLElement && calquesListe.contains(actif) && !outilsActif.contains(actif) && !BLOCS_FIN.some((id) => $(id).contains(actif))) {
       const part = actif.classList.contains('calque-interrupteur') ? '.calque-interrupteur' : actif.classList.contains('pastille-duree') ? '.pastille-duree' : '.calque-bouton';
       focus = { cle: actif.closest<HTMLElement>('li')?.dataset.cle ?? '', part, el: actif };
     }
@@ -1087,11 +1090,14 @@ function main(): void {
     const items = currentScene(state)?.items ?? [];
     renderFiche();
     syncScene();
-    calquesListe.replaceChildren();
+    // Les trois blocs de fin (Ajouter, Scène, Raccourci) restent en place, focus compris : seuls les titres et les rangs sont renouvelés.
+    for (const c of [...calquesListe.children]) if (!BLOCS_FIN.includes(c.id)) c.remove();
+    const apres = $('ajouter');
+    const poser = (n: Node): void => { calquesListe.insertBefore(n, apres); };
     // Titre de la première section : un élément de la liste comme « Calques », il défile avec ses rangs.
-    calquesListe.append(titreSection('Toutes les scènes', 'communs-titre'));
+    poser(titreSection('Toutes les scènes', 'communs-titre'));
     // Tchat : toujours là, commun à toutes les scènes ; son interrupteur l'affiche ou le masque à l'antenne.
-    calquesListe.append(ligne({
+    poser(ligne({
       classe: 'calque-tchat',
       cle: 'tchat',
       icone: TCHAT,
@@ -1129,8 +1135,8 @@ function main(): void {
       masque: !subAlert.enabled,
     });
     alerte.querySelector('.calque-panneau')!.append(reglagesAlerte());
-    calquesListe.append(alerte);
-    calquesListe.append(titreSection('Calques', 'calques-titre'));
+    poser(alerte);
+    poser(titreSection('Calques', 'calques-titre'));
     for (let i = items.length - 1; i >= 0; i -= 1) {
       const it = items[i]!;
       // Le Fond et la Musique n'ont pas de position dans la pile : ils sont dans la section Scène.
@@ -1151,7 +1157,7 @@ function main(): void {
       });
       const panneau = rang.querySelector<HTMLElement>(':scope > .calque-panneau')!;
       if (it.kind.type === 'Countdown') panneau.append(reglageDuree(i, it as SceneItem & { kind: { type: 'Countdown'; durationSecs: number } }));
-      calquesListe.append(rang);
+      poser(rang);
     }
     syncAjouter();
     syncCalques();
@@ -2871,7 +2877,7 @@ function main(): void {
     }
     const autre = state.scenes.find((s) => s.name !== nom && s.shortcut === l.valeur);
     if (autre) {
-      refusRaccourci = { scene: nom, texte: `${libelleCombinaison(l.valeur, nomDeTouche)} sert déjà à « ${autre.name} »` };
+      refusRaccourci = { scene: nom, texte: `${libelleCombinaison(l.valeur, nomDeTouche)} sert déjà à « ${autre.name} »` };
       syncRaccourci();
       return;
     }

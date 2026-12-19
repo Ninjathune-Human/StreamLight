@@ -3143,6 +3143,8 @@ test('Plan : avec douze éléments c\'est la liste des calques qui défile, pas 
   expect(await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)).toBeLessThanOrEqual(0);
   const liste = page.locator('#calques');
   expect(await liste.evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true);
+  // « Ajouter un calque » défile avec la liste (spec « Scène et Raccourci défilent ») : on l'atteint en bas de la liste, sans que la page défile.
+  await liste.evaluate((e) => { e.scrollTop = e.scrollHeight; });
   const vue = await docBox(page.locator('#vue-plan'));
   const ajout = await docBox(page.locator('#ajouter'));
   expect(ajout.y + ajout.height).toBeLessThanOrEqual(vue.y + vue.height + 1);
@@ -5073,9 +5075,10 @@ test('fiche dépliable : la musique d\'une scène se choisit dans la section Sc�
 
 test('fiche dépliable : l\'ajout est en bas de la liste, en un seul bouton et un menu ; Fond n\'y est plus proposé (il se choisit dans la section Scène) ; le calque ajouté se déplie', async ({ page }) => {
   await open(page, '?scene=Pause');
+  // La barre d'ajout est le premier bloc de fin de la liste qui défile : elle vient après le dernier rang de calque (spec « Scène et Raccourci défilent »).
   const bas = await docBox(ajoutBarre(page));
-  const liste = await docBox(page.locator('#calques'));
-  expect(bas.y).toBeGreaterThanOrEqual(liste.y + liste.height - 1);
+  const dernier = await docBox(page.locator('#calques > li.calque-item').last());
+  expect(bas.y).toBeGreaterThanOrEqual(dernier.y + dernier.height - 1);
   await expect(ajoutBarre(page).locator('button:visible')).toHaveText(['Ajouter un calque']);
   await ajoutBarre(page).locator('#ajouter-bouton').click();
   const menu = page.locator('#ajouter-menu');

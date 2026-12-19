@@ -171,11 +171,11 @@
                 </div>
               </div>
             </div>
-            <ul id="calques" class="calques" aria-labelledby="calques-titre"></ul>
-            <div id="ajouter" class="ajouter">
+            <ul id="calques" class="calques" aria-labelledby="calques-titre">
+            <li id="ajouter" class="ajouter" role="presentation">
               <button id="ajouter-bouton" class="btn btn-menu btn-compact" data-variant="secondaire" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="ajouter-menu"><svg class="plus" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.17v11.67M4.17 10h11.67"/></svg><span class="btn-menu-nom">Ajouter un calque</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
-            </div>
-            <section id="scene-reglages" class="scene-reglages" aria-labelledby="scene-titre">
+            </li>
+            <li id="scene-reglages" class="scene-reglages" role="group" aria-labelledby="scene-titre">
               <div class="calques-entete"><h3 id="scene-titre" class="rubrique">Scène</h3></div>
               <div class="scene-reglage">
                 <span class="calque-icone" aria-hidden="true"><svg viewBox="0 0 20 20"><rect x="2.5" y="3.75" width="15" height="12.5" rx="1.67"/><circle cx="7.08" cy="7.92" r="1.33"/><path d="M2.92 14.17l4.17 -3.75 3.33 2.92 2.5 -2.08 4.17 3.33"/></svg></span>
@@ -192,8 +192,8 @@
                 <span id="transition-lib" class="scene-reglage-lib">Transition d'entrée</span>
                 <div id="transition-ancre" class="ancre"><button id="transition-bouton" class="btn btn-menu btn-compact" data-variant="secondaire" type="button" aria-labelledby="transition-lib transition-nom" aria-expanded="false" aria-controls="transition-menu"><span id="transition-nom" class="btn-menu-nom">Aucune</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button></div>
               </div>
-            </section>
-            <section id="raccourci-section" class="scene-reglages" aria-labelledby="raccourci-titre">
+            </li>
+            <li id="raccourci-section" class="scene-reglages" role="group" aria-labelledby="raccourci-titre">
               <div class="calques-entete"><h3 id="raccourci-titre" class="rubrique">Raccourci</h3></div>
               <div class="scene-reglage">
                 <span class="calque-icone" aria-hidden="true"><svg viewBox="0 0 20 20"><rect x="2.5" y="5" width="15" height="10" rx="1.67"/><path d="M5.83 8.33h.01M8.33 8.33h.01M10.83 8.33h.01M13.33 8.33h.01M6.67 11.67h6.66"/></svg></span>
@@ -204,7 +204,8 @@
                 </div>
               </div>
               <p id="raccourci-etat" class="raccourci-etat" role="status" hidden></p>
-            </section>
+            </li>
+            </ul>
           </div>
           <!-- Réserve : les réglages d'un calque et les pastilles vivent ici tant qu'aucune ligne ne les accueille ; renderCalques et syncCalques les posent dans leur ligne. -->
           <div id="reserve" class="reserve" hidden>
