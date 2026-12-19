@@ -725,15 +725,19 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .ipad-adresse { display: grid; gap: 8px; justify-items: start; min-inline-size: 0; max-inline-size: 100%; }
 .adresse { font: 500 var(--t-3)/1.4 var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-inline-size: 100%; user-select: all; -webkit-user-select: all; min-block-size: 0; display: block; }
 
-/* Avertissement du backend : bandeau sobre, une seule action */
+/* Avertissement du backend : bandeau sobre, une seule action ; au plus petit, une ligne entière et le bouton */
 .avis {
-  margin-block-start: auto; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-inline-size: 0; min-block-size: 4.5rem; flex-shrink: 1; overflow: hidden;
-  padding: 12px; border-radius: var(--r-rang); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line);
+  margin-block-start: auto; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-inline-size: 0; min-block-size: calc(20px + 1lh + 4px + var(--h-compact)); flex-shrink: 1; overflow: hidden;
+  position: relative; padding: 12px 12px 8px 32px; border-radius: var(--r-rang); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line);
 }
+/* Triangle hors du texte, centré sur la première ligne : les lignes et « Masquer » partent du même bord */
+.avis::before { content: ""; position: absolute; inset-inline-start: 12px; inset-block-start: calc(12px + (1lh - 10px) / 2); inline-size: 10px; block-size: 10px; font-size: var(--t-4); background: var(--warn); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 .avis .btn { --btn-h: var(--h-compact); margin-inline-start: calc(-1 * var(--btn-pad-text)); }
 .avis-texte { font-size: var(--t-4); color: var(--text-2); overflow-wrap: anywhere; min-block-size: 0; overflow-y: auto; scrollbar-width: thin; }
 .avis .btn { flex: none; }
-.avis-texte::before { content: ""; display: inline-block; inline-size: 10px; block-size: 10px; margin-inline-end: 10px; background: var(--warn); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+/* Fondu sur la dernière ligne visible tant qu'il reste du texte en dessous (data-deborde, posé par main.ts) */
+.avis-texte::after { content: ""; display: block; position: sticky; inset-block-end: 0; block-size: 1lh; margin-block-start: -1lh; background: linear-gradient(to bottom, transparent, var(--surface)); pointer-events: none; opacity: 0; transition: opacity var(--dur-etat) var(--ease-out); }
+.avis-texte[data-deborde]::after { opacity: 1; }
 
 /* Premier lancement : deux champs, un bouton */
 .config { display: grid; gap: 16px; max-inline-size: 36rem; margin: 24px auto; padding: 0 var(--gouttiere); }

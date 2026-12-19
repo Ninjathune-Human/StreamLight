@@ -3280,13 +3280,23 @@ function main(): void {
     if (notice !== '') {
       avis.hidden = false;
       avisTexte.textContent = notice;
+      majFonduAvis();
       return;
     }
     const w = status.warning ?? '';
     const show = statusKnown && w !== '' && w !== dismissedWarning;
     avis.hidden = !show;
     if (show) avisTexte.textContent = w;
+    majFonduAvis();
   }
+  // Fondu en bas du message tant qu'il reste du texte à faire défiler ; jamais sur la seule ligne visible.
+  function majFonduAvis(): void {
+    const reste = avisTexte.scrollHeight - avisTexte.clientHeight - avisTexte.scrollTop;
+    const ligne = parseFloat(getComputedStyle(avisTexte).lineHeight);
+    avisTexte.toggleAttribute('data-deborde', reste > 1 && avisTexte.clientHeight >= 2 * ligne);
+  }
+  avisTexte.addEventListener('scroll', majFonduAvis, { passive: true });
+  new ResizeObserver(majFonduAvis).observe(avisTexte);
   $('avis-fermer').addEventListener('click', () => {
     if (notice !== '') notice = '';
     else dismissedWarning = status.warning ?? '';

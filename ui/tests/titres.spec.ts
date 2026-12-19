@@ -211,3 +211,81 @@ test('6. un message d\'alerte s\'affiche en bas du volet Audio et Vidéo sans ri
   expect(g.alignement, 'le texte du bouton s\'aligne sur celui du message').toBeLessThanOrEqual(1.5);
   expect(g.rayon).toBe('10px');
 });
+
+// Finitions du bandeau d'alerte : fondu quand le texte déborde, « Masquer » aligné sur le texte du message.
+
+async function montrerAvis(page: Page, texte: string): Promise<void> {
+  await page.evaluate((w) => {
+    (window as unknown as { __mock: { getStatus: () => Promise<unknown> } }).__mock.getStatus = async () => ({ streaming: false, webcamPresent: true, loggedIn: true, currentScene: 'Démarrage', warning: w });
+  }, texte);
+  await expect(page.locator('#avis-texte')).toHaveText(texte, { timeout: 6000 });
+  await calme(page);
+}
+
+const fondu = (page: Page): Promise<string> =>
+  page.evaluate(() => {
+    const s = getComputedStyle(document.querySelector('#avis-texte')!, '::after');
+    return s.content === 'none' ? 'absent' : s.opacity;
+  });
+
+test('7. un message qui déborde s\'efface en fondu vers le bas, le fondu disparaît en fin de défilement et pour un message court', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 940 });
+  await open(page);
+  await montrerAvis(page, AVIS_LONG);
+  const d = await page.evaluate(() => {
+    const t = document.querySelector('#avis-texte')!;
+    return { deborde: t.scrollHeight - t.clientHeight };
+  });
+  expect(d.deborde, 'à 900 px de haut, le message long déborde').toBeGreaterThan(4);
+  expect(await fondu(page), 'fondu visible quand il reste du texte en dessous').toBe('1');
+  await page.locator('#avis-texte').evaluate((t) => { t.scrollTop = t.scrollHeight; });
+  await expect.poll(() => fondu(page), { message: 'plus de fondu en fin de défilement' }).toBe('0');
+  await page.locator('#avis-texte').evaluate((t) => { t.scrollTop = 0; });
+  await expect.poll(() => fondu(page), { message: 'le fondu revient en remontant' }).toBe('1');
+  await page.setViewportSize({ width: 1440, height: 1400 });
+  await expect.poll(() => fondu(page), { message: 'pas de fondu quand tout tient' }).toBe('0');
+  await page.setViewportSize({ width: 1440, height: 700 });
+  await expect.poll(() => page.evaluate(() => {
+    const t = document.querySelector('#avis-texte')!;
+    return Math.abs(t.clientHeight - parseFloat(getComputedStyle(t).lineHeight)) <= 0.5;
+  }), { message: 'au plus petit, le bandeau montre une ligne entière' }).toBe(true);
+  expect(await fondu(page), 'la seule ligne visible reste nette').toBe('0');
+  await page.setViewportSize({ width: 1440, height: 940 });
+  await montrerAvis(page, 'Micro absent.');
+  expect(await fondu(page), 'pas de fondu pour un message court').toBe('0');
+});
+
+test('8. le triangle reste à gauche du message ; les lignes et « Masquer » commencent au même bord que le texte', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1400 });
+  await open(page);
+  await montrerAvis(page, AVIS_LONG);
+  const g = await page.evaluate(() => {
+    const p = document.querySelector('#avis-texte')!;
+    const range = document.createRange();
+    range.selectNodeContents(p);
+    const lignes = [...range.getClientRects()].filter((r) => r.width > 1);
+    const gauches = [...new Set(lignes.map((r) => Math.round(r.left)))];
+    const etiquette = document.querySelector('#avis-fermer > span')!.getBoundingClientRect();
+    const avis = document.querySelector('#avis')!.getBoundingClientRect();
+    const tri = getComputedStyle(document.querySelector('#avis')!, '::before');
+    const triGauche = avis.left + parseFloat(tri.left);
+    return {
+      nbLignes: new Set(lignes.map((r) => Math.round(r.top))).size,
+      gauches,
+      etiquette: etiquette.left,
+      triangle: tri.content !== 'none' && tri.width === '10px',
+      triDroite: triGauche + 10,
+      triGauche,
+      avisGauche: avis.left,
+      triCentre: avis.top + parseFloat(tri.top) + 5,
+      ligne1Centre: lignes[0] ? lignes[0].top + lignes[0].height / 2 : 0,
+    };
+  });
+  expect(g.nbLignes, 'le message tient sur plusieurs lignes').toBeGreaterThan(2);
+  expect(g.gauches.length, 'toutes les lignes commencent au même bord').toBe(1);
+  expect(Math.abs(g.etiquette - g.gauches[0]!), '« Masquer » commence au bord du texte, pas du triangle').toBeLessThanOrEqual(1);
+  expect(g.triangle, 'le triangle est dessiné par le bandeau').toBe(true);
+  expect(g.gauches[0]! - g.triDroite, '10 px entre le triangle et le texte').toBeCloseTo(10, 0);
+  expect(g.triGauche - g.avisGauche, 'le triangle est à 12 px du bord du bandeau').toBeCloseTo(12, 0);
+  expect(Math.abs(g.triCentre - g.ligne1Centre), 'le triangle est centré sur la première ligne').toBeLessThanOrEqual(1);
+});
