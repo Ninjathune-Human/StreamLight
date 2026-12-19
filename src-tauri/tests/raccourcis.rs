@@ -104,6 +104,6 @@ fn le_raccourci_d_une_scene_voyage_avec_la_scene_et_un_doublon_est_refuse() {
     let mut pause = after[4].clone();
     pause["shortcut"] = json!("ctrl+alt+digit1");
     assert_eq!(invoke(&w, "save_scene", json!({ "scene": pause.clone() })).unwrap_err()["code"], json!("raccourci_pris"));
-    pause["shortcut"] = json!("KeyA");
+    pause["shortcut"] = json!("Ctrl+IntlBackslash");
     assert_eq!(invoke(&w, "save_scene", json!({ "scene": pause })).unwrap_err()["code"], json!("raccourci_invalide"));
 }
