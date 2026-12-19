@@ -30,16 +30,20 @@ fn la_forme_enregistree_est_canonique_casse_et_ordre_des_modificateurs_sont_rame
 }
 
 #[test]
-fn une_touche_seule_est_refusee_sauf_f13_a_f24() {
-    for seule in ["KeyA", "Digit1", "F1", "F12", "Space", "Escape", "Numpad0"] {
-        assert_eq!(normalize(seule), Err(Refusal::NoModifier), "{seule}");
+fn une_touche_seule_est_acceptee() {
+    for seule in ["KeyA", "Digit1", "Numpad1", "F5", "Space", "F13", "F24"] {
+        assert_eq!(normalize(seule), Ok(seule.to_string()), "{seule}");
     }
-    for n in 13..=24 {
-        let f = format!("F{n}");
-        assert_eq!(normalize(&f), Ok(f.clone()), "{f} seule");
-    }
-    assert_eq!(normalize("Ctrl+F13"), Ok("Ctrl+F13".into()), "F13 accepte aussi un modificateur");
     assert_eq!(normalize("F25"), Err(Refusal::UnknownKey));
+    assert_eq!(normalize("Ctrl+F13"), Ok("Ctrl+F13".into()), "F13 accepte aussi un modificateur");
+}
+
+#[test]
+fn la_touche_windows_et_les_combinaisons_reservees_restent_refusees_avec_ou_sans_modificateur() {
+    assert_eq!(normalize("Meta"), Err(Refusal::WindowsKey));
+    assert_eq!(normalize("Win+KeyA"), Err(Refusal::WindowsKey));
+    assert_eq!(normalize("Alt+Tab"), Err(Refusal::Reserved));
+    assert_eq!(normalize("Ctrl+Escape"), Err(Refusal::Reserved));
 }
 
 #[test]
@@ -78,7 +82,7 @@ fn la_conversion_au_format_du_plugin_met_les_modificateurs_en_minuscules_devant_
     assert_eq!(to_plugin_format("F13"), Ok("F13".into()));
     assert_eq!(to_plugin_format("shift+ctrl+digit1"), Ok("ctrl+shift+Digit1".into()), "la forme enregistrée n'est pas exigée");
     assert_eq!(to_plugin_format("Alt+Tab"), Err(Refusal::Reserved));
-    assert_eq!(to_plugin_format("KeyA"), Err(Refusal::NoModifier));
+    assert_eq!(to_plugin_format("KeyA"), Ok("KeyA".into()), "une touche seule n'a aucun modificateur");
 }
 
 #[test]
@@ -93,13 +97,23 @@ fn une_combinaison_deja_prise_par_une_autre_scene_est_signalee_avec_cette_scene(
 }
 
 #[test]
+fn une_touche_seule_deja_prise_par_une_autre_scene_est_un_doublon() {
+    let scenes = vec![scene("jeu", "Jeu", Some("KeyA")), scene("pause", "Pause", None)];
+    assert_eq!(conflict(&scenes, "pause", "KeyA").map(|s| s.id.as_str()), Some("jeu"));
+    assert_eq!(conflict(&scenes, "pause", "keya").map(|s| s.id.as_str()), Some("jeu"));
+    assert_eq!(conflict(&scenes, "pause", "Ctrl+KeyA"), None, "avec un modificateur, ce n'est plus la même combinaison");
+    let deux = vec![scene("a", "A", Some("KeyA")), scene("b", "B", Some("keya"))];
+    assert_eq!(registrations(&deux).len(), 1, "la seconde scène ne reçoit pas le doublon");
+}
+
+#[test]
 fn les_raccourcis_a_enregistrer_suivent_l_ordre_des_scenes_sans_doublon_ni_invalide() {
     let scenes = vec![
         scene("a", "A", Some("Ctrl+Alt+Digit1")),
         scene("b", "B", None),
         scene("c", "C", Some("ctrl+alt+digit1")),
         scene("d", "D", Some("Alt+Tab")),
-        scene("e", "E", Some("KeyA")),
+        scene("e", "E", Some("Ctrl+IntlBackslash")),
         scene("f", "F", Some("F13")),
         scene("g", "G", Some("Shift+Ctrl+KeyW")),
     ];

@@ -7,10 +7,10 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use async_trait::async_trait;
-use studio_app::global_shortcuts::{GlobalShortcuts, PressGuard};
+use studio_app::global_shortcuts::GlobalShortcuts;
 use studio_app::{AppCore, AppDeps, AppHost, ChatBackend, CommandError, CoreFactory};
 use studio_core::config::Config;
 use studio_core::shortcut::Registration;
@@ -189,7 +189,7 @@ async fn une_forme_invalide_du_fichier_est_ecartee_sans_rien_enregistrer() {
     let dir = temp_dir();
     std::fs::write(
         dir.join("scenes.json"),
-        r#"{"version":2,"scenes":[{"id":"jeu","name":"Jeu","items":[],"shortcut":"KeyA"},{"id":"pause","name":"Pause","items":[],"shortcut":"Alt+Tab"},{"id":"fin","name":"Fin","items":[],"shortcut":"Ctrl+Alt+Digit4"}]}"#,
+        r#"{"version":2,"scenes":[{"id":"jeu","name":"Jeu","items":[],"shortcut":"Ctrl+IntlBackslash"},{"id":"pause","name":"Pause","items":[],"shortcut":"Alt+Tab"},{"id":"fin","name":"Fin","items":[],"shortcut":"Ctrl+Alt+Digit4"}]}"#,
     )
     .unwrap();
     let rec = Arc::new(Recorder::default());
@@ -216,7 +216,7 @@ async fn une_combinaison_deja_prise_par_une_autre_scene_est_refusee_avec_son_nom
 async fn une_combinaison_invalide_est_refusee_a_l_enregistrement() {
     let rec = Arc::new(Recorder::default());
     let app = core_in(&temp_dir(), &rec);
-    for (bad, code) in [("KeyA", "raccourci_invalide"), ("Alt+F4", "raccourci_invalide"), ("Meta+KeyA", "raccourci_invalide"), ("", "raccourci_invalide")] {
+    for (bad, code) in [("Ctrl+IntlBackslash", "raccourci_invalide"), ("Alt+F4", "raccourci_invalide"), ("Meta+KeyA", "raccourci_invalide"), ("", "raccourci_invalide")] {
         let err = set_shortcut(&app, "Jeu", Some(bad)).unwrap_err();
         assert_eq!(err.code, code, "{bad:?}");
     }
@@ -287,18 +287,34 @@ async fn un_appui_produit_la_meme_demande_de_scene_qu_une_adresse() {
 }
 
 #[tokio::test]
-async fn un_appui_maintenu_n_est_demande_qu_une_fois_puis_le_relachement_le_libere() {
+async fn chaque_appui_demande_la_scene_meme_a_10_ms_d_intervalle_avec_ctrl_maintenu() {
+    let host = host_in(temp_dir(), Arc::new(Recorder::default()));
+    // Ctrl maintenu : 1, 2, 1. Les relâchements n'arrivent que pour la touche principale.
+    let suite = [("jeu", true, "Jeu"), ("jeu", false, ""), ("pause", true, "Pause"), ("pause", false, ""), ("jeu", true, "Jeu")];
+    for (id, appui, attendu) in suite {
+        assert_eq!(host.scene_shortcut_event(id, appui), appui, "{id} {appui}");
+        if appui {
+            assert_eq!(host.take_scene_request().as_deref(), Some(attendu));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(host.take_scene_request(), None);
+}
+
+#[tokio::test]
+async fn deux_appuis_sans_relachement_entre_eux_font_deux_demandes() {
     let host = host_in(temp_dir(), Arc::new(Recorder::default()));
     assert!(host.scene_shortcut_event("jeu", true));
     assert_eq!(host.take_scene_request().as_deref(), Some("Jeu"));
-    // Répétitions de la touche maintenue : ignorées, aucune demande.
-    assert!(!host.scene_shortcut_event("jeu", true));
-    assert!(!host.scene_shortcut_event("jeu", true));
-    assert_eq!(host.take_scene_request(), None);
-    // Relâchement : ne demande rien, mais libère la touche.
-    assert!(!host.scene_shortcut_event("jeu", false));
     assert!(host.scene_shortcut_event("jeu", true));
     assert_eq!(host.take_scene_request().as_deref(), Some("Jeu"));
+}
+
+#[tokio::test]
+async fn un_relachement_seul_ne_demande_rien() {
+    let host = host_in(temp_dir(), Arc::new(Recorder::default()));
+    assert!(!host.scene_shortcut_event("jeu", false));
+    assert_eq!(host.take_scene_request(), None);
 }
 
 #[tokio::test]
@@ -306,19 +322,4 @@ async fn un_appui_sur_une_scene_inconnue_ne_montre_rien() {
     let host = host_in(temp_dir(), Arc::new(Recorder::default()));
     assert!(host.scene_shortcut_event("n-existe-pas", true));
     assert_eq!(host.take_scene_request(), None, "comme une adresse de scène inconnue : une ligne au journal");
-}
-
-#[tokio::test]
-async fn la_garde_ignore_les_repetitions_et_ne_reste_jamais_bloquee() {
-    let mut g = PressGuard::new(Duration::from_secs(1));
-    let t0 = Instant::now();
-    assert!(g.event("a", true, t0));
-    assert!(!g.event("a", true, t0 + Duration::from_millis(500)), "répétition de la touche maintenue");
-    assert!(!g.event("a", true, t0 + Duration::from_millis(1300)), "chaque répétition prolonge la garde");
-    assert!(g.event("b", true, t0 + Duration::from_millis(1300)), "une autre scène n'est pas gênée");
-    assert!(!g.event("a", false, t0 + Duration::from_millis(1400)), "un relâchement ne demande jamais rien");
-    assert!(g.event("a", true, t0 + Duration::from_millis(1450)));
-    // Relâchement perdu : sans nouvel événement pendant la durée de garde, l'appui suivant passe.
-    assert!(g.event("c", true, t0 + Duration::from_secs(2)));
-    assert!(g.event("c", true, t0 + Duration::from_secs(4)));
 }

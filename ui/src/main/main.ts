@@ -2702,7 +2702,7 @@ function main(): void {
 
   // Raccourci global de la scène (section « Raccourci ») : une combinaison de touches physiques, enregistrée avec la scène.
   // Le champ s'ouvre par un clic, un toucher ou Entrée ; la combinaison est validée au premier relâchement d'une touche
-  // qui n'est pas un modificateur. Pendant la saisie les raccourcis globaux sont suspendus (rétablis dans tous les cas).
+  // qui n'est pas un modificateur. Pendant la saisie, comme dans tout champ où l'on écrit, les raccourcis globaux sont suspendus.
   const raccourciBouton = $<HTMLInputElement>('raccourci-bouton');
   const raccourciEffacer = $<HTMLButtonElement>('raccourci-effacer');
   const raccourciEtat = $('raccourci-etat');
@@ -2740,9 +2740,41 @@ function main(): void {
 
   /** Les suspensions partent dans l'ordre : le rétablissement ne passe jamais devant la suspension. */
   let suspension: Promise<void> = Promise.resolve();
-  function suspendreRaccourcis(suspendu: boolean): void {
-    suspension = suspension.then(() => api.setSceneShortcutsSuspended(suspendu)).catch(showError);
+  /** Dernier état demandé au backend : la commande n'est rappelée que lorsqu'il change. */
+  let raccourcisSuspendus = false;
+  /** Faux avant la fin du premier lancement : aucun raccourci n'est encore enregistré, le backend n'a rien à suspendre. */
+  let raccourcisPrets = false;
+
+  /** Vrai si le focus est dans un champ où l'on écrit : texte, recherche, nombre, zone de texte, contenteditable, ou le champ
+   * de saisie du raccourci pendant la saisie. Cases, radios, curseurs, couleurs et boutons n'en sont pas. */
+  function champDEcritureActif(): boolean {
+    const e = document.activeElement;
+    if (!(e instanceof HTMLElement)) return false;
+    if (e === raccourciBouton) return saisieRaccourci !== null;
+    if (e instanceof HTMLTextAreaElement) return !e.readOnly && !e.disabled;
+    if (e instanceof HTMLInputElement) {
+      const hors = ['checkbox', 'radio', 'range', 'button', 'submit', 'reset', 'color', 'file', 'image', 'hidden'];
+      return !hors.includes(e.type) && !e.readOnly && !e.disabled;
+    }
+    return e.isContentEditable;
   }
+
+  /** Seule règle de suspension des raccourcis globaux : la fenêtre a le focus ET le focus est dans un champ où l'on écrit.
+   * Quand la fenêtre perd le focus (passage au jeu, curseur resté dans un champ), ils sont rétablis. */
+  function majSuspensionRaccourcis(): void {
+    const voulu = raccourcisPrets && document.hasFocus() && champDEcritureActif();
+    if (voulu === raccourcisSuspendus) return;
+    raccourcisSuspendus = voulu;
+    suspension = suspension.then(() => api.setSceneShortcutsSuspended(voulu)).catch(showError);
+  }
+  // `activeElement` n'est à jour qu'après l'événement de sortie du champ : l'évaluation attend la fin de la tâche.
+  const majSuspensionPlusTard = (): void => void setTimeout(majSuspensionRaccourcis, 0);
+  document.addEventListener('focusin', majSuspensionRaccourcis);
+  document.addEventListener('focusout', majSuspensionPlusTard);
+  document.addEventListener('keydown', majSuspensionPlusTard, true);
+  document.addEventListener('pointerdown', majSuspensionPlusTard, true);
+  window.addEventListener('focus', majSuspensionRaccourcis);
+  window.addEventListener('blur', majSuspensionRaccourcis);
 
   async function rafraichirRaccourcisPris(): Promise<void> {
     try {
@@ -2794,14 +2826,14 @@ function main(): void {
     if (dispositionClavier === null) lireDisposition();
     refusRaccourci = null;
     saisieRaccourci = { scene: scene.name, mods: { ctrl: false, alt: false, shift: false }, touche: null };
-    suspendreRaccourcis(true);
+    majSuspensionRaccourcis();
     syncRaccourci();
   }
 
   function terminerSaisieRaccourci(): void {
     if (!saisieRaccourci) return;
     saisieRaccourci = null;
-    suspendreRaccourcis(false);
+    majSuspensionRaccourcis();
     syncRaccourci();
   }
   function annulerSaisieRaccourci(): void {
@@ -4308,6 +4340,8 @@ function main(): void {
     api.getPauseMute().then(showPauseMute).catch(() => undefined);
     rafraichirChaine();
     void rafraichirRaccourcisPris();
+    raccourcisPrets = true;
+    majSuspensionRaccourcis();
   }
 
   void (async () => {

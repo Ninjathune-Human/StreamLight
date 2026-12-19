@@ -65,11 +65,12 @@ test.describe('logique pure du raccourci', () => {
     expect(normaliser('')).toBeNull();
   });
 
-  test('F13 à F24 passent seules ; une autre touche seule demande Ctrl, Alt ou Maj', () => {
-    for (let n = 13; n <= 24; n += 1) expect(lire(false, false, false, false, `F${n}`)).toEqual({ valeur: `F${n}` });
-    for (const code of ['KeyA', 'Digit2', 'F12', 'Space', 'Numpad1']) {
-      expect(lire(false, false, false, false, code), code).toEqual({ refus: 'Ajoute Ctrl, Alt ou Maj' });
+  test('une touche seule est acceptée, sans Ctrl, Alt ni Maj', () => {
+    for (const code of ['KeyA', 'Digit1', 'F5', 'Space', 'Numpad1', 'F13', 'F24']) {
+      expect(lire(false, false, false, false, code), code).toEqual({ valeur: code });
     }
+    expect(normaliser('keya')).toBe('KeyA');
+    expect(lire(false, false, false, false, 'IntlBackslash')).toEqual({ refus: 'Touche non prise en charge' });
   });
 
   test('la touche Windows et les combinaisons réservées sont refusées', () => {
@@ -218,21 +219,16 @@ test('Retour arrière ou Suppr seuls effacent ; le bouton Effacer aussi', async 
   expect((await scenesMock(page)).find((s) => s.name === 'Jeu')?.shortcut).toBeUndefined();
 });
 
-test('une touche seule est refusée avec « Ajoute Ctrl, Alt ou Maj » et rien n\'est enregistré', async ({ page }) => {
+test('une touche seule est enregistrée et affichée sans refus', async ({ page }) => {
   await ouvrir(page);
   await scene(page, 'Jeu').click();
   await saisir(page, 'KeyA');
-  await expect(etat(page)).toBeVisible();
-  await expect(etat(page)).toContainText('Ajoute Ctrl, Alt ou Maj');
-  await expect(champ(page)).toHaveValue('Aucun');
-  expect(await calls(page, 'save_scene')).toHaveLength(0);
-  // L'état ne disparaît pas tout seul.
-  await page.waitForTimeout(1500);
-  await expect(etat(page)).toBeVisible();
-  // Il cède la place à la saisie suivante.
-  await champ(page).click();
   await expect(etat(page)).toBeHidden();
-  await page.keyboard.press('Escape');
+  await expect(champ(page)).toHaveValue('A');
+  expect((await enregistre(page)).shortcut).toBe('KeyA');
+  await saisir(page, 'F5');
+  await expect(champ(page)).toHaveValue('F5');
+  expect((await enregistre(page)).shortcut).toBe('F5');
 });
 
 test('une combinaison réservée par Windows est refusée', async ({ page }) => {
@@ -301,6 +297,62 @@ test('les raccourcis globaux sont suspendus pendant la saisie et toujours rétab
   // Une combinaison validée rétablit aussi.
   await saisir(page, 'Control+Alt+Digit3');
   await expect.poll(suspensions).toEqual([true, false, true, false, true, false]);
+});
+
+// Suspension des raccourcis globaux : une seule règle (fenêtre au premier plan ET focus dans un champ où l'on écrit).
+async function simulerFocusFenetre(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __fenetreFocus: boolean };
+    w.__fenetreFocus = true;
+    document.hasFocus = () => w.__fenetreFocus;
+  });
+}
+async function fenetre(page: Page, focus: boolean): Promise<void> {
+  await page.evaluate((f) => {
+    (window as unknown as { __fenetreFocus: boolean }).__fenetreFocus = f;
+    window.dispatchEvent(new Event(f ? 'focus' : 'blur'));
+  }, focus);
+}
+const suspensionsMock = async (page: Page) => (await calls(page, 'set_scene_shortcuts_suspended')).map((c) => c.args.suspended);
+
+test('focus dans un champ texte : raccourcis suspendus, rétablis à la sortie du champ', async ({ page }) => {
+  await simulerFocusFenetre(page);
+  await ouvrir(page);
+  expect(await suspensionsMock(page)).toEqual([]);
+  await page.locator('#fiche-renommer').click();
+  await expect(page.locator('#fiche-champ')).toBeFocused();
+  await expect.poll(() => suspensionsMock(page)).toEqual([true]);
+  // Taper dans le champ ne rappelle rien : l'état n'a pas changé.
+  await page.keyboard.type('abc');
+  await page.waitForTimeout(100);
+  expect(await suspensionsMock(page)).toEqual([true]);
+  await page.keyboard.press('Escape');
+  await expect.poll(() => suspensionsMock(page)).toEqual([true, false]);
+});
+
+test('champ focalisé puis fenêtre qui perd le focus : rétablis ; au retour du focus : suspendus', async ({ page }) => {
+  await simulerFocusFenetre(page);
+  await ouvrir(page);
+  await page.locator('#fiche-renommer').click();
+  await expect.poll(() => suspensionsMock(page)).toEqual([true]);
+  await fenetre(page, false);
+  await expect.poll(() => suspensionsMock(page)).toEqual([true, false]);
+  // Un second blur ne rappelle rien.
+  await fenetre(page, false);
+  await page.waitForTimeout(100);
+  expect(await suspensionsMock(page)).toEqual([true, false]);
+  await fenetre(page, true);
+  await expect.poll(() => suspensionsMock(page)).toEqual([true, false, true]);
+});
+
+test('une case, un curseur ou un bouton focalisés ne suspendent rien', async ({ page }) => {
+  await simulerFocusFenetre(page);
+  await ouvrir(page);
+  await page.locator('#vol-mic').focus();
+  await scene(page, 'Jeu').focus();
+  await page.locator('#vol-mic').press('ArrowRight');
+  await page.waitForTimeout(150);
+  expect(await suspensionsMock(page)).toEqual([]);
 });
 
 test('Entrée ouvre la saisie au clavier, le focus reste sur le champ', async ({ page }) => {
@@ -422,7 +474,7 @@ test('le champ et l\'état respectent la charte : 28 px, rayon 8, filet 1,5 px, 
 
 test('l\'état de refus : point et texte en --warn, rayons et alignement sur la colonne des menus', async ({ page }) => {
   await ouvrir(page);
-  await saisir(page, 'KeyA');
+  await saisir(page, 'Alt+Tab');
   const m = await page.evaluate(() => {
     const e = document.querySelector('#raccourci-etat')!;
     const warn = getComputedStyle(document.documentElement).getPropertyValue('--warn').trim();

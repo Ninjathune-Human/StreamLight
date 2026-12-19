@@ -3,7 +3,7 @@
 //!
 //! La combinaison est enregistrée par touches **physiques** (noms de `KeyboardEvent.code`, indépendants de la
 //! disposition du clavier) : `Ctrl+Alt+Digit1`. Forme canonique : modificateurs dans l'ordre Ctrl, Alt, Shift,
-//! puis la touche, séparés par `+`.
+//! puis la touche, séparés par `+`. Les modificateurs sont facultatifs : une touche seule est un raccourci valide.
 
 use crate::scene::Scene;
 
@@ -14,8 +14,6 @@ pub enum Refusal {
     Malformed,
     /// Touche absente de la liste prise en charge.
     UnknownKey,
-    /// Ni Ctrl, ni Alt, ni Maj (et pas une touche F13 à F24).
-    NoModifier,
     /// La touche Windows n'est jamais acceptée.
     WindowsKey,
     /// Combinaison que Windows se réserve.
@@ -28,7 +26,6 @@ impl Refusal {
         match self {
             Refusal::Malformed => "Combinaison incorrecte",
             Refusal::UnknownKey => "Touche non prise en charge",
-            Refusal::NoModifier => "Ajoute Ctrl, Alt ou Maj",
             Refusal::WindowsKey | Refusal::Reserved => "Combinaison réservée par Windows",
         }
     }
@@ -143,10 +140,6 @@ fn parse(text: &str) -> Result<Parsed, Refusal> {
     let key = key.ok_or(Refusal::Malformed)?;
     if !is_supported_key(&key) {
         return Err(Refusal::UnknownKey);
-    }
-    let any_modifier = ctrl || alt || shift;
-    if !any_modifier && !function_key(&key).is_some_and(|n| n >= 13) {
-        return Err(Refusal::NoModifier);
     }
     if RESERVED.iter().any(|r| r.0 == ctrl && r.1 == alt && r.2 == shift && r.3 == key) {
         return Err(Refusal::Reserved);

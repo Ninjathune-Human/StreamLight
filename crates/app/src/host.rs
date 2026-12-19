@@ -96,8 +96,6 @@ pub struct AppHost {
     activated: AtomicBool,
     /// Identifiant de scène demandé par une adresse `streamlight://scene/<id>` et pas encore montré.
     pending_scene: Mutex<Option<String>>,
-    /// Répétitions d'un raccourci clavier maintenu : ignorées.
-    press_guard: Mutex<crate::global_shortcuts::PressGuard>,
     /// Mise à jour de l'application : indépendante de la configuration Twitch.
     updater: Arc<crate::update::Updater>,
 }
@@ -200,7 +198,6 @@ impl AppHost {
             state: Mutex::new(state),
             activated: AtomicBool::new(false),
             pending_scene: Mutex::new(None),
-            press_guard: Mutex::new(crate::global_shortcuts::PressGuard::new(Duration::from_secs(1))),
             updater,
         }
     }
@@ -227,11 +224,12 @@ impl AppHost {
         }
     }
 
-    /// Un événement du raccourci clavier global d'une scène (appui ou relâchement). Un appui qui n'est pas la répétition
-    /// d'une touche maintenue retient la demande exactement comme une adresse `streamlight://scene/<id>` reçue, et rend
-    /// vrai : l'enveloppe prévient alors l'interface, qui la prend par `take_scene_request`.
+    /// Un événement du raccourci clavier global d'une scène (appui ou relâchement). Chaque appui retient la demande
+    /// exactement comme une adresse `streamlight://scene/<id>` reçue, et rend vrai : l'enveloppe prévient alors
+    /// l'interface, qui la prend par `take_scene_request`. Un relâchement ne demande rien. Windows enregistre le
+    /// raccourci sans répétition automatique : aucun filtre ici, un appui maintenu n'en envoie qu'un.
     pub fn scene_shortcut_event(&self, scene_id: &str, pressed: bool) -> bool {
-        if !lock(&self.press_guard).event(scene_id, pressed, std::time::Instant::now()) {
+        if !pressed {
             return false;
         }
         *lock(&self.pending_scene) = Some(scene_id.to_string());

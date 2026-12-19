@@ -17,7 +17,6 @@ export const CODES_MODIFICATEURS: ReadonlySet<string> = new Set([
   'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'ShiftLeft', 'ShiftRight', 'MetaLeft', 'MetaRight', 'OSLeft', 'OSRight',
 ]);
 
-export const REFUS_MODIFICATEUR = 'Ajoute Ctrl, Alt ou Maj';
 export const REFUS_RESERVEE = 'Combinaison réservée par Windows';
 export const REFUS_TOUCHE = 'Touche non prise en charge';
 export const REFUS_FORME = 'Combinaison incorrecte';
@@ -43,8 +42,6 @@ export type Lecture = { valeur: string } | { refus: string };
 export function lire(ctrl: boolean, alt: boolean, shift: boolean, meta: boolean, code: string): Lecture {
   if (meta) return { refus: REFUS_RESERVEE };
   if (!prise(code)) return { refus: REFUS_TOUCHE };
-  const modificateur = ctrl || alt || shift;
-  if (!modificateur && !((numeroF(code) ?? 0) >= 13)) return { refus: REFUS_MODIFICATEUR };
   if (RESERVEES.some(([c, a, s, k]) => c === ctrl && a === alt && s === shift && k === code)) return { refus: REFUS_RESERVEE };
   return { valeur: [ctrl && 'Ctrl', alt && 'Alt', shift && 'Shift', code].filter(Boolean).join('+') };
 }
