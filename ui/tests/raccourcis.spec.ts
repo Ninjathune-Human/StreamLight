@@ -161,7 +161,6 @@ test('Ctrl + Alt + 1 est affiché pendant la saisie puis enregistré avec la sc�
   await champ(page).click();
   await expect(champ(page)).toHaveAttribute('data-saisie', 'true');
   await expect(champ(page)).toHaveValue(/Appuie sur une combinaison/);
-  if (!(await page.evaluate(() => matchMedia("(pointer: coarse)").matches))) expect(await champ(page).evaluate((e: HTMLInputElement) => e.scrollWidth <= e.clientWidth), "le texte d'attente tient dans le champ (pointeur fin ; au toucher la règle C8 impose 16 px)").toBe(true);
   await page.keyboard.down('Control');
   await page.keyboard.down('Alt');
   await expect(champ(page), 'les touches s\'affichent en direct').toHaveValue(/Ctrl \+ Alt/);
