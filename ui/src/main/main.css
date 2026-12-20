@@ -420,10 +420,10 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .item[data-kind="background"] { cursor: default; }
 .item[data-kind="background"] .item-contenu { background: var(--apercu-fond); }
 .fond-affiche { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: cover; opacity: .4; pointer-events: none; }
-.item[data-kind="webcam"] .item-contenu { background: linear-gradient(160deg, var(--apercu-webcam-1), var(--apercu-webcam-2)); }
+.item:is([data-kind="webcam"], [data-kind="avatar"]) .item-contenu { background: linear-gradient(160deg, var(--apercu-webcam-1), var(--apercu-webcam-2)); }
 .item[data-absente="true"] .item-contenu { background: repeating-linear-gradient(135deg, var(--apercu-absente-1) 0 10px, var(--apercu-absente-2) 10px 20px); color: var(--warn); }
 .etiquette { position: absolute; inset-block-end: 8px; inset-inline-start: 10px; font-size: var(--t-2); font-weight: 500; letter-spacing: normal; text-transform: none; opacity: .8; }
-.item[data-kind="webcam"] .etiquette, .item[data-absente="true"] .etiquette { inset: 0; display: grid; place-items: center; text-align: center; padding: 6px; }
+.item:is([data-kind="webcam"], [data-kind="avatar"]) .etiquette, .item[data-absente="true"] .etiquette { inset: 0; display: grid; place-items: center; text-align: center; padding: 6px; }
 /* Texte et compte à rebours : l'image dessinée par le moteur (la même qu'à l'antenne), posée à l'échelle du cadre ; le texte en clair reste pour la lecture d'écran */
 .texte-image { position: absolute; inset: 0; background-repeat: no-repeat; background-position: left top; background-size: 100% auto; pointer-events: none; }
 .poignee { position: absolute; z-index: 5; inline-size: var(--poignee); block-size: var(--poignee); touch-action: none; }

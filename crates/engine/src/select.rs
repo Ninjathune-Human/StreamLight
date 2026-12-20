@@ -57,3 +57,15 @@ pub fn pick_monitor(devices: &[Device]) -> Option<usize> {
         })
         .or_else(|| devices.iter().position(usable))
 }
+
+/// Titre que la page avatar donne à sa fenêtre en mode Incrustation ; le navigateur y ajoute son nom
+/// (« StreamLight Avatar - Brave »), d'où une recherche par inclusion.
+pub const AVATAR_WINDOW_TITLE: &str = "StreamLight Avatar";
+
+/// Indice de la fenêtre de la page avatar dans la liste `window` de la capture de fenêtre : la première fenêtre
+/// utilisable dont le nom contient le titre, sans tenir compte de la casse. `None` si la page n'est pas ouverte
+/// en mode Incrustation.
+pub fn pick_avatar_window(windows: &[Device]) -> Option<usize> {
+    let wanted = AVATAR_WINDOW_TITLE.to_lowercase();
+    windows.iter().position(|w| !w.disabled && !w.id.trim().is_empty() && w.name.to_lowercase().contains(&wanted))
+}

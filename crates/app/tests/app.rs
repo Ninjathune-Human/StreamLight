@@ -3729,3 +3729,18 @@ async fn un_echec_de_la_coupe_abandonne_le_glissement_sans_changer_de_scene() {
     e.app.tick_transitions();
     assert_eq!(on_air(&e).await.as_deref(), Some("Jeu"));
 }
+
+#[test]
+fn calque_avatar_fait_l_aller_retour_et_reste_unique() {
+    let d = dto_with(ItemKindDto::Avatar, [0.6, 0.4, 0.4, 0.6]);
+    let scene = d.clone().into_scene().unwrap();
+    assert_eq!(scene.items[0].kind, ItemKind::Avatar);
+    assert!(!scene.items[0].mirror);
+    let json = serde_json::to_value(SceneDto::from(&scene)).unwrap();
+    assert_eq!(json["items"][0]["kind"], json!({ "type": "Avatar" }));
+    let relu: SceneDto = serde_json::from_value(json).unwrap();
+    assert_eq!(relu.into_scene().unwrap(), scene);
+    let mut deux = d;
+    deux.items.push(deux.items[0].clone());
+    assert!(deux.into_scene().unwrap_err().to_string().contains("un seul avatar"));
+}

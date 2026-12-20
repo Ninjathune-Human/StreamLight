@@ -83,6 +83,8 @@ pub enum ItemKindDto {
     Music {
         file: String,
     },
+    /// Avatar : fenêtre de la page avatar capturée, fond vert retiré.
+    Avatar,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -152,6 +154,7 @@ impl From<&Scene> for SceneDto {
                         ItemKind::Text(t) => ItemKindDto::Text { text: t.text.clone() },
                         ItemKind::Background { theme, clip } => ItemKindDto::Background { theme: theme.clone(), clip: clip.clone() },
                         ItemKind::Music { file } => ItemKindDto::Music { file: file.clone() },
+                        ItemKind::Avatar => ItemKindDto::Avatar,
                         ItemKind::Countdown(c) => ItemKindDto::Countdown { duration_secs: c.duration.as_secs().min(MAX_DURATION_SECS) },
                     },
                     transform: TransformDto::from(&i.transform),
@@ -187,6 +190,7 @@ impl SceneDto {
         }
         let mut items = Vec::with_capacity(self.items.len());
         let mut has_music = false;
+        let mut has_avatar = false;
         for it in self.items {
             let kind = match it.kind {
                 ItemKindDto::Screen => ItemKind::Screen,
@@ -215,6 +219,13 @@ impl SceneDto {
                     }
                     has_music = true;
                     ItemKind::Music { file }
+                }
+                ItemKindDto::Avatar => {
+                    if has_avatar {
+                        return invalid("Une scène ne peut contenir qu'un seul avatar.");
+                    }
+                    has_avatar = true;
+                    ItemKind::Avatar
                 }
                 ItemKindDto::Countdown { duration_secs } => {
                     if duration_secs > MAX_DURATION_SECS {

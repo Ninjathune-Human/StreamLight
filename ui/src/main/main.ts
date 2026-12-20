@@ -39,7 +39,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
   return e;
 }
 
-const kindKey = (it: SceneItem): 'screen' | 'webcam' | 'text' | 'countdown' | 'background' | 'music' => it.kind.type.toLowerCase() as 'screen';
+const kindKey = (it: SceneItem): 'screen' | 'webcam' | 'avatar' | 'text' | 'countdown' | 'background' | 'music' => it.kind.type.toLowerCase() as 'screen';
 /** Élément dessiné par le moteur de texte : un texte ou un compte à rebours. */
 const isTextual = (it: SceneItem | undefined): it is SceneItem & { kind: { type: 'Text' | 'Countdown' } } => it?.kind.type === 'Text' || it?.kind.type === 'Countdown';
 /** Un texte n'a que deux poignées : la largeur du cadre. Sa hauteur suit le texte. */
@@ -179,6 +179,11 @@ function main(): void {
     ['circle', { cx: '10', cy: '7.08', r: '3' }],
     ['path', { d: 'M3.75 17.08c0 -3.5 2.75 -5.67 6.25 -5.67s6.25 2.17 6.25 5.67' }],
   ];
+  // Avatar : un visage rond aux deux yeux, sur sa tige.
+  const AVATAR: Forme[] = [
+    ['circle', { cx: '10', cy: '8.33', r: '5.83' }],
+    ['path', { d: 'M7.92 7.5v1.25M12.08 7.5v1.25M10 14.17v3.33' }],
+  ];
   const NOTE: Forme[] = [
     ['path', { d: 'M7.5 15V4.17l9.17 -1.67v10.83' }],
     ['circle', { cx: '5.42', cy: '15', r: '2.08' }],
@@ -236,6 +241,7 @@ function main(): void {
       if (bl.texte !== undefined) e.append(el('span', 'bloc-texte', bl.texte));
       else if (bl.type === 'screen') e.append(pictogramme(MONITEUR));
       else if (bl.type === 'webcam') e.append(pictogramme(PERSONNE));
+      else if (bl.type === 'avatar') e.append(pictogramme(AVATAR));
       vig.append(e);
     }
     // La musique n'a pas de boîte : une petite note au trait dans le coin bas gauche.
@@ -338,6 +344,7 @@ function main(): void {
   const ICON_BLOC: Record<string, string> = {
     screen: 'rgba(59, 130, 246, 0.75)',
     webcam: 'rgba(34, 197, 94, 0.75)',
+    avatar: 'rgba(168, 85, 247, 0.75)',
     text: 'rgba(229, 231, 235, 0.85)',
     countdown: 'rgba(245, 158, 11, 0.85)',
   };
@@ -575,6 +582,7 @@ function main(): void {
     switch (it.kind.type) {
       case 'Screen': return 'Écran';
       case 'Webcam': return 'Webcam';
+      case 'Avatar': return 'Avatar';
       case 'Text': return `Texte : ${it.kind.text.slice(0, 40)}`;
       case 'Countdown': return 'Compte à rebours';
       case 'Background': return 'Fond';
@@ -692,6 +700,10 @@ function main(): void {
         inner.replaceChildren(el('span', 'etiquette', absent ? 'Webcam absente' : 'Webcam'));
         break;
       }
+      case 'Avatar': {
+        inner.replaceChildren(el('span', 'etiquette', 'Avatar'));
+        break;
+      }
       case 'Text':
       case 'Countdown': {
         // L'image vient du moteur (commande render_text), la même qu'à l'antenne ; le texte reste en clair pour la lecture d'écran.
@@ -740,6 +752,7 @@ function main(): void {
     switch (it.kind.type) {
       case 'Screen': return MONITEUR;
       case 'Webcam': return PERSONNE;
+      case 'Avatar': return AVATAR;
       case 'Text': return TEXTE;
       case 'Countdown': return CHRONO;
       case 'Background': return FOND;
@@ -1420,10 +1433,10 @@ function main(): void {
   void document.fonts.ready.then(ajusterResumes);
   new MutationObserver(majFondu).observe(calquesListe, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'data-ouvert'] });
 
-  /** Menu d'ajout : Écran et Webcam une fois chacun par scène ; une option dont le calque existe déjà est désactivée. */
+  /** Menu d'ajout : Écran, Webcam et Avatar une fois chacun par scène ; une option dont le calque existe déjà est désactivée. */
   function syncAjouter(): void {
     const items = currentScene(state)?.items ?? [];
-    for (const [id, type] of [['ajouter-ecran', 'Screen'], ['ajouter-webcam', 'Webcam']] as const) {
+    for (const [id, type] of [['ajouter-ecran', 'Screen'], ['ajouter-webcam', 'Webcam'], ['ajouter-avatar', 'Avatar']] as const) {
       const o = $(id);
       const present = items.some((it) => it.kind.type === type);
       o.setAttribute('aria-disabled', String(present));
@@ -3121,6 +3134,7 @@ function main(): void {
   };
   ajouter('ajouter-ecran', () => dispatch({ type: 'addScreen' }));
   ajouter('ajouter-webcam', () => dispatch({ type: 'addWebcam' }));
+  ajouter('ajouter-avatar', () => dispatch({ type: 'addAvatar' }));
   ajouter('ajouter-texte', () => dispatch({ type: 'addText' }));
   ajouter('ajouter-chrono', () => dispatch({ type: 'addCountdown', durationSecs: secondsFromMinutes(DEFAULT_MINUTES) }));
   menus.push(sceneMenu);

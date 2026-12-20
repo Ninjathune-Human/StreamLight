@@ -208,7 +208,7 @@ test('alerte de sub : « Reconnecter Twitch » est dans le panneau quand la reco
 });
 
 // 6. Un seul bouton Ajouter un calque.
-test('ajouter : un seul bouton, un menu de quatre options, les calques présents désactivés, choisir Texte ajoute un texte', async ({ page }) => {
+test('ajouter : un seul bouton, un menu de cinq options, les calques présents désactivés, choisir Texte ajoute un texte', async ({ page }) => {
   await open(page);
   await expect(page.locator('#ajouter > button')).toHaveCount(1);
   const bouton = page.locator('#ajouter-bouton');
@@ -220,7 +220,7 @@ test('ajouter : un seul bouton, un menu de quatre options, les calques présents
   const menu = page.locator('#couche-menus [role="menu"]');
   await expect(menu).toBeVisible();
   const ids = await menu.locator('[role="menuitem"]').evaluateAll((els) => els.map((e) => e.id));
-  expect(ids).toEqual(['ajouter-ecran', 'ajouter-webcam', 'ajouter-texte', 'ajouter-chrono']);
+  expect(ids).toEqual(['ajouter-ecran', 'ajouter-webcam', 'ajouter-avatar', 'ajouter-texte', 'ajouter-chrono']);
   // Le Fond n'est plus une option de ce menu : il se choisit dans la section Scène.
   await expect(page.locator('#ajouter-fond')).toHaveCount(0);
   await expect(page.locator('#ajouter-ecran')).not.toHaveAttribute('aria-disabled', 'true');

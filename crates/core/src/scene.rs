@@ -37,6 +37,9 @@ pub enum ItemKind {
     /// Musique de la scène : fichier du dossier des musiques, jouée en boucle tant que la scène est à l'antenne.
     /// Un seul par scène, sans boîte (le `transform` est ignoré).
     Music { file: String },
+    /// Avatar animé : capture de la fenêtre de la page avatar (titre « StreamLight Avatar »), fond vert retiré
+    /// par une incrustation. Un seul par scène.
+    Avatar,
 }
 
 #[derive(Debug, Clone, PartialEq)]

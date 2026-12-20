@@ -96,3 +96,19 @@ fn miroir_echelle_negative_seulement_quand_il_est_actif() {
     assert_eq!(item_scale(false), (1.0, 1.0));
     assert_eq!(item_scale(true), (-1.0, 1.0));
 }
+
+#[test]
+fn fenetre_avatar_trouvee_par_son_titre() {
+    use studio_engine::select::pick_avatar_window;
+    let list = vec![
+        dev("[explorer.exe]: Bureau", "Bureau:Progman:explorer.exe"),
+        dev("[brave.exe]: StreamLight Avatar - Brave", "StreamLight Avatar - Brave:Chrome_WidgetWin_1:brave.exe"),
+    ];
+    assert_eq!(pick_avatar_window(&list), Some(1));
+    // Casse indifférente, autre navigateur.
+    assert_eq!(pick_avatar_window(&[dev("[msedge.exe]: streamlight avatar et 2 autres pages - Edge", "x")]), Some(0));
+    // Page absente ou fenêtre sans valeur : rien.
+    assert_eq!(pick_avatar_window(&list[..1]), None);
+    assert_eq!(pick_avatar_window(&[dev("StreamLight Avatar", "")]), None);
+    assert_eq!(pick_avatar_window(&[]), None);
+}

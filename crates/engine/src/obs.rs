@@ -35,7 +35,7 @@ use crate::audio::{level_from_db, pick_audio_device, selectable_names, MeterDiag
 use crate::camera::{CameraStep, SharedCamera};
 use crate::diag;
 use crate::preview::{item_scale, SizeLog};
-use crate::select::{pick_monitor, pick_webcam_preferred, Device};
+use crate::select::{pick_avatar_window, pick_monitor, pick_webcam_preferred, Device};
 use crate::{clamp_volume, to_canvas_rect, AudioChannel, EngineError, EngineStats, StreamConfig, StreamEngine};
 
 /// Images par seconde de la sortie (la taille du canevas dépend du format choisi : `ObsEngine::canvas`).
@@ -55,6 +55,12 @@ const SRC_COLOR: &str = "color_source";
 const SRC_IMAGE: &str = "image_source";
 const SRC_MIC: &str = "wasapi_input_capture";
 const SRC_DESKTOP: &str = "wasapi_output_capture";
+/// Capture de fenêtre (win-capture) et incrustation (obs-filters, version 2) du calque Avatar.
+const SRC_WINDOW: &str = "window_capture";
+const FILTER_CHROMA_KEY: &str = "chroma_key_filter_v2";
+/// Méthode « Windows Graphics Capture » de window_capture (0 auto, 1 BitBlt, 2 WGC) : seule à voir une fenêtre de
+/// navigateur accélérée.
+const WINDOW_METHOD_WGC: i64 = 2;
 
 /// Valeur de la méthode « Windows Graphics Capture » de monitor_capture (0 auto, 1 DXGI, 2 WGC).
 /// libobs-simple 9.0.1 la fixe d'abord avant d'ajouter la source, à cause d'un écran noir connu.
@@ -145,6 +151,9 @@ struct Slot {
     theme_color: Option<String>,
     /// Sources qui ne produiront rien (périphérique absent), en français, pour l'interface.
     issues: Vec<String>,
+    /// Capture du calque Avatar qui attend encore la fenêtre de la page avatar : `tick_countdowns` la recherche
+    /// chaque seconde tant que la scène est à l'antenne.
+    avatar_pending: Option<ObsSourceRef>,
 }
 
 /// Un texte de la scène : l'élément image qui le montre et de quoi le redessiner.
@@ -593,6 +602,7 @@ impl ObsEngine {
         slot.texts.clear();
         slot.theme_color = studio_core::theme::background_text_color(&s.items, &self.themes).map(str::to_string);
         slot.issues.clear();
+        slot.avatar_pending = None;
         slot.slide_items.clear();
         slot.slid = false;
         diag::info(&format!("scène « {} » : construction ({} éléments)", s.name, s.items.len()));
@@ -1153,10 +1163,72 @@ impl ObsEngine {
             }
             ItemKind::Background { theme, clip } => self.add_background(slot, key, name, it, theme, clip),
             ItemKind::Music { file } => self.add_music(slot, key, name, file),
+            ItemKind::Avatar => self.add_avatar(slot, key, name, it),
             ItemKind::Countdown(c) => {
                 let stem = crate::text::stem_for(key, index);
                 let text = c.display(self.countdown_start, SystemTime::now());
                 self.add_text(slot, name, stem, it, text, &c.style, Some(c.clone()))
+            }
+        }
+    }
+
+    /// Calque « Avatar » : capture de la fenêtre de la page avatar (mode Incrustation, fond vert pur) par
+    /// Windows Graphics Capture, sans curseur, zone client seule, puis incrustation verte (`chroma_key_filter_v2`,
+    /// couleur « green » par défaut) qui laisse le bureau visible autour de l'avatar. Fenêtre absente : la capture est
+    /// créée vide, un avertissement le dit et la fenêtre est recherchée à nouveau chaque seconde.
+    fn add_avatar(&self, slot: &mut Slot, key: &str, name: String, it: &SceneItem) -> Result<(), EngineError> {
+        let mut settings = self.context.data().map_err(backend)?;
+        settings
+            .bulk_update()
+            .set_int("method", WINDOW_METHOD_WGC)
+            .set_bool("cursor", false)
+            .set_bool("client_area", true)
+            .apply()
+            .map_err(backend)?;
+        let item = self.add_source(&mut slot.scene, SRC_WINDOW, name, Some(settings)).map_err(|e| self.failed("avatar", e))?;
+        let src = item.inner_source().clone();
+        let filter = libobs_wrapper::data::ObsData::from_json(r#"{"key_color_type":"green"}"#, src.runtime().clone())
+            .and_then(|d| ObsFilterRef::new(FILTER_CHROMA_KEY, "incrustation avatar", Some(d.into()), None, src.runtime().clone()))
+            .and_then(|f| src.apply_filter(&f));
+        if let Err(e) = filter {
+            diag::error(&format!("scène « {key} » : incrustation de l'avatar refusée : {e}"));
+            slot.issues.push("L'incrustation de l'avatar n'a pas pu être posée : le fond vert restera visible.".to_string());
+        }
+        self.place(&item, &it.transform, false)?;
+        if !self.select_avatar_window(&src) {
+            slot.issues.push("Page avatar introuvable : ouvrez-la et cliquez sur « Incrustation ».".to_string());
+            slot.avatar_pending = Some(src);
+        }
+        Ok(())
+    }
+
+    /// Règle la capture sur la fenêtre de la page avatar si elle est ouverte ; vrai si elle l'est.
+    fn select_avatar_window(&self, src: &ObsSourceRef) -> bool {
+        let windows = list_devices(src, "window").unwrap_or_else(|e| {
+            diag::warn(&format!("avatar : liste des fenêtres illisible : {e}"));
+            Vec::new()
+        });
+        let Some(i) = pick_avatar_window(&windows) else { return false };
+        diag::info(&format!("avatar : fenêtre choisie \"{}\"", windows[i].name));
+        let result = self.context.data().and_then(|mut data| {
+            data.bulk_update().set_string("window", windows[i].id.as_str()).apply()?;
+            src.update_settings(data)
+        });
+        if let Err(e) = result {
+            diag::error(&format!("avatar : réglage de la fenêtre refusé : {e}"));
+            return false;
+        }
+        true
+    }
+
+    /// Recherche la fenêtre de la page avatar pour la scène à l'antenne, tant qu'elle n'a pas été trouvée.
+    fn retry_avatar(&mut self) {
+        let Some(key) = self.current.clone() else { return };
+        let Some(src) = self.slots.get(&key).and_then(|s| s.avatar_pending.clone()) else { return };
+        if self.select_avatar_window(&src) {
+            if let Some(slot) = self.slots.get_mut(&key) {
+                slot.avatar_pending = None;
+                slot.issues.retain(|i| !i.starts_with("Page avatar introuvable"));
             }
         }
     }
@@ -1898,6 +1970,7 @@ impl StreamEngine for ObsEngine {
                     texts: Vec::new(),
                     theme_color: None,
                     issues: Vec::new(),
+                    avatar_pending: None,
                 },
             };
             slot.def = None;
@@ -2003,6 +2076,7 @@ impl StreamEngine for ObsEngine {
         // Un échec ponctuel (source en cours de reconstruction) se reproduira ou se réparera à la seconde suivante.
         let _ = self.update_countdowns(now);
         self.sync_shader_countdown();
+        self.retry_avatar();
     }
 
     fn stats(&self) -> EngineStats {

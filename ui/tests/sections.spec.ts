@@ -238,15 +238,15 @@ test('4 bis. un Fond masqué (scène ancienne) s\'affiche « Aucun » ; choisir 
 // ---------------------------------------------------------------------------------------------------------------------
 // 5. Menu Ajouter
 
-test('5. le menu « Ajouter un calque » propose quatre options : Écran, Webcam, Texte, Compte à rebours, sans Fond', async ({ page }) => {
+test('5. le menu « Ajouter un calque » propose cinq options : Écran, Webcam, Avatar, Texte, Compte à rebours, sans Fond', async ({ page }) => {
   await open(page);
   await page.locator('#ajouter-bouton').click();
   const menu = page.locator('#couche-menus [role="menu"]');
   await expect(menu).toBeVisible();
   const options = menu.locator('[role="menuitem"]');
-  await expect(options).toHaveCount(4);
-  expect(await options.evaluateAll((els) => els.map((e) => e.id))).toEqual(['ajouter-ecran', 'ajouter-webcam', 'ajouter-texte', 'ajouter-chrono']);
-  expect((await options.allTextContents()).map((t) => t.replace(/\s+/g, ' ').trim().replace(/ déjà dans la scène$/, ''))).toEqual(['Écran', 'Webcam', 'Texte', 'Compte à rebours']);
+  await expect(options).toHaveCount(5);
+  expect(await options.evaluateAll((els) => els.map((e) => e.id))).toEqual(['ajouter-ecran', 'ajouter-webcam', 'ajouter-avatar', 'ajouter-texte', 'ajouter-chrono']);
+  expect((await options.allTextContents()).map((t) => t.replace(/\s+/g, ' ').trim().replace(/ déjà dans la scène$/, ''))).toEqual(['Écran', 'Webcam', 'Avatar', 'Texte', 'Compte à rebours']);
   await expect(page.locator('#ajouter-fond')).toHaveCount(0);
 });
 

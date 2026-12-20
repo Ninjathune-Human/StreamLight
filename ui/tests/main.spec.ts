@@ -4843,6 +4843,22 @@ test('fiche de scène : Écran et Webcam s\'ajoutent à toute scène, une seule 
   expect(await libre('#ajouter-webcam')).toBe(true);
 });
 
+test('fiche de scène : l\'Avatar s\'ajoute une seule fois, à sa ligne, avec son bloc dans la vignette', async ({ page }) => {
+  await open(page, '?scene=Pause');
+  const libre = async () => (await page.locator('#ajouter-avatar').getAttribute('aria-disabled')) !== 'true';
+  await page.locator('#ajouter-bouton').click();
+  expect(await libre()).toBe(true);
+  await page.locator('#ajouter-avatar').click();
+  const saved = await lastSaved(page);
+  const avatar = saved.items.at(-1)!;
+  expect(avatar.kind).toEqual({ type: 'Avatar' });
+  expect(avatar.transform).toEqual({ x: 0.6, y: 0.4, w: 0.4, h: 0.6 });
+  await expect(page.locator('#calques > li.calque[data-index]', { hasText: 'Avatar' })).toHaveCount(1);
+  await expect(sceneBtn(page, 'Pause').locator('.bloc[data-type="avatar"]')).toHaveCount(1);
+  await page.locator('#ajouter-bouton').click();
+  expect(await libre()).toBe(false);
+});
+
 test('fiche de scène : captures de l\'en-tête, des interrupteurs et du menu (PC, iPad portrait et paysage, iPhone)', async ({ page }) => {
   await open(page, '?scene=Pause');
   for (const [nom, w, h] of [['pc', 1440, 900], ['ipad-portrait', 820, 1180], ['ipad-paysage', 1180, 820], ['iphone', 390, 844]] as const) {
@@ -5082,7 +5098,7 @@ test('fiche dépliable : l\'ajout est en bas de la liste, en un seul bouton et u
   await expect(ajoutBarre(page).locator('button:visible')).toHaveText(['Ajouter un calque']);
   await ajoutBarre(page).locator('#ajouter-bouton').click();
   const menu = page.locator('#ajouter-menu');
-  await expect(menu.getByRole('menuitem')).toHaveCount(4);
+  await expect(menu.getByRole('menuitem')).toHaveCount(5);
   // Le Fond n'est plus une option de ce menu : il se choisit dans la section Scène.
   await expect(page.locator('#ajouter-fond')).toHaveCount(0);
   for (const b of await menu.getByRole('menuitem').all()) expect((await hit(b)).height).toBeGreaterThanOrEqual(43.9);

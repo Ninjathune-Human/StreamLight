@@ -2,7 +2,7 @@
 import type { Scene } from './api';
 import { formatCountdown } from './clock';
 
-export type TypeBloc = 'screen' | 'webcam' | 'text' | 'countdown';
+export type TypeBloc = 'screen' | 'webcam' | 'avatar' | 'text' | 'countdown';
 
 /** Un élément de la scène, en fractions du cadre (de 0 à 1). */
 export interface BlocVignette {
@@ -24,7 +24,7 @@ export interface Vignette {
   musique: boolean;
 }
 
-const TYPES: Partial<Record<string, TypeBloc>> = { Screen: 'screen', Webcam: 'webcam', Text: 'text', Countdown: 'countdown' };
+const TYPES: Partial<Record<string, TypeBloc>> = { Screen: 'screen', Webcam: 'webcam', Avatar: 'avatar', Text: 'text', Countdown: 'countdown' };
 
 const fraction = (v: number): number => (Number.isFinite(v) ? Math.min(Math.max(v, 0), 1) : 0);
 

@@ -122,7 +122,9 @@ export type ItemKind =
   /** Fond plein cadre d'un thème (boucle `clip` : starting, pause ou ending), au plus bas, non déplaçable. */
   | { type: 'Background'; theme: string; clip: string }
   /** Musique de la scène : nom d'un fichier du dossier des musiques ; une seule par scène, sans boîte (transform ignoré). */
-  | { type: 'Music'; file: string };
+  | { type: 'Music'; file: string }
+  /** Avatar : fenêtre de la page avatar (mode Incrustation) capturée, fond vert retiré ; un seul par scène. */
+  | { type: 'Avatar' };
 
 export interface SceneItem {
   kind: ItemKind;
