@@ -4,6 +4,7 @@ pub mod chat;
 pub mod config;
 pub mod countdown;
 pub mod music;
+pub mod profile_dirs;
 pub mod profiles;
 pub mod scene;
 pub mod shader;
