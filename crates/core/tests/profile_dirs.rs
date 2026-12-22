@@ -190,3 +190,52 @@ fn remove_profile_dir_absent_est_ok() {
     let t = Temp::new();
     assert!(remove_profile_dir(&t.0, "p1").is_ok());
 }
+
+#[test]
+fn un_identifiant_dangereux_est_remplace() {
+    let t = Temp::new();
+    let data = t.0.join("donnees");
+    write(&data.join("scenes.json"), "A");
+    let mut b = book(&["..", "a/b", "p3"], Some(".."));
+
+    assert!(ensure_profile_dirs(&data, &mut b).unwrap());
+
+    let ids: Vec<&str> = b.profiles.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, ["p4", "p5", "p3"]);
+    assert_eq!(b.active.as_deref(), Some("p4"));
+    assert_eq!(b.profiles[0].name, "Profil ..");
+    for id in ids {
+        assert_eq!(read(&profile_dir(&data, id).join("scenes.json")), "A");
+    }
+    let entries = |dir: &Path| {
+        let mut names: Vec<String> =
+            std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    };
+    assert_eq!(entries(&t.0), ["donnees"]);
+    assert_eq!(entries(&data), ["profils", "scenes.json"]);
+    assert_eq!(entries(&data.join("profils")), ["p3", "p4", "p5"]);
+}
+
+#[test]
+fn les_operations_refusent_un_identifiant_dangereux() {
+    let t = Temp::new();
+    let data = t.0.join("donnees");
+    write(&data.join("scenes.json"), "A");
+    write(&profile_dir(&data, "p1").join("scenes.json"), "B");
+    let refused = |r: std::io::Result<()>| assert_eq!(r.unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
+
+    for id in ["", ".", "..", "a/b", "a\\b", "p1.tmp", "é"] {
+        refused(remove_profile_dir(&data, id));
+        refused(create_profile_dir(&data, id));
+        refused(copy_profile_dir(&data, id, "p2"));
+        refused(copy_profile_dir(&data, "p1", id));
+    }
+
+    assert_eq!(read(&data.join("scenes.json")), "A");
+    assert_eq!(read(&profile_dir(&data, "p1").join("scenes.json")), "B");
+    assert_eq!(std::fs::read_dir(data.join("profils")).unwrap().count(), 1);
+    // Lettres, chiffres, tiret et souligné restent permis.
+    create_profile_dir(&data, "Ab-9_z").unwrap();
+}

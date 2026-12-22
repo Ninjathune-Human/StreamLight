@@ -16,13 +16,28 @@ const PROFILES_DIR: &str = "profils";
 /// Nom du profil créé quand il n'en existe aucun.
 const DEFAULT_PROFILE_NAME: &str = "Mon profil";
 
-/// Dossier du profil `id` : `<data_dir>/profils/<id>`.
+/// Identifiant utilisable comme nom de dossier : non vide, lettres ASCII, chiffres, `-` ou `_` seulement.
+fn safe_id(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// Refuse un identifiant qui ferait sortir de `profils/`, avant toute écriture ou suppression.
+fn check_id(id: &str) -> io::Result<()> {
+    if safe_id(id) {
+        Ok(())
+    } else {
+        Err(io::Error::new(io::ErrorKind::InvalidInput, "identifiant de profil invalide"))
+    }
+}
+
+/// Dossier du profil `id` : `<data_dir>/profils/<id>`. Simple jonction : ne rien écrire ni supprimer à ce chemin
+/// sans avoir vérifié l'identifiant.
 pub fn profile_dir(data_dir: &Path, id: &str) -> PathBuf {
     data_dir.join(PROFILES_DIR).join(id)
 }
 
-/// Garantit un profil actif et un dossier par profil. Sans profil, « Mon profil » est créé ; sans actif connu, le
-/// premier le devient. Un profil sans dossier reçoit une copie des fichiers de la racine ; un dossier existant n'est
+/// Garantit un profil actif et un dossier par profil. Sans profil, « Mon profil » est créé ; un identifiant qui ne
+/// peut pas nommer un dossier est remplacé (l'actif suit) ; sans actif connu, le premier le devient. Un profil sans dossier reçoit une copie des fichiers de la racine ; un dossier existant n'est
 /// pas touché. Rend vrai si `book` a changé (à enregistrer par l'appelant).
 pub fn ensure_profile_dirs(data_dir: &Path, book: &mut ProfileBook) -> io::Result<bool> {
     let mut changed = false;
@@ -35,6 +50,16 @@ pub fn ensure_profile_dirs(data_dir: &Path, book: &mut ProfileBook) -> io::Resul
             tags: Vec::new(),
         });
         changed = true;
+    }
+    for i in 0..book.profiles.len() {
+        if !safe_id(&book.profiles[i].id) {
+            let id = book.new_id();
+            let old = std::mem::replace(&mut book.profiles[i].id, id.clone());
+            if book.active.as_deref() == Some(old.as_str()) {
+                book.active = Some(id);
+            }
+            changed = true;
+        }
     }
     if book.active_profile().is_none() {
         book.active = book.profiles.first().map(|p| p.id.clone());
@@ -50,6 +75,8 @@ pub fn ensure_profile_dirs(data_dir: &Path, book: &mut ProfileBook) -> io::Resul
 
 /// Copie les fichiers du profil `from` vers le profil `to`. Échoue si le dossier de `from` n'existe pas.
 pub fn copy_profile_dir(data_dir: &Path, from: &str, to: &str) -> io::Result<()> {
+    check_id(from)?;
+    check_id(to)?;
     let source = profile_dir(data_dir, from);
     if !source.is_dir() {
         return Err(io::Error::new(io::ErrorKind::NotFound, "dossier du profil introuvable"));
@@ -65,6 +92,7 @@ pub fn create_profile_dir(data_dir: &Path, id: &str) -> io::Result<()> {
 
 /// Supprime le dossier du profil `id` ; absent, il n'y a rien à faire.
 pub fn remove_profile_dir(data_dir: &Path, id: &str) -> io::Result<()> {
+    check_id(id)?;
     remove_dir(&profile_dir(data_dir, id))
 }
 
