@@ -37,6 +37,11 @@ fn unknown() -> CommandError {
     CommandError::new("profil_inconnu", "Ce profil n'existe pas.")
 }
 
+/// Changement de profil demandé pendant un démarrage ou un direct.
+pub(super) fn switch_refused() -> CommandError {
+    CommandError::new("profil_en_direct", "Changement de profil hors direct.")
+}
+
 fn no_active() -> CommandError {
     CommandError::new("aucun_profil", "Aucun profil n'est actif : choisissez ou créez un profil.")
 }
@@ -131,10 +136,14 @@ impl AppCore {
             let id = book.new_id();
             let name = book.unique_name("Nouveau profil");
             book.profiles.push(Profile { id: id.clone(), name, title: String::new(), category: None, tags: Vec::new() });
-            book.active = Some(id);
+            book.active = Some(id.clone());
             let snapshot = book.clone();
             drop(book);
             self.save_profiles(&snapshot)?;
+            // Son dossier, pour qu'il puisse être choisi (vide : réglages par défaut). Un dossier déjà là est gardé.
+            if let Err(e) = std::fs::create_dir_all(studio_core::profile_dirs::profile_dir(&self.data_dir, &id)) {
+                studio_engine::diag::warn(&format!("profils : dossier du nouveau profil non créé ({e})"));
+            }
         }
         // Réglages actuels de la chaîne : le nouveau profil les reprend. Sans réponse, il reste vide.
         if self.prefill_from_channel().await {
@@ -179,13 +188,27 @@ impl AppCore {
         matches!(&*lock(&self.profile_status), ProfileState::Failed { kind: "offline" | "relogin", .. })
     }
 
-    /// Commande `select_profile { id }` : le profil devient actif et règle la chaîne tout de suite.
+    /// Commande `select_profile { id }`, hors direct seulement : tout le profil est lu puis appliqué
+    /// (`install_profile`), il devient actif et règle la chaîne tout de suite. Les changements se suivent un à un. Un
+    /// dossier de profil introuvable laisse tout en l'état.
     pub async fn select_profile(&self, id: &str) -> Result<ProfilesDto, CommandError> {
         {
-            let mut book = lock(&self.profiles);
-            if book.find(id).is_none() {
+            let _turn = self.switch_lock.lock().await;
+            if self.is_streaming() {
+                return Err(switch_refused());
+            }
+            if lock(&self.profiles).find(id).is_none() {
                 return Err(unknown());
             }
+            let dir = studio_core::profile_dirs::profile_dir(&self.data_dir, id);
+            if !dir.is_dir() {
+                return Err(CommandError::new("profil_introuvable", "Le dossier de ce profil est introuvable."));
+            }
+            let files = ProfileFiles::new(dir);
+            let size = lock(&self.output_format).size();
+            let loaded = load_profile(&files, size, &self.music_dir);
+            self.install_profile(files, loaded, self.displayed_scene_id())?;
+            let mut book = lock(&self.profiles);
             book.active = Some(id.to_string());
             let snapshot = book.clone();
             drop(book);
@@ -193,6 +216,13 @@ impl AppCore {
         }
         self.push_profile().await;
         Ok(self.profiles_snapshot())
+    }
+
+    /// Identifiant de la scène à l'antenne.
+    fn displayed_scene_id(&self) -> Option<String> {
+        let book = lock(&self.book);
+        let current = book.current.as_ref()?;
+        book.scenes.iter().find(|s| &s.name == current).map(|s| s.id.clone())
     }
 
     /// Commande `rename_profile { id, name }`.

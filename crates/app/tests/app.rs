@@ -192,6 +192,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
+use studio_app::global_shortcuts::GlobalShortcuts;
 use studio_app::{
     lan_address, AppCore, AppDeps, ChatBackend, Clock, CommandError, SceneFile, DEFAULT_INGEST_URL,
 };
@@ -208,6 +209,39 @@ const SECRET_KEY: &str = "live_424242_TOPSECRETSTREAMKEY";
 const ACCESS: &str = "ACCESSTOKEN-abcdef";
 const REFRESH: &str = "REFRESHTOKEN-ghijkl";
 
+/// Arrêt d'un appel du moteur, pour les tests de concurrence : une seule fois, l'appel nommé signale son arrivée puis
+/// attend d'être relâché (verrou du moteur tenu, comme pendant un vrai appel lent).
+#[derive(Default)]
+struct Gate(Mutex<Option<Stop>>);
+
+/// Arrêt armé : appel visé, avis d'arrivée, attente de la relâche.
+struct Stop {
+    call: &'static str,
+    reached: std::sync::mpsc::Sender<()>,
+    release: std::sync::mpsc::Receiver<()>,
+}
+
+impl Gate {
+    /// Arme l'arrêt sur l'appel `call` ; rend l'avis d'arrivée et la commande de relâche.
+    fn arm(&self, call: &'static str) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        let (reached, reached_rx) = std::sync::mpsc::channel();
+        let (release_tx, release) = std::sync::mpsc::channel();
+        *self.0.lock().unwrap() = Some(Stop { call, reached, release });
+        (reached_rx, release_tx)
+    }
+
+    fn pass(&self, call: &str) {
+        let armed = {
+            let mut g = self.0.lock().unwrap();
+            if g.as_ref().is_some_and(|s| s.call == call) { g.take() } else { None }
+        };
+        if let Some(stop) = armed {
+            let _ = stop.reached.send(());
+            let _ = stop.release.recv();
+        }
+    }
+}
+
 /// Moteur qui enveloppe `FakeEngine` et mémorise la configuration reçue.
 struct RecEngine {
     inner: FakeEngine,
@@ -215,11 +249,19 @@ struct RecEngine {
     starts: Arc<AtomicUsize>,
     ticks: Arc<AtomicUsize>,
     fail_start: Option<EngineError>,
+    /// Caméras demandées au moteur, dans l'ordre.
+    webcams: Arc<Mutex<Vec<Option<String>>>>,
+    gate: Arc<Gate>,
 }
 
 impl StreamEngine for RecEngine {
     fn set_chat_layer(&mut self, shown: bool, rect: Transform) {
+        self.gate.pass("set_chat_layer");
         self.inner.set_chat_layer(shown, rect)
+    }
+    fn set_theme_chain(&mut self, chain: studio_core::shader::Chain) {
+        self.gate.pass("set_theme_chain");
+        self.inner.set_theme_chain(chain)
     }
     fn output_frames(&self) -> Option<(u64, u64)> {
         self.inner.output_frames()
@@ -228,6 +270,7 @@ impl StreamEngine for RecEngine {
         self.inner.tick_chat(now)
     }
     fn apply_scene(&mut self, s: &Scene) -> Result<(), EngineError> {
+        self.gate.pass("apply_scene");
         self.inner.apply_scene(s)
     }
     fn source_issues(&self) -> Vec<String> {
@@ -288,6 +331,7 @@ impl StreamEngine for RecEngine {
         self.inner.set_alert_name(image)
     }
     fn set_webcam_image(&mut self, image: studio_core::webcam_image::WebcamImage) {
+        self.gate.pass("set_webcam_image");
         self.inner.set_webcam_image(image)
     }
     fn set_output_format(&mut self, format: studio_core::format::OutputFormat) -> Result<(), EngineError> {
@@ -309,6 +353,8 @@ impl StreamEngine for RecEngine {
         self.inner.native_preview_active()
     }
     fn set_webcam_device(&mut self, name: Option<String>) -> Result<(), EngineError> {
+        self.gate.pass("set_webcam_device");
+        self.webcams.lock().unwrap().push(name.clone());
         self.inner.set_webcam_device(name)
     }
     fn start_stream(&mut self, cfg: StreamConfig) -> Result<(), EngineError> {
@@ -512,6 +558,9 @@ struct Env {
     alert: Arc<Mutex<studio_engine::AlertRecord>>,
     format: Arc<Mutex<studio_core::format::OutputFormat>>,
     images: Arc<Mutex<Vec<studio_core::webcam_image::WebcamImage>>>,
+    webcams: Arc<Mutex<Vec<Option<String>>>>,
+    chain: Arc<Mutex<studio_core::shader::Chain>>,
+    gate: Arc<Gate>,
     dir: PathBuf,
 }
 
@@ -525,6 +574,8 @@ struct Opts {
     issues: Vec<String>,
     /// Aucune alerte livrée : l'alerte de sub est absente.
     no_alert: bool,
+    /// Enregistreur des raccourcis clavier globaux (aucun par défaut).
+    global_shortcuts: Option<Arc<dyn GlobalShortcuts>>,
 }
 
 impl Default for Opts {
@@ -538,6 +589,7 @@ impl Default for Opts {
             expires_in: Duration::from_secs(3 * 3600),
             issues: Vec::new(),
             no_alert: false,
+            global_shortcuts: None,
         }
     }
 }
@@ -577,7 +629,18 @@ fn env_in(dir: PathBuf, o: Opts) -> Env {
     let alert = inner.alert_handle();
     let format = inner.output_format_handle();
     let images = inner.webcam_images_handle();
-    let engine = RecEngine { inner, started: started.clone(), starts: starts.clone(), ticks: ticks.clone(), fail_start: o.fail_start };
+    let chain = inner.theme_chain_handle();
+    let webcams = Arc::new(Mutex::new(Vec::new()));
+    let gate = Arc::new(Gate::default());
+    let engine = RecEngine {
+        inner,
+        started: started.clone(),
+        starts: starts.clone(),
+        ticks: ticks.clone(),
+        fail_start: o.fail_start,
+        webcams: webcams.clone(),
+        gate: gate.clone(),
+    };
     let chat = Arc::new(FakeChat { catalog: Mutex::new(Ok(HashMap::new())) });
     let mut deps = AppDeps::new(
         Box::new(engine),
@@ -599,7 +662,8 @@ fn env_in(dir: PathBuf, o: Opts) -> Env {
     } else {
         vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../alertes")]
     };
-    Env { app: Arc::new(AppCore::new(deps)), twitch, store, clock, started, starts, ticks, texts, fonts, chat: chat_rec, output, plays, slide, alert, format, images, dir }
+    deps.global_shortcuts = o.global_shortcuts;
+    Env { app: Arc::new(AppCore::new(deps)), twitch, store, clock, started, starts, ticks, texts, fonts, chat: chat_rec, output, plays, slide, alert, format, images, webcams, chain, gate, dir }
 }
 
 fn scene_dto(name: &str) -> SceneDto {
@@ -3309,6 +3373,407 @@ async fn profil_apres_la_reconnexion_le_profil_est_renvoye_tout_seul() {
     assert_eq!(e.twitch.updates.lock().unwrap().len(), 1);
 }
 
+// ---------------------------------------------------------------------------------------------
+// Changer de profil : tout le profil cible est appliqué, hors direct seulement
+
+mod changement_de_profil {
+    use super::*;
+
+    /// Scène d'identifiant `id` : un écran plein cadre, puis les calques donnés.
+    fn scene_de(id: &str, name: &str, kinds: Vec<ItemKindDto>) -> SceneDto {
+        let mut s = scene_dto(name);
+        s.id = id.into();
+        s.items.extend(kinds.into_iter().map(|kind| SceneItemDto { kind, transform: TransformDto { x: 0.6, y: 0.6, w: 0.3, h: 0.3 }, mirror: false, visible: true }));
+        s
+    }
+
+    /// Réglages d'un profil de test, écrits dans `profils/<id>/`.
+    struct Profil {
+        id: &'static str,
+        scenes: Vec<SceneDto>,
+        camera: &'static str,
+        luminosite: i32,
+        tchat: bool,
+        alerte: bool,
+        enchainement: &'static str,
+    }
+
+    fn profil(id: &'static str, scenes: Vec<SceneDto>) -> Profil {
+        Profil { id, scenes, camera: "Cam A", luminosite: 0, tchat: false, alerte: true, enchainement: "rubans" }
+    }
+
+    /// `profils.json` (le premier profil actif) et le dossier complet de chaque profil.
+    fn ecrire_profils(dir: &std::path::Path, profils: &[Profil]) {
+        let liste: Vec<String> = profils.iter().map(|p| format!(r#"{{"id":"{0}","name":"Profil {0}"}}"#, p.id)).collect();
+        std::fs::write(dir.join("profils.json"), format!(r#"{{"active":"{}","profiles":[{}]}}"#, profils[0].id, liste.join(","))).unwrap();
+        for p in profils {
+            let d = dir.join("profils").join(p.id);
+            let scenes: Vec<Scene> = p.scenes.iter().cloned().map(|s| s.into_scene().unwrap()).collect();
+            SceneFile::new(d.join("scenes.json")).save(&scenes).unwrap();
+            let ecrire = |nom: &str, contenu: String| std::fs::write(d.join(nom), contenu).unwrap();
+            ecrire("webcam.json", format!(r#"{{"name":"{}"}}"#, p.camera));
+            ecrire("image-webcam.json", format!(r#"{{"cameras":{{"{}":{{"brightness":{},"contrast":0,"warmth":0,"tint":0}}}}}}"#, p.camera, p.luminosite));
+            ecrire("tchat.json", format!(r#"{{"shown":{},"x":0.02,"y":0.52,"w":0.26,"h":0.44}}"#, p.tchat));
+            ecrire("alertes.json", format!(r#"{{"sub":{}}}"#, p.alerte));
+            ecrire("enchainement.json", format!(r#"{{"chain":"{}"}}"#, p.enchainement));
+        }
+    }
+
+    /// `p1` (actif), `p2` (une scène « Raid » en plus, au raccourci F7) et `p3`, chacun avec ses propres réglages.
+    fn trois_profils() -> Vec<Profil> {
+        let communes = || vec![scene_de("demarrage", "Démarrage", vec![]), scene_de("jeu", "Jeu", vec![])];
+        let mut raid = scene_de("raid", "Raid", vec![]);
+        raid.shortcut = Some("F7".into());
+        vec![
+            Profil { camera: "Cam A", luminosite: 10, tchat: true, alerte: true, enchainement: "sable", ..profil("p1", communes()) },
+            Profil { camera: "Cam B", luminosite: 20, tchat: false, alerte: false, enchainement: "lumiere", ..profil("p2", [communes(), vec![raid]].concat()) },
+            Profil { camera: "Cam C", luminosite: 30, tchat: true, alerte: false, enchainement: "rubans", ..profil("p3", vec![scene_de("donjon", "Donjon", vec![])]) },
+        ]
+    }
+
+    /// Ce que l'application montre : scènes, caméra, luminosité, tchat affiché, alerte de sub, enchaînement.
+    type Etat = (Vec<String>, Option<String>, i32, bool, bool, String);
+
+    fn etat(e: &Env) -> Etat {
+        let w = e.app.list_webcams();
+        (
+            e.app.list_scenes().into_iter().map(|s| s.name).collect(),
+            w.selected,
+            w.image.brightness,
+            e.app.get_chat_layer().shown,
+            e.app.get_sub_alert().enabled,
+            e.app.get_theme_chain().chain,
+        )
+    }
+
+    fn etat_de(p: &Profil) -> Etat {
+        (p.scenes.iter().map(|s| s.name.clone()).collect(), Some(p.camera.into()), p.luminosite, p.tchat, p.alerte, p.enchainement.into())
+    }
+
+    /// Ce que le moteur a reçu en dernier : caméra, luminosité, tchat affiché, enchaînement.
+    type Moteur = (Option<String>, i32, bool, String);
+
+    fn moteur(e: &Env) -> Moteur {
+        (
+            e.webcams.lock().unwrap().last().cloned().flatten(),
+            e.images.lock().unwrap().last().map_or(0, |i| i.brightness),
+            e.chat.lock().unwrap().layer_calls.last().is_some_and(|c| c.0),
+            e.chain.lock().unwrap().id().to_string(),
+        )
+    }
+
+    fn moteur_de(p: &Profil) -> Moteur {
+        (Some(p.camera.into()), p.luminosite, p.tchat, p.enchainement.into())
+    }
+
+    /// Dernière scène mise à l'antenne par le moteur.
+    fn appliquee(e: &Env) -> Option<String> {
+        e.slide.lock().unwrap().iter().rev().find_map(|ev| if let studio_engine::SlideEvent::Applied(n) = ev { Some(n.clone()) } else { None })
+    }
+
+    #[tokio::test]
+    async fn changer_de_profil_applique_tout_le_profil_cible() {
+        let dir = temp_dir();
+        let profils = trois_profils();
+        ecrire_profils(&dir, &profils);
+        let e = env_in(dir, Opts::default());
+        e.app.apply_initial_scene();
+        assert_eq!(etat(&e), etat_de(&profils[0]));
+        assert_eq!(moteur(&e), moteur_de(&profils[0]));
+        let p = e.app.select_profile("p2").await.unwrap();
+        assert_eq!(p.active.as_deref(), Some("p2"));
+        assert_eq!(etat(&e), etat_de(&profils[1]), "tout vient de p2, rien de p1");
+        assert_eq!(moteur(&e), moteur_de(&profils[1]), "le moteur a reçu les réglages de p2");
+        // Retour sur p1 : tout revient.
+        e.app.select_profile("p1").await.unwrap();
+        assert_eq!(etat(&e), etat_de(&profils[0]));
+        assert_eq!(moteur(&e), moteur_de(&profils[0]));
+    }
+
+    #[tokio::test]
+    async fn la_scene_affichee_garde_son_identifiant_sinon_la_premiere() {
+        let dir = temp_dir();
+        ecrire_profils(
+            &dir,
+            &[
+                profil("p1", vec![scene_de("demarrage", "Démarrage", vec![]), scene_de("jeu", "Jeu", vec![])]),
+                profil("p2", vec![scene_de("intro", "Intro", vec![]), scene_de("jeu", "Jeu en raid", vec![]), scene_de("raid", "Raid", vec![])]),
+            ],
+        );
+        let e = env_in(dir, Opts::default());
+        e.app.apply_initial_scene();
+        e.app.apply_scene("Jeu").unwrap();
+        e.app.select_profile("p2").await.unwrap();
+        assert_eq!(on_air(&e).await.as_deref(), Some("Jeu en raid"), "même identifiant « jeu » dans p2");
+        assert_eq!(appliquee(&e).as_deref(), Some("Jeu en raid"));
+        e.app.apply_scene("Raid").unwrap();
+        e.app.select_profile("p1").await.unwrap();
+        assert_eq!(on_air(&e).await.as_deref(), Some("Démarrage"), "« raid » absente de p1 : sa première scène");
+        assert_eq!(appliquee(&e).as_deref(), Some("Démarrage"));
+    }
+
+    #[tokio::test]
+    async fn changer_en_direct_est_refuse() {
+        let dir = temp_dir();
+        let profils = trois_profils();
+        ecrire_profils(&dir, &profils);
+        let e = env_in(dir, Opts::default());
+        e.app.start_stream().await.unwrap();
+        let envois = e.twitch.updates.lock().unwrap().len();
+        let err = e.app.select_profile("p2").await.unwrap_err();
+        assert_eq!((err.code.as_str(), err.message.as_str()), ("profil_en_direct", "Changement de profil hors direct."));
+        assert_eq!(e.app.list_profiles().active.as_deref(), Some("p1"));
+        assert_eq!(etat(&e), etat_de(&profils[0]));
+        assert_eq!(e.twitch.updates.lock().unwrap().len(), envois, "rien n'est envoyé à Twitch");
+    }
+
+    #[tokio::test]
+    async fn apres_le_changement_rien_ne_joue_du_profil_precedent() {
+        let dir = temp_dir();
+        std::fs::create_dir_all(dir.join("musiques")).unwrap();
+        std::fs::write(dir.join("musiques/intro.wav"), b"RIFF").unwrap();
+        let intro = vec![ItemKindDto::Music { file: "intro.wav".into() }, ItemKindDto::Countdown { duration_secs: 300 }];
+        ecrire_profils(&dir, &[profil("p1", vec![scene_de("intro", "Intro", intro)]), profil("p2", vec![scene_de("calme", "Calme", vec![])])]);
+        let e = env_in(dir, Opts::default());
+        e.app.apply_initial_scene();
+        assert!(e.app.get_levels().music_available, "la musique de p1 joue");
+        assert!(!texts(&e).is_empty(), "le compte à rebours de p1 est à l'antenne");
+        e.app.select_profile("p2").await.unwrap();
+        assert!(!e.app.get_levels().music_available, "plus aucune musique");
+        assert!(texts(&e).is_empty(), "plus aucun compte à rebours");
+        assert_eq!(appliquee(&e).as_deref(), Some("Calme"));
+    }
+
+    #[tokio::test]
+    async fn camera_du_profil_cible_absente() {
+        let dir = temp_dir();
+        std::fs::create_dir_all(dir.join("musiques")).unwrap();
+        std::fs::write(dir.join("musiques/intro.wav"), b"RIFF").unwrap();
+        ecrire_profils(
+            &dir,
+            &[
+                profil("p1", vec![scene_de("intro", "Intro", vec![ItemKindDto::Music { file: "intro.wav".into() }])]),
+                Profil { camera: "Cam débranchée", ..profil("p2", vec![scene_de("camera", "Caméra", vec![ItemKindDto::Webcam])]) },
+            ],
+        );
+        let sans_camera = || Opts { webcam: false, ..Opts::default() };
+        let e = env_in(dir.clone(), sans_camera());
+        e.app.apply_initial_scene();
+        assert!(e.app.get_levels().music_available);
+        e.app.select_profile("p2").await.expect("le changement réussit");
+        assert_eq!(e.app.list_webcams().selected.as_deref(), Some("Cam débranchée"));
+        assert_eq!(e.webcams.lock().unwrap().last().cloned().flatten().as_deref(), Some("Cam débranchée"), "jamais la caméra de p1");
+        assert!(!e.app.get_levels().music_available, "rien de p1 ne reste à l'antenne");
+        // Même avertissement qu'au lancement sur ce profil.
+        let lancement = env_in(dir, sans_camera());
+        lancement.app.apply_initial_scene();
+        let (apres, attendu) = (e.app.get_status().await, lancement.app.get_status().await);
+        assert_eq!((apres.webcam_present, apres.warning, apres.current_scene), (attendu.webcam_present, attendu.warning, attendu.current_scene));
+    }
+
+    /// Le premier changement est arrêté pendant qu'il enregistre les raccourcis de p2 : le second attend qu'il finisse,
+    /// puis applique p3 en entier.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn deux_changements_simultanes_donnent_un_profil_entier() {
+        let dir = temp_dir();
+        let profils = trois_profils();
+        ecrire_profils(&dir, &profils);
+        let rec = Arc::new(Recorder::default());
+        let e = env_in(dir.clone(), Opts { global_shortcuts: Some(rec.clone()), ..Opts::default() });
+        e.app.apply_initial_scene();
+        let (arrivee, relache) = rec.gate.arm("replace_all");
+        let (a, b) = (e.app.clone(), e.app.clone());
+        let premier = tokio::spawn(async move { a.select_profile("p2").await });
+        arrivee.recv_timeout(Duration::from_secs(5)).expect("le premier changement enregistre les raccourcis");
+        let second = tokio::spawn(async move { b.select_profile("p3").await });
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(etat(&e), etat_de(&profils[1]), "le second attend la fin du premier");
+        relache.send(()).unwrap();
+        let (ra, rb) = tokio::join!(premier, second);
+        ra.unwrap().unwrap();
+        rb.unwrap().unwrap();
+        assert_eq!(e.app.list_profiles().active.as_deref(), Some("p3"));
+        assert_eq!(etat(&e), etat_de(&profils[2]), "un seul profil, entier");
+        assert_eq!(moteur(&e), moteur_de(&profils[2]));
+        assert_eq!(appliquee(&e).as_deref(), Some("Donjon"));
+        let livre: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("profils.json")).unwrap()).unwrap();
+        assert_eq!(livre["active"], json!("p3"), "profils.json");
+        // Une retouche s'écrit dans le dossier de ce même profil.
+        e.app.set_sub_alert(true).unwrap();
+        let alerte = |id: &str| std::fs::read_to_string(dir.join("profils").join(id).join("alertes.json")).unwrap();
+        assert_eq!((alerte("p3"), alerte("p2")), (r#"{"sub":true}"#.to_string(), r#"{"sub":false}"#.to_string()));
+    }
+
+    #[tokio::test]
+    async fn dossier_cible_disparu() {
+        let dir = temp_dir();
+        let profils = trois_profils();
+        ecrire_profils(&dir, &profils);
+        let e = env_in(dir.clone(), Opts::default());
+        e.app.apply_initial_scene();
+        e.app.apply_scene("Jeu").unwrap();
+        std::fs::remove_dir_all(dir.join("profils/p2")).unwrap();
+        let livre = std::fs::read(dir.join("profils.json")).unwrap();
+        let err = e.app.select_profile("p2").await.unwrap_err();
+        assert_eq!((err.code.as_str(), err.message.as_str()), ("profil_introuvable", "Le dossier de ce profil est introuvable."));
+        assert_eq!(e.app.list_profiles().active.as_deref(), Some("p1"));
+        assert_eq!(std::fs::read(dir.join("profils.json")).unwrap(), livre, "profils.json inchangé");
+        assert_eq!(etat(&e), etat_de(&profils[0]), "p1 intact");
+        assert_eq!(moteur(&e), moteur_de(&profils[0]));
+        assert_eq!(on_air(&e).await.as_deref(), Some("Jeu"));
+        assert_eq!(appliquee(&e).as_deref(), Some("Jeu"));
+        assert!(!dir.join("profils/p2").exists(), "rien n'est recréé");
+    }
+
+    /// Enregistreur simulé des raccourcis globaux : garde le dernier ensemble reçu (scène, combinaison) ; peut être
+    /// arrêté pendant un enregistrement.
+    #[derive(Default)]
+    struct Recorder {
+        last: Mutex<Vec<(String, String)>>,
+        gate: Gate,
+    }
+
+    impl GlobalShortcuts for Recorder {
+        fn replace_all(&self, entries: &[studio_core::shortcut::Registration]) -> Vec<String> {
+            self.gate.pass("replace_all");
+            *self.last.lock().unwrap() = entries.iter().map(|e| (e.scene_id.clone(), e.plugin.clone())).collect();
+            Vec::new()
+        }
+    }
+
+    /// Fichiers `.url` du dossier Stream Deck, triés.
+    fn raccourcis(dir: &std::path::Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(dir.join("raccourcis"))
+            .unwrap()
+            .filter_map(|x| x.ok())
+            .map(|x| x.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".url"))
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[tokio::test]
+    async fn raccourcis_et_stream_deck_suivent_le_profil() {
+        let dir = temp_dir();
+        ecrire_profils(&dir, &trois_profils());
+        let rec = Arc::new(Recorder::default());
+        let e = env_in(dir.clone(), Opts { global_shortcuts: Some(rec.clone()), ..Opts::default() });
+        assert!(rec.last.lock().unwrap().is_empty());
+        assert_eq!(raccourcis(&dir), ["Démarrage.url", "Jeu.url"]);
+        e.app.select_profile("p2").await.unwrap();
+        assert_eq!(*rec.last.lock().unwrap(), [("raid".to_string(), "F7".to_string())]);
+        assert_eq!(raccourcis(&dir), ["Démarrage.url", "Jeu.url", "Raid.url"]);
+        e.app.select_profile("p1").await.unwrap();
+        assert!(rec.last.lock().unwrap().is_empty());
+        assert_eq!(raccourcis(&dir), ["Démarrage.url", "Jeu.url"]);
+    }
+
+    /// Une retouche arrêtée dans son appel au moteur pendant qu'un changement de profil part : elle s'écrit dans le
+    /// dossier du profil où elle a été faite, jamais dans celui du profil cible, qui garde tous ses réglages.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn une_retouche_pendant_un_changement_s_ecrit_dans_le_dossier_de_son_profil() {
+        type Retouche = fn(&AppCore);
+        type Relue = fn(&AppCore) -> String;
+        let cas: [(&'static str, &str, Retouche, Relue, &str); 4] = [
+            (
+                "set_chat_layer",
+                "tchat.json",
+                |a| a.set_chat_layer(ChatLayerDto { shown: true, x: 0.4, y: 0.1, w: 0.3, h: 0.3 }).unwrap(),
+                |a| a.get_chat_layer().x.to_string(),
+                "0.4",
+            ),
+            ("set_theme_chain", "enchainement.json", |a| a.set_theme_chain("rubans").unwrap(), |a| a.get_theme_chain().chain, "rubans"),
+            ("set_webcam_image", "image-webcam.json", |a| a.set_webcam_image(33, 0, 0, 0).unwrap(), |a| a.list_webcams().image.brightness.to_string(), "33"),
+            ("set_webcam_device", "webcam.json", |a| a.set_webcam(Some("Cam Z".into())).unwrap(), |a| a.list_webcams().selected.unwrap_or_default(), "Cam Z"),
+        ];
+        let profils = trois_profils();
+        for (appel, fichier, retouche, relue, valeur) in cas {
+            let dir = temp_dir();
+            ecrire_profils(&dir, &profils);
+            let e = env_in(dir.clone(), Opts::default());
+            let lire = |id: &str| std::fs::read_to_string(dir.join("profils").join(id).join(fichier)).unwrap();
+            let (avant_p1, avant_p2) = (lire("p1"), lire("p2"));
+            let (arrivee, relache) = e.gate.arm(appel);
+            let app = e.app.clone();
+            let fil = std::thread::spawn(move || retouche(&app));
+            arrivee.recv_timeout(Duration::from_secs(5)).expect("la retouche atteint le moteur");
+            let app = e.app.clone();
+            let changement = tokio::spawn(async move { app.select_profile("p2").await });
+            // Le changement part pendant que la retouche est arrêtée.
+            std::thread::sleep(Duration::from_millis(200));
+            relache.send(()).unwrap();
+            fil.join().unwrap();
+            changement.await.unwrap().unwrap();
+            assert_ne!(lire("p1"), avant_p1, "{appel} : écrite dans le dossier de p1, où elle a été faite");
+            assert_eq!(lire("p2"), avant_p2, "{appel} : le dossier de p2 n'est pas touché");
+            assert_eq!(etat(&e), etat_de(&profils[1]), "{appel} : p2 garde tous ses réglages");
+            e.app.select_profile("p1").await.unwrap();
+            assert_eq!(relue(&e.app), valeur, "{appel} : p1 a gardé la retouche");
+        }
+    }
+
+    /// Supprimer la scène à l'antenne affiche d'abord sa voisine : un changement de profil part pendant ce temps. La
+    /// scène de même nom et de même rang du profil cible n'est pas supprimée.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn une_suppression_de_scene_pendant_un_changement_ne_touche_pas_le_profil_cible() {
+        let dir = temp_dir();
+        let profils = trois_profils();
+        ecrire_profils(&dir, &profils);
+        let e = env_in(dir.clone(), Opts::default());
+        e.app.apply_initial_scene();
+        let scenes = |id: &str| std::fs::read_to_string(dir.join("profils").join(id).join("scenes.json")).unwrap();
+        let (avant_p1, avant_p2) = (scenes("p1"), scenes("p2"));
+        let (arrivee, relache) = e.gate.arm("apply_scene");
+        let app = e.app.clone();
+        let fil = std::thread::spawn(move || app.delete_scene("Démarrage"));
+        arrivee.recv_timeout(Duration::from_secs(5)).expect("la voisine part à l'antenne");
+        let app = e.app.clone();
+        let changement = tokio::spawn(async move { app.select_profile("p2").await });
+        std::thread::sleep(Duration::from_millis(200));
+        relache.send(()).unwrap();
+        assert_eq!(fil.join().unwrap().unwrap_err().code, "scene_inconnue", "la scène visée n'est plus dans le profil actif");
+        changement.await.unwrap().unwrap();
+        assert_eq!(scenes("p2"), avant_p2, "le dossier de p2 n'est pas touché");
+        assert_eq!(scenes("p1"), avant_p1);
+        assert_eq!(etat(&e), etat_de(&profils[1]));
+    }
+
+    /// Un enregistrement de la scène à l'antenne est arrêté pendant qu'il enregistre les raccourcis : le changement de
+    /// profil attend qu'il ait fini (raccourcis et antenne compris), puis rien de p1 ne reste.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn un_enregistrement_de_scene_pendant_un_changement_se_termine_avant_lui() {
+        let dir = temp_dir();
+        ecrire_profils(
+            &dir,
+            &[
+                Profil { enchainement: "sable", ..profil("p1", vec![scene_de("demarrage", "Démarrage", vec![]), scene_de("jeu", "Jeu", vec![])]) },
+                Profil { enchainement: "lumiere", ..profil("p2", vec![scene_de("intro", "Intro", vec![]), scene_de("raid", "Raid", vec![])]) },
+            ],
+        );
+        let rec = Arc::new(Recorder::default());
+        let e = env_in(dir.clone(), Opts { global_shortcuts: Some(rec.clone()), ..Opts::default() });
+        e.app.apply_initial_scene();
+        let mut demarrage = e.app.list_scenes().remove(0);
+        demarrage.shortcut = Some("F8".into());
+        let (arrivee, relache) = rec.gate.arm("replace_all");
+        let app = e.app.clone();
+        let fil = std::thread::spawn(move || app.save_scene(demarrage));
+        arrivee.recv_timeout(Duration::from_secs(5)).expect("l'enregistrement met les raccourcis à jour");
+        let app = e.app.clone();
+        let changement = tokio::spawn(async move { app.select_profile("p2").await });
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(e.app.get_theme_chain().chain, "sable", "le changement attend la fin de l'enregistrement");
+        relache.send(()).unwrap();
+        fil.join().unwrap().unwrap();
+        changement.await.unwrap().unwrap();
+        assert!(std::fs::read_to_string(dir.join("profils/p1/scenes.json")).unwrap().contains("F8"), "enregistrée dans p1");
+        assert!(rec.last.lock().unwrap().is_empty(), "les raccourcis sont ceux de p2");
+        assert_eq!(raccourcis(&dir), ["Intro.url", "Raid.url"]);
+        assert_eq!(on_air(&e).await.as_deref(), Some("Intro"));
+        assert_eq!(appliquee(&e).as_deref(), Some("Intro"));
+    }
+}
 
 // ---------------------------------------------------------------------------------------------
 // Alerte de sub (vidéo, pseudo dessiné à l'exécution, file d'attente, interrupteur)

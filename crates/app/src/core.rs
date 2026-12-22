@@ -1,7 +1,11 @@
 //! `AppCore` : une méthode par commande de l'interface (voir `ui/src/main/api.ts`).
 //!
-//! Règles de concurrence : aucun verrou `std` n'est tenu pendant un `await`. Le moteur a son
-//! verrou ; l'ordre est toujours moteur puis carnet de scènes, jamais l'inverse.
+//! Règles de concurrence : aucun verrou `std` n'est tenu pendant un `await`. Ordre des verrous, toujours de gauche
+//! à droite, jamais l'inverse : `switch_lock` (changements de profil, asynchrone) → `sequencer` → `book` →
+//! `profile_files` → les autres (réglages du profil, moteur…), et `engine` → `phase`, `countdown_run`.
+//! Une retouche d'un réglage du profil (mémoire, moteur, fichier) se fait sous `profile_files` ; le changement de
+//! profil remplace tout sous `book` puis `profile_files` : une retouche s'écrit donc toujours dans le dossier du
+//! profil auquel elle appartient.
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -264,10 +268,11 @@ pub struct AppCore {
     engine: Mutex<Box<dyn StreamEngine + Send>>,
     book: Mutex<SceneBook>,
     /// Dossier de données : les fichiers communs à tous les profils.
-    #[allow(dead_code)] // relu au changement de profil
     data_dir: PathBuf,
     /// Fichiers du profil actif (`profils/<id>/` ; la racine si les dossiers n'ont pas pu être préparés).
     profile_files: Mutex<ProfileFiles>,
+    /// Les changements de profil se suivent un à un.
+    switch_lock: tokio::sync::Mutex<()>,
     /// Dossier des raccourcis de scènes (glisser vers le Stream Deck), à côté des scènes.
     shortcuts: crate::shortcuts::Shortcuts,
     /// Raccourcis clavier globaux des scènes : enregistreur du système (absent : aucun) et son état.
@@ -732,6 +737,7 @@ impl AppCore {
             book: Mutex::new(SceneBook { scenes, current: None, warning }),
             data_dir,
             profile_files: Mutex::new(files),
+            switch_lock: tokio::sync::Mutex::new(()),
             shortcuts,
             global_shortcuts,
             global_state: Mutex::new(GlobalState { suspended: false, refused }),
@@ -1032,8 +1038,10 @@ impl AppCore {
     /// Commande `set_sub_alert { enabled }` : coupée, les déclenchements sont ignorés et la file est vidée, l'alerte
     /// en cours se termine ; le choix est enregistré (`alertes.json`).
     pub fn set_sub_alert(&self, enabled: bool) -> Result<(), CommandError> {
+        // Tenu jusqu'à l'écriture : un changement de profil ne s'intercale pas (voir l'ordre des verrous).
+        let files = lock(&self.profile_files);
         lock(&self.alert_seq).set_enabled(enabled);
-        std::fs::write(lock(&self.profile_files).alerts(), serde_json::json!({ "sub": enabled }).to_string())
+        std::fs::write(files.alerts(), serde_json::json!({ "sub": enabled }).to_string())
             .map_err(|_| CommandError::new("enregistrement", "Le réglage n'a pas pu être enregistré sur le disque."))
     }
 
@@ -1246,9 +1254,11 @@ impl AppCore {
         let Some(c) = studio_core::shader::Chain::parse(chain) else {
             return Err(CommandError::new("configuration_invalide", "Enchaînement inconnu : choisissez Rubans, Vent de sable ou Éclat de soleil."));
         };
+        // Tenu jusqu'à l'écriture : un changement de profil ne s'intercale pas.
+        let files = lock(&self.profile_files);
         *lock(&self.theme_chain) = c;
         lock(&self.engine).set_theme_chain(c);
-        studio_core::shader::save_chain(&lock(&self.profile_files).chain(), c)
+        studio_core::shader::save_chain(&files.chain(), c)
             .map_err(|_| CommandError::new("enregistrement", "L'enchaînement n'a pas pu être enregistré sur le disque."))
     }
 
@@ -1299,11 +1309,16 @@ impl AppCore {
     /// 75 à 200 par pas de 5 ; un nombre invalide est refusé). Tout est enregistré ensemble dans `tchat.json`.
     pub fn set_chat_layer_full(&self, full: ChatLayerFullDto) -> Result<(), CommandError> {
         let layer = full.layer.sanitized().map_err(|e| CommandError::new("tchat_invalide", e.to_string()))?;
-        let scale = match full.text_scale {
-            None => self.get_chat_text_scale(),
-            Some(v) => studio_core::chat::clamp_text_scale(v)
-                .ok_or_else(|| CommandError::new("tchat_invalide", "La taille du texte du tchat n'est pas un nombre valide."))?,
+        let requested = match full.text_scale {
+            None => None,
+            Some(v) => Some(
+                studio_core::chat::clamp_text_scale(v)
+                    .ok_or_else(|| CommandError::new("tchat_invalide", "La taille du texte du tchat n'est pas un nombre valide."))?,
+            ),
         };
+        // Tenu jusqu'à l'écriture : un changement de profil ne s'intercale pas, la taille gardée est celle de ce profil.
+        let files = lock(&self.profile_files);
+        let scale = requested.unwrap_or_else(|| self.get_chat_text_scale());
         *lock(&self.chat_layer) = layer;
         *lock(&self.chat_text_scale) = scale;
         self.overlay.set_layer(layer.shown, layer.rect());
@@ -1311,7 +1326,7 @@ impl AppCore {
         lock(&self.engine).set_chat_layer(layer.shown, layer.rect());
         self.overlay_wake.notify_one();
         let json = serde_json::json!({ "shown": layer.shown, "x": layer.x, "y": layer.y, "w": layer.w, "h": layer.h, "textScale": scale }).to_string();
-        std::fs::write(lock(&self.profile_files).chat_layer(), json)
+        std::fs::write(files.chat_layer(), json)
             .map_err(|_| CommandError::new("enregistrement", "Le réglage n'a pas pu être enregistré sur le disque."))
     }
 
@@ -1423,6 +1438,75 @@ impl AppCore {
         }
     }
 
+    /// Installe un profil lu en entier (`load_profile`), sans redémarrer : fichiers, scènes, caméra et son image,
+    /// tchat, alerte et enchaînement, en mémoire et au moteur. Tout est remplacé sous `book` puis `profile_files` :
+    /// aucune retouche ne s'intercale, rien ne se mélange entre deux profils. Puis les raccourcis globaux, le dossier
+    /// `raccourcis/` et la scène d'identifiant `keep_scene_id` si le profil l'a, sinon sa première. Si elle ne peut
+    /// pas être affichée (webcam absente), l'antenne reste vide, comme au lancement : rien du profil précédent n'y
+    /// reste. Refusé pendant un direct.
+    fn install_profile(&self, files: ProfileFiles, loaded: LoadedProfile, keep_scene_id: Option<String>) -> Result<(), CommandError> {
+        let LoadedProfile { scenes, warning, webcam_pref, webcam_images, chat_layer, chat_text_scale, alert_enabled, theme_chain } = loaded;
+        let shown = keep_scene_id
+            .and_then(|id| scenes.iter().find(|s| s.id == id))
+            .or_else(|| scenes.first())
+            .map(|s| s.name.clone());
+        let image = webcam_images.get(&camera_key(&webcam_pref)).copied().unwrap_or_default();
+        {
+            let mut book = lock(&self.book);
+            let mut current_files = lock(&self.profile_files);
+            if self.is_streaming() {
+                return Err(profiles::switch_refused());
+            }
+            *current_files = files;
+            *book = SceneBook { scenes, current: None, warning };
+            *lock(&self.webcam_pref) = webcam_pref.clone();
+            *lock(&self.webcam_images) = webcam_images;
+            *lock(&self.chat_layer) = chat_layer;
+            *lock(&self.chat_text_scale) = chat_text_scale;
+            *lock(&self.theme_chain) = theme_chain;
+            lock(&self.alert_seq).set_enabled(alert_enabled);
+            self.overlay.set_layer(chat_layer.shown, chat_layer.rect());
+            self.overlay.set_text_scale(chat_text_scale);
+            let mut engine = lock(&self.engine);
+            engine.set_theme_chain(theme_chain);
+            engine.set_chat_layer(chat_layer.shown, chat_layer.rect());
+            // Comme au lancement : l'image puis la caméra, avant la scène.
+            engine.set_webcam_image(image);
+            if let Err(e) = engine.set_webcam_device(webcam_pref) {
+                studio_engine::diag::warn(&format!("profil : caméra du profil non réglée ({e})"));
+            }
+        }
+        self.overlay_wake.notify_one();
+        let list = lock(&self.book).scenes.clone();
+        sync_shortcuts(&self.shortcuts, &list);
+        self.sync_global_shortcuts(&list);
+        // Un volet en cours visait une scène du profil précédent : abandonné, la scène du profil arrive sans volet.
+        *lock(&self.sequencer) = studio_core::transition::Sequencer::default();
+        match shown.map(|name| self.apply_scene(&name)) {
+            Some(Ok(())) => {}
+            failed => {
+                if let Some(Err(e)) = failed {
+                    studio_engine::diag::warn(&format!("profil : la scène du profil n'a pas pu être affichée ({})", e.message));
+                }
+                self.clear_on_air();
+            }
+        }
+        Ok(())
+    }
+
+    /// Antenne vide : une scène sans calque, hors du carnet (aucune scène affichée), comme au lancement quand la
+    /// première scène ne peut pas être affichée. Un micro coupé par la Pause est rétabli.
+    fn clear_on_air(&self) {
+        let empty = Scene { id: String::new(), name: "Antenne vide".into(), items: Vec::new(), transition: None, shortcut: None };
+        let mut engine = lock(&self.engine);
+        if let Err(e) = self.put_on_air(&mut **engine, &empty) {
+            studio_engine::diag::warn(&format!("profil : l'antenne n'a pas pu être vidée ({})", e.message));
+        }
+        if self.muted_by_pause.swap(false, Ordering::SeqCst) {
+            engine.set_muted(studio_engine::AudioChannel::Mic, false);
+        }
+    }
+
     /// Met à jour le texte des comptes à rebours de la scène à l'antenne (le moteur factice ne fait rien).
     pub fn tick_countdowns(&self) {
         let now = self.now();
@@ -1463,8 +1547,11 @@ impl AppCore {
 
     /// `keep_styles` : la forme ancienne n'envoie pas de style, celui des calques de même rang déjà enregistrés est gardé.
     fn save_scene_inner(&self, mut scene: Scene, keep_styles: bool) -> Result<(), CommandError> {
+        let mut book = lock(&self.book);
+        // Tenu jusqu'à la fin : ni l'enregistrement, ni les raccourcis, ni la mise à l'antenne ne passent dans un
+        // profil choisi entre-temps.
+        let files = lock(&self.profile_files);
         let (active, list) = {
-            let mut book = lock(&self.book);
             let mut list = book.scenes.clone();
             // La scène se retrouve par son identifiant (un renommage garde le même), à défaut par son nom.
             let slot = list
@@ -1504,7 +1591,7 @@ impl AppCore {
                 }
             }
             validate_scene_list(&list).map_err(|e| CommandError::new("scene_invalide", e.to_string()))?;
-            SceneFile::new(lock(&self.profile_files).scenes()).save(&list)?;
+            SceneFile::new(files.scenes()).save(&list)?;
             book.scenes = list.clone();
             book.warning = None;
             if let (Some(old), Some(current)) = (renamed_from, book.current.as_mut()) {
@@ -1514,6 +1601,7 @@ impl AppCore {
             }
             (book.current.as_deref() == Some(scene.name.as_str()), list)
         };
+        drop(book);
         sync_shortcuts(&self.shortcuts, &list);
         self.sync_global_shortcuts(&list);
         if active {
@@ -1527,12 +1615,12 @@ impl AppCore {
     /// elle est à l'antenne, la scène voisine (la suivante, à défaut la précédente) est affichée d'abord ; en cas
     /// d'échec rien n'est supprimé.
     pub fn delete_scene(&self, name: &str) -> Result<(), CommandError> {
-        let (index, count, current, neighbour) = {
+        let (index, count, current, neighbour, scenes_path) = {
             let book = lock(&self.book);
             let index = book.scenes.iter().position(|s| s.name == name).ok_or_else(|| CommandError::new("scene_inconnue", "Cette scène n'existe pas."))?;
             let n = book.scenes.len();
             let neighbour = book.scenes.get(index + 1).or_else(|| index.checked_sub(1).and_then(|i| book.scenes.get(i))).map(|s| s.name.clone());
-            (index, n, book.current.clone(), neighbour)
+            (index, n, book.current.clone(), neighbour, lock(&self.profile_files).scenes())
         };
         if count <= 1 {
             return Err(CommandError::new("derniere_scene", "La dernière scène ne peut pas être supprimée."));
@@ -1542,17 +1630,21 @@ impl AppCore {
                 self.apply_scene_now(&n)?;
             }
         }
+        let mut book = lock(&self.book);
+        // Tenu jusqu'à la fin, comme pour `save_scene`.
+        let files = lock(&self.profile_files);
         let list = {
-            let mut book = lock(&self.book);
             let mut list = book.scenes.clone();
-            if list.get(index).map(|s| s.name.as_str()) != Some(name) {
+            // Un profil choisi entre-temps peut avoir une scène de même nom au même rang : elle n'est pas visée.
+            if files.scenes() != scenes_path || list.get(index).map(|s| s.name.as_str()) != Some(name) {
                 return Err(CommandError::new("scene_inconnue", "Cette scène n'existe pas."));
             }
             list.remove(index);
-            SceneFile::new(lock(&self.profile_files).scenes()).save(&list)?;
+            SceneFile::new(files.scenes()).save(&list)?;
             book.scenes = list.clone();
             list
         };
+        drop(book);
         sync_shortcuts(&self.shortcuts, &list);
         self.sync_global_shortcuts(&list);
         Ok(())
@@ -1994,6 +2086,8 @@ impl AppCore {
     /// Enregistré par caméra ; tout à zéro efface l'entrée (et le fichier s'il ne reste rien).
     pub fn set_webcam_image(&self, brightness: i32, contrast: i32, warmth: i32, tint: i32) -> Result<(), CommandError> {
         let image = studio_core::webcam_image::WebcamImage { brightness, contrast, warmth, tint }.clamped();
+        // Tenu jusqu'à l'écriture : un changement de profil ne s'intercale pas.
+        let files = lock(&self.profile_files);
         lock(&self.engine).set_webcam_image(image);
         let key = camera_key(&lock(&self.webcam_pref));
         let map = {
@@ -2005,7 +2099,7 @@ impl AppCore {
             }
             map.clone()
         };
-        let image_path = lock(&self.profile_files).image();
+        let image_path = files.image();
         let saved = if map.is_empty() {
             match std::fs::remove_file(&image_path) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
@@ -2030,8 +2124,10 @@ impl AppCore {
                 return Err(CommandError::new("configuration_invalide", "Nom de caméra invalide."));
             }
         }
+        // Tenu jusqu'à l'écriture : un changement de profil ne s'intercale pas.
+        let files = lock(&self.profile_files);
         lock(&self.engine).set_webcam_device(name.clone()).map_err(|e| engine_error(&e, None))?;
-        let webcam_path = lock(&self.profile_files).webcam();
+        let webcam_path = files.webcam();
         let saved = match &name {
             Some(n) => std::fs::write(&webcam_path, serde_json::json!({ "name": n }).to_string()),
             None => match std::fs::remove_file(&webcam_path) {
