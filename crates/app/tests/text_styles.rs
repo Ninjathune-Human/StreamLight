@@ -128,10 +128,10 @@ async fn les_calques_livres_recoivent_une_taille_au_premier_chargement_sans_rien
             assert_eq!(st.bold, Some(true));
         }
     }
-    assert!(!r.dir.join("scenes.json").exists(), "premier lancement : rien n'est écrit tant que rien ne change");
+    assert!(!r.dir.join("profils/p1/scenes.json").exists(), "premier lancement : rien n'est écrit tant que rien ne change");
     // Au premier enregistrement, le fichier reçoit toutes les scènes avec leurs tailles : une relance ne recalcule rien.
     r.app.save_scene(styled(&r, "Jeu").scene).unwrap();
-    let disk = std::fs::read_to_string(r.dir.join("scenes.json")).unwrap();
+    let disk = std::fs::read_to_string(r.dir.join("profils/p1/scenes.json")).unwrap();
     assert!(disk.contains("\"styles\""), "{disk}");
     let again = rig_in(r.dir.clone());
     assert_eq!(serde_json::to_value(styled(&again, "Fin")).unwrap(), serde_json::to_value(styled(&r, "Fin")).unwrap());
@@ -172,12 +172,12 @@ async fn l_ancien_format_reste_lisible_et_la_forme_ancienne_n_a_pas_de_style() {
     assert_eq!(json["items"][0]["kind"], serde_json::json!({ "type": "Text", "text": "Ancien" }));
     assert_eq!(json["items"][1]["kind"], serde_json::json!({ "type": "Countdown", "durationSecs": 90 }));
     // Un fichier existant est réécrit tout de suite avec les tailles calculées.
-    let disk: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(r.dir.join("scenes.json")).unwrap()).unwrap();
+    let disk: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(r.dir.join("profils/p1/scenes.json")).unwrap()).unwrap();
     assert!(disk["scenes"][0]["styles"][0]["size"].is_number(), "{disk}");
     let s = styled(&r, "A");
     assert!(s.styles[0].as_ref().unwrap().size.is_some() && s.styles[1].as_ref().unwrap().size.is_some());
     // Le fichier réécrit se relit avec la forme ancienne du DTO.
-    let disk: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(r.dir.join("scenes.json")).unwrap()).unwrap();
+    let disk: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(r.dir.join("profils/p1/scenes.json")).unwrap()).unwrap();
     let old: SceneDto = serde_json::from_value(disk["scenes"][0].clone()).unwrap();
     assert_eq!(old.items.len(), 2);
 }

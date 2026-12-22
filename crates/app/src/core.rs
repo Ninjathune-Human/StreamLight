@@ -21,7 +21,9 @@ use studio_twitch::auth::{
 use studio_twitch::{TwitchApi, TwitchError};
 use tokio::task::JoinHandle;
 
+mod profile_files;
 mod profiles;
+use profile_files::{load_profile, LoadedProfile, ProfileFiles};
 use crate::chat::{ChatBackend, ChatRuntime};
 use crate::dto::{
     validate_scene_list, ChannelDto, ChatPairingDto, DeviceCodeDto, LoginPollDto, LoginState,
@@ -259,18 +261,19 @@ enum SessionError {
 pub struct AppCore {
     engine: Mutex<Box<dyn StreamEngine + Send>>,
     book: Mutex<SceneBook>,
-    scene_file: SceneFile,
+    /// Dossier de données : les fichiers communs à tous les profils.
+    #[allow(dead_code)] // relu au changement de profil
+    data_dir: PathBuf,
+    /// Fichiers du profil actif (`profils/<id>/` ; la racine si les dossiers n'ont pas pu être préparés).
+    profile_files: Mutex<ProfileFiles>,
     /// Dossier des raccourcis de scènes (glisser vers le Stream Deck), à côté des scènes.
     shortcuts: crate::shortcuts::Shortcuts,
     /// Raccourcis clavier globaux des scènes : enregistreur du système (absent : aucun) et son état.
     global_shortcuts: Option<Arc<dyn crate::global_shortcuts::GlobalShortcuts>>,
     global_state: Mutex<GlobalState>,
-    /// Fichier du choix de caméra (à côté des scènes) et choix courant.
-    webcam_path: PathBuf,
-    /// Réglages audio (micro choisi) à côté de webcam.json.
+    /// Réglages audio (micro choisi), communs à tous les profils.
     audio_path: PathBuf,
-    /// Réglages d'image de la webcam par caméra (`image-webcam.json`, absent quand tout est neutre).
-    image_path: PathBuf,
+    /// Réglages d'image de la webcam par caméra (du profil actif).
     webcam_images: Mutex<std::collections::BTreeMap<String, studio_core::webcam_image::WebcamImage>>,
     /// Format de la sortie vidéo (`sortie.json`, absent pour 16/9) et format courant.
     format_path: PathBuf,
@@ -301,19 +304,17 @@ pub struct AppCore {
     /// Glissement en cours (positions des éléments Écran et Webcam, voir `studio_core::slide`).
     slide: Mutex<studio_core::slide::Slide>,
     /// Alerte de sub : manifeste lu au démarrage (absent : pas d'alerte), séquence avec file d'attente, interrupteur
-    /// enregistré (`alertes.json`), dossier et alternance des deux images du pseudo, image prête pour la pose.
+    /// enregistré (`alertes.json` du profil actif), dossier et alternance des deux images du pseudo, image prête pour la pose.
     alert: Option<studio_core::alert::AlertDef>,
     alert_seq: Mutex<studio_core::alert::Sequencer>,
-    alert_path: PathBuf,
     alert_dir: PathBuf,
     alert_next_b: std::sync::atomic::AtomicBool,
     alert_name: Mutex<Option<PathBuf>>,
     /// Option « Couper le micro en Pause » et fichier qui la garde.
     pause_mute: std::sync::atomic::AtomicBool,
     pause_path: PathBuf,
-    /// Enchaînement du thème Faisceau et fichier qui le garde (`enchainement.json`).
+    /// Enchaînement du thème Faisceau (`enchainement.json` du profil actif).
     theme_chain: Mutex<studio_core::shader::Chain>,
-    chain_path: PathBuf,
     /// Vrai quand c'est la Pause qui a coupé le micro (donc c'est elle qui le rétablit en la quittant).
     muted_by_pause: std::sync::atomic::AtomicBool,
     /// État d'exécution des comptes à rebours (jamais enregistré).
@@ -339,7 +340,6 @@ pub struct AppCore {
     pairing: Mutex<Option<ChatPairingDto>>,
     /// Tchat à l'antenne : état enregistré (`tchat.json`), calque d'images et réveil de la minuterie de rendu.
     chat_layer: Mutex<ChatLayerDto>,
-    chat_layer_path: PathBuf,
     /// Taille du texte du tchat (pour cent), enregistrée dans `tchat.json` avec la boîte.
     chat_text_scale: Mutex<u32>,
     overlay: Arc<crate::chat_overlay::ChatOverlay>,
@@ -572,11 +572,34 @@ impl Drop for PollGuard<'_> {
 
 impl AppCore {
     pub fn new(mut deps: AppDeps) -> Self {
-        let webcam_path = deps.scenes_path.with_file_name("webcam.json");
-        let webcam_pref = read_webcam_choice(&webcam_path);
+        // Dossier de données : les fichiers communs ; ceux du profil actif sont dans `profils/<id>/`.
+        let data_dir = deps.scenes_path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+        let profiles_path = data_dir.join("profils.json");
+        let mut profile_book = studio_core::profiles::ProfileBook::load(&profiles_path);
+        let save_book = |book: &studio_core::profiles::ProfileBook| {
+            if let Err(e) = book.save(&profiles_path) {
+                studio_engine::diag::warn(&format!("profils : enregistrement impossible ({e})"));
+            }
+        };
+        let mut folders_warning = None;
+        let files = match studio_core::profile_dirs::ensure_profile_dirs(&data_dir, &mut profile_book) {
+            Ok(changed) => {
+                if changed {
+                    save_book(&profile_book);
+                }
+                // Au retour, il y a toujours un profil actif.
+                let id = profile_book.active.clone().unwrap_or_default();
+                ProfileFiles::new(studio_core::profile_dirs::profile_dir(&data_dir, &id))
+            }
+            Err(e) => {
+                studio_engine::diag::warn(&format!("profils : dossiers non préparés ({e})"));
+                // Le livre a pu changer avant l'échec : il est enregistré quand même.
+                save_book(&profile_book);
+                folders_warning = Some("Les profils n'ont pas pu être préparés : réglages lus à la racine pour cette séance.");
+                ProfileFiles::new(data_dir.clone())
+            }
+        };
         let audio_path = deps.scenes_path.with_file_name("audio.json");
-        let image_path = deps.scenes_path.with_file_name("image-webcam.json");
-        let webcam_images = read_webcam_images(&image_path);
         let format_path = deps.scenes_path.with_file_name("sortie.json");
         let output_format = read_output_format(&format_path);
         let mic_pref = read_saved_name(&audio_path, "microphone");
@@ -592,8 +615,6 @@ impl AppCore {
             .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
             .and_then(|v| v.get("muteInPause").and_then(serde_json::Value::as_bool))
             .unwrap_or(false);
-        let chain_path = deps.scenes_path.with_file_name("enchainement.json");
-        let theme_chain = studio_core::shader::load_chain(&chain_path);
         let mut transition_log = Vec::new();
         let transitions = studio_core::transition::with_builtin(studio_core::transition::load_catalog(&deps.settings.builtin_transition_dirs, &mut transition_log));
         for line in &transition_log {
@@ -609,12 +630,6 @@ impl AppCore {
             }
         });
         studio_engine::diag::info(&format!("alerte de sub : {}", if alert.is_some() { "trouvée" } else { "absente" }));
-        let alert_path = deps.scenes_path.with_file_name("alertes.json");
-        let alert_enabled = std::fs::read_to_string(&alert_path)
-            .ok()
-            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-            .and_then(|v| v.get("sub").and_then(serde_json::Value::as_bool))
-            .unwrap_or(true);
         let alert_dir = deps.scenes_path.with_file_name("cache").join("alerte");
         // Thèmes : livrés puis ceux de l'utilisateur (ils prévalent) ; un thème invalide est ignoré avec une ligne de journal.
         let user_themes = deps.scenes_path.with_file_name("themes");
@@ -628,19 +643,6 @@ impl AppCore {
             themes.len(),
             themes.iter().map(|t| t.id.as_str()).collect::<Vec<_>>().join(", ")
         ));
-        let chat_layer_path = deps.scenes_path.with_file_name("tchat.json");
-        let chat_layer = std::fs::read_to_string(&chat_layer_path)
-            .ok()
-            .and_then(|t| serde_json::from_str::<ChatLayerDto>(&t).ok())
-            .and_then(|l| l.sanitized().ok())
-            .unwrap_or(ChatLayerDto::DEFAULT);
-        // Taille du texte : absente, illisible ou ancienne version du fichier : 100 ; trop grande ou trop petite : bornée.
-        let chat_text_scale = std::fs::read_to_string(&chat_layer_path)
-            .ok()
-            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-            .and_then(|v| v.get("textScale").and_then(serde_json::Value::as_f64))
-            .and_then(studio_core::chat::clamp_text_scale)
-            .unwrap_or(studio_core::chat::TEXT_SCALE_DEFAULT);
         let overlay_cache: Arc<dyn crate::chat_images::ImageFetcher> = match crate::chat_images::HttpFetcher::new(Duration::from_secs(5)) {
             Ok(f) => Arc::new(f),
             Err(_) => Arc::new(crate::chat_images::NoFetcher),
@@ -661,6 +663,15 @@ impl AppCore {
             let catalog = studio_twitch::ImageCatalog::default();
             crate::chat_gifs::GifCache::new(gif_fetcher, Arc::new(move |id: &str| catalog.emote_animated_url(id)), overlay_dir.join("gif"))
         };
+        let music_dir = deps.scenes_path.with_file_name("musiques");
+        let LoadedProfile { scenes, mut warning, webcam_pref, webcam_images, chat_layer, chat_text_scale, alert_enabled, theme_chain } =
+            load_profile(&files, output_format.size(), &music_dir);
+        if let Some(note) = folders_warning {
+            warning = Some(match warning.take() {
+                Some(w) => format!("{w} {note}"),
+                None => note.to_string(),
+            });
+        }
         let overlay = Arc::new(crate::chat_overlay::ChatOverlay::new(overlay_cache, overlay_dir, output_format.size()).with_gifs(Arc::new(gifs)));
         overlay.set_layer(chat_layer.shown, chat_layer.rect());
         overlay.set_text_scale(chat_text_scale);
@@ -679,12 +690,9 @@ impl AppCore {
         engine.set_theme_catalog(themes.clone());
         // Avant la première scène : les fonds shader du thème Faisceau naissent avec l'enchaînement choisi.
         engine.set_theme_chain(theme_chain);
-        let music_dir = deps.scenes_path.with_file_name("musiques");
         engine.set_music_dir(music_dir.clone());
         // Images des textes de l'antenne : deux fichiers PNG alternés par calque, à côté de ceux du tchat.
         engine.set_text_dir(deps.scenes_path.with_file_name("cache").join("textes"));
-        let profiles_path = deps.scenes_path.with_file_name("profils.json");
-        let profile_book = studio_core::profiles::ProfileBook::load(&profiles_path);
         let art_fetcher: Arc<dyn crate::chat_images::ImageFetcher> = deps.image_fetcher.take().unwrap_or_else(|| {
             match crate::chat_images::HttpFetcher::new(Duration::from_secs(5)) {
                 Ok(f) => Arc::new(f),
@@ -698,38 +706,9 @@ impl AppCore {
         engine.set_volume(studio_engine::AudioChannel::Voice, voice_volume);
         engine.set_muted(studio_engine::AudioChannel::Voice, voice_muted);
         let shortcuts = crate::shortcuts::Shortcuts::new(deps.scenes_path.with_file_name("raccourcis"));
-        let scene_file = SceneFile::new(deps.scenes_path);
-        let mut loaded = scene_file.load();
-        // Anciens calques de texte sans taille : taille calculée pour reproduire l'affichage d'avant, enregistrée tout de suite.
-        if crate::text_preview::migrate_sizes(&mut loaded.scenes, output_format.size()) {
-            studio_engine::diag::info("scènes : taille des textes calculée pour les anciens calques");
-            // Réécrit seulement un fichier existant : les scènes livrées d'un premier lancement ne créent rien sur le disque.
-            loaded.ids_added = loaded.ids_added || scene_file.path().is_file();
-        }
-        // Une musique dont le fichier a disparu n'est pas une erreur : avertissement dans le bandeau et ligne de journal.
-        let missing = missing_music(&loaded.scenes, &music_dir);
-        if !missing.is_empty() {
-            for m in &missing {
-                studio_engine::diag::warn(&format!("musique « {} » introuvable (scène « {} »)", m.1, m.0));
-            }
-            let list = missing.iter().map(|(scene, file)| format!("« {file} » (scène « {scene} »)")).collect::<Vec<_>>().join(", ");
-            let note = format!("Musique introuvable : {list}. Déposez le fichier dans le dossier des musiques.");
-            loaded.warning = Some(match loaded.warning.take() {
-                Some(w) => format!("{w} {note}"),
-                None => note,
-            });
-        }
-        if loaded.migrated {
-            // Version 1 migrée : réécrite tout de suite en version 2 (l'ancien fichier est gardé à côté).
-            studio_engine::diag::info("scènes : fichier de version 1 migré (Pause et fonds ajoutés)");
-        }
-        if loaded.migrated || loaded.ids_added {
-            // Les identifiants attribués à la lecture sont enregistrés tout de suite : ils ne changent plus ensuite.
-            let _ = scene_file.save(&loaded.scenes);
-        }
-        sync_shortcuts(&shortcuts, &loaded.scenes);
+        sync_shortcuts(&shortcuts, &scenes);
         let global_shortcuts = deps.global_shortcuts.take();
-        let refused = register_global(&global_shortcuts, &loaded.scenes, false);
+        let refused = register_global(&global_shortcuts, &scenes, false);
         // Le compte à rebours par défaut vise « maintenant + 5 minutes » à chaque lancement (la cible enregistrée
         // d'une session passée est périmée).
         let filter = Arc::new(Mutex::new(BotFilter::new(
@@ -739,14 +718,13 @@ impl AppCore {
         let chat_state = AppState::new(deps.twitch.clone(), filter);
         Self {
             engine: Mutex::new(engine),
-            book: Mutex::new(SceneBook { scenes: loaded.scenes, current: None, warning: loaded.warning }),
-            scene_file,
+            book: Mutex::new(SceneBook { scenes, current: None, warning }),
+            data_dir,
+            profile_files: Mutex::new(files),
             shortcuts,
             global_shortcuts,
             global_state: Mutex::new(GlobalState { suspended: false, refused }),
-            webcam_path,
             audio_path,
-            image_path,
             webcam_images: Mutex::new(webcam_images),
             format_path,
             output_format: Mutex::new(output_format),
@@ -773,14 +751,12 @@ impl AppCore {
                 seq.set_enabled(alert_enabled);
                 seq
             }),
-            alert_path,
             alert_dir,
             alert_next_b: std::sync::atomic::AtomicBool::new(false),
             alert_name: Mutex::new(None),
             pause_mute: std::sync::atomic::AtomicBool::new(pause_mute),
             pause_path,
             theme_chain: Mutex::new(theme_chain),
-            chain_path,
             muted_by_pause: std::sync::atomic::AtomicBool::new(false),
             countdown_run: Mutex::new(CountdownRun::default()),
             preview_detached: std::sync::atomic::AtomicBool::new(false),
@@ -802,7 +778,6 @@ impl AppCore {
             chat_runtime: tokio::sync::Mutex::new(None),
             pairing: Mutex::new(None),
             chat_layer: Mutex::new(chat_layer),
-            chat_layer_path,
             chat_text_scale: Mutex::new(chat_text_scale),
             overlay,
             overlay_wake: Arc::new(tokio::sync::Notify::new()),
@@ -1046,7 +1021,7 @@ impl AppCore {
     /// en cours se termine ; le choix est enregistré (`alertes.json`).
     pub fn set_sub_alert(&self, enabled: bool) -> Result<(), CommandError> {
         lock(&self.alert_seq).set_enabled(enabled);
-        std::fs::write(&self.alert_path, serde_json::json!({ "sub": enabled }).to_string())
+        std::fs::write(lock(&self.profile_files).alerts(), serde_json::json!({ "sub": enabled }).to_string())
             .map_err(|_| CommandError::new("enregistrement", "Le réglage n'a pas pu être enregistré sur le disque."))
     }
 
@@ -1261,7 +1236,7 @@ impl AppCore {
         };
         *lock(&self.theme_chain) = c;
         lock(&self.engine).set_theme_chain(c);
-        studio_core::shader::save_chain(&self.chain_path, c)
+        studio_core::shader::save_chain(&lock(&self.profile_files).chain(), c)
             .map_err(|_| CommandError::new("enregistrement", "L'enchaînement n'a pas pu être enregistré sur le disque."))
     }
 
@@ -1324,7 +1299,7 @@ impl AppCore {
         lock(&self.engine).set_chat_layer(layer.shown, layer.rect());
         self.overlay_wake.notify_one();
         let json = serde_json::json!({ "shown": layer.shown, "x": layer.x, "y": layer.y, "w": layer.w, "h": layer.h, "textScale": scale }).to_string();
-        std::fs::write(&self.chat_layer_path, json)
+        std::fs::write(lock(&self.profile_files).chat_layer(), json)
             .map_err(|_| CommandError::new("enregistrement", "Le réglage n'a pas pu être enregistré sur le disque."))
     }
 
@@ -1517,7 +1492,7 @@ impl AppCore {
                 }
             }
             validate_scene_list(&list).map_err(|e| CommandError::new("scene_invalide", e.to_string()))?;
-            self.scene_file.save(&list)?;
+            SceneFile::new(lock(&self.profile_files).scenes()).save(&list)?;
             book.scenes = list.clone();
             book.warning = None;
             if let (Some(old), Some(current)) = (renamed_from, book.current.as_mut()) {
@@ -1562,7 +1537,7 @@ impl AppCore {
                 return Err(CommandError::new("scene_inconnue", "Cette scène n'existe pas."));
             }
             list.remove(index);
-            self.scene_file.save(&list)?;
+            SceneFile::new(lock(&self.profile_files).scenes()).save(&list)?;
             book.scenes = list.clone();
             list
         };
@@ -2018,8 +1993,9 @@ impl AppCore {
             }
             map.clone()
         };
+        let image_path = lock(&self.profile_files).image();
         let saved = if map.is_empty() {
-            match std::fs::remove_file(&self.image_path) {
+            match std::fs::remove_file(&image_path) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
                 _ => Ok(()),
             }
@@ -2028,7 +2004,7 @@ impl AppCore {
                 .iter()
                 .map(|(k, i)| (k.clone(), serde_json::json!({ "brightness": i.brightness, "contrast": i.contrast, "warmth": i.warmth, "tint": i.tint })))
                 .collect();
-            std::fs::write(&self.image_path, serde_json::json!({ "cameras": cams }).to_string())
+            std::fs::write(&image_path, serde_json::json!({ "cameras": cams }).to_string())
         };
         saved.map_err(|_| CommandError::new("enregistrement", "Les réglages d'image n'ont pas pu être enregistrés sur le disque."))
     }
@@ -2043,9 +2019,10 @@ impl AppCore {
             }
         }
         lock(&self.engine).set_webcam_device(name.clone()).map_err(|e| engine_error(&e, None))?;
+        let webcam_path = lock(&self.profile_files).webcam();
         let saved = match &name {
-            Some(n) => std::fs::write(&self.webcam_path, serde_json::json!({ "name": n }).to_string()),
-            None => match std::fs::remove_file(&self.webcam_path) {
+            Some(n) => std::fs::write(&webcam_path, serde_json::json!({ "name": n }).to_string()),
+            None => match std::fs::remove_file(&webcam_path) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
                 _ => Ok(()),
             },

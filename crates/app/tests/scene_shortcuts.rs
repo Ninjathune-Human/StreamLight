@@ -157,7 +157,7 @@ async fn le_raccourci_est_enregistre_avec_la_scene_et_relu_au_lancement_suivant(
     let rec = Arc::new(Recorder::default());
     let app = core_in(&dir, &rec);
     set_shortcut(&app, "Jeu", Some("Ctrl+Alt+Digit1")).unwrap();
-    let text = std::fs::read_to_string(dir.join("scenes.json")).unwrap();
+    let text = std::fs::read_to_string(dir.join("profils/p1/scenes.json")).unwrap();
     assert!(text.contains(r#""shortcut": "Ctrl+Alt+Digit1""#) || text.contains(r#""shortcut":"Ctrl+Alt+Digit1""#), "{text}");
     assert_eq!(text.matches("shortcut").count(), 1, "omis des scènes qui n'en ont pas");
     drop(app);

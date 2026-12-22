@@ -113,7 +113,7 @@ async fn le_choix_est_transmis_au_moteur_enregistre_et_relu_au_lancement_suivant
     r.app.set_theme_chain("sable").unwrap();
     assert_eq!(r.app.get_theme_chain().chain, "sable");
     assert_eq!(*r.chain.lock().unwrap(), Chain::Sable);
-    assert!(r.dir.join("enchainement.json").is_file());
+    assert!(r.dir.join("profils/p1/enchainement.json").is_file());
     // Relance sur les mêmes fichiers : le moteur reçoit le choix avant la première scène.
     let r2 = rig_in(r.dir.clone());
     assert_eq!(r2.app.get_theme_chain().chain, "sable");

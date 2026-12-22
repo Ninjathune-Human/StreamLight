@@ -801,7 +801,7 @@ async fn save_scene_remplace_persiste_et_reapplique_si_active() {
     e.app.save_scene(scene_dto("Nouvelle")).unwrap();
     assert_eq!(e.app.list_scenes().last().unwrap().name, "Nouvelle");
     // Le fichier a été écrit : un nouveau coeur relit les mêmes scènes.
-    let from_disk = SceneFile::new(e.dir.join("scenes.json")).load();
+    let from_disk = SceneFile::new(e.dir.join("profils/p1/scenes.json")).load();
     assert!(from_disk.warning.is_none());
     assert_eq!(from_disk.scenes.len(), 7);
 }
@@ -832,7 +832,7 @@ async fn save_scene_refuse_les_scenes_invalides_sans_rien_changer() {
         assert!(!err.message.is_empty());
     }
     assert_eq!(e.app.list_scenes(), before);
-    assert!(!e.dir.join("scenes.json").exists(), "rien d'écrit sur le disque");
+    assert!(!e.dir.join("profils/p1/scenes.json").exists(), "rien d'écrit sur le disque");
 }
 
 #[tokio::test]
@@ -1716,7 +1716,7 @@ async fn le_choix_de_camera_est_valide_enregistre_et_retire() {
     e.app.set_webcam(Some("  Facecam corrigée (Caméra virtuelle Windows)  ".into())).unwrap();
     let w = e.app.list_webcams();
     assert_eq!(w.selected.as_deref(), Some("Facecam corrigée (Caméra virtuelle Windows)"));
-    let saved = std::fs::read_to_string(e.dir.join("webcam.json")).expect("choix enregistré à côté des scènes");
+    let saved = std::fs::read_to_string(e.dir.join("profils/p1/webcam.json")).expect("choix enregistré à côté des scènes");
     assert!(saved.contains("virtuelle"), "{saved}");
     let json = serde_json::to_string(&w).unwrap();
     assert!(json.contains("\"selected\""), "{json}");
@@ -1727,7 +1727,7 @@ async fn le_choix_de_camera_est_valide_enregistre_et_retire() {
     // Automatique : le fichier disparaît.
     e.app.set_webcam(None).unwrap();
     assert_eq!(e.app.list_webcams().selected, None);
-    assert!(!e.dir.join("webcam.json").exists());
+    assert!(!e.dir.join("profils/p1/webcam.json").exists());
     e.app.set_webcam(Some("   ".into())).unwrap();
     assert_eq!(e.app.list_webcams().selected, None);
 }
@@ -2206,7 +2206,7 @@ async fn le_tchat_a_l_antenne_est_masque_par_defaut_avec_la_boite_commune() {
     let l = e.app.get_chat_layer();
     assert!(!l.shown);
     assert_eq!((l.x, l.y, l.w, l.h), (0.02, 0.52, 0.26, 0.44));
-    assert!(!e.dir.join("tchat.json").exists(), "rien d'enregistré tant que rien n'a changé");
+    assert!(!e.dir.join("profils/p1/tchat.json").exists(), "rien d'enregistré tant que rien n'a changé");
     let rec = e.chat.lock().unwrap();
     assert_eq!(rec.layer_calls.last().map(|c| c.0), Some(false), "le moteur reçoit l'état initial");
 }
@@ -2223,7 +2223,7 @@ async fn le_tchat_a_l_antenne_est_enregistre_borne_et_reste_apres_un_redemarrage
         assert!(shown);
         assert_eq!(t, Transform { x: 0.1, y: 0.2, w: 0.3, h: 0.4 });
     }
-    let v: Value = serde_json::from_str(&std::fs::read_to_string(e.dir.join("tchat.json")).unwrap()).unwrap();
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(e.dir.join("profils/p1/tchat.json")).unwrap()).unwrap();
     assert_eq!(v["shown"], json!(true));
     // Hors cadre : ramené dans l'image, taille minimale gardée.
     e.app.set_chat_layer(ChatLayerDto { shown: true, x: 0.9, y: -4.0, w: 0.5, h: 0.0 }).unwrap();
@@ -2310,7 +2310,7 @@ async fn un_fichier_de_scenes_sans_identifiants_est_complete_et_reecrit_une_fois
     assert_eq!(first[1].1, "Ma scène");
     assert!(studio_core::scene::is_valid_scene_id(&first[1].0), "{}", first[1].0);
     // Le fichier est réécrit avec les identifiants : un nouveau démarrage les retrouve tels quels.
-    let on_disk = std::fs::read_to_string(dir.join("scenes.json")).unwrap();
+    let on_disk = std::fs::read_to_string(dir.join("profils/p1/scenes.json")).unwrap();
     assert!(on_disk.contains(&format!("\"id\": \"{}\"", first[1].0)), "{on_disk}");
     drop(e);
     let again = env_in(dir, Opts::default());
@@ -2482,7 +2482,7 @@ async fn la_transition_est_enregistree_relue_et_un_ancien_fichier_se_lit_sans_ch
     let scenes = again.app.list_scenes();
     assert_eq!(scenes.iter().find(|s| s.name == "Jeu").unwrap().transition.as_deref(), Some("briques"));
     assert_eq!(scenes.iter().find(|s| s.name == "Pause").unwrap().transition, None);
-    let json = std::fs::read_to_string(dir.join("scenes.json")).unwrap();
+    let json = std::fs::read_to_string(dir.join("profils/p1/scenes.json")).unwrap();
     assert_eq!(json.matches("\"transition\"").count(), 1, "seule la scène réglée porte le champ");
     // Un fichier sans le champ se lit sans migration ni erreur.
     let text = r#"[{"id":"jeu","name":"Jeu","items":[]}]"#;
@@ -2560,7 +2560,7 @@ fn dto(b: i32, c: i32, w: i32) -> WebcamImageDto {
 async fn l_image_de_la_webcam_est_neutre_au_depart_et_sans_fichier() {
     let e = env(Opts::default());
     assert_eq!(e.app.list_webcams().image, dto(0, 0, 0));
-    assert!(!e.dir.join("image-webcam.json").exists());
+    assert!(!e.dir.join("profils/p1/image-webcam.json").exists());
 }
 
 #[tokio::test]
@@ -2590,7 +2590,7 @@ async fn l_image_de_la_webcam_est_bornee_appliquee_au_moteur_et_enregistree_par_
     again.app.set_webcam_image(0, 0, 0, 0).unwrap();
     again.app.set_webcam(None).unwrap();
     again.app.set_webcam_image(0, 0, 0, 0).unwrap();
-    assert!(!dir.join("image-webcam.json").exists());
+    assert!(!dir.join("profils/p1/image-webcam.json").exists());
 }
 
 #[tokio::test]
@@ -2621,9 +2621,9 @@ async fn la_teinte_est_bornee_appliquee_au_moteur_enregistree_et_relue() {
     assert_eq!(again.app.list_webcams().image.tint, 100, "relue au lancement");
     // La teinte seule suffit à ne pas être neutre : le fichier existe, puis disparaît au retour à zéro.
     again.app.set_webcam_image(0, 0, 0, -30).unwrap();
-    assert!(dir.join("image-webcam.json").exists());
+    assert!(dir.join("profils/p1/image-webcam.json").exists());
     again.app.set_webcam_image(0, 0, 0, 0).unwrap();
-    assert!(!dir.join("image-webcam.json").exists());
+    assert!(!dir.join("profils/p1/image-webcam.json").exists());
 }
 
 #[tokio::test]
@@ -2670,7 +2670,7 @@ async fn un_calque_masque_reste_dans_la_scene_mais_n_est_pas_mis_a_l_antenne() {
     // Enregistré : relu avec son état, et seul le masqué porte le champ.
     let saved = e.app.list_scenes().into_iter().find(|s| s.name == "Annonce").unwrap();
     assert_eq!(saved.items.iter().map(|i| i.visible).collect::<Vec<_>>(), [true, false]);
-    let json = std::fs::read_to_string(dir.join("scenes.json")).unwrap();
+    let json = std::fs::read_to_string(dir.join("profils/p1/scenes.json")).unwrap();
     assert_eq!(json.matches("\"visible\"").count(), 1, "{json}");
     drop(e);
     let again = env_in(dir.clone(), Opts::default());
@@ -2927,6 +2927,72 @@ async fn profil_renommer_dupliquer_supprimer() {
     let p = e.app.delete_profile(&copie_id).await.unwrap();
     assert_eq!(p.active.as_deref(), Some(a.as_str()));
     assert_eq!(e.app.delete_profile("zzz").await.unwrap_err().code, "profil_inconnu");
+}
+
+/// `profils.json` à deux profils, `p2` actif.
+fn ecrire_deux_profils(dir: &std::path::Path) {
+    std::fs::write(dir.join("profils.json"), r#"{"active":"p2","profiles":[{"id":"p1","name":"Un"},{"id":"p2","name":"Deux"}]}"#).unwrap();
+}
+
+#[tokio::test]
+async fn profil_les_reglages_par_profil_sont_lus_dans_le_dossier_du_profil_actif() {
+    let dir = temp_dir();
+    ecrire_deux_profils(&dir);
+    std::fs::write(dir.join("tchat.json"), r#"{"shown":true,"x":0.1,"y":0.2,"w":0.3,"h":0.4}"#).unwrap();
+    std::fs::create_dir_all(dir.join("profils/p2")).unwrap();
+    std::fs::write(dir.join("profils/p2/tchat.json"), r#"{"shown":false,"x":0.1,"y":0.2,"w":0.3,"h":0.4}"#).unwrap();
+    let e = env_in(dir, Opts::default());
+    assert!(!e.app.get_chat_layer().shown);
+}
+
+#[tokio::test]
+async fn profil_une_retouche_s_ecrit_dans_le_dossier_du_profil_actif_seulement() {
+    let dir = temp_dir();
+    ecrire_deux_profils(&dir);
+    let fichiers = ["scenes.json", "tchat.json", "alertes.json"];
+    let avant_tchat = r#"{"shown":false,"x":0.1,"y":0.2,"w":0.3,"h":0.4}"#;
+    std::fs::write(dir.join("scenes.json"), format!(r#"{{"version":2,"scenes":{FIXTURE}}}"#)).unwrap();
+    std::fs::write(dir.join("tchat.json"), avant_tchat).unwrap();
+    std::fs::write(dir.join("alertes.json"), r#"{"sub":true}"#).unwrap();
+    let e = env_in(dir.clone(), Opts::default());
+    let lire = |base: &str| fichiers.map(|f| std::fs::read(dir.join(base).join(f)).unwrap());
+    let (racine, autre, actif) = (lire("."), lire("profils/p1"), lire("profils/p2"));
+
+    e.app.save_scene(scene_dto("Nouvelle")).unwrap();
+    e.app.set_chat_layer(ChatLayerDto { shown: true, x: 0.5, y: 0.5, w: 0.3, h: 0.3 }).unwrap();
+    e.app.set_sub_alert(false).unwrap();
+
+    assert_eq!(lire("."), racine, "la racine ne change pas");
+    assert_eq!(lire("profils/p1"), autre, "l'autre profil ne change pas");
+    for ((f, apres), avant) in fichiers.iter().zip(lire("profils/p2")).zip(actif) {
+        assert_ne!(apres, avant, "{f} du profil actif");
+    }
+}
+
+#[tokio::test]
+async fn profil_premier_lancement_sans_profil() {
+    let e = env(Opts::default());
+    let p = e.app.list_profiles();
+    assert!(p.active.is_some());
+    assert_eq!(p.profiles.len(), 1);
+    assert_eq!(active_of(&p).name, "Mon profil");
+    assert!(!e.app.list_scenes().is_empty(), "les scènes par défaut sont listées");
+    let enregistre = std::fs::read_to_string(e.dir.join("profils.json")).expect("profil enregistré dès le lancement");
+    assert!(enregistre.contains("Mon profil"));
+}
+
+#[tokio::test]
+async fn profil_dossiers_impossibles_a_preparer_les_reglages_de_la_racine_servent_avec_un_avertissement() {
+    let dir = temp_dir();
+    // Un fichier à la place du dossier `profils` : aucun dossier de profil ne peut être créé.
+    std::fs::write(dir.join("profils"), "occupé").unwrap();
+    std::fs::write(dir.join("tchat.json"), r#"{"shown":true,"x":0.1,"y":0.2,"w":0.3,"h":0.4}"#).unwrap();
+    let e = env_in(dir.clone(), Opts::default());
+    assert!(e.app.get_chat_layer().shown);
+    let avertissement = e.app.get_status().await.warning.unwrap_or_default();
+    assert!(avertissement.contains("Les profils n'ont pas pu être préparés : réglages lus à la racine pour cette séance."), "{avertissement}");
+    e.app.set_sub_alert(false).unwrap();
+    assert!(dir.join("alertes.json").is_file());
 }
 
 #[tokio::test]
@@ -3492,7 +3558,7 @@ async fn la_taille_du_texte_du_tchat_vaut_100_par_defaut_et_rien_n_est_ecrit() {
     let e = env(Opts::default());
     assert_eq!(e.app.get_chat_text_scale(), 100);
     assert_eq!(e.app.get_chat_layer_full().text_scale, Some(100.0));
-    assert!(!e.dir.join("tchat.json").exists());
+    assert!(!e.dir.join("profils/p1/tchat.json").exists());
 }
 
 #[tokio::test]
@@ -3500,7 +3566,7 @@ async fn la_taille_du_texte_est_bornee_au_pas_enregistree_et_relue() {
     let e = env(Opts::default());
     e.app.set_chat_layer_full(full(true, Some(150.0))).unwrap();
     assert_eq!(e.app.get_chat_text_scale(), 150);
-    let v: Value = serde_json::from_str(&std::fs::read_to_string(e.dir.join("tchat.json")).unwrap()).unwrap();
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(e.dir.join("profils/p1/tchat.json")).unwrap()).unwrap();
     assert_eq!((v["shown"].clone(), v["textScale"].clone()), (json!(true), json!(150)));
     assert_eq!(e.app.get_chat_layer(), ChatLayerDto { shown: true, x: 0.1, y: 0.2, w: 0.3, h: 0.4 }, "la boîte est celle de la demande");
     for (voulu, obtenu) in [(10.0, 75), (900.0, 200), (102.0, 100), (77.0, 75), (f64::INFINITY, 200)] {
@@ -3526,7 +3592,7 @@ async fn sans_taille_demandee_la_taille_courante_est_gardee_et_set_chat_layer_ne
     assert_eq!(e.app.get_chat_text_scale(), 175);
     e.app.set_chat_layer(ChatLayerDto { shown: true, x: 0.0, y: 0.0, w: 0.5, h: 0.5 }).unwrap();
     assert_eq!(e.app.get_chat_text_scale(), 175);
-    let v: Value = serde_json::from_str(&std::fs::read_to_string(e.dir.join("tchat.json")).unwrap()).unwrap();
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(e.dir.join("profils/p1/tchat.json")).unwrap()).unwrap();
     assert_eq!(v["textScale"], json!(175), "le fichier garde la taille");
 }
 
