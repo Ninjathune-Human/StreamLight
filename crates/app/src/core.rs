@@ -1,7 +1,8 @@
 //! `AppCore` : une méthode par commande de l'interface (voir `ui/src/main/api.ts`).
 //!
 //! Règles de concurrence : aucun verrou `std` n'est tenu pendant un `await`. Ordre des verrous, toujours de gauche
-//! à droite, jamais l'inverse : `switch_lock` (changements de profil, asynchrone) → `sequencer` → `book` →
+//! à droite, jamais l'inverse : `switch_lock` (changement, création, copie et suppression de
+//! profil, asynchrone) → `sequencer` → `book` →
 //! `profile_files` → les autres (réglages du profil, moteur…), et `engine` → `phase`, `countdown_run`.
 //! Une retouche d'un réglage du profil (mémoire, moteur, fichier) se fait sous `profile_files` ; le changement de
 //! profil remplace tout sous `book` puis `profile_files` : une retouche s'écrit donc toujours dans le dossier du

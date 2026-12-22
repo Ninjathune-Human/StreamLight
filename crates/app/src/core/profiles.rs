@@ -46,6 +46,14 @@ fn no_active() -> CommandError {
     CommandError::new("aucun_profil", "Aucun profil n'est actif : choisissez ou créez un profil.")
 }
 
+fn too_many() -> CommandError {
+    CommandError::new("trop_de_profils", "Cinquante profils au plus.")
+}
+
+fn folder_missing() -> CommandError {
+    CommandError::new("profil_introuvable", "Le dossier de ce profil est introuvable.")
+}
+
 fn save_failed() -> CommandError {
     CommandError::new("enregistrement", "Le profil n'a pas pu être enregistré sur le disque.")
 }
@@ -117,8 +125,13 @@ impl AppCore {
 
     /// Modifie le profil actif sous le verrou, puis l'enregistre.
     fn edit_active(&self, f: impl FnOnce(&mut Profile) -> Result<(), CommandError>) -> Result<(), CommandError> {
+        self.edit_profile(None, f)
+    }
+
+    /// Modifie le profil `id` (`None` : l'actif) sous le verrou, puis l'enregistre.
+    fn edit_profile(&self, id: Option<&str>, f: impl FnOnce(&mut Profile) -> Result<(), CommandError>) -> Result<(), CommandError> {
         let mut book = lock(&self.profiles);
-        let id = book.active.clone().ok_or_else(no_active)?;
+        let id = id.map(str::to_string).or_else(|| book.active.clone()).ok_or_else(no_active)?;
         let profile = book.profiles.iter_mut().find(|p| p.id == id).ok_or_else(no_active)?;
         f(profile)?;
         let snapshot = book.clone();
@@ -126,36 +139,64 @@ impl AppCore {
         self.save_profiles(&snapshot)
     }
 
-    /// Commande `create_profile` : « Nouveau profil », actif tout de suite. Rien n'est envoyé tant que le titre est vide.
-    pub async fn create_profile(&self) -> Result<ProfilesDto, CommandError> {
-        {
-            let mut book = lock(&self.profiles);
-            if book.profiles.len() >= MAX_PROFILES {
-                return Err(CommandError::new("trop_de_profils", "Cinquante profils au plus."));
+    /// Identifiant neuf : ni dans le livre, ni nom d'un dossier déjà là. Un dossier laissé par un profil que le livre
+    /// ne connaît plus n'est jamais écrasé ni repris.
+    fn fresh_id(&self, book: &ProfileBook) -> String {
+        let first = book.new_id();
+        let mut n: u64 = first.strip_prefix('p').and_then(|n| n.parse().ok()).unwrap_or(1);
+        loop {
+            let id = format!("p{n}");
+            let taken = std::fs::symlink_metadata(studio_core::profile_dirs::profile_dir(&self.data_dir, &id)).is_ok();
+            if !taken && book.find(&id).is_none() {
+                return id;
             }
-            let id = book.new_id();
-            let name = book.unique_name("Nouveau profil");
-            book.profiles.push(Profile { id: id.clone(), name, title: String::new(), category: None, tags: Vec::new() });
-            book.active = Some(id.clone());
-            let snapshot = book.clone();
-            drop(book);
-            self.save_profiles(&snapshot)?;
-            // Son dossier, pour qu'il puisse être choisi (vide : réglages par défaut). Un dossier déjà là est gardé.
-            if let Err(e) = std::fs::create_dir_all(studio_core::profile_dirs::profile_dir(&self.data_dir, &id)) {
-                studio_engine::diag::warn(&format!("profils : dossier du nouveau profil non créé ({e})"));
-            }
+            n += 1;
         }
-        // Réglages actuels de la chaîne : le nouveau profil les reprend. Sans réponse, il reste vide.
-        if self.prefill_from_channel().await {
-            *lock(&self.profile_status) = ProfileState::Idle;
-        } else {
-            self.push_profile().await;
+    }
+
+    /// Commande `create_profile` : « Nouveau profil », au dossier vide (scènes livrées, réglages par défaut), dont les
+    /// champs Twitch reprennent ceux de la chaîne. Hors direct, il devient actif comme un profil choisi, puis il est
+    /// envoyé (rien tant que le titre est vide). En direct, il est seulement créé : ni activé, ni envoyé.
+    pub async fn create_profile(&self) -> Result<ProfilesDto, CommandError> {
+        let (id, activated) = {
+            let turn = self.switch_lock.lock().await;
+            let (id, snapshot) = {
+                let mut book = lock(&self.profiles);
+                if book.profiles.len() >= MAX_PROFILES {
+                    return Err(too_many());
+                }
+                let id = self.fresh_id(&book);
+                studio_core::profile_dirs::create_profile_dir(&self.data_dir, &id).map_err(|e| {
+                    studio_engine::diag::warn(&format!("profils : dossier du nouveau profil non créé ({e})"));
+                    save_failed()
+                })?;
+                let name = book.unique_name("Nouveau profil");
+                book.profiles.push(Profile { id: id.clone(), name, title: String::new(), category: None, tags: Vec::new() });
+                (id, book.clone())
+            };
+            self.save_profiles(&snapshot)?;
+            let activated = match self.switch_to(&turn, &id) {
+                Ok(()) => true,
+                // Un direct est en cours, ou vient de commencer : le profil reste à choisir plus tard.
+                Err(e) if e.code == switch_refused().code => false,
+                Err(e) => return Err(e),
+            };
+            (id, activated)
+        };
+        let prefilled = self.prefill_from_channel(&id).await;
+        if activated {
+            if !prefilled {
+                self.push_profile().await;
+            } else if lock(&self.profiles).active.as_deref() == Some(id.as_str()) {
+                // La chaîne est déjà réglée ainsi : rien à renvoyer.
+                *lock(&self.profile_status) = ProfileState::Idle;
+            }
         }
         Ok(self.profiles_snapshot())
     }
 
-    /// Remplit le profil actif (vide) avec titre, catégorie et tags de la chaîne ; faux si rien n'a pu être repris.
-    async fn prefill_from_channel(&self) -> bool {
+    /// Remplit le profil `id` (vide) avec titre, catégorie et tags de la chaîne ; faux si rien n'a pu être repris.
+    async fn prefill_from_channel(&self, id: &str) -> bool {
         let Ok(channel) = self.authed_raw(|t| t.get_channel()).await else { return false };
         let title: String = channel.title.split_whitespace().collect::<Vec<_>>().join(" ");
         if title.is_empty() || check_title(&title).is_err() {
@@ -174,7 +215,7 @@ impl AppCore {
             };
             Some(Category { id: channel.game_id.clone(), name: channel.game_name.clone(), box_art_url: art })
         };
-        self.edit_active(|p| {
+        self.edit_profile(Some(id), |p| {
             p.title = title;
             p.tags = tags;
             p.category = category;
@@ -188,34 +229,43 @@ impl AppCore {
         matches!(&*lock(&self.profile_status), ProfileState::Failed { kind: "offline" | "relogin", .. })
     }
 
-    /// Commande `select_profile { id }`, hors direct seulement : tout le profil est lu puis appliqué
-    /// (`install_profile`), il devient actif et règle la chaîne tout de suite. Les changements se suivent un à un. Un
-    /// dossier de profil introuvable laisse tout en l'état.
+    /// Commande `select_profile { id }`, hors direct seulement : tout le profil est appliqué (`switch_to`), puis il
+    /// règle la chaîne tout de suite. Les changements se suivent un à un.
     pub async fn select_profile(&self, id: &str) -> Result<ProfilesDto, CommandError> {
         {
-            let _turn = self.switch_lock.lock().await;
-            if self.is_streaming() {
-                return Err(switch_refused());
-            }
-            if lock(&self.profiles).find(id).is_none() {
-                return Err(unknown());
-            }
-            let dir = studio_core::profile_dirs::profile_dir(&self.data_dir, id);
-            if !dir.is_dir() {
-                return Err(CommandError::new("profil_introuvable", "Le dossier de ce profil est introuvable."));
-            }
-            let files = ProfileFiles::new(dir);
-            let size = lock(&self.output_format).size();
-            let loaded = load_profile(&files, size, &self.music_dir);
-            self.install_profile(files, loaded, self.displayed_scene_id())?;
-            let mut book = lock(&self.profiles);
-            book.active = Some(id.to_string());
-            let snapshot = book.clone();
-            drop(book);
-            self.save_profiles(&snapshot)?;
+            let turn = self.switch_lock.lock().await;
+            self.switch_to(&turn, id)?;
         }
         self.push_profile().await;
         Ok(self.profiles_snapshot())
+    }
+
+    /// Change de profil, `switch_lock` tenu par l'appelant : le profil est lu en entier, installé
+    /// (`install_profile`), puis il devient actif. Un direct ou un dossier introuvable laisse tout en l'état.
+    fn switch_to(&self, _turn: &tokio::sync::MutexGuard<'_, ()>, id: &str) -> Result<(), CommandError> {
+        if self.is_streaming() {
+            return Err(switch_refused());
+        }
+        if lock(&self.profiles).find(id).is_none() {
+            return Err(unknown());
+        }
+        let dir = studio_core::profile_dirs::profile_dir(&self.data_dir, id);
+        if !dir.is_dir() {
+            return Err(folder_missing());
+        }
+        let files = ProfileFiles::new(dir);
+        let size = lock(&self.output_format).size();
+        let loaded = load_profile(&files, size, &self.music_dir);
+        self.install_profile(files, loaded, self.displayed_scene_id())?;
+        let mut book = lock(&self.profiles);
+        // L'actif désigne toujours un profil du livre (la suppression attend `switch_lock`).
+        if book.find(id).is_none() {
+            return Err(unknown());
+        }
+        book.active = Some(id.to_string());
+        let snapshot = book.clone();
+        drop(book);
+        self.save_profiles(&snapshot)
     }
 
     /// Identifiant de la scène à l'antenne.
@@ -246,39 +296,63 @@ impl AppCore {
         Ok(self.profiles_snapshot())
     }
 
-    /// Commande `duplicate_profile { id }` : copie « <nom> copie », qui ne devient pas active.
+    /// Commande `duplicate_profile { id }` : copie « <nom> copie » du profil et de son dossier (les scènes gardent
+    /// leurs identifiants), qui ne devient pas active.
     pub async fn duplicate_profile(&self, id: &str) -> Result<ProfilesDto, CommandError> {
-        let mut book = lock(&self.profiles);
-        let source = book.find(id).cloned().ok_or_else(unknown)?;
-        if book.profiles.len() >= MAX_PROFILES {
-            return Err(CommandError::new("trop_de_profils", "Cinquante profils au plus."));
+        let _turn = self.switch_lock.lock().await;
+        let new_id = {
+            let book = lock(&self.profiles);
+            if book.find(id).is_none() {
+                return Err(unknown());
+            }
+            if book.profiles.len() >= MAX_PROFILES {
+                return Err(too_many());
+            }
+            self.fresh_id(&book)
+        };
+        {
+            // Aucune retouche ne s'écrit pendant la copie.
+            let _files = lock(&self.profile_files);
+            studio_core::profile_dirs::copy_profile_dir(&self.data_dir, id, &new_id).map_err(|e| {
+                studio_engine::diag::warn(&format!("profils : dossier non copié ({e})"));
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    folder_missing()
+                } else {
+                    save_failed()
+                }
+            })?;
         }
-        let copy_name: String = format!("{} copie", source.name).chars().take(studio_core::profiles::MAX_NAME).collect();
-        let name = book.unique_name(&copy_name);
-        let new_id = book.new_id();
-        book.profiles.push(Profile { id: new_id, name, ..source });
-        let snapshot = book.clone();
-        drop(book);
+        let snapshot = {
+            let mut book = lock(&self.profiles);
+            let source = book.find(id).cloned().ok_or_else(unknown)?;
+            let copy_name: String = format!("{} copie", source.name).chars().take(studio_core::profiles::MAX_NAME).collect();
+            let name = book.unique_name(&copy_name);
+            book.profiles.push(Profile { id: new_id, name, ..source });
+            book.clone()
+        };
         self.save_profiles(&snapshot)?;
         Ok(self.profiles_snapshot())
     }
 
-    /// Commande `delete_profile { id }` : supprimer le profil actif n'en laisse aucun, la chaîne n'est pas modifiée.
+    /// Commande `delete_profile { id }` : le profil actif est refusé ; sinon le profil et son dossier sont supprimés,
+    /// direct ou pas, puisque rien ne change à l'antenne.
     pub async fn delete_profile(&self, id: &str) -> Result<ProfilesDto, CommandError> {
-        let mut book = lock(&self.profiles);
-        if book.find(id).is_none() {
-            return Err(unknown());
-        }
-        book.profiles.retain(|p| p.id != id);
-        let was_active = book.active.as_deref() == Some(id);
-        if was_active {
-            book.active = None;
-        }
-        let snapshot = book.clone();
-        drop(book);
+        let _turn = self.switch_lock.lock().await;
+        let snapshot = {
+            let mut book = lock(&self.profiles);
+            if book.find(id).is_none() {
+                return Err(unknown());
+            }
+            if book.active.as_deref() == Some(id) {
+                return Err(CommandError::new("profil_actif", "Choisis un autre profil avant de supprimer celui-ci."));
+            }
+            book.profiles.retain(|p| p.id != id);
+            book.clone()
+        };
         self.save_profiles(&snapshot)?;
-        if was_active {
-            *lock(&self.profile_status) = ProfileState::Idle;
+        // Le profil n'est plus dans le livre : un dossier resté là ne sera jamais repris (`fresh_id`).
+        if let Err(e) = studio_core::profile_dirs::remove_profile_dir(&self.data_dir, id) {
+            studio_engine::diag::warn(&format!("profils : dossier non supprimé ({e})"));
         }
         Ok(self.profiles_snapshot())
     }

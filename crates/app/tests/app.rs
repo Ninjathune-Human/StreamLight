@@ -2928,15 +2928,6 @@ async fn profil_categorie_et_tags_sont_enregistres_et_envoyes_avec_le_titre() {
 }
 
 #[tokio::test]
-async fn profil_sans_profil_actif_les_modifications_sont_refusees() {
-    let e = env(Opts::default());
-    e.app.delete_profile("p1").await.unwrap();
-    assert_eq!(e.app.set_profile_title("x").await.unwrap_err().code, "aucun_profil");
-    assert_eq!(e.app.set_profile_tags(vec![]).await.unwrap_err().code, "aucun_profil");
-    assert_eq!(e.app.set_profile_category(None).await.unwrap_err().code, "aucun_profil");
-}
-
-#[tokio::test]
 async fn profil_appeler_un_profil_regle_la_chaine_tout_de_suite() {
     let e = env(Opts::default());
     let a = e.app.create_profile().await.unwrap().active.unwrap();
@@ -2982,13 +2973,14 @@ async fn profil_renommer_dupliquer_supprimer() {
     assert_eq!(e.twitch.updates.lock().unwrap().len(), sent);
     let p = e.app.duplicate_profile(&a).await.unwrap();
     assert!(p.profiles.iter().any(|x| x.name == "ARC Raiders copie 2"));
-    // Supprimer le profil actif : plus aucun profil actif, Twitch n'est pas touché.
-    let p = e.app.delete_profile(&b).await.unwrap();
-    assert!(p.active.is_none());
-    assert!(p.profiles.iter().all(|x| x.id != b));
+    // Supprimer le profil actif est refusé ; Twitch n'est pas touché.
+    assert_eq!(e.app.delete_profile(&b).await.unwrap_err().code, "profil_actif");
+    assert_eq!(e.app.list_profiles().active.as_deref(), Some(b.as_str()));
     assert_eq!(e.twitch.updates.lock().unwrap().len(), sent);
-    // Supprimer un autre profil laisse le profil actif.
+    // Un autre profil choisi, il se supprime ; supprimer un autre profil laisse le profil actif.
     e.app.select_profile(&a).await.unwrap();
+    let p = e.app.delete_profile(&b).await.unwrap();
+    assert!(p.profiles.iter().all(|x| x.id != b));
     let copie_id = e.app.list_profiles().profiles.iter().find(|x| x.name == "ARC Raiders copie").unwrap().id.clone();
     let p = e.app.delete_profile(&copie_id).await.unwrap();
     assert_eq!(p.active.as_deref(), Some(a.as_str()));
@@ -3772,6 +3764,221 @@ mod changement_de_profil {
         assert_eq!(raccourcis(&dir), ["Intro.url", "Raid.url"]);
         assert_eq!(on_air(&e).await.as_deref(), Some("Intro"));
         assert_eq!(appliquee(&e).as_deref(), Some("Intro"));
+    }
+
+    /// « Nouveau profil », « Dupliquer » et « Supprimer » : les dossiers des profils.
+    mod gestion_des_profils {
+        use super::*;
+
+        fn ids(p: &ProfilesDto) -> Vec<String> {
+            p.profiles.iter().map(|x| x.id.clone()).collect()
+        }
+
+        fn ids_de_scene(e: &Env) -> Vec<String> {
+            e.app.list_scenes().into_iter().map(|s| s.id).collect()
+        }
+
+        #[tokio::test]
+        async fn nouveau_profil_part_des_scenes_livrees_et_devient_actif() {
+            let neuf = env(Opts::default());
+            let e = env(Opts::default());
+            e.app.apply_initial_scene();
+            e.app.save_scene(scene_dto("Raid")).unwrap();
+            e.app.set_sub_alert(false).unwrap();
+            let p1 = || std::fs::read(e.dir.join("profils/p1/scenes.json")).unwrap();
+            let avant = p1();
+
+            let p = e.app.create_profile().await.unwrap();
+
+            assert_eq!(p.active.as_deref(), Some("p2"));
+            assert_eq!(e.app.list_scenes(), neuf.app.list_scenes(), "les scènes d'un premier lancement");
+            assert!(e.app.get_sub_alert().enabled, "réglages par défaut");
+            assert_eq!(p.status.kind.as_deref(), Some("title"), "envoyé comme un profil choisi");
+            // Une retouche s'écrit dans son dossier, pas dans celui du profil quitté.
+            e.app.save_scene(scene_dto("Donjon")).unwrap();
+            assert!(std::fs::read_to_string(e.dir.join("profils/p2/scenes.json")).unwrap().contains("Donjon"));
+            assert_eq!(p1(), avant, "p1 n'est pas touché");
+        }
+
+        #[tokio::test]
+        async fn nouveau_profil_en_direct_n_est_pas_active() {
+            let e = env(Opts::default());
+            e.app.apply_initial_scene();
+            e.app.save_scene(scene_dto("Raid")).unwrap();
+            *e.twitch.channel.lock().unwrap() = Some(studio_twitch::TwitchChannel {
+                title: "Raids du soir".into(),
+                game_id: String::new(),
+                game_name: String::new(),
+                tags: vec![],
+            });
+            e.app.start_stream().await.unwrap();
+            let scenes = e.app.list_scenes();
+
+            let p = e.app.create_profile().await.unwrap();
+
+            assert_eq!(p.active.as_deref(), Some("p1"), "le profil à l'antenne reste actif");
+            assert_eq!(e.app.list_scenes(), scenes, "rien ne change à l'antenne");
+            let nouveau = p.profiles.iter().find(|x| x.id == "p2").expect("créé");
+            assert_eq!((nouveau.name.as_str(), nouveau.title.as_str()), ("Nouveau profil", "Raids du soir"), "prérempli");
+            assert_eq!(p.profiles.iter().find(|x| x.id == "p1").unwrap().title, "", "le profil actif n'est pas rempli");
+            assert!(e.dir.join("profils/p2").is_dir());
+            assert!(e.twitch.updates.lock().unwrap().is_empty(), "aucun envoi à Twitch");
+            assert_eq!(p.status.state, "idle");
+            // Sans lecture de la chaîne non plus : aucun envoi, l'état ne change pas.
+            *e.twitch.channel.lock().unwrap() = None;
+            let p = e.app.create_profile().await.unwrap();
+            assert_eq!(p.status.state, "idle");
+            assert!(e.twitch.updates.lock().unwrap().is_empty());
+        }
+
+        #[tokio::test]
+        async fn dupliquer_copie_le_dossier_et_garde_les_identifiants() {
+            let dir = temp_dir();
+            ecrire_profils(&dir, &trois_profils());
+            let e = env_in(dir.clone(), Opts::default());
+
+            let p = e.app.duplicate_profile("p2").await.unwrap();
+
+            assert_eq!(ids(&p), ["p1", "p2", "p3", "p4"]);
+            assert_eq!(p.active.as_deref(), Some("p1"), "la copie n'est pas active");
+            for f in ["scenes.json", "webcam.json", "image-webcam.json", "tchat.json", "alertes.json", "enchainement.json"] {
+                let lire = |id: &str| std::fs::read(dir.join("profils").join(id).join(f)).unwrap();
+                assert_eq!(lire("p4"), lire("p2"), "{f}");
+            }
+            e.app.select_profile("p2").await.unwrap();
+            let source = ids_de_scene(&e);
+            e.app.select_profile("p4").await.unwrap();
+            assert_eq!(ids_de_scene(&e), source);
+            assert_eq!(source, ["demarrage", "jeu", "raid"]);
+        }
+
+        #[tokio::test]
+        async fn dupliquer_un_profil_sans_dossier_est_refuse() {
+            let dir = temp_dir();
+            ecrire_profils(&dir, &trois_profils());
+            let e = env_in(dir.clone(), Opts::default());
+            std::fs::remove_dir_all(dir.join("profils/p2")).unwrap();
+            let livre = std::fs::read(dir.join("profils.json")).unwrap();
+            assert_eq!(e.app.duplicate_profile("p2").await.unwrap_err().code, "profil_introuvable");
+            assert_eq!(e.app.list_profiles().profiles.len(), 3);
+            assert_eq!(std::fs::read(dir.join("profils.json")).unwrap(), livre);
+        }
+
+        #[tokio::test]
+        async fn supprimer_le_profil_actif_est_refuse() {
+            let dir = temp_dir();
+            ecrire_profils(&dir, &trois_profils());
+            let e = env_in(dir.clone(), Opts::default());
+            let livre = std::fs::read(dir.join("profils.json")).unwrap();
+            let err = e.app.delete_profile("p1").await.unwrap_err();
+            assert_eq!((err.code.as_str(), err.message.as_str()), ("profil_actif", "Choisis un autre profil avant de supprimer celui-ci."));
+            let p = e.app.list_profiles();
+            assert_eq!(ids(&p), ["p1", "p2", "p3"]);
+            assert_eq!(p.active.as_deref(), Some("p1"));
+            assert!(dir.join("profils/p1/scenes.json").is_file());
+            assert_eq!(std::fs::read(dir.join("profils.json")).unwrap(), livre);
+        }
+
+        #[tokio::test]
+        async fn supprimer_un_autre_profil_retire_son_dossier() {
+            let dir = temp_dir();
+            ecrire_profils(&dir, &trois_profils());
+            let e = env_in(dir.clone(), Opts::default());
+            let p = e.app.delete_profile("p2").await.unwrap();
+            assert_eq!(ids(&p), ["p1", "p3"]);
+            assert_eq!(p.active.as_deref(), Some("p1"));
+            assert!(!dir.join("profils/p2").exists());
+            assert!(dir.join("profils/p3").is_dir());
+            // Dossier déjà absent (supprimé à la main), et pendant un direct : la suppression réussit.
+            std::fs::remove_dir_all(dir.join("profils/p3")).unwrap();
+            e.app.start_stream().await.unwrap();
+            assert_eq!(ids(&e.app.delete_profile("p3").await.unwrap()), ["p1"]);
+        }
+
+        /// Un dossier laissé par un profil qui n'est plus dans le livre n'est ni repris ni écrasé.
+        #[tokio::test]
+        async fn un_nouveau_profil_ne_reprend_jamais_un_dossier_existant() {
+            let e = env(Opts::default());
+            let reste = |id: &str| e.dir.join("profils").join(id).join("tchat.json");
+            for id in ["p2", "p3", "p5"] {
+                std::fs::create_dir_all(e.dir.join("profils").join(id)).unwrap();
+                std::fs::write(reste(id), "reste").unwrap();
+            }
+            let p = e.app.create_profile().await.unwrap();
+            assert_eq!(p.active.as_deref(), Some("p4"));
+            let p = e.app.duplicate_profile("p1").await.unwrap();
+            assert_eq!(ids(&p), ["p1", "p4", "p6"]);
+            for id in ["p2", "p3", "p5"] {
+                assert_eq!(std::fs::read_to_string(reste(id)).unwrap(), "reste", "{id}");
+            }
+        }
+
+        #[tokio::test]
+        async fn nom_avec_barre_oblique() {
+            let e = env(Opts::default());
+            e.app.rename_profile("p1", "WoW : Raid/Mythique").await.unwrap();
+            let p = e.app.duplicate_profile("p1").await.unwrap();
+            assert_eq!(p.profiles[1].name, "WoW : Raid/Mythique copie");
+            e.app.select_profile("p2").await.unwrap();
+            e.app.set_sub_alert(false).unwrap();
+            assert!(e.dir.join("profils/p2/alertes.json").is_file());
+            e.app.create_profile().await.unwrap();
+            let mut dossiers: Vec<String> =
+                std::fs::read_dir(e.dir.join("profils")).unwrap().map(|d| d.unwrap().file_name().to_string_lossy().into_owned()).collect();
+            dossiers.sort();
+            assert_eq!(dossiers, ["p1", "p2", "p3"]);
+        }
+
+        /// La suppression du profil en train d'être choisi attend la fin du changement, puis est refusée : l'actif ne
+        /// désigne jamais un profil supprimé.
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn une_suppression_pendant_un_changement_de_profil_ne_supprime_pas_le_profil_choisi() {
+            let dir = temp_dir();
+            let profils = trois_profils();
+            ecrire_profils(&dir, &profils);
+            let rec = Arc::new(Recorder::default());
+            let e = env_in(dir.clone(), Opts { global_shortcuts: Some(rec.clone()), ..Opts::default() });
+            let (arrivee, relache) = rec.gate.arm("replace_all");
+            let (a, b) = (e.app.clone(), e.app.clone());
+            let changement = tokio::spawn(async move { a.select_profile("p2").await });
+            arrivee.recv_timeout(Duration::from_secs(5)).expect("le changement enregistre les raccourcis");
+            let suppression = tokio::spawn(async move { b.delete_profile("p2").await });
+            std::thread::sleep(Duration::from_millis(200));
+            let attend = !suppression.is_finished();
+            relache.send(()).unwrap();
+            changement.await.unwrap().unwrap();
+            let supprime = suppression.await.unwrap();
+            let p = e.app.list_profiles();
+            assert!(p.profiles.iter().any(|x| Some(&x.id) == p.active.as_ref()), "actif {:?} parmi {:?}", p.active, ids(&p));
+            assert!(attend, "la suppression attend la fin du changement");
+            assert_eq!(supprime.unwrap_err().code, "profil_actif");
+            assert_eq!(p.active.as_deref(), Some("p2"));
+            assert!(dir.join("profils/p2/scenes.json").is_file());
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn creer_et_dupliquer_attendent_la_fin_d_un_changement_de_profil() {
+            let dir = temp_dir();
+            ecrire_profils(&dir, &trois_profils());
+            let rec = Arc::new(Recorder::default());
+            let e = env_in(dir.clone(), Opts { global_shortcuts: Some(rec.clone()), ..Opts::default() });
+            let (arrivee, relache) = rec.gate.arm("replace_all");
+            let (a, b, c) = (e.app.clone(), e.app.clone(), e.app.clone());
+            let changement = tokio::spawn(async move { a.select_profile("p2").await });
+            arrivee.recv_timeout(Duration::from_secs(5)).expect("le changement enregistre les raccourcis");
+            let copie = tokio::spawn(async move { b.duplicate_profile("p1").await });
+            let nouveau = tokio::spawn(async move { c.create_profile().await });
+            std::thread::sleep(Duration::from_millis(200));
+            let attendent = !copie.is_finished() && !nouveau.is_finished() && e.app.list_profiles().profiles.len() == 3;
+            relache.send(()).unwrap();
+            changement.await.unwrap().unwrap();
+            copie.await.unwrap().unwrap();
+            nouveau.await.unwrap().unwrap();
+            assert!(attendent, "ils attendent la fin du changement");
+            let p = e.app.list_profiles();
+            assert_eq!(p.profiles.len(), 5);
+            assert_eq!(p.profiles.iter().find(|x| Some(&x.id) == p.active.as_ref()).unwrap().name, "Nouveau profil");
+        }
     }
 }
 
