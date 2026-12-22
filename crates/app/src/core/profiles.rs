@@ -100,6 +100,10 @@ impl AppCore {
     }
 
     fn save_profiles(&self, book: &ProfileBook) -> Result<(), CommandError> {
+        if self.profiles_protected {
+            studio_engine::diag::warn("profils : profils.json illisible, rien n'est enregistré");
+            return Err(save_failed());
+        }
         book.save(&self.profiles_path).map_err(|e| {
             studio_engine::diag::warn(&format!("profils : enregistrement impossible ({e})"));
             save_failed()

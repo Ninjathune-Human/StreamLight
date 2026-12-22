@@ -2992,9 +2992,54 @@ async fn profil_dossiers_impossibles_a_preparer_les_reglages_de_la_racine_serven
     let e = env_in(dir.clone(), Opts::default());
     assert!(e.app.get_chat_layer().shown);
     let avertissement = e.app.get_status().await.warning.unwrap_or_default();
-    assert!(avertissement.contains("Les profils n'ont pas pu être préparés : réglages lus à la racine pour cette séance."), "{avertissement}");
+    assert!(avertissement.contains("Les profils n'ont pas pu être préparés : réglages lus et enregistrés à la racine pour cette séance."), "{avertissement}");
     e.app.set_sub_alert(false).unwrap();
     assert!(dir.join("alertes.json").is_file());
+}
+
+/// Contenus des copies `profils.json.illisible-*` du dossier.
+fn profils_mis_de_cote(dir: &std::path::Path) -> Vec<Vec<u8>> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap())
+        .filter(|e| e.file_name().to_string_lossy().starts_with("profils.json.illisible-"))
+        .map(|e| std::fs::read(e.path()).unwrap())
+        .collect()
+}
+
+const PROFILS_ILLISIBLES: &str = "Le fichier des profils était illisible : il a été mis de côté et un profil « Mon profil » a été créé.";
+
+#[tokio::test]
+async fn profil_un_fichier_des_profils_illisible_est_mis_de_cote_avec_un_avertissement() {
+    // JSON invalide, fichier trop gros, et livre dont aucun profil n'est retenu : rien n'est écrasé.
+    let trop_gros = format!(r#"{{"profiles":[{{"id":"p7","name":"Gros","title":"{}"}}]}}"#, "x".repeat(1024 * 1024));
+    for contenu in ["{pas du json", trop_gros.as_str(), r#"{"profiles":[{"id":"p7","name":""}]}"#] {
+        let dir = temp_dir();
+        std::fs::write(dir.join("profils.json"), contenu).unwrap();
+        let e = env_in(dir.clone(), Opts::default());
+        assert!(profils_mis_de_cote(&dir) == [contenu.as_bytes().to_vec()], "copie identique mise de côté");
+        assert_eq!(active_of(&e.app.list_profiles()).name, "Mon profil");
+        let avertissement = e.app.get_status().await.warning.unwrap_or_default();
+        assert!(avertissement.contains(PROFILS_ILLISIBLES), "{avertissement}");
+    }
+}
+
+#[tokio::test]
+async fn profil_un_fichier_des_profils_valide_et_inchange_n_est_ni_renomme_ni_reecrit() {
+    // Avec les dossiers préparés, puis en repli à la racine (un fichier à la place du dossier `profils`).
+    for repli in [false, true] {
+        let dir = temp_dir();
+        ecrire_deux_profils(&dir);
+        if repli {
+            std::fs::write(dir.join("profils"), "occupé").unwrap();
+        }
+        let avant = std::fs::read(dir.join("profils.json")).unwrap();
+        let e = env_in(dir.clone(), Opts::default());
+        assert_eq!(std::fs::read(dir.join("profils.json")).unwrap(), avant, "repli : {repli}");
+        assert!(profils_mis_de_cote(&dir).is_empty());
+        let avertissement = e.app.get_status().await.warning.unwrap_or_default();
+        assert!(!avertissement.contains(PROFILS_ILLISIBLES), "{avertissement}");
+    }
 }
 
 #[tokio::test]

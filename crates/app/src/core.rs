@@ -21,8 +21,10 @@ use studio_twitch::auth::{
 use studio_twitch::{TwitchApi, TwitchError};
 use tokio::task::JoinHandle;
 
+mod profile_book_file;
 mod profile_files;
 mod profiles;
+use profile_book_file::{open_book, BookFile};
 use profile_files::{load_profile, LoadedProfile, ProfileFiles};
 use crate::chat::{ChatBackend, ChatRuntime};
 use crate::dto::{
@@ -285,6 +287,8 @@ pub struct AppCore {
     /// Profils de stream Twitch (`profils.json`), état du dernier envoi, file des envois et jaquettes.
     profiles: Mutex<studio_core::profiles::ProfileBook>,
     profiles_path: PathBuf,
+    /// Vrai si `profils.json`, illisible, n'a pas pu être mis de côté : il n'est pas réécrit pendant la séance.
+    profiles_protected: bool,
     profile_status: Mutex<profiles::ProfileState>,
     push_lock: tokio::sync::Mutex<()>,
     profile_wake: Arc<tokio::sync::Notify>,
@@ -575,9 +579,12 @@ impl AppCore {
         // Dossier de données : les fichiers communs ; ceux du profil actif sont dans `profils/<id>/`.
         let data_dir = deps.scenes_path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
         let profiles_path = data_dir.join("profils.json");
-        let mut profile_book = studio_core::profiles::ProfileBook::load(&profiles_path);
+        let (mut profile_book, book_file) = open_book(&profiles_path, |from, to| std::fs::rename(from, to));
+        let loaded_book = profile_book.clone();
         let save_book = |book: &studio_core::profiles::ProfileBook| {
-            if let Err(e) = book.save(&profiles_path) {
+            if book_file == BookFile::Protected {
+                studio_engine::diag::warn("profils : profils.json illisible, rien n'est enregistré");
+            } else if let Err(e) = book.save(&profiles_path) {
                 studio_engine::diag::warn(&format!("profils : enregistrement impossible ({e})"));
             }
         };
@@ -593,9 +600,11 @@ impl AppCore {
             }
             Err(e) => {
                 studio_engine::diag::warn(&format!("profils : dossiers non préparés ({e})"));
-                // Le livre a pu changer avant l'échec : il est enregistré quand même.
-                save_book(&profile_book);
-                folders_warning = Some("Les profils n'ont pas pu être préparés : réglages lus à la racine pour cette séance.");
+                // Le livre a pu changer avant l'échec : il est alors enregistré quand même.
+                if profile_book != loaded_book {
+                    save_book(&profile_book);
+                }
+                folders_warning = Some("Les profils n'ont pas pu être préparés : réglages lus et enregistrés à la racine pour cette séance.");
                 ProfileFiles::new(data_dir.clone())
             }
         };
@@ -666,7 +675,9 @@ impl AppCore {
         let music_dir = deps.scenes_path.with_file_name("musiques");
         let LoadedProfile { scenes, mut warning, webcam_pref, webcam_images, chat_layer, chat_text_scale, alert_enabled, theme_chain } =
             load_profile(&files, output_format.size(), &music_dir);
-        if let Some(note) = folders_warning {
+        let book_warning = (book_file == BookFile::SetAside)
+            .then_some("Le fichier des profils était illisible : il a été mis de côté et un profil « Mon profil » a été créé.");
+        for note in book_warning.into_iter().chain(folders_warning) {
             warning = Some(match warning.take() {
                 Some(w) => format!("{w} {note}"),
                 None => note.to_string(),
@@ -733,6 +744,7 @@ impl AppCore {
             voice_pref: Mutex::new(voice_pref),
             profiles: Mutex::new(profile_book),
             profiles_path,
+            profiles_protected: book_file == BookFile::Protected,
             profile_status: Mutex::new(profiles::ProfileState::Idle),
             push_lock: tokio::sync::Mutex::new(()),
             profile_wake: Arc::new(tokio::sync::Notify::new()),

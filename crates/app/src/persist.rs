@@ -110,7 +110,7 @@ fn read(path: &Path) -> Result<(Vec<Scene>, bool, bool), ReadError> {
 
 /// Nom de sauvegarde `<fichier>.illisible-<secondes Unix>` (suffixe numérique si déjà pris) :
 /// une seconde corruption n'écrase jamais la première.
-fn backup_path(path: &Path) -> PathBuf {
+pub(crate) fn backup_path(path: &Path) -> PathBuf {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
