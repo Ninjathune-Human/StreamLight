@@ -2804,10 +2804,11 @@ fn active_of(p: &ProfilesDto) -> &ProfileDto {
 async fn profil_creer_nomme_nouveau_profil_devient_actif_sans_envoi_et_dit_titre_requis() {
     let e = env(Opts::default());
     let none = e.app.list_profiles();
-    assert!(none.profiles.is_empty() && none.active.is_none());
+    assert_eq!(none.profiles.len(), 1);
+    assert_eq!(active_of(&none).name, "Mon profil");
     assert_eq!(none.status.state, "idle");
     let p = e.app.create_profile().await.unwrap();
-    assert_eq!(p.profiles.len(), 1);
+    assert_eq!(p.profiles.len(), 2);
     assert_eq!(active_of(&p).name, "Nouveau profil");
     assert_eq!(active_of(&p).title, "");
     assert_eq!(p.status.state, "failed");
@@ -2816,7 +2817,7 @@ async fn profil_creer_nomme_nouveau_profil_devient_actif_sans_envoi_et_dit_titre
     assert!(e.twitch.updates.lock().unwrap().is_empty(), "rien n'est envoyé tant que le titre est vide");
     let p2 = e.app.create_profile().await.unwrap();
     assert_eq!(active_of(&p2).name, "Nouveau profil 2");
-    assert_eq!(p2.profiles.len(), 2);
+    assert_eq!(p2.profiles.len(), 3);
 }
 
 #[tokio::test]
@@ -2831,7 +2832,7 @@ async fn profil_modifier_le_titre_l_enregistre_puis_l_envoie_a_twitch_et_dit_qua
     // Le titre de 141 caractères est refusé et rien ne change.
     let err = e.app.set_profile_title(&"x".repeat(141)).await.unwrap_err();
     assert_eq!(err.code, "titre_invalide");
-    assert_eq!(e.app.list_profiles().profiles[0].title, "ARC Raiders : raids du soir");
+    assert_eq!(active_of(&e.app.list_profiles()).title, "ARC Raiders : raids du soir");
     // Vider le titre : enregistré, plus rien d'envoyé, « Titre requis ».
     let p = e.app.set_profile_title("   ").await.unwrap();
     assert_eq!(active_of(&p).title, "");
@@ -2854,7 +2855,7 @@ async fn profil_categorie_et_tags_sont_enregistres_et_envoyes_avec_le_titre() {
     assert_eq!(e.app.set_profile_tags(vec!["deux mots".into()]).await.unwrap_err().code, "tags_invalides");
     let onze: Vec<String> = (0..11).map(|i| format!("t{i}")).collect();
     assert_eq!(e.app.set_profile_tags(onze).await.unwrap_err().code, "tags_invalides");
-    assert_eq!(e.app.list_profiles().profiles[0].tags.len(), 3);
+    assert_eq!(active_of(&e.app.list_profiles()).tags.len(), 3);
     // Effacer la catégorie : game_id vide.
     e.app.set_profile_category(None).await.unwrap();
     assert_eq!(e.twitch.updates.lock().unwrap().last().unwrap().1, "");
@@ -2865,6 +2866,7 @@ async fn profil_categorie_et_tags_sont_enregistres_et_envoyes_avec_le_titre() {
 #[tokio::test]
 async fn profil_sans_profil_actif_les_modifications_sont_refusees() {
     let e = env(Opts::default());
+    e.app.delete_profile("p1").await.unwrap();
     assert_eq!(e.app.set_profile_title("x").await.unwrap_err().code, "aucun_profil");
     assert_eq!(e.app.set_profile_tags(vec![]).await.unwrap_err().code, "aucun_profil");
     assert_eq!(e.app.set_profile_category(None).await.unwrap_err().code, "aucun_profil");
@@ -2907,7 +2909,7 @@ async fn profil_renommer_dupliquer_supprimer() {
     // Dupliquer : copie nommée « <nom> copie », qui ne devient pas active et ne touche pas Twitch.
     let sent = e.twitch.updates.lock().unwrap().len();
     let p = e.app.duplicate_profile(&a).await.unwrap();
-    assert_eq!(p.profiles.len(), 3);
+    assert_eq!(p.profiles.len(), 4);
     let copie = p.profiles.iter().find(|x| x.name == "ARC Raiders copie").unwrap();
     assert_eq!(copie.title, "Titre A");
     assert_eq!(copie.tags, ["FPS"]);
