@@ -6040,14 +6040,14 @@ test('profils : renommer sur place, dupliquer, suppression du profil actif refus
   await expect(pastilleTwitch(page)).toHaveText('Session Stream · ARC Raiders');
   await expect(page.locator('#pf-liste [role="radio"][aria-checked="true"]')).toHaveText('Raids');
   // Dupliquer : « <nom> copie », pas active.
-  await page.getByRole('button', { name: 'Options du profil' }).click();
+  await page.getByRole('button', { name: 'Options du profil Raids', exact: true }).click();
   await expect(page.locator('#pf-menu')).toBeVisible();
   await page.getByRole('button', { name: 'Dupliquer' }).click();
   await expect(page.getByRole('radio', { name: 'Raids copie' })).toHaveAttribute('aria-checked', 'false');
   await expect(pastilleTwitch(page)).toHaveText('Session Stream · ARC Raiders');
   await expect(page.locator('#pf-liste [role="radio"][aria-checked="true"]')).toHaveText('Raids');
   // Le profil actif ne se supprime pas : bouton désactivé, rien n'est demandé.
-  await page.getByRole('button', { name: 'Options du profil' }).click();
+  await page.getByRole('button', { name: 'Options du profil Raids', exact: true }).click();
   await expect(page.locator('#pf-supprimer')).toHaveAttribute('aria-disabled', 'true');
   expect((await calls(page, 'delete_profile')).length).toBe(0);
   await page.keyboard.press('Escape');
@@ -6064,12 +6064,12 @@ test('profils : renommer sur place, dupliquer, suppression du profil actif refus
 
 test('profils : le menu « … » se ferme au clic dehors et à Échap, sans fermer le panneau', async ({ page }) => {
   await ouvrirProfils(page);
-  await page.getByRole('button', { name: 'Options du profil' }).click();
+  await page.getByRole('button', { name: 'Options du profil ARC Raiders', exact: true }).click();
   await expect(page.locator('#pf-menu')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.locator('#pf-menu')).toBeHidden();
   await expect(panneauProfils(page)).toBeVisible();
-  await page.getByRole('button', { name: 'Options du profil' }).click();
+  await page.getByRole('button', { name: 'Options du profil ARC Raiders', exact: true }).click();
   await page.locator('#pf-titre-compte').click();
   await expect(page.locator('#pf-menu')).toBeHidden();
   await expect(panneauProfils(page)).toBeVisible();
@@ -6140,14 +6140,14 @@ test('profils : la liste, le titre, la catégorie et les tags sont rangés sur u
   }
   // Crayon et « … » ont la même taille et le même centre vertical que le rang.
   const crayon = await box(page.getByRole('button', { name: 'Renommer le profil' }));
-  const points = await box(page.getByRole('button', { name: 'Options du profil' }));
+  const points = await box(page.getByRole('button', { name: 'Options du profil ARC Raiders', exact: true }));
   const ligne = await box(page.locator('#pf-liste .pf-profil').first());
   expect(crayon.width).toBe(points.width);
   expect(Math.abs(crayon.y + crayon.height / 2 - (ligne.y + ligne.height / 2))).toBeLessThanOrEqual(0.5);
   expect(Math.abs(points.y + points.height / 2 - (ligne.y + ligne.height / 2))).toBeLessThanOrEqual(0.5);
   expect(points.x + points.width).toBeLessThanOrEqual(ligne.x + ligne.width);
   // Zones de clic de 44 px.
-  for (const l of [page.getByRole('button', { name: 'Renommer le profil' }), page.getByRole('button', { name: 'Options du profil' }), page.locator('#pf-nouveau'), page.locator('#modifier-id'), page.locator('#pf-cat')]) {
+  for (const l of [page.getByRole('button', { name: 'Renommer le profil' }), page.getByRole('button', { name: 'Options du profil ARC Raiders', exact: true }), page.locator('#pf-nouveau'), page.locator('#modifier-id'), page.locator('#pf-cat')]) {
     expect((await hit(l)).height).toBeGreaterThanOrEqual(44);
   }
 });
@@ -6233,7 +6233,7 @@ test('profils : captures du panneau (repos, menu d\'actions, recherche de catég
     await ouvrirProfils(page);
     await page.waitForTimeout(400); // fin de la rotation de l'encoche
     await page.screenshot({ path: `${shots}/${nom}-profils-repos.png` });
-    await page.getByRole('button', { name: 'Options du profil' }).click();
+    await page.getByRole('button', { name: 'Options du profil ARC Raiders', exact: true }).click();
     await page.screenshot({ path: `${shots}/${nom}-profils-actions.png`, clip: await clipPanneau(page) });
     await page.keyboard.press('Escape');
     await page.locator('#pf-cat').click();
