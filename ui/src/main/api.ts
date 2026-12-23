@@ -1032,7 +1032,8 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       log('select_profile', { id });
       await wait();
       if (!profileBook.some((p) => p.id === id)) throw new ApiError('Profil inconnu.', 'profil_inconnu');
-      if (streaming && id !== profileActive) throw new ApiError('Changement de profil hors direct.', 'profil_en_direct');
+      // Comme le cœur : en direct, même le profil déjà actif est refusé.
+      if (streaming) throw new ApiError('Changement de profil hors direct.', 'profil_en_direct');
       activer(id);
       return pushProfile();
     },
@@ -1053,7 +1054,8 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       let name = `${p.name} copie`;
       for (let n = 2; profileBook.some((x) => x.name === name); n += 1) name = `${p.name} copie ${n}`;
       profileId += 1;
-      profileBook.splice(profileBook.indexOf(p) + 1, 0, { ...clone(p), id: `p${profileId}`, name });
+      // Comme le cœur : la copie s'ajoute en fin de liste.
+      profileBook.push({ ...clone(p), id: `p${profileId}`, name });
       dossiers.set(`p${profileId}`, clone(id === profileActive ? lireDossierActif() : dossiers.get(id)!));
       return profilesNow();
     },

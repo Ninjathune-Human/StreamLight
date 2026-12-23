@@ -363,13 +363,14 @@ export function initProfils(ctx: ProfilsContext): Profils {
     fermerMenu();
     fermerCategorie();
     validerSaisies();
+    // Toujours comme un changement : seul le backend sait, à l'instant de la création, s'il active le nouveau profil.
     void lancer(async () => {
       const avant = new Set(data.profiles.map((p) => p.id));
       const r = await api.createProfile();
       // Le nom du nouveau profil s'édite tout de suite, sur place (en direct, il n'est pas devenu actif).
       renommage = r.profiles.find((p) => !avant.has(p.id))?.id ?? null;
       return r;
-    }, !ctx.enDirect());
+    }, true);
   });
 
   // ---------------------------------------------------------------- menu « … » : Dupliquer, Supprimer en deux temps

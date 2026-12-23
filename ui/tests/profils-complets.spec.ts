@@ -127,6 +127,36 @@ test('en_direct_les_autres_profils_sont_desactives', async ({ page }) => {
   await expect(profil(page, 'Nouveau profil')).toHaveAttribute('aria-disabled', 'true');
 });
 
+test('pendant_le_demarrage_du_direct_les_autres_profils_sont_desactives', async ({ page }) => {
+  // Démarrage retardé au-delà du délai des attentes : le direct n'est pas encore là, le profil à l'antenne ne change
+  // pourtant déjà plus.
+  await ouvrir(page, '?profils=trois&latence=8000');
+  await toucher(page.locator('#direct'));
+  await expect(page.locator('#direct')).toHaveAttribute('aria-busy', 'true');
+  await ouvrirPanneau(page);
+  for (const nom of ['WoW', 'Just Chatting']) {
+    await expect(profil(page, nom)).toHaveAttribute('aria-disabled', 'true');
+    await expect(profil(page, nom)).toHaveAttribute('title', 'Changement de profil hors direct');
+  }
+  await expect(profil(page, 'ARC Raiders')).not.toHaveAttribute('aria-disabled', 'true');
+  // Toujours pendant le démarrage.
+  await expect(page.locator('#direct')).toHaveAttribute('aria-busy', 'true');
+  await expect(page.locator('#direct')).toHaveAttribute('data-etat', 'repos');
+  expect(await appels(page, 'select_profile')).toHaveLength(0);
+});
+
+test('en_direct_le_mock_refuse_meme_le_profil_actif_comme_le_coeur', async ({ page }) => {
+  await ouvrir(page);
+  await toucher(page.locator('#direct'));
+  await expect(page.locator('#direct')).toHaveAttribute('data-etat', 'direct');
+  const code = await page.evaluate(() =>
+    (window as unknown as { __mock: { selectProfile(id: string): Promise<unknown> } }).__mock
+      .selectProfile('p1')
+      .then(() => 'accepté', (e: { code?: string }) => e.code),
+  );
+  expect(code).toBe('profil_en_direct');
+});
+
 test('supprimer_est_desactive_pour_le_profil_actif', async ({ page }) => {
   await ouvrir(page);
   await ouvrirPanneau(page);
@@ -228,6 +258,7 @@ test('en_direct_dupliquer_et_supprimer_un_profil_non_actif_restent_permis', asyn
   await expect(profil(page, 'WoW copie')).toHaveCount(1);
   await toucher(points(page, 'WoW'));
   await supprimer(page);
-  await expect(noms(page)).toHaveText(['ARC Raiders', 'WoW copie', 'Just Chatting']);
+  // Comme dans le cœur, la copie s'ajoute en fin de liste.
+  await expect(noms(page)).toHaveText(['ARC Raiders', 'Just Chatting', 'WoW copie']);
   await expect(profil(page, 'ARC Raiders')).toHaveAttribute('aria-checked', 'true');
 });

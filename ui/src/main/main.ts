@@ -3529,7 +3529,8 @@ function main(): void {
     showError,
     ouvert: () => isOpen(twitchMenu),
     reconnecter: (ok) => demanderReconnexion(ok),
-    enDirect: () => status.streaming,
+    // Le démarrage compte déjà : le profil à l'antenne ne change plus dès l'appui sur « Démarrer le direct ».
+    enDirect: () => status.streaming || directBusy,
     avantChangement,
     finChangement,
   });

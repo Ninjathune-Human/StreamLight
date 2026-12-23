@@ -7,6 +7,9 @@
 //! Une retouche d'un réglage du profil (mémoire, moteur, fichier) se fait sous `profile_files` ; le changement de
 //! profil remplace tout sous `book` puis `profile_files` : une retouche s'écrit donc toujours dans le dossier du
 //! profil auquel elle appartient.
+//! Pas d'interblocage avec le fil principal : `save_scene_inner` garde `profile_files` pendant `replace_all` (les
+//! raccourcis globaux), qui attend le fil principal ; c'est sans risque parce que les commandes sont `async` (elles
+//! ne tournent jamais sur ce fil) et que le rappel d'un raccourci, lui, ne prend que `pending_scene`.
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
