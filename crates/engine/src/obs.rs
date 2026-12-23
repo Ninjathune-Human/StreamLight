@@ -40,6 +40,8 @@ use crate::{clamp_volume, to_canvas_rect, AudioChannel, EngineError, EngineStats
 
 /// Images par seconde de la sortie (la taille du canevas dépend du format choisi : `ObsEngine::canvas`).
 const CANVAS_FPS: u32 = 60;
+/// Intervalle des images clés du direct, en secondes (recommandation de Twitch).
+const KEYFRAME_INTERVAL_SEC: i64 = 2;
 /// Canal de sortie libobs qui porte la scène active.
 const SCENE_CHANNEL: u32 = 0;
 
@@ -293,6 +295,17 @@ impl ObsEngine {
             .fps_num(CANVAS_FPS)
             .fps_den(1)
             .build()
+    }
+
+    /// Règle l'intervalle des images clés de l'encodeur vidéo de la sortie, avant son démarrage.
+    fn set_keyframe_interval(&self, output: &ObsOutputRef, seconds: i64) -> Result<(), EngineError> {
+        let encoder = output
+            .attached_video_encoder()
+            .map_err(backend)?
+            .ok_or_else(|| EngineError::Backend("aucun encodeur vidéo".into()))?;
+        let mut settings = self.context.data().map_err(backend)?;
+        settings.bulk_update().set_int("keyint_sec", seconds).apply().map_err(backend)?;
+        encoder.update_settings(settings).map_err(backend)
     }
 
     /// Démarre libobs (une seule instance par processus).
@@ -2025,6 +2038,12 @@ impl StreamEngine for ObsEngine {
                 diag::error(&format!("sortie de diffusion : création impossible : {e}"));
                 backend(e)
             })?;
+        // Une image clé toutes les 2 s, comme Twitch le demande : le service `rtmp_custom` de libobs-simple n'applique
+        // pas les recommandations du service, et NVENC (comme x264) met sinon une image clé toutes les 250 images.
+        // `obs_encoder_update` fusionne : seul `keyint_sec` change. Un échec garde le réglage par défaut (journalisé).
+        if let Err(e) = self.set_keyframe_interval(&output, KEYFRAME_INTERVAL_SEC) {
+            diag::error(&format!("sortie de diffusion : intervalle des images clés non appliqué : {e}"));
+        }
         output.start().map_err(|e| {
             diag::error(&format!("sortie de diffusion : démarrage impossible : {e}"));
             backend(e)
