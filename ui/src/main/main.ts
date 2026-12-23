@@ -1,4 +1,4 @@
-import { DEFAULT_CHAT_LAYER, TEXT_SCALE_MAX, TEXT_SCALE_MIN, TEXT_SCALE_STEP, clampTextScale, errorCode, errorMessage, selectApi, toError, type Api, type Channel, type ChatLayer, type SubAlert, type Config, type WebcamImage, type ResultFrame, type Scene, type SceneItem, type StatsSnapshot, type Status, type TextRender, type TextStyle, type ThemeChain, type ThemeInfo, type UpdateInfo, TEXT_SIZE_MAX, TEXT_SIZE_MIN } from './api';
+import { DEFAULT_CHAT_LAYER, TEXT_SCALE_MAX, TEXT_SCALE_MIN, TEXT_SCALE_STEP, clampTextScale, errorCode, errorMessage, selectApi, toError, type Api, type Channel, type ChatLayer, type SubAlert, type Config, type WebcamImage, type Webcams, type ResultFrame, type Scene, type SceneItem, type StatsSnapshot, type Status, type TextRender, type TextStyle, type ThemeChain, type ThemeInfo, type UpdateInfo, TEXT_SIZE_MAX, TEXT_SIZE_MIN } from './api';
 import { formatCountdown, formatDuration, minutesFromSeconds, secondsFromMinutes, DEFAULT_MINUTES } from './clock';
 import { ArmedConfirm } from './confirm';
 import { HANDLES, SNAP_PX, moveRect, resizeRect, snapMove, snapResize, type Handle, type Rect } from './geometry';
@@ -438,6 +438,9 @@ function main(): void {
   });
   for (const fin of ['pointerup', 'pointercancel'] as const) document.addEventListener(fin, () => { press = null; });
 
+  /** Vrai pendant un changement de profil : ni retouche ni choix de scène, ils viseraient les réglages de l'autre profil. */
+  let changementProfil = false;
+
   /** Une adresse de scène est arrivée (touche du Stream Deck) : la scène demandée est montrée comme par un clic sur sa vignette. */
   async function takeSceneRequest(): Promise<void> {
     try {
@@ -532,6 +535,7 @@ function main(): void {
   }
 
   function chooseScene(name: string): void {
+    if (changementProfil) return;
     // Cliquer la scène déjà affichée l'applique quand le moteur n'a encore reçu aucune scène.
     const backendHasScene = status.currentScene !== null;
     if (name === state.current && backendHasScene) return;
@@ -997,8 +1001,8 @@ function main(): void {
 
   /** Enchaînement du thème Faisceau, tel que le moteur le garde (lu au démarrage et à chaque choix). */
   let chaineCourante: ThemeChain = 'rubans';
-  function rafraichirChaine(): void {
-    api.getThemeChain().then((c) => {
+  function rafraichirChaine(): Promise<void> {
+    return api.getThemeChain().then((c) => {
       if (c === chaineCourante) return;
       chaineCourante = c;
       renderCalques();
@@ -1741,9 +1745,9 @@ function main(): void {
 
   // Taille du texte du tchat : un curseur dans la ligne Tchat dépliée, au dessin des réglages de la section Vidéo.
   let tailleEnvoi: ReturnType<typeof setTimeout> | null = null;
-  function envoyerTaille(): void {
+  function envoyerTaille(): Promise<void> {
     tailleEnvoi = null;
-    api.setChatLayer(chat).catch((e: unknown) => showError(e));
+    return api.setChatLayer(chat).catch((e: unknown) => showError(e));
   }
   /** Envois limités en cadence (un par 80 ms au plus), le dernier valant toujours : le Résultat suit le geste. */
   function planifierTaille(): void {
@@ -1778,6 +1782,7 @@ function main(): void {
 
   /** Interrupteur de la ligne Tchat : affiche ou masque le tchat à l'antenne (état commun à toutes les scènes). */
   function basculerTchat(): void {
+    if (changementProfil) return;
     const previous = chat;
     chat = { ...chat, shown: !chat.shown };
     if (!chat.shown) chatSelected = false;
@@ -2967,10 +2972,10 @@ function main(): void {
   const imageCurseurs = new Map<keyof WebcamImage, HTMLInputElement>();
   let imageEnvoi: ReturnType<typeof setTimeout> | null = null;
   let imageEnvoye = 0;
-  function envoyerImage(): void {
+  function envoyerImage(): Promise<void> {
     imageEnvoi = null;
     imageEnvoye = Date.now();
-    api.setWebcamImage(imageValeurs.brightness, imageValeurs.contrast, imageValeurs.warmth, imageValeurs.tint).catch((e: unknown) => showError(e));
+    return api.setWebcamImage(imageValeurs.brightness, imageValeurs.contrast, imageValeurs.warmth, imageValeurs.tint).catch((e: unknown) => showError(e));
   }
   /** Envois limités en cadence (un par 50 ms au plus), le dernier valant toujours. */
   function planifierImage(): void {
@@ -3524,6 +3529,84 @@ function main(): void {
     showError,
     ouvert: () => isOpen(twitchMenu),
     reconnecter: (ok) => demanderReconnexion(ok),
+    enDirect: () => status.streaming,
+    avantChangement,
+    finChangement,
+  });
+
+  // ---------------------------------------------------------------- changement de profil
+
+  /** Zones qui retouchent les réglages du profil : figées le temps du changement (`inert`, sans changer leur aspect). */
+  const zonesProfil = [$('regie'), document.querySelector<HTMLElement>('.ancre-reglages')!];
+  let relecture: Promise<void> = Promise.resolve();
+
+  /** Ce qui est en attente s'écrit dans le profil quitté, avant que le backend change de dossier. */
+  async function avantChangement(): Promise<void> {
+    changementProfil = true;
+    for (const z of zonesProfil) z.inert = true;
+    annulerReordre();
+    abortDrag();
+    endChatDrag();
+    select(null);
+    const envois: Promise<void>[] = [];
+    if (tailleEnvoi !== null) {
+      clearTimeout(tailleEnvoi);
+      envois.push(envoyerTaille());
+    }
+    if (imageEnvoi !== null) {
+      clearTimeout(imageEnvoi);
+      envois.push(envoyerImage());
+    }
+    await withTimeout(Promise.all([saving, ...envois])).catch(showError);
+  }
+
+  async function finChangement(): Promise<void> {
+    await relecture;
+    changementProfil = false;
+    for (const z of zonesProfil) z.inert = false;
+  }
+
+  /**
+   * Relit les réglages du profil devenu actif. Une lecture en échec laisse la valeur par défaut (ou aucune scène),
+   * jamais celle du profil précédent : une retouche l'écrirait dans le nouveau.
+   */
+  async function relireProfil(): Promise<void> {
+    actionSeq += 1;
+    sceneChoice += 1;
+    const lire = <T>(p: Promise<T>, defaut: T): Promise<T> => withTimeout(p).catch((e: unknown) => {
+      showError(e);
+      return defaut;
+    });
+    chaineCourante = 'rubans';
+    const [scenes, chatLu, alerteLue, cameras, etat] = await Promise.all([
+      lire<Scene[]>(api.listScenes(), []),
+      lire(api.getChatLayer(), { ...DEFAULT_CHAT_LAYER }),
+      lire(api.getSubAlert(), { enabled: true, available: true, reconnectRequired: false }),
+      lire<Webcams | null>(api.listWebcams(), null),
+      lire<Status | null>(api.getStatus(), null),
+      withTimeout(rafraichirChaine()).catch(showError),
+    ]);
+    actionSeq += 1;
+    abortDrag();
+    textDirty = false;
+    chat = chatLu;
+    chatSelected = false;
+    ligneChoisie = null;
+    subAlert = alerteLue;
+    if (etat) status = etat;
+    dispatch({ type: 'load', scenes });
+    if (etat?.currentScene) dispatch({ type: 'selectScene', name: etat.currentScene });
+    poserNom(cameraBouton, cameraNom, cameras?.selected ?? 'automatique');
+    for (const { cle } of IMAGE_REGLAGES) poserImage(cle, cameras?.image[cle] ?? 0);
+    paintChatButton();
+    buildSceneBar();
+    renderItems();
+    renderTools(true);
+    renderStatus();
+    await rafraichirRaccourcisPris();
+  }
+  document.addEventListener('profil-applique', () => {
+    relecture = relecture.then(relireProfil).catch(showError);
   });
   // Les profils se lisent quand la pastille Twitch apparaît (connecté) : au premier lancement rien n'est demandé.
   let profilsLus = false;
@@ -3635,6 +3718,7 @@ function main(): void {
     else direct.removeAttribute('aria-disabled');
     if (directBusy) direct.setAttribute('aria-busy', 'true');
     else direct.removeAttribute('aria-busy');
+    profils.majDirect();
   }
 
   direct.addEventListener('click', async () => {

@@ -375,7 +375,7 @@ test('7. champs, groupes et champ couleur en creux (--surface-2) ; filet intéri
 test('8. bouton de profil : « Session Stream · » puis la catégorie du profil actif ; sans catégorie, « Session Stream »', async ({ page }) => {
   const bouton = page.locator('#twitch-etat');
   const texte = async () => ((await bouton.textContent()) ?? '').replace(/\s+/g, ' ').trim();
-  // Sans profil : « Session Stream » seul.
+  // Profil de départ, sans catégorie : « Session Stream » seul.
   await open(page);
   expect(await texte()).toBe('Session Stream');
   // Un profil actif : sa catégorie, et plus son titre ni son nom.

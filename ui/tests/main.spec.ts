@@ -1756,8 +1756,8 @@ test('menu Twitch : modifier l\'identifiant, changement d\'identifiant coupe la 
   await etat.click();
   const menu = page.locator('#twitch-menu');
   await expect(menu).toBeVisible();
-  // Sans profil : « Nouveau profil » et « Modifier l'identifiant » (le profil actif ajoute son crayon et son menu).
-  await expect(menu.getByRole('button')).toHaveCount(2);
+  // « Nouveau profil » et « Modifier l'identifiant », le crayon et le menu du profil actif, et le choix de sa catégorie.
+  await expect(menu.getByRole('button')).toHaveCount(5);
   await menu.getByRole('button', { name: 'Modifier l\'identifiant' }).click();
   const section = page.locator('#config');
   await expect(section.getByRole('heading', { name: 'Modifier l\'identifiant' })).toBeVisible();
@@ -5864,20 +5864,16 @@ const etatProfil = (page: Page) => page.locator('#pf-etat-texte');
 const tagsProfil = (page: Page) => page.locator('#pf-tags-liste .pf-tag-texte');
 const dernierAppel = async (page: Page, cmd: string) => (await calls(page, cmd)).at(-1)?.args;
 
-test('profils : sans profil la pastille dit « Session Stream » et le panneau propose d\'en créer un', async ({ page }) => {
+test('profils : au départ, « Mon profil » est actif et la pastille sans catégorie dit « Session Stream »', async ({ page }) => {
   await open(page);
   await expect(pastilleTwitch(page)).toHaveText('Session Stream');
-  await expect(pastilleTwitch(page)).not.toHaveAttribute('data-profil', /./);
+  await expect(pastilleTwitch(page)).toHaveAttribute('data-profil', 'oui');
   await pastilleTwitch(page).click();
-  await expect(page.locator('#pf-vide')).toBeVisible();
-  await expect(page.locator('#pf-edition')).toBeHidden();
-  await expect(page.locator('#pf-liste .pf-profil')).toHaveCount(0);
+  await expect(page.locator('#pf-edition')).toBeVisible();
+  await expect(page.locator('#pf-liste .pf-profil')).toHaveCount(1);
+  await expect(page.locator('#pf-liste [role="radio"][aria-checked="true"]')).toHaveText('Mon profil');
   await expect(panneauProfils(page).getByText('Twitch connecté')).toBeVisible();
   await expect(page.locator('#modifier-id')).toBeVisible();
-  if (test.info().project.name === 'main-desktop') {
-    mkdirSync(shots, { recursive: true });
-    await page.screenshot({ path: `${shots}/pc-profils-sans-profil.png`, clip: await clipPanneau(page) });
-  }
 });
 
 async function clipPanneau(page: Page): Promise<{ x: number; y: number; width: number; height: number }> {
@@ -6020,7 +6016,7 @@ test('profils : tags, Entrée, virgule ou espace valident, caractères refusés 
   expect((await dernierAppel(page, 'set_profile_tags')).tags).not.toContain('Coop');
 });
 
-test('profils : renommer sur place, dupliquer, supprimer en deux temps, nouveau profil en renommage', async ({ page }) => {
+test('profils : renommer sur place, dupliquer, suppression du profil actif refusée, nouveau profil en renommage', async ({ page }) => {
   await ouvrirProfils(page);
   // Renommer sur place (comme une scène) : Entrée valide, Échap annule.
   await page.getByRole('button', { name: 'Renommer le profil' }).click();
@@ -6050,20 +6046,11 @@ test('profils : renommer sur place, dupliquer, supprimer en deux temps, nouveau 
   await expect(page.getByRole('radio', { name: 'Raids copie' })).toHaveAttribute('aria-checked', 'false');
   await expect(pastilleTwitch(page)).toHaveText('Session Stream · ARC Raiders');
   await expect(page.locator('#pf-liste [role="radio"][aria-checked="true"]')).toHaveText('Raids');
-  // Supprimer le profil actif : deux temps, plus aucun profil actif, Twitch n'est pas touché.
-  const envois = (await calls(page, 'set_profile_title')).length;
+  // Le profil actif ne se supprime pas : bouton désactivé, rien n'est demandé.
   await page.getByRole('button', { name: 'Options du profil' }).click();
-  const sup = page.locator('#pf-supprimer');
-  await sup.click();
-  await expect(sup).toHaveText('Confirmer la suppression');
+  await expect(page.locator('#pf-supprimer')).toHaveAttribute('aria-disabled', 'true');
   expect((await calls(page, 'delete_profile')).length).toBe(0);
-  await page.waitForTimeout(700);
-  await sup.click();
-  expect(await dernierAppel(page, 'delete_profile')).toEqual({ id: 'p1' });
-  await expect(pastilleTwitch(page)).toHaveText('Session Stream');
-  await expect(page.locator('#pf-edition')).toBeHidden();
-  await expect(page.locator('#pf-liste [role="radio"][aria-checked="true"]')).toHaveCount(0);
-  expect((await calls(page, 'set_profile_title')).length).toBe(envois);
+  await page.keyboard.press('Escape');
   // Nouveau profil : « Nouveau profil » en renommage, actif, « Titre requis » tant que le titre est vide.
   await page.locator('#pf-nouveau').click();
   await expect(page.getByRole('textbox', { name: 'Nom du profil' })).toHaveValue('Nouveau profil');
@@ -6262,10 +6249,6 @@ test('profils : captures du panneau (repos, menu d\'actions, recherche de catég
   await expect(etatProfil(page)).toContainText('Non envoyé');
   await page.waitForTimeout(400);
   await page.screenshot({ path: `${shots}/iphone-profils-erreur.png`, clip: await clipPanneau(page) });
-  await open(page);
-  await pastilleTwitch(page).click();
-  await page.waitForTimeout(400);
-  await page.screenshot({ path: `${shots}/iphone-profils-sans-profil.png`, clip: await clipPanneau(page) });
 });
 
 test('profils : un nouveau profil reprend les réglages actuels de la chaîne, sans rien renvoyer', async ({ page }) => {

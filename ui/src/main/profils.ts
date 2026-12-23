@@ -1,6 +1,7 @@
 // Profils de stream Twitch : panneau de la pastille de l'en-tête (liste, titre, catégorie, tags, état de l'envoi).
 // Chaque modification part aussitôt au backend, qui l'enregistre dans le profil actif puis l'envoie à Twitch.
 // Les commandes partent une à une, dans l'ordre : un titre en attente ne peut pas atterrir dans le profil appelé juste après.
+// Changer de profil actif change aussi scènes, webcam, tchat, alerte et enchaînement : l'événement `profil-applique` le dit au reste de la fenêtre.
 import { errorCode, errorMessage, type Api, type Category, type Profile, type Profiles } from './api';
 import { ArmedConfirm } from './confirm';
 
@@ -68,6 +69,12 @@ export interface ProfilsContext {
   ouvert(): boolean;
   /** Lance la connexion à Twitch existante (le panneau se ferme) ; `ok` est appelé quand elle aboutit. */
   reconnecter(ok: () => void): void;
+  /** Un direct est-il en cours ? Le profil actif ne change alors pas. */
+  enDirect(): boolean;
+  /** Avant un changement de profil : écrit les retouches en attente dans le profil quitté et bloque les nouvelles. */
+  avantChangement(): Promise<void>;
+  /** Après la tentative (réussie ou non) : attend la relecture des réglages, puis rend la main. */
+  finChangement(): Promise<void>;
 }
 
 export interface Profils {
@@ -77,6 +84,8 @@ export interface Profils {
   surFermeture(): void;
   /** Replace le panneau dans la fenêtre (fenêtre étroite). */
   placer(): void;
+  /** Le direct a démarré ou s'est arrêté : la liste désactive ou réactive les autres profils. */
+  majDirect(): void;
 }
 
 export function initProfils(ctx: ProfilsContext): Profils {
@@ -90,7 +99,6 @@ export function initProfils(ctx: ProfilsContext): Profils {
   const menu = $('pf-menu');
   const dupliquer = $('pf-dupliquer');
   const supprimer = $('pf-supprimer');
-  const vide = $('pf-vide');
   const edition = $('pf-edition');
   const titre = $<HTMLTextAreaElement>('pf-titre');
   const titreCompte = $('pf-titre-compte');
@@ -115,6 +123,12 @@ export function initProfils(ctx: ProfilsContext): Profils {
   let menuPour: string | null = null;
   let signature = '';
   let profilAffiche: string | null = null;
+  /** Dernier profil actif connu : un autre ensuite veut dire que les réglages de la fenêtre sont à relire. */
+  let profilConnu: string | null = null;
+  /** Changement de profil en cours : la liste ne prend pas de second choix. */
+  let changement = false;
+  /** Commandes lancées : une lecture demandée avant l'une d'elles est périmée. */
+  let lancees = 0;
   /** Titre déjà parti, pas encore relu du backend : évite d'envoyer deux fois le même (fermeture puis perte du focus). */
   let titreEnvoye: string | null = null;
   const supprimerArme = new ArmedConfirm(() => peindreMenu());
@@ -125,11 +139,14 @@ export function initProfils(ctx: ProfilsContext): Profils {
   // ---------------------------------------------------------------- commandes en file
 
   /** Lance une commande de profil après les précédentes ; son résultat remplace l'état affiché. */
-  function lancer(commande: () => Promise<Profiles>): Promise<void> {
+  function lancer(commande: () => Promise<Profiles>, change = false): Promise<void> {
     enVol += 1;
+    lancees += 1;
+    if (change) attendre(true);
     peindreEtat();
     const suite = file.then(async () => {
       try {
+        if (change) await ctx.avantChangement();
         apply(await commande());
       } catch (e) {
         ctx.showError(e);
@@ -139,6 +156,10 @@ export function initProfils(ctx: ProfilsContext): Profils {
           // Le backend ne répond pas : l'état affiché reste celui d'avant.
         }
       } finally {
+        if (change) {
+          await ctx.finChangement();
+          attendre(false);
+        }
         enVol -= 1;
         peindreEtat();
       }
@@ -147,9 +168,25 @@ export function initProfils(ctx: ProfilsContext): Profils {
     return suite;
   }
 
+  /** Attente d'un changement de profil : le panneau la signale, le titre, la catégorie et les tags ne se modifient pas. */
+  function attendre(oui: boolean): void {
+    changement = oui;
+    if (oui) panneau.setAttribute('aria-busy', 'true');
+    else panneau.removeAttribute('aria-busy');
+    edition.inert = oui;
+  }
+
+  /** Ce qui est tapé mais pas encore validé part dans le profil actif avant qu'il change (un appui ne retire pas toujours le focus). */
+  function validerSaisies(): void {
+    envoyerTitre(false);
+    validerTags(true);
+  }
+
   async function charger(): Promise<void> {
+    const n = lancees;
     try {
-      apply(await api.listProfiles());
+      const p = await api.listProfiles();
+      if (n === lancees) apply(p);
     } catch {
       // Sans réponse, la pastille garde « Twitch connecté ».
     }
@@ -162,13 +199,17 @@ export function initProfils(ctx: ProfilsContext): Profils {
     if (renommage !== null && !data.profiles.some((x) => x.id === renommage)) renommage = null;
     if (menuPour !== null && menuPour !== data.active) fermerMenu();
     peindre();
+    if (p.active === null) return;
+    const change = profilConnu !== null && profilConnu !== p.active;
+    profilConnu = p.active;
+    if (change) document.dispatchEvent(new CustomEvent('profil-applique'));
   }
 
   // ---------------------------------------------------------------- pastille de l'en-tête
 
   function peindrePastille(): void {
     const p = actif();
-    // « Session Stream · » puis la catégorie du profil actif ; sans catégorie (ou sans profil), « Session Stream » seul.
+    // « Session Stream · » puis la catégorie du profil actif ; sans catégorie, « Session Stream » seul.
     const categorie = p?.category?.name.trim() ?? '';
     const libelle = categorie === '' ? 'Session Stream' : `Session Stream · ${categorie}`;
     pastilleNom.textContent = libelle;
@@ -205,7 +246,8 @@ export function initProfils(ctx: ProfilsContext): Profils {
   }
 
   function peindreListe(): void {
-    const sig = JSON.stringify([data.active, data.profiles.map((p) => [p.id, p.name]), renommage, menuPour]);
+    const enDirect = ctx.enDirect();
+    const sig = JSON.stringify([data.active, data.profiles.map((p) => [p.id, p.name]), renommage, menuPour, enDirect]);
     if (sig === signature) return;
     signature = sig;
     const focus = (document.activeElement as HTMLElement | null)?.dataset.k;
@@ -249,6 +291,10 @@ export function initProfils(ctx: ProfilsContext): Profils {
       radio.dataset.k = `radio:${p.id}`;
       radio.append(el('span', 'pf-radio-point'), el('span', 'pf-nom', p.name));
       radio.title = p.name;
+      if (enDirect && !estActif) {
+        radio.setAttribute('aria-disabled', 'true');
+        radio.title = 'Changement de profil hors direct';
+      }
       radio.addEventListener('click', () => appeler(p.id));
       radio.addEventListener('keydown', (ev) => {
         if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return;
@@ -290,9 +336,10 @@ export function initProfils(ctx: ProfilsContext): Profils {
   }
 
   function appeler(id: string): void {
-    if (id === data.active) return;
+    if (id === data.active || changement || ctx.enDirect()) return;
     fermerMenu();
-    void lancer(() => api.selectProfile(id));
+    validerSaisies();
+    void lancer(() => api.selectProfile(id), true);
   }
 
   function finirRenommage(champ: HTMLInputElement, valider: boolean): void {
@@ -308,14 +355,17 @@ export function initProfils(ctx: ProfilsContext): Profils {
   }
 
   nouveau.addEventListener('click', () => {
+    if (changement) return;
     fermerMenu();
     fermerCategorie();
+    validerSaisies();
     void lancer(async () => {
+      const avant = new Set(data.profiles.map((p) => p.id));
       const r = await api.createProfile();
-      // Le nouveau profil est actif : son nom s'édite tout de suite, sur place.
-      renommage = r.active;
+      // Le nom du nouveau profil s'édite tout de suite, sur place (en direct, il n'est pas devenu actif).
+      renommage = r.profiles.find((p) => !avant.has(p.id))?.id ?? null;
       return r;
-    });
+    }, !ctx.enDirect());
   });
 
   // ---------------------------------------------------------------- menu « … » : Dupliquer, Supprimer en deux temps
@@ -329,6 +379,15 @@ export function initProfils(ctx: ProfilsContext): Profils {
   function peindreMenu(): void {
     supprimer.querySelector('span')!.textContent = supprimerArme.armed ? 'Confirmer la suppression' : 'Supprimer';
     supprimer.dataset.etat = supprimerArme.armed ? 'arme' : 'repos';
+    // Le profil actif ne se supprime pas.
+    const interdit = menuPour !== null && menuPour === data.active;
+    if (interdit) {
+      supprimer.setAttribute('aria-disabled', 'true');
+      supprimer.title = 'Choisis un autre profil avant de supprimer celui-ci';
+    } else {
+      supprimer.removeAttribute('aria-disabled');
+      supprimer.removeAttribute('title');
+    }
   }
   function ouvrirMenu(id: string): void {
     fermerCategorie();
@@ -353,6 +412,7 @@ export function initProfils(ctx: ProfilsContext): Profils {
     if (id !== null) void lancer(() => api.duplicateProfile(id));
   });
   supprimer.addEventListener('click', () => {
+    if (supprimer.getAttribute('aria-disabled') === 'true') return;
     if (!supprimerArme.armed) supprimerArme.arm();
     else if (supprimerArme.ready) {
       const id = menuPour;
@@ -628,7 +688,6 @@ export function initProfils(ctx: ProfilsContext): Profils {
     peindrePastille();
     peindreListe();
     const p = actif();
-    vide.hidden = p !== undefined;
     edition.hidden = p === undefined;
     if (p) {
       const autre = profilAffiche !== p.id;
@@ -736,5 +795,6 @@ export function initProfils(ctx: ProfilsContext): Profils {
       envoyerTitre(false);
     },
     placer,
+    majDirect: peindreListe,
   };
 }

@@ -189,13 +189,13 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .pf-rub { display: flex; justify-content: space-between; align-items: baseline; font: 650 var(--t-3)/1.2 var(--sans); font-stretch: 108%; color: var(--text-2); }
 .pf-compte { font-weight: 400; font-stretch: 100%; font-variant-numeric: tabular-nums; }
 .pf-sep { block-size: 1px; background: var(--line); margin-inline: -16px; }
-.pf-vide { padding-block: 4px; }
 .pf-liste { display: grid; gap: 2px; min-inline-size: 0; }
 .pf-profil { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 2px; block-size: var(--pf-rang); border-radius: var(--r-rang); min-inline-size: 0; }
 .pf-profil[data-actif="true"] { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
 .pf-radio { display: grid; grid-template-columns: 16px minmax(0, 1fr); align-items: center; gap: 10px; min-inline-size: 0; block-size: 100%; padding: 0 2px 0 12px; border: 0; border-radius: var(--r-rang); background: transparent; color: var(--text); font: inherit; font-weight: 500; text-align: start; cursor: pointer; }
-@media (hover: hover) { .pf-profil[data-actif="false"] > .pf-radio:hover { background: var(--surface-2); } }
-.pf-profil:has(> .pf-radio:active) { background: color-mix(in srgb, var(--text) 8%, transparent); }
+@media (hover: hover) { .pf-profil[data-actif="false"] > .pf-radio:not([aria-disabled="true"]):hover { background: var(--surface-2); } }
+.pf-radio[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
+.pf-profil:has(> .pf-radio:active:not([aria-disabled="true"])) { background: color-mix(in srgb, var(--text) 8%, transparent); }
 .pf-radio:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .pf-profil[data-actif="true"] .pf-radio { font-weight: 650; }
 .pf-radio-point { inline-size: 16px; block-size: 16px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--line-2); }

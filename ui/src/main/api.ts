@@ -344,15 +344,21 @@ export interface Api {
   stopStream(): Promise<void>;
   /** Commande `list_profiles` -> Profiles */
   listProfiles(): Promise<Profiles>;
-  /** Commande `create_profile` : « Nouveau profil », vide, actif ; rien n'est envoyé tant que le titre est vide. */
+  /**
+   * Commande `create_profile` : « Nouveau profil » de départ (scènes livrées, réglages par défaut, champs Twitch préremplis depuis la chaîne).
+   * Hors direct il devient actif (changement complet de profil) ; en direct il est créé sans le devenir et rien n'est envoyé.
+   */
   createProfile(): Promise<Profiles>;
-  /** Commande `select_profile { id }` : appelle le profil (il devient actif, puis part chez Twitch). */
+  /**
+   * Commande `select_profile { id }` : change de profil (scènes, webcam et image, tchat, alerte, enchaînement), puis envoie ses champs à Twitch.
+   * Refusée pendant un direct (erreur `profil_en_direct`).
+   */
   selectProfile(id: string): Promise<Profiles>;
   /** Commande `rename_profile { id, name }` (erreurs `nom_invalide`, `nom_pris`). */
   renameProfile(id: string, name: string): Promise<Profiles>;
-  /** Commande `duplicate_profile { id }` : « <nom> copie », non active. */
+  /** Commande `duplicate_profile { id }` : « <nom> copie », copie complète (champs Twitch et réglages), non active. */
   duplicateProfile(id: string): Promise<Profiles>;
-  /** Commande `delete_profile { id }` : sans profil actif ensuite si c'était lui ; Twitch n'est pas modifié. */
+  /** Commande `delete_profile { id }` : supprime le profil et ses réglages ; refusée pour le profil actif (erreur `profil_actif`). */
   deleteProfile(id: string): Promise<Profiles>;
   /** Commande `set_profile_title { title }` : enregistre dans le profil actif puis envoie (erreur `titre_invalide`). */
   setProfileTitle(title: string): Promise<Profiles>;
@@ -754,8 +760,12 @@ export interface MockOptions {
   faisceau?: boolean;
   /** Enchaînement des compositions déjà enregistré au départ (défaut : rubans). */
   chain?: ThemeChain;
-  /** Profils simulés au départ : `aucun` (défaut), `trois`, `long` (nom de 60 caractères, titre de 140, dix tags de 25) ou `actif-vide` (un profil sans titre). */
-  profiles?: 'aucun' | 'trois' | 'long' | 'actif-vide';
+  /**
+   * Profils simulés au départ (le premier est actif) ; par défaut un seul, « Mon profil ».
+   * `trois` (« WoW » a une scène « Raid » en plus et une luminosité de 20), `long` (nom de 60 caractères, titre de 140, dix tags de 25)
+   * ou `actif-vide` (le profil actif n'a pas de titre).
+   */
+  profiles?: 'trois' | 'long' | 'actif-vide';
   /** La chaîne a déjà un titre, une catégorie et des tags : un nouveau profil les reprend (rien n'est renvoyé). */
   channelPrefill?: boolean;
   /** Réponse de Twitch aux envois : `ok` (défaut), `hors` (injoignable), `refus` (tag refusé) ou `reconnexion` (jusqu'à la reconnexion). */
@@ -891,16 +901,18 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       mk('Un profil au nom vraiment très long pour vérifier la coupure en fin'.slice(0, 60), 'T'.repeat(140), { id: '9', name: 'Une catégorie dont le nom est vraiment très long pour la coupure', boxArtUrl: '' }, Array.from({ length: 10 }, (_, i) => `${'Tag'.padEnd(24, 'x')}${i}`)),
       mk('WoW', 'Donjons', MOCK_CATEGORIES[2]!, []),
     );
+  } else {
+    profileBook.push(mk('Mon profil', '', null, []));
   }
-  let profileActive: string | null = profileBook.length > 0 ? profileBook[0]!.id : null;
+  // Il y a toujours un profil actif.
+  let profileActive = profileBook[0]!.id;
   let profileState: ProfileStatus = { state: 'idle' };
   let reconnected = false;
-  const activeProfile = (): Profile | undefined => profileBook.find((p) => p.id === profileActive);
+  const activeProfile = (): Profile => profileBook.find((p) => p.id === profileActive)!;
   const profilesNow = (): Profiles => clone({ active: profileActive, profiles: profileBook, status: profileState });
   const pushProfile = (): Profiles => {
     const p = activeProfile();
-    if (!p) profileState = { state: 'idle' };
-    else if (p.title.trim() === '') profileState = { state: 'failed', kind: 'title', message: 'Titre requis' };
+    if (p.title.trim() === '') profileState = { state: 'failed', kind: 'title', message: 'Titre requis' };
     else if (o.profileSend === 'hors') profileState = { state: 'failed', kind: 'offline', message: 'Twitch injoignable.' };
     else if (o.profileSend === 'refus') profileState = { state: 'failed', kind: 'refused', message: 'tag refusé par Twitch (le tag contient un mot interdit).' };
     else if (o.profileSend === 'reconnexion' && !reconnected) profileState = { state: 'failed', kind: 'relogin', message: "Reconnexion requise : l'autorisation de régler la chaîne manque." };
@@ -951,6 +963,41 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   if (o.hiddenBackground) for (const it of scenes.find((s) => s.id === 'demarrage')?.items ?? []) if (it.kind.type === 'Background') it.visible = false;
   let pendingScene: string | null = o.sceneRequest ?? null;
 
+  // Réglages par profil. Ceux du profil actif sont les variables ci-dessus ; les autres attendent ici (comme les dossiers du backend).
+  interface Dossier {
+    scenes: Scene[];
+    webcamChoice: string | null;
+    webcamImages: [string, WebcamImage][];
+    chatLayer: ChatLayer;
+    subAlertEnabled: boolean;
+    themeChain: ThemeChain;
+  }
+  const dossierNeuf = (): Dossier => ({ scenes: defaultScenes(), webcamChoice: null, webcamImages: [], chatLayer: { ...DEFAULT_CHAT_LAYER }, subAlertEnabled: true, themeChain: 'rubans' });
+  const lireDossierActif = (): Dossier => clone({ scenes, webcamChoice, webcamImages: [...webcamImages], chatLayer, subAlertEnabled: subAlert.enabled, themeChain });
+  const dossiers = new Map<string, Dossier>(profileBook.slice(1).map((p) => [p.id, dossierNeuf()]));
+  if (o.profiles === 'trois') {
+    const wow = dossiers.get(profileBook[1]!.id)!;
+    wow.scenes.push({ id: 'raid', name: 'Raid', items: [{ kind: { type: 'Screen' }, transform: { x: 0, y: 0, w: 1, h: 1 } }] });
+    wow.webcamImages.push(['', { brightness: 20, contrast: 0, warmth: 0, tint: 0 }]);
+  }
+  /** Change de profil actif : range les réglages du précédent, pose ceux du nouveau, garde la scène de même identifiant ou prend la première. */
+  const activer = (id: string): void => {
+    if (id === profileActive) return;
+    const affichee = scenes.find((s) => s.name === current)?.id;
+    const d = dossiers.get(id)!;
+    dossiers.set(profileActive, lireDossierActif());
+    dossiers.delete(id);
+    profileActive = id;
+    scenes = d.scenes;
+    webcamChoice = d.webcamChoice;
+    webcamImages.clear();
+    for (const [nom, image] of d.webcamImages) webcamImages.set(nom, image);
+    chatLayer = d.chatLayer;
+    subAlert.enabled = d.subAlertEnabled;
+    themeChain = d.themeChain;
+    if (current !== null) current = (scenes.find((s) => s.id === affichee) ?? scenes[0])!.name;
+  };
+
   return {
     calls,
     setPreviewWindowError: (message) => {
@@ -970,7 +1017,11 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       for (let n = 2; profileBook.some((p) => p.name === name); n += 1) name = `Nouveau profil ${n}`;
       profileId += 1;
       profileBook.push({ id: `p${profileId}`, name, title: o.channelPrefill ? 'En direct sur la chaîne' : '', category: o.channelPrefill ? { ...MOCK_CATEGORIES[0]! } : null, tags: o.channelPrefill ? ['Français', 'FPS'] : [] });
-      profileActive = `p${profileId}`;
+      const id = `p${profileId}`;
+      dossiers.set(id, dossierNeuf());
+      // En direct : créé sans devenir actif, rien n'est envoyé.
+      if (streaming) return profilesNow();
+      activer(id);
       if (o.channelPrefill) {
         profileState = { state: 'idle' };
         return profilesNow();
@@ -981,7 +1032,8 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       log('select_profile', { id });
       await wait();
       if (!profileBook.some((p) => p.id === id)) throw new ApiError('Profil inconnu.', 'profil_inconnu');
-      profileActive = id;
+      if (streaming && id !== profileActive) throw new ApiError('Changement de profil hors direct.', 'profil_en_direct');
+      activer(id);
       return pushProfile();
     },
     async renameProfile(id, name) {
@@ -1002,20 +1054,21 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       for (let n = 2; profileBook.some((x) => x.name === name); n += 1) name = `${p.name} copie ${n}`;
       profileId += 1;
       profileBook.splice(profileBook.indexOf(p) + 1, 0, { ...clone(p), id: `p${profileId}`, name });
+      dossiers.set(`p${profileId}`, clone(id === profileActive ? lireDossierActif() : dossiers.get(id)!));
       return profilesNow();
     },
     async deleteProfile(id) {
       log('delete_profile', { id });
       const i = profileBook.findIndex((x) => x.id === id);
       if (i < 0) throw new ApiError('Profil inconnu.', 'profil_inconnu');
+      if (id === profileActive) throw new ApiError('Choisis un autre profil avant de supprimer celui-ci.', 'profil_actif');
       profileBook.splice(i, 1);
-      if (profileActive === id) profileActive = null;
+      dossiers.delete(id);
       return profilesNow();
     },
     async setProfileTitle(title) {
       log('set_profile_title', { title });
       const p = activeProfile();
-      if (!p) throw new ApiError("Aucun profil n'est actif.", 'aucun_profil');
       const t = title.replace(/[\r\n]+/g, ' ').trim();
       if ([...t].length > 140) throw new ApiError('Le titre dépasse 140 caractères.', 'titre_invalide');
       p.title = t;
@@ -1025,7 +1078,6 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     async setProfileCategory(category) {
       log('set_profile_category', { category });
       const p = activeProfile();
-      if (!p) throw new ApiError("Aucun profil n'est actif.", 'aucun_profil');
       p.category = clone(category);
       await wait();
       return pushProfile();
@@ -1033,7 +1085,6 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     async setProfileTags(tags) {
       log('set_profile_tags', { tags });
       const p = activeProfile();
-      if (!p) throw new ApiError("Aucun profil n'est actif.", 'aucun_profil');
       if (tags.length > 10 || tags.some((t) => [...t].length > 25 || !/^[\p{L}\p{N}]+$/u.test(t))) throw new ApiError('Tags invalides.', 'tags_invalides');
       p.tags = [...tags];
       await wait();
@@ -1444,7 +1495,7 @@ export function selectApi(): Api | null {
       chatShown: q.get('tchat') === '1',
       chatTextScale: q.has('taille') ? Number(q.get('taille')) : undefined,
       subAlert: ((m) => (m === 'coupee' || m === 'absente' || m === 'reconnexion' ? m : undefined) as MockOptions['subAlert'])(q.get('alerte')),
-      profiles: ((m) => (['trois', 'long', 'actif-vide'].includes(m ?? '') ? m : 'aucun') as MockOptions['profiles'])(q.get('profils')),
+      profiles: ((m) => (['trois', 'long', 'actif-vide'].includes(m ?? '') ? m : undefined) as MockOptions['profiles'])(q.get('profils')),
       channelPrefill: q.get('chaine') === 'oui',
       profileSend: ((m) => (['hors', 'refus', 'reconnexion'].includes(m ?? '') ? m : 'ok') as MockOptions['profileSend'])(q.get('envoi')),
       shortcutRefused: q.get('refusSysteme')?.split(',').filter(Boolean),
