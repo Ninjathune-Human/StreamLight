@@ -83,19 +83,44 @@ fn ensure_with(data_dir: &Path, book: &mut ProfileBook, rename: Rename<'_>) -> i
     // Copies de la racine faites par cet appel : les seules à retirer si un autre profil échoue.
     let mut created: Vec<PathBuf> = Vec::new();
     for p in &book.profiles {
-        let dir = profile_dir(data_dir, &p.id);
-        if dir.is_dir() {
-            continue;
-        }
-        if let Err(e) = install_copy(data_dir, data_dir, &p.id, rename) {
+        if let Err(e) = prepare_dir(data_dir, &p.id, rename, &mut created) {
             for d in &created {
                 let _ = remove_dir(d);
             }
             return Err(e);
         }
-        created.push(dir);
     }
     Ok(changed)
+}
+
+/// Dossier du profil `id` : un dossier déjà là sert tel quel ; une place libre reçoit une copie de la racine (notée
+/// dans `created`). Une place occupée par autre chose, ou illisible, est prise : jamais touchée, et la préparation
+/// échoue.
+fn prepare_dir(data_dir: &Path, id: &str, rename: Rename<'_>, created: &mut Vec<PathBuf>) -> io::Result<()> {
+    let dir = profile_dir(data_dir, id);
+    match std::fs::symlink_metadata(&dir) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            install_copy(data_dir, data_dir, id, rename)?;
+            created.push(dir);
+            Ok(())
+        }
+        Ok(_) if dir.is_dir() => Ok(()),
+        Ok(_) => Err(taken()),
+        Err(e) => Err(e),
+    }
+}
+
+fn taken() -> io::Error {
+    io::Error::new(io::ErrorKind::AlreadyExists, "la place du dossier du profil est déjà prise")
+}
+
+/// Une place est libre seulement si le système dit qu'il n'y a rien (`NotFound`) ; tout le reste la dit prise.
+fn ensure_free(path: &Path) -> io::Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Ok(_) => Err(taken()),
+        Err(e) => Err(e),
+    }
 }
 
 /// Copie les fichiers du profil `from` vers le profil `to`. Échoue si le dossier de `from` n'existe pas.
@@ -109,10 +134,11 @@ pub fn copy_profile_dir(data_dir: &Path, from: &str, to: &str) -> io::Result<()>
     install_copy(data_dir, &source, to, &mut |from, to| std::fs::rename(from, to))
 }
 
-/// Crée le dossier vide du profil `id` (un reste laissé sous le même identifiant est effacé).
+/// Crée le dossier vide du profil `id`. Échoue si quoi que ce soit est déjà à cet endroit : rien n'est effacé.
 pub fn create_profile_dir(data_dir: &Path, id: &str) -> io::Result<()> {
-    remove_profile_dir(data_dir, id)?;
-    std::fs::create_dir_all(profile_dir(data_dir, id))
+    check_id(id)?;
+    std::fs::create_dir_all(data_dir.join(PROFILES_DIR))?;
+    std::fs::create_dir(profile_dir(data_dir, id))
 }
 
 /// Supprime le dossier du profil `id` ; absent, il n'y a rien à faire.
@@ -129,8 +155,11 @@ fn remove_dir(dir: &Path) -> io::Result<()> {
 }
 
 /// Copie les fichiers de profil présents dans `source` vers `profils/<id>.tmp`, puis renomme en `profils/<id>` :
-/// le dossier d'un profil n'existe jamais à moitié rempli. En cas d'échec, le `.tmp` est retiré.
+/// le dossier d'un profil n'existe jamais à moitié rempli. Seulement vers une place libre : si `profils/<id>` est
+/// déjà là, erreur `AlreadyExists` et rien n'est supprimé, sauf le `.tmp` laissé par une copie interrompue. En cas
+/// d'échec, le `.tmp` est retiré.
 fn install_copy(data_dir: &Path, source: &Path, id: &str, rename: Rename<'_>) -> io::Result<()> {
+    ensure_free(&profile_dir(data_dir, id))?;
     let tmp = data_dir.join(PROFILES_DIR).join(format!("{id}.tmp"));
     remove_dir(&tmp)?;
     std::fs::create_dir_all(&tmp)?;
@@ -152,8 +181,9 @@ fn fill_and_rename(data_dir: &Path, source: &Path, id: &str, tmp: &Path, rename:
         f.write_all(&bytes)?;
         f.sync_all()?;
     }
-    remove_profile_dir(data_dir, id)?;
-    rename_retrying(rename, tmp, &profile_dir(data_dir, id))
+    let target = profile_dir(data_dir, id);
+    ensure_free(&target)?;
+    rename_retrying(rename, tmp, &target)
 }
 
 /// Renomme, avec jusqu'à `RENAME_RETRIES` nouveaux essais sur une erreur d'accès ou une autre erreur passagère.

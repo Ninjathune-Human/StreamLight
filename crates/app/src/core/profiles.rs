@@ -12,6 +12,9 @@ use super::*;
 
 /// Nombre maximal de profils.
 const MAX_PROFILES: usize = 50;
+/// Identifiants essayés au plus pour un nouveau profil : au-delà, aucune place ne se libérera (dossier des profils
+/// illisible, ou fichier à sa place).
+const FRESH_ID_TRIES: usize = 1000;
 
 /// État du dernier envoi (jamais enregistré).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -139,19 +142,23 @@ impl AppCore {
         self.save_profiles(&snapshot)
     }
 
-    /// Identifiant neuf : ni dans le livre, ni nom d'un dossier déjà là. Un dossier laissé par un profil que le livre
-    /// ne connaît plus n'est jamais écrasé ni repris.
-    fn fresh_id(&self, book: &ProfileBook) -> String {
-        let first = book.new_id();
-        let mut n: u64 = first.strip_prefix('p').and_then(|n| n.parse().ok()).unwrap_or(1);
-        loop {
+    /// Identifiant neuf : ni dans le livre, ni à une place déjà prise dans `profils/`. Une place est libre seulement
+    /// si le système dit qu'il n'y a rien (`NotFound`) : un dossier laissé par un profil que le livre ne connaît plus,
+    /// ou une place illisible, n'est jamais écrasé ni repris.
+    fn fresh_id(&self, book: &ProfileBook) -> Result<String, CommandError> {
+        let first: u64 = book.new_id().strip_prefix('p').and_then(|n| n.parse().ok()).unwrap_or(1);
+        for n in (first..).take(FRESH_ID_TRIES) {
             let id = format!("p{n}");
-            let taken = std::fs::symlink_metadata(studio_core::profile_dirs::profile_dir(&self.data_dir, &id)).is_ok();
-            if !taken && book.find(&id).is_none() {
-                return id;
+            let free = matches!(
+                std::fs::symlink_metadata(studio_core::profile_dirs::profile_dir(&self.data_dir, &id)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound
+            );
+            if free && book.find(&id).is_none() {
+                return Ok(id);
             }
-            n += 1;
         }
+        studio_engine::diag::warn("profils : aucune place libre pour le dossier d'un nouveau profil");
+        Err(save_failed())
     }
 
     /// Commande `create_profile` : « Nouveau profil », au dossier vide (scènes livrées, réglages par défaut), dont les
@@ -165,7 +172,7 @@ impl AppCore {
                 if book.profiles.len() >= MAX_PROFILES {
                     return Err(too_many());
                 }
-                let id = self.fresh_id(&book);
+                let id = self.fresh_id(&book)?;
                 studio_core::profile_dirs::create_profile_dir(&self.data_dir, &id).map_err(|e| {
                     studio_engine::diag::warn(&format!("profils : dossier du nouveau profil non créé ({e})"));
                     save_failed()
@@ -308,7 +315,7 @@ impl AppCore {
             if book.profiles.len() >= MAX_PROFILES {
                 return Err(too_many());
             }
-            self.fresh_id(&book)
+            self.fresh_id(&book)?
         };
         {
             // Aucune retouche ne s'écrit pendant la copie.

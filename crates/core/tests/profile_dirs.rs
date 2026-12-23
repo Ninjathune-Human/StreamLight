@@ -144,8 +144,6 @@ fn copy_profile_dir_copie_tout() {
         write(&profile_dir(&t.0, "p1").join(name), name);
     }
     write(&profile_dir(&t.0, "p1").join("autre.txt"), "x");
-    // Reste d'un ancien profil sous l'identifiant de destination : remplacé, sans mélange.
-    write(&profile_dir(&t.0, "p2").join("autre.txt"), "ancien");
 
     copy_profile_dir(&t.0, "p1", "p2").unwrap();
 
@@ -153,6 +151,19 @@ fn copy_profile_dir_copie_tout() {
         assert_eq!(read(&profile_dir(&t.0, "p2").join(name)), name);
     }
     assert!(!profile_dir(&t.0, "p2").join("autre.txt").exists());
+    assert!(!t.0.join("profils").join("p2.tmp").exists());
+}
+
+#[test]
+fn copy_profile_dir_vers_une_cible_existante_echoue_sans_la_toucher() {
+    let t = Temp::new();
+    write(&profile_dir(&t.0, "p1").join("scenes.json"), "A");
+    write(&profile_dir(&t.0, "p2").join("tchat.json"), "ancien");
+
+    assert_eq!(copy_profile_dir(&t.0, "p1", "p2").unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+
+    assert_eq!(read(&profile_dir(&t.0, "p2").join("tchat.json")), "ancien");
+    assert!(!profile_dir(&t.0, "p2").join("scenes.json").exists());
     assert!(!t.0.join("profils").join("p2.tmp").exists());
 }
 
@@ -167,12 +178,38 @@ fn copy_profile_dir_d_une_source_absente_echoue() {
 fn create_profile_dir_donne_un_dossier_vide() {
     let t = Temp::new();
     write(&t.0.join("scenes.json"), "A");
-    // Reste d'un ancien profil de même identifiant.
-    write(&profile_dir(&t.0, "p1").join("tchat.json"), "ancien");
 
     create_profile_dir(&t.0, "p1").unwrap();
 
     assert_eq!(std::fs::read_dir(profile_dir(&t.0, "p1")).unwrap().count(), 0);
+}
+
+#[test]
+fn create_profile_dir_sur_un_dossier_existant_echoue_sans_rien_effacer() {
+    let t = Temp::new();
+    // Reste d'un ancien profil de même identifiant.
+    write(&profile_dir(&t.0, "p1").join("tchat.json"), "ancien");
+
+    assert!(create_profile_dir(&t.0, "p1").is_err());
+
+    assert_eq!(read(&profile_dir(&t.0, "p1").join("tchat.json")), "ancien");
+}
+
+/// Une place occupée par autre chose qu'un dossier (ici un lien vers rien) est prise : jamais effacée ni remplacée,
+/// et la préparation échoue (repli à la racine).
+#[cfg(unix)]
+#[test]
+fn une_place_prise_par_un_lien_n_est_jamais_touchee() {
+    let t = Temp::new();
+    write(&t.0.join("scenes.json"), "A");
+    std::fs::create_dir_all(t.0.join("profils")).unwrap();
+    std::os::unix::fs::symlink(t.0.join("ailleurs"), profile_dir(&t.0, "p2")).unwrap();
+
+    assert!(ensure_profile_dirs(&t.0, &mut book(&["p1", "p2"], Some("p1"))).is_err());
+
+    assert_eq!(std::fs::read_link(profile_dir(&t.0, "p2")).unwrap(), t.0.join("ailleurs"));
+    assert!(!t.0.join("ailleurs").exists());
+    assert!(!profile_dir(&t.0, "p1").exists(), "la copie faite par la tentative est retirée");
 }
 
 #[test]

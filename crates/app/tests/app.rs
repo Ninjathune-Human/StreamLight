@@ -3053,6 +3053,18 @@ async fn profil_dossiers_impossibles_a_preparer_les_reglages_de_la_racine_serven
     assert!(dir.join("alertes.json").is_file());
 }
 
+/// En repli, aucune place de dossier n'est libre (`profils` est un fichier) : « Nouveau profil » rend une erreur, sans
+/// boucler ni rien toucher.
+#[tokio::test]
+async fn profil_en_repli_nouveau_profil_rend_une_erreur() {
+    let dir = temp_dir();
+    std::fs::write(dir.join("profils"), "occupé").unwrap();
+    let e = env_in(dir.clone(), Opts::default());
+    assert_eq!(e.app.create_profile().await.unwrap_err().code, "enregistrement");
+    assert_eq!(e.app.list_profiles().profiles.len(), 1);
+    assert_eq!(std::fs::read_to_string(dir.join("profils")).unwrap(), "occupé");
+}
+
 /// Les avertissements du démarrage (repli à la racine, profils.json mis de côté) restent affichés toute la séance :
 /// ni une scène enregistrée ni un changement de profil ne les effacent.
 #[tokio::test]
