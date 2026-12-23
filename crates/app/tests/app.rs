@@ -3080,6 +3080,34 @@ async fn profil_un_fichier_des_profils_illisible_est_mis_de_cote_avec_un_avertis
     }
 }
 
+const PROFILS_EN_PARTIE_ILLISIBLES: &str = "Le fichier des profils contenait des profils illisibles : il a été mis de côté.";
+
+#[tokio::test]
+async fn profil_un_fichier_des_profils_dont_un_profil_est_illisible_est_mis_de_cote_et_les_profils_lisibles_restent() {
+    let dir = temp_dir();
+    // Le profil actif est lisible : le livre ne change pas, il doit pourtant être réécrit sans le profil écarté.
+    let contenu = format!(
+        r#"{{"active":"p3","profiles":[{{"id":"p1","name":"Un"}},{{"id":"p2","name":"{}"}},{{"id":"p3","name":"Trois"}}]}}"#,
+        "x".repeat(61)
+    );
+    std::fs::write(dir.join("profils.json"), &contenu).unwrap();
+    let e = env_in(dir.clone(), Opts::default());
+    assert!(profils_mis_de_cote(&dir) == [contenu.as_bytes().to_vec()], "copie identique mise de côté");
+    let p = e.app.list_profiles();
+    assert_eq!(p.profiles.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["Un", "Trois"]);
+    assert_eq!(p.active.as_deref(), Some("p3"));
+    let avertissement = e.app.get_status().await.warning.unwrap_or_default();
+    assert!(avertissement.contains(PROFILS_EN_PARTIE_ILLISIBLES), "{avertissement}");
+    assert!(!avertissement.contains(PROFILS_ILLISIBLES), "{avertissement}");
+    // Relancé : le fichier réécrit est lisible, rien n'est mis de côté une seconde fois.
+    drop(e);
+    let e = env_in(dir.clone(), Opts::default());
+    assert_eq!(profils_mis_de_cote(&dir).len(), 1);
+    assert_eq!(e.app.list_profiles().profiles, p.profiles);
+    assert_eq!(e.app.list_profiles().active.as_deref(), Some("p3"));
+    assert!(!e.app.get_status().await.warning.unwrap_or_default().contains(PROFILS_EN_PARTIE_ILLISIBLES));
+}
+
 #[tokio::test]
 async fn profil_un_fichier_des_profils_valide_et_inchange_n_est_ni_renomme_ni_reecrit() {
     // Avec les dossiers préparés, puis en repli à la racine (un fichier à la place du dossier `profils`).
@@ -3911,6 +3939,33 @@ mod changement_de_profil {
             for id in ["p2", "p3", "p5"] {
                 assert_eq!(std::fs::read_to_string(reste(id)).unwrap(), "reste", "{id}");
             }
+        }
+
+        /// Les copies d'un profil au nom de 60 caractères gardent des noms valables : relues au lancement suivant,
+        /// avec leur dossier, même la copie active.
+        #[tokio::test]
+        async fn dupliquer_deux_fois_un_profil_au_nom_de_soixante_caracteres() {
+            let e = env(Opts::default());
+            let long = "N".repeat(60);
+            e.app.rename_profile("p1", &long).await.unwrap();
+            e.app.duplicate_profile("p1").await.unwrap();
+            e.app.duplicate_profile("p1").await.unwrap();
+            let avant = e.app.select_profile("p3").await.unwrap();
+            assert_eq!(ids(&avant), ["p1", "p2", "p3"]);
+            let dir = e.dir.clone();
+            drop(e);
+
+            let e = env_in(dir.clone(), Opts::default());
+
+            let apres = e.app.list_profiles();
+            assert_eq!(apres.profiles, avant.profiles);
+            assert_eq!(apres.active.as_deref(), Some("p3"));
+            for p in &apres.profiles {
+                assert!(p.name.chars().count() <= 60, "{} : {} caractères", p.name, p.name.chars().count());
+                assert!(dir.join("profils").join(&p.id).is_dir(), "dossier de {}", p.id);
+            }
+            assert!(profils_mis_de_cote(&dir).is_empty());
+            e.app.select_profile("p2").await.unwrap();
         }
 
         #[tokio::test]

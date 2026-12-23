@@ -594,10 +594,12 @@ impl AppCore {
                 studio_engine::diag::warn(&format!("profils : enregistrement impossible ({e})"));
             }
         };
+        // Des profils écartés à la lecture : le fichier est de côté, le livre des profils lisibles est réécrit.
+        let rewrite = book_file == BookFile::PartlySetAside;
         let mut folders_warning = None;
         let files = match studio_core::profile_dirs::ensure_profile_dirs(&data_dir, &mut profile_book) {
             Ok(changed) => {
-                if changed {
+                if changed || rewrite {
                     save_book(&profile_book);
                 }
                 // Au retour, il y a toujours un profil actif.
@@ -607,7 +609,7 @@ impl AppCore {
             Err(e) => {
                 studio_engine::diag::warn(&format!("profils : dossiers non préparés ({e})"));
                 // Le livre a pu changer avant l'échec : il est alors enregistré quand même.
-                if profile_book != loaded_book {
+                if profile_book != loaded_book || rewrite {
                     save_book(&profile_book);
                 }
                 folders_warning = Some("Les profils n'ont pas pu être préparés : réglages lus et enregistrés à la racine pour cette séance.");
@@ -681,8 +683,11 @@ impl AppCore {
         let music_dir = deps.scenes_path.with_file_name("musiques");
         let LoadedProfile { scenes, mut warning, webcam_pref, webcam_images, chat_layer, chat_text_scale, alert_enabled, theme_chain } =
             load_profile(&files, output_format.size(), &music_dir);
-        let book_warning = (book_file == BookFile::SetAside)
-            .then_some("Le fichier des profils était illisible : il a été mis de côté et un profil « Mon profil » a été créé.");
+        let book_warning = match book_file {
+            BookFile::SetAside => Some("Le fichier des profils était illisible : il a été mis de côté et un profil « Mon profil » a été créé."),
+            BookFile::PartlySetAside => Some("Le fichier des profils contenait des profils illisibles : il a été mis de côté."),
+            BookFile::Usable | BookFile::Protected => None,
+        };
         for note in book_warning.into_iter().chain(folders_warning) {
             warning = Some(match warning.take() {
                 Some(w) => format!("{w} {note}"),

@@ -126,14 +126,24 @@ impl ProfileBook {
         self.profiles.iter().any(|p| Some(p.id.as_str()) != except && p.name.trim().to_lowercase() == wanted)
     }
 
-    /// `base` si libre, sinon `base 2`, `base 3`...
+    /// `base` si libre, sinon `base 2`, `base 3`... Jamais plus de `MAX_NAME` caractères : la base est coupée pour
+    /// que le suffixe tienne (un nom plus long serait écarté à la lecture suivante).
     pub fn unique_name(&self, base: &str) -> String {
-        if !self.name_taken(base, None) {
-            return base.to_string();
+        let fitted = |suffix: &str| -> String {
+            let room = MAX_NAME.saturating_sub(suffix.chars().count());
+            if base.chars().count() <= room {
+                return format!("{base}{suffix}");
+            }
+            let head: String = base.chars().take(room).collect();
+            format!("{}{suffix}", head.trim_end())
+        };
+        let first = fitted("");
+        if !self.name_taken(&first, None) {
+            return first;
         }
         let mut n = 2u32;
         loop {
-            let candidate = format!("{base} {n}");
+            let candidate = fitted(&format!(" {n}"));
             if !self.name_taken(&candidate, None) {
                 return candidate;
             }

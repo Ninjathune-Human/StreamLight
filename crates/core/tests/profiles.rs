@@ -115,3 +115,20 @@ fn les_identifiants_et_les_noms_de_copie_ne_se_repetent_pas() {
     assert!(book.name_taken("WOW", None));
     assert!(!book.name_taken("WOW", Some("w")));
 }
+
+#[test]
+fn un_nom_unique_ne_depasse_jamais_soixante_caracteres() {
+    let long = "é".repeat(studio_core::profiles::MAX_NAME);
+    let mut book = ProfileBook::default();
+    book.profiles.push(profil("p1", &long));
+    let deux = book.unique_name(&long);
+    assert_eq!(deux.chars().count(), studio_core::profiles::MAX_NAME);
+    assert_eq!(deux, format!("{} 2", "é".repeat(58)));
+    assert!(valid_profile_name(&deux));
+    book.profiles.push(profil("p2", &deux));
+    let trois = book.unique_name(&long);
+    assert_eq!(trois, format!("{} 3", "é".repeat(58)));
+    // Une base plus longue que la limite est coupée elle aussi, même libre.
+    let trop = "x".repeat(studio_core::profiles::MAX_NAME + 5);
+    assert_eq!(book.unique_name(&trop), "x".repeat(studio_core::profiles::MAX_NAME));
+}
