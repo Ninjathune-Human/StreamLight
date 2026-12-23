@@ -268,6 +268,9 @@ enum SessionError {
 pub struct AppCore {
     engine: Mutex<Box<dyn StreamEngine + Send>>,
     book: Mutex<SceneBook>,
+    /// Avertissements du démarrage (profils.json mis de côté, repli à la racine) : affichés toute la séance, à la
+    /// différence de celui des scènes (`SceneBook::warning`), effacé au premier enregistrement ou changement de profil.
+    startup_warning: Option<String>,
     /// Dossier de données : les fichiers communs à tous les profils.
     data_dir: PathBuf,
     /// Fichiers du profil actif (`profils/<id>/` ; la racine si les dossiers n'ont pas pu être préparés).
@@ -681,19 +684,15 @@ impl AppCore {
             crate::chat_gifs::GifCache::new(gif_fetcher, Arc::new(move |id: &str| catalog.emote_animated_url(id)), overlay_dir.join("gif"))
         };
         let music_dir = deps.scenes_path.with_file_name("musiques");
-        let LoadedProfile { scenes, mut warning, webcam_pref, webcam_images, chat_layer, chat_text_scale, alert_enabled, theme_chain } =
+        let LoadedProfile { scenes, warning, webcam_pref, webcam_images, chat_layer, chat_text_scale, alert_enabled, theme_chain } =
             load_profile(&files, output_format.size(), &music_dir);
         let book_warning = match book_file {
             BookFile::SetAside => Some("Le fichier des profils était illisible : il a été mis de côté et un profil « Mon profil » a été créé."),
             BookFile::PartlySetAside => Some("Le fichier des profils contenait des profils illisibles : il a été mis de côté."),
             BookFile::Usable | BookFile::Protected => None,
         };
-        for note in book_warning.into_iter().chain(folders_warning) {
-            warning = Some(match warning.take() {
-                Some(w) => format!("{w} {note}"),
-                None => note.to_string(),
-            });
-        }
+        let startup_notes: Vec<&str> = book_warning.into_iter().chain(folders_warning).collect();
+        let startup_warning = (!startup_notes.is_empty()).then(|| startup_notes.join(" "));
         let overlay = Arc::new(crate::chat_overlay::ChatOverlay::new(overlay_cache, overlay_dir, output_format.size()).with_gifs(Arc::new(gifs)));
         overlay.set_layer(chat_layer.shown, chat_layer.rect());
         overlay.set_text_scale(chat_text_scale);
@@ -741,6 +740,7 @@ impl AppCore {
         Self {
             engine: Mutex::new(engine),
             book: Mutex::new(SceneBook { scenes, current: None, warning }),
+            startup_warning,
             data_dir,
             profile_files: Mutex::new(files),
             switch_lock: tokio::sync::Mutex::new(()),
@@ -2239,8 +2239,8 @@ impl AppCore {
             preview_detached: self.preview_detached(),
             output_format: lock(&self.output_format).id().to_string(),
             warning: {
-                // Fichiers de scènes, puis sources qui ne produiront rien (caméra, micro, écran).
-                let parts: Vec<String> = book.warning.iter().cloned().chain(issues).collect();
+                // Fichiers de scènes, démarrage (profils), puis sources qui ne produiront rien (caméra, micro, écran).
+                let parts: Vec<String> = book.warning.iter().chain(&self.startup_warning).cloned().chain(issues).collect();
                 if parts.is_empty() { None } else { Some(parts.join(" ")) }
             },
         }

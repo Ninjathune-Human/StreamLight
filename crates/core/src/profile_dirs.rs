@@ -5,6 +5,7 @@
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::profiles::{Profile, ProfileBook};
 
@@ -15,6 +16,10 @@ pub const PROFILE_FILES: [&str; 6] =
 const PROFILES_DIR: &str = "profils";
 /// Nom du profil créé quand il n'en existe aucun.
 const DEFAULT_PROFILE_NAME: &str = "Mon profil";
+/// Nouveaux essais d'un renommage refusé pour une raison passagère (sous Windows, un antivirus ou l'indexation qui
+/// tient le dossier ouvert), à intervalle fixe.
+const RENAME_RETRIES: u32 = 5;
+const RENAME_PAUSE: Duration = Duration::from_millis(100);
 
 /// Identifiant utilisable comme nom de dossier : non vide, lettres ASCII, chiffres, `-` ou `_` seulement.
 fn safe_id(id: &str) -> bool {
@@ -37,9 +42,19 @@ pub fn profile_dir(data_dir: &Path, id: &str) -> PathBuf {
 }
 
 /// Garantit un profil actif et un dossier par profil. Sans profil, « Mon profil » est créé ; un identifiant qui ne
-/// peut pas nommer un dossier est remplacé (l'actif suit) ; sans actif connu, le premier le devient. Un profil sans dossier reçoit une copie des fichiers de la racine ; un dossier existant n'est
-/// pas touché. Rend vrai si `book` a changé (à enregistrer par l'appelant).
+/// peut pas nommer un dossier est remplacé (l'actif suit) ; sans actif connu, le premier le devient. Un profil sans
+/// dossier reçoit une copie des fichiers de la racine ; un dossier existant n'est pas touché. Tout ou rien : en cas
+/// d'échec, les dossiers créés par cet appel sont retirés et l'erreur est rendue, le lancement suivant recopie donc
+/// la racine à jour. Rend vrai si `book` a changé (à enregistrer par l'appelant, même en cas d'échec).
 pub fn ensure_profile_dirs(data_dir: &Path, book: &mut ProfileBook) -> io::Result<bool> {
+    ensure_with(data_dir, book, &mut |from, to| std::fs::rename(from, to))
+}
+
+/// Renommage d'un dossier (celui du système, ou un faux dans les tests).
+type Rename<'a> = &'a mut dyn FnMut(&Path, &Path) -> io::Result<()>;
+
+/// `ensure_profile_dirs`, avec le renommage donné.
+fn ensure_with(data_dir: &Path, book: &mut ProfileBook, rename: Rename<'_>) -> io::Result<bool> {
     let mut changed = false;
     if book.profiles.is_empty() {
         book.profiles.push(Profile {
@@ -65,10 +80,20 @@ pub fn ensure_profile_dirs(data_dir: &Path, book: &mut ProfileBook) -> io::Resul
         book.active = book.profiles.first().map(|p| p.id.clone());
         changed = true;
     }
+    // Copies de la racine faites par cet appel : les seules à retirer si un autre profil échoue.
+    let mut created: Vec<PathBuf> = Vec::new();
     for p in &book.profiles {
-        if !profile_dir(data_dir, &p.id).is_dir() {
-            install_copy(data_dir, data_dir, &p.id)?;
+        let dir = profile_dir(data_dir, &p.id);
+        if dir.is_dir() {
+            continue;
         }
+        if let Err(e) = install_copy(data_dir, data_dir, &p.id, rename) {
+            for d in &created {
+                let _ = remove_dir(d);
+            }
+            return Err(e);
+        }
+        created.push(dir);
     }
     Ok(changed)
 }
@@ -81,7 +106,7 @@ pub fn copy_profile_dir(data_dir: &Path, from: &str, to: &str) -> io::Result<()>
     if !source.is_dir() {
         return Err(io::Error::new(io::ErrorKind::NotFound, "dossier du profil introuvable"));
     }
-    install_copy(data_dir, &source, to)
+    install_copy(data_dir, &source, to, &mut |from, to| std::fs::rename(from, to))
 }
 
 /// Crée le dossier vide du profil `id` (un reste laissé sous le même identifiant est effacé).
@@ -104,11 +129,19 @@ fn remove_dir(dir: &Path) -> io::Result<()> {
 }
 
 /// Copie les fichiers de profil présents dans `source` vers `profils/<id>.tmp`, puis renomme en `profils/<id>` :
-/// le dossier d'un profil n'existe jamais à moitié rempli.
-fn install_copy(data_dir: &Path, source: &Path, id: &str) -> io::Result<()> {
+/// le dossier d'un profil n'existe jamais à moitié rempli. En cas d'échec, le `.tmp` est retiré.
+fn install_copy(data_dir: &Path, source: &Path, id: &str, rename: Rename<'_>) -> io::Result<()> {
     let tmp = data_dir.join(PROFILES_DIR).join(format!("{id}.tmp"));
     remove_dir(&tmp)?;
     std::fs::create_dir_all(&tmp)?;
+    let result = fill_and_rename(data_dir, source, id, &tmp, rename);
+    if result.is_err() {
+        let _ = remove_dir(&tmp);
+    }
+    result
+}
+
+fn fill_and_rename(data_dir: &Path, source: &Path, id: &str, tmp: &Path, rename: Rename<'_>) -> io::Result<()> {
     for name in PROFILE_FILES {
         let bytes = match std::fs::read(source.join(name)) {
             Ok(bytes) => bytes,
@@ -120,5 +153,122 @@ fn install_copy(data_dir: &Path, source: &Path, id: &str) -> io::Result<()> {
         f.sync_all()?;
     }
     remove_profile_dir(data_dir, id)?;
-    std::fs::rename(&tmp, profile_dir(data_dir, id))
+    rename_retrying(rename, tmp, &profile_dir(data_dir, id))
+}
+
+/// Renomme, avec jusqu'à `RENAME_RETRIES` nouveaux essais sur une erreur d'accès ou une autre erreur passagère.
+/// Jamais sur une demande invalide, une source absente ou une cible déjà là : réessayer n'y changerait rien.
+fn rename_retrying(rename: Rename<'_>, from: &Path, to: &Path) -> io::Result<()> {
+    let mut retries = 0;
+    loop {
+        match rename(from, to) {
+            Err(e) if retries < RENAME_RETRIES && !lasting(&e) => {
+                retries += 1;
+                std::thread::sleep(RENAME_PAUSE);
+            }
+            other => return other,
+        }
+    }
+}
+
+/// Erreur durable. Les autres (accès refusé, partage refusé sous Windows…) peuvent passer d'un instant à l'autre.
+fn lasting(e: &io::Error) -> bool {
+    matches!(e.kind(), io::ErrorKind::InvalidInput | io::ErrorKind::NotFound | io::ErrorKind::AlreadyExists)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    /// Dossier de données temporaire, supprimé à la fin du test (même en échec).
+    struct Temp(PathBuf);
+
+    impl Temp {
+        fn new(nom: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("obs-leger-profile-dirs-unite-{nom}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Temp(dir)
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn livre(ids: &[&str]) -> ProfileBook {
+        ProfileBook {
+            active: ids.first().map(|id| id.to_string()),
+            profiles: ids
+                .iter()
+                .map(|id| Profile { id: id.to_string(), name: format!("Profil {id}"), title: String::new(), category: None, tags: Vec::new() })
+                .collect(),
+        }
+    }
+
+    fn lire(path: &Path) -> String {
+        std::fs::read_to_string(path).unwrap()
+    }
+
+    #[test]
+    fn un_renommage_refuse_deux_fois_puis_permis_aboutit() {
+        let t = Temp::new("reessai");
+        std::fs::write(t.0.join("scenes.json"), "A").unwrap();
+        let refus = Cell::new(0);
+        let mut rename = |from: &Path, to: &Path| {
+            if refus.get() < 2 {
+                refus.set(refus.get() + 1);
+                return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+            }
+            std::fs::rename(from, to)
+        };
+
+        ensure_with(&t.0, &mut livre(&["p1"]), &mut rename).unwrap();
+
+        assert_eq!(refus.get(), 2);
+        assert_eq!(lire(&profile_dir(&t.0, "p1").join("scenes.json")), "A");
+        assert!(!t.0.join("profils").join("p1.tmp").exists());
+    }
+
+    #[test]
+    fn une_demande_invalide_n_est_pas_reessayee_et_un_refus_persistant_l_est_cinq_fois() {
+        for (kind, essais) in [(io::ErrorKind::InvalidInput, 1), (io::ErrorKind::PermissionDenied, 6)] {
+            let t = Temp::new("refus");
+            let appels = Cell::new(0);
+            let mut rename = |_: &Path, _: &Path| {
+                appels.set(appels.get() + 1);
+                Err(io::Error::from(kind))
+            };
+            assert_eq!(ensure_with(&t.0, &mut livre(&["p1"]), &mut rename).unwrap_err().kind(), kind);
+            assert_eq!(appels.get(), essais, "{kind:?}");
+        }
+    }
+
+    /// Tout ou rien : un échec au milieu retire les dossiers que la tentative a créés (le lancement suivant recopie
+    /// la racine à jour), jamais un dossier qui était déjà là.
+    #[test]
+    fn un_echec_au_milieu_retire_seulement_les_dossiers_crees_par_la_tentative() {
+        let t = Temp::new("tout-ou-rien");
+        std::fs::write(t.0.join("scenes.json"), "A").unwrap();
+        std::fs::create_dir_all(profile_dir(&t.0, "p2")).unwrap();
+        std::fs::write(profile_dir(&t.0, "p2").join("scenes.json"), "B").unwrap();
+        let mut rename = |from: &Path, to: &Path| {
+            if to.ends_with("p3") {
+                return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+            }
+            std::fs::rename(from, to)
+        };
+
+        assert!(ensure_with(&t.0, &mut livre(&["p1", "p2", "p3", "p4"]), &mut rename).is_err());
+
+        let mut restes: Vec<String> =
+            std::fs::read_dir(t.0.join("profils")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        restes.sort();
+        assert_eq!(restes, ["p2"]);
+        assert_eq!(lire(&profile_dir(&t.0, "p2").join("scenes.json")), "B");
+        assert_eq!(lire(&t.0.join("scenes.json")), "A");
+    }
 }

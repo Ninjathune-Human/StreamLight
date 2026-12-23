@@ -3053,6 +3053,29 @@ async fn profil_dossiers_impossibles_a_preparer_les_reglages_de_la_racine_serven
     assert!(dir.join("alertes.json").is_file());
 }
 
+/// Les avertissements du démarrage (repli à la racine, profils.json mis de côté) restent affichés toute la séance :
+/// ni une scène enregistrée ni un changement de profil ne les effacent.
+#[tokio::test]
+async fn profil_les_avertissements_du_demarrage_restent_toute_la_seance() {
+    const REPLI: &str = "Les profils n'ont pas pu être préparés : réglages lus et enregistrés à la racine pour cette séance.";
+    let dir = temp_dir();
+    std::fs::write(dir.join("profils"), "occupé").unwrap();
+    let e = env_in(dir.clone(), Opts::default());
+    e.app.save_scene(scene_dto("Nouvelle")).unwrap();
+    assert!(e.app.list_scenes().iter().any(|s| s.name == "Nouvelle"));
+    let avertissement = e.app.get_status().await.warning.unwrap_or_default();
+    assert!(avertissement.contains(REPLI), "après save_scene : {avertissement}");
+
+    let dir = temp_dir();
+    let un_illisible = r#"{"active":"p1","profiles":[{"id":"p1","name":"Un"},{"id":"p2","name":""},{"id":"p3","name":"Trois"}]}"#;
+    std::fs::write(dir.join("profils.json"), un_illisible).unwrap();
+    let e = env_in(dir, Opts::default());
+    e.app.save_scene(scene_dto("Nouvelle")).unwrap();
+    e.app.select_profile("p3").await.unwrap();
+    let avertissement = e.app.get_status().await.warning.unwrap_or_default();
+    assert!(avertissement.contains(PROFILS_EN_PARTIE_ILLISIBLES), "après save_scene et select_profile : {avertissement}");
+}
+
 /// Contenus des copies `profils.json.illisible-*` du dossier.
 fn profils_mis_de_cote(dir: &std::path::Path) -> Vec<Vec<u8>> {
     std::fs::read_dir(dir)
