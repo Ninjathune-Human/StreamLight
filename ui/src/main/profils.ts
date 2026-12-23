@@ -197,8 +197,10 @@ export function initProfils(ctx: ProfilsContext): Profils {
     titreEnvoye = null;
     if (data.active !== null && !data.profiles.some((x) => x.id === data.active)) data = { ...data, active: null };
     if (renommage !== null && !data.profiles.some((x) => x.id === renommage)) renommage = null;
-    if (menuPour !== null && menuPour !== data.active) fermerMenu();
+    if (menuPour !== null && !data.profiles.some((x) => x.id === menuPour)) fermerMenu();
     peindre();
+    // Le profil actif a pu changer menu ouvert : Supprimer suit.
+    if (menuPour !== null) peindreMenu();
     if (p.active === null) return;
     const change = profilConnu !== null && profilConnu !== p.active;
     profilConnu = p.active;
@@ -316,19 +318,21 @@ export function initProfils(ctx: ProfilsContext): Profils {
           renommage = p.id;
           peindre();
         });
-        const points = el('button', 'btn pf-ico');
-        points.type = 'button';
-        points.dataset.variant = 'discret';
-        points.dataset.k = 'options';
-        points.id = 'pf-options';
-        points.setAttribute('aria-label', 'Options du profil');
-        points.setAttribute('aria-haspopup', 'true');
-        points.setAttribute('aria-controls', 'pf-menu');
-        points.setAttribute('aria-expanded', String(menuPour === p.id));
-        points.innerHTML = SVG.points;
-        points.addEventListener('click', () => (menuPour === p.id ? fermerMenu(true) : ouvrirMenu(p.id)));
-        rang.append(crayon, points);
+        rang.append(crayon);
       }
+      // « … » sur chaque ligne, dans la même colonne : il n'appelle pas le profil.
+      const points = el('button', 'btn pf-ico pf-points');
+      points.type = 'button';
+      points.dataset.variant = 'discret';
+      points.dataset.k = `options:${p.id}`;
+      points.setAttribute('aria-label', `Options du profil ${p.name}`);
+      points.title = `Options du profil ${p.name}`;
+      points.setAttribute('aria-haspopup', 'true');
+      points.setAttribute('aria-controls', 'pf-menu');
+      points.setAttribute('aria-expanded', String(menuPour === p.id));
+      points.innerHTML = SVG.points;
+      points.addEventListener('click', () => (menuPour === p.id ? fermerMenu(true) : ouvrirMenu(p.id)));
+      rang.append(points);
       liste.append(rang);
     }
     if (focus) liste.querySelector<HTMLElement>(`[data-k="${CSS.escape(focus)}"]`)?.focus();
@@ -391,6 +395,8 @@ export function initProfils(ctx: ProfilsContext): Profils {
   }
   function ouvrirMenu(id: string): void {
     fermerCategorie();
+    // Une suppression armée ne passe pas d'une ligne à l'autre.
+    supprimerArme.disarm();
     menuPour = id;
     menu.hidden = false;
     peindreMenu();
@@ -400,11 +406,12 @@ export function initProfils(ctx: ProfilsContext): Profils {
   }
   function fermerMenu(refocus = false): void {
     if (menuPour === null) return;
+    const id = menuPour;
     menuPour = null;
     menu.hidden = true;
     supprimerArme.disarm();
     peindre();
-    if (refocus) liste.querySelector<HTMLElement>('[data-k="options"]')?.focus();
+    if (refocus) liste.querySelector<HTMLElement>(`[data-k="${CSS.escape(`options:${id}`)}"]`)?.focus();
   }
   dupliquer.addEventListener('click', () => {
     const id = menuPour;
@@ -723,7 +730,8 @@ export function initProfils(ctx: ProfilsContext): Profils {
   });
   panneau.addEventListener('pointerdown', (ev) => {
     const t = ev.target as Node;
-    if (menuPour !== null && !menu.contains(t) && !liste.querySelector('[data-k="options"]')?.contains(t)) fermerMenu();
+    // Un « … » de ligne se gère lui-même : redessiner la liste dès l'appui ferait perdre son clic.
+    if (menuPour !== null && !menu.contains(t) && !(t instanceof Element && t.closest('.pf-points'))) fermerMenu();
     if (categorieOuverte() && !catMenu.contains(t) && !catBouton.contains(t)) fermerCategorie();
   });
 

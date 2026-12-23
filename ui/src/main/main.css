@@ -203,6 +203,7 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .pf-nom { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pf-profil .champ { block-size: calc(var(--pf-rang) - 8px); margin-inline: 8px 4px; padding: 0 12px; border-radius: var(--r-cmd); font-size: var(--t-4); }
 .pf-profil .pf-nom-champ { grid-column: 1 / -1; }
+.pf-profil > .pf-points { grid-column: 3; }
 .btn.pf-ico { --btn-h: var(--pf-ico); --btn-icon: 18px; inline-size: var(--pf-ico); min-inline-size: var(--pf-ico); padding: 0; color: var(--text-2); }
 .btn.pf-ico[aria-expanded="true"] { --btn-bg: var(--surface); --btn-fg: var(--text); }
 .pf-ico circle { fill: currentColor; stroke: none; }
