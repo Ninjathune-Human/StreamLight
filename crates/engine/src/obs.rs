@@ -42,6 +42,8 @@ use crate::{clamp_volume, to_canvas_rect, AudioChannel, EngineError, EngineStats
 const CANVAS_FPS: u32 = 60;
 /// Intervalle des images clés du direct, en secondes (recommandation de Twitch).
 const KEYFRAME_INTERVAL_SEC: i64 = 2;
+/// Période des lignes de journal sur les images en retard pendant le direct.
+const FRAMES_LOG_PERIOD: std::time::Duration = std::time::Duration::from_secs(60);
 /// Canal de sortie libobs qui porte la scène active.
 const SCENE_CHANNEL: u32 = 0;
 
@@ -183,6 +185,9 @@ pub struct ObsEngine {
     output: Option<ObsOutputRef>,
     sampler: RefCell<OutputBitrateSampler>,
     stream_counter: u32,
+    /// Compteurs d'images au démarrage du direct, et instant de la dernière ligne de journal qui en donne l'écart.
+    frames_start: Option<crate::obs_stats::FrameCounters>,
+    frames_logged_at: std::cell::Cell<Instant>,
     mic: f32,
     desktop: f32,
     voice: f32,
@@ -349,6 +354,8 @@ impl ObsEngine {
             output: None,
             sampler: RefCell::new(OutputBitrateSampler::new()),
             stream_counter: 0,
+            frames_start: None,
+            frames_logged_at: std::cell::Cell::new(Instant::now()),
             mic: 1.0,
             desktop: 1.0,
             voice: 1.0,
@@ -2049,6 +2056,8 @@ impl StreamEngine for ObsEngine {
             backend(e)
         })?;
         diag::info("flux démarré");
+        self.frames_start = Some(crate::obs_stats::frame_counters());
+        self.frames_logged_at.set(Instant::now());
         self.sampler.borrow_mut().reset();
         self.output = Some(output);
         Ok(())
@@ -2057,6 +2066,9 @@ impl StreamEngine for ObsEngine {
     fn stop_stream(&mut self) {
         if let Some(output) = self.output.take() {
             diag::info("arrêt du flux");
+            if let Some(start) = self.frames_start.take() {
+                diag::info(&format!("bilan du direct : {}", crate::obs_stats::frame_counters().since(start).summary()));
+            }
             if let Err(e) = output.stop() {
                 self.last_error = Some(e.to_string());
             }
@@ -2114,6 +2126,13 @@ impl StreamEngine for ObsEngine {
             .and_then(|sample| sample.bits_per_second)
             .map(|bps| (bps / 1000.0) as u32)
             .unwrap_or(0);
+        // Une ligne par minute : de quoi comparer deux réglages sur un vrai direct.
+        if let Some(start) = self.frames_start {
+            if self.frames_logged_at.get().elapsed() >= FRAMES_LOG_PERIOD {
+                self.frames_logged_at.set(Instant::now());
+                diag::info(&format!("direct : {}", crate::obs_stats::frame_counters().since(start).summary()));
+            }
+        }
         // TODO(gate-windows) : fps réel, CPU et GPU non branchés (aucune API sûre confirmée).
         EngineStats { bitrate_kbps, dropped_frames, fps: None, cpu_pct: None, gpu_pct: None }
     }

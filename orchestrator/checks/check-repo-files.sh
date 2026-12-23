@@ -130,10 +130,10 @@ for k in bad: print('ERREUR: workflow : ' + k)
 sys.exit(1 if bad else 0)
 PY
 
-# Code unsafe du moteur : isolé dans deux modules, celui de l'aperçu et la source native des shaders (exception approuvée
-# par l'utilisateur le 2026-12-16 pour le thème Faisceau, voir orchestrator/DECISIONS.md)
+# Code unsafe du moteur : isolé dans trois modules, celui de l'aperçu, la source native des shaders (exception approuvée
+# par l'utilisateur le 2026-12-16 pour le thème Faisceau) et les compteurs d'images (approuvée le 2026-12-24), voir orchestrator/DECISIONS.md
 unsafe_files=$(grep -rl 'unsafe' crates/engine/src crates/app/src 2>/dev/null | sort | tr '\n' ' ')
-[ "$unsafe_files" = "crates/engine/src/preview_gpu.rs crates/engine/src/shader_source.rs " ] || fail "unsafe hors de preview_gpu.rs et shader_source.rs : $unsafe_files"
+[ "$unsafe_files" = "crates/engine/src/obs_stats.rs crates/engine/src/preview_gpu.rs crates/engine/src/shader_source.rs " ] || fail "unsafe hors de obs_stats.rs, preview_gpu.rs et shader_source.rs : $unsafe_files"
 
 # Thème et transition Faisceau (shader) : fichiers livrés, et ressources de l'installateur qui les embarquent
 for f in shaders/faisceau/faisceau.effect shaders/faisceau/corps.hlsli themes/faisceau/theme.json themes/faisceau/starting.jpg \

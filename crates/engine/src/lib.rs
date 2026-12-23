@@ -12,6 +12,8 @@ pub mod preview;
 #[cfg(windows)]
 mod obs;
 #[cfg(windows)]
+mod obs_stats;
+#[cfg(windows)]
 mod preview_gpu;
 pub mod select;
 pub mod shader_state;
