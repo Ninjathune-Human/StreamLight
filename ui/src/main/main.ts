@@ -72,7 +72,7 @@ function main(): void {
   }
   const api: Api = found;
   let state: State = initialState();
-  let status: Status = { streaming: false, webcamPresent: true, loggedIn: true, currentScene: null, previewDetached: false, outputFormat: '16:9' };
+  let status: Status = { streaming: false, webcamPresent: true, loggedIn: true, currentScene: null, previewDetached: false, outputFormat: '16:9', encoding: 'qualite' };
   let statusKnown = false;
   // Tchat à l'antenne : état commun à toutes les scènes (boîte dans le Plan, rang dans les calques).
   let chat: ChatLayer = { ...DEFAULT_CHAT_LAYER };
@@ -1947,6 +1947,7 @@ function main(): void {
     formatBouton.setAttribute('aria-disabled', String(status.streaming));
     formatRaison.hidden = !status.streaming;
     if (status.streaming) closeMenu(format);
+    renderEncodage();
     // Le format change la largeur du cadre en pixels de l'image : les retours à la ligne sont à refaire.
     if (formatDessine !== status.outputFormat) {
       formatDessine = status.outputFormat;
@@ -1978,6 +1979,48 @@ function main(): void {
   formatBouton.addEventListener('click', () => {
     if (status.streaming) return;
     toggle(format);
+  });
+
+  // Encodage du prochain direct : même ligne que Format.
+  const ENCODAGES = [
+    { id: 'qualite', nom: 'Qualité', aide: 'Image la plus fine, encodeur plus chargé.' },
+    { id: 'p4', nom: 'Performance P4', aide: 'Encodeur moins chargé et moins de latence, image très légèrement moins fine.' },
+    { id: 'p3', nom: 'Performance P3', aide: 'Encodeur le moins chargé, image un peu moins fine.' },
+  ] as const;
+  const encodageBouton = $('encodage-bouton');
+  const encodageMenu = $('encodage-menu');
+  const encodage: Menu = { button: encodageBouton, panel: encodageMenu, onOpen: () => fillEncodages() };
+  function renderEncodage(): void {
+    $('encodage-nom').textContent = ENCODAGES.find((e) => e.id === status.encoding)?.nom ?? 'Qualité';
+    encodageBouton.setAttribute('aria-disabled', String(status.streaming));
+    $('encodage-raison').hidden = !status.streaming;
+    if (status.streaming) closeMenu(encodage);
+  }
+  function fillEncodages(): void {
+    encodageMenu.replaceChildren(...ENCODAGES.map(({ id, nom, aide }) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn';
+      b.dataset.variant = 'discret';
+      b.dataset.encodage = id;
+      b.title = aide;
+      b.setAttribute('role', 'option');
+      b.setAttribute('aria-selected', String(id === status.encoding));
+      b.append(el('span', '', nom));
+      b.addEventListener('click', () => {
+        closeMenu(encodage, true);
+        api.setEncoding(id).then(() => {
+          status = { ...status, encoding: id };
+          renderEncodage();
+          return refreshStatus();
+        }).catch((e: unknown) => showError(e));
+      });
+      return b;
+    }));
+  }
+  encodageBouton.addEventListener('click', () => {
+    if (status.streaming) return;
+    toggle(encodage);
   });
 
   /** Nom du choix dans sa pastille : l'ellipse coupe un nom long, le nom complet se lit dans title. */
@@ -3521,7 +3564,7 @@ function main(): void {
 
   // Menu du compte (connecté) : la seule entrée est la modification de l'identifiant.
   menus.push(camera);
-  menus.push(format);
+  menus.push(format, encodage);
   const twitchMenu: Menu = { button: twitchEtat, panel: $('twitch-menu'), onOpen: () => profils.surOuverture(), onClose: () => profils.surFermeture() };
   menus.push(twitchMenu);
   const profils = initProfils({

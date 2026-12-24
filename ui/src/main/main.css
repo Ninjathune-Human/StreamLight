@@ -279,7 +279,7 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
   @starting-style { .popover, .pf-menu { scale: .97; } }
   .popover[hidden], .pf-menu[hidden] { scale: .97; }
 }
-.popover-droite, #fiche-menu, #camera-menu, #micro-menu, #vocal-menu, #format-menu, #pf-menu { transform-origin: top right; }
+.popover-droite, #fiche-menu, #camera-menu, #micro-menu, #vocal-menu, #format-menu, #encodage-menu, #pf-menu { transform-origin: top right; }
 .popover[data-sens="bas"] { transform-origin: calc(var(--fleche, 22px) + 6px) top; }
 .popover[data-sens="haut"] { transform-origin: calc(var(--fleche, 22px) + 6px) bottom; }
 :root[data-saisie="clavier"] .popover:not([hidden]), :root[data-saisie="clavier"] .pf-menu:not([hidden]) { transition: none; }
@@ -729,7 +729,7 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .reglage-bascule { display: flex; align-items: center; gap: 10px; }
 .reglage-bascule-texte { min-inline-size: 0; color: var(--text); }
 #maj-resultat { margin: 6px 0 0; font-size: var(--t-3); }
-#format-raison { margin: 6px 0 0; font-size: var(--t-3); }
+#format-raison, #encodage-raison { margin: 6px 0 0; font-size: var(--t-3); }
 /* iPad : en colonne dans la colonne des commandes, le code QR (112 px au moins, pour rester lisible par l'appareil photo), l'adresse sur une ligne, puis la copie ; « iPad » s'aligne sur le haut du QR */
 .reglages-liste > .reglage-ipad { align-items: start; }
 .ipad-detail { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; justify-items: start; }
@@ -847,13 +847,13 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
   .btn-direct { inline-size: 9.75rem; }
 }
 
-/* Paramètres : les choix de la caméra, du micro, du vocal et du format s'ouvrent vers le bas, encoche en haut, au moins aussi larges que leur bouton */
-#camera-menu, #micro-menu, #vocal-menu, #format-menu { inline-size: max-content; max-inline-size: min(19rem, calc(100vw - 48px)); inset-inline-start: auto; inset-inline-end: 0; }
-#camera-menu::before, #micro-menu::before, #vocal-menu::before, #format-menu::before {
+/* Paramètres : les choix de la caméra, du micro, du vocal, du format et de l'encodage s'ouvrent vers le bas, encoche en haut, au moins aussi larges que leur bouton */
+#camera-menu, #micro-menu, #vocal-menu, #format-menu, #encodage-menu { inline-size: max-content; max-inline-size: min(19rem, calc(100vw - 48px)); inset-inline-start: auto; inset-inline-end: 0; }
+#camera-menu::before, #micro-menu::before, #vocal-menu::before, #format-menu::before, #encodage-menu::before {
   content: ""; position: absolute; inset-block-start: -6px; inset-inline-start: auto; inset-inline-end: 22px; inline-size: 12px; block-size: 6px;
   background: var(--surface); clip-path: polygon(50% 0, 100% 100%, 0 100%); pointer-events: none;
 }
-#camera-menu .btn span, #micro-menu .btn span, #vocal-menu .btn span, #format-menu .btn span { overflow-wrap: anywhere; white-space: normal; }
+#camera-menu .btn span, #micro-menu .btn span, #vocal-menu .btn span, #format-menu .btn span, #encodage-menu .btn span { overflow-wrap: anywhere; white-space: normal; }
 /* Mise à jour : point sur Paramètres, ligne en tête du menu */
 .maj-point { position: absolute; inset-block-start: 4px; inset-inline-end: 4px; inline-size: 10px; block-size: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--surface); pointer-events: none; }
 .maj-ligne { inline-size: 100%; margin-block-end: 12px; }
@@ -937,7 +937,7 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 #musique-menu .btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-inline-size: 0; }
 #musique-menu { inline-size: max-content; min-inline-size: max-content; max-inline-size: min(22rem, calc(100vw - 24px)); }
 #transition-menu, .duree-menu { inline-size: max-content; min-inline-size: max-content; max-inline-size: min(22rem, calc(100vw - 24px)); }
-#format-bouton[aria-disabled="true"] { opacity: .5; cursor: default; }
+#format-bouton[aria-disabled="true"], #encodage-bouton[aria-disabled="true"] { opacity: .5; cursor: default; }
 
 /* Curseur : libellé à gauche, curseur, valeur à droite, sur une seule ligne de 28 px (36 au toucher) ; les colonnes sont celles du panneau (sous-grille), communes à toutes les lignes */
 .image-ligne { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; min-block-size: var(--h-compact); }

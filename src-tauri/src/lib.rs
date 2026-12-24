@@ -3,6 +3,7 @@
 
 mod commands;
 mod commands_raccourcis;
+mod commands_sortie;
 mod commands_text;
 mod commands_theme;
 mod engine;

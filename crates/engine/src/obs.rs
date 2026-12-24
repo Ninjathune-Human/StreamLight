@@ -36,7 +36,7 @@ use crate::camera::{CameraStep, SharedCamera};
 use crate::diag;
 use crate::preview::{item_scale, SizeLog};
 use crate::select::{pick_avatar_window, pick_monitor, pick_webcam_preferred, Device};
-use crate::{clamp_volume, to_canvas_rect, AudioChannel, EngineError, EngineStats, StreamConfig, StreamEngine};
+use crate::{clamp_volume, to_canvas_rect, AudioChannel, Encoding, EngineError, EngineStats, StreamConfig, StreamEngine};
 
 /// Images par seconde de la sortie (la taille du canevas dépend du format choisi : `ObsEngine::canvas`).
 const CANVAS_FPS: u32 = 60;
@@ -261,6 +261,8 @@ pub struct ObsEngine {
     webcam_filter: RefCell<Option<ObsFilterRef>>,
     /// Taille du canevas de sortie : celle du format choisi (16/9 au départ), changée par `set_output_format`.
     canvas: (u32, u32),
+    /// Encodage du prochain direct.
+    encoding: Encoding,
     chat_file: Option<std::path::PathBuf>,
     /// Piscine de sources GIF partagées (`MAX_EMOTE_SLOTS`), fichier posé sur chacune, et emotes demandées.
     chat_emote_srcs: RefCell<Vec<ObsSourceRef>>,
@@ -302,14 +304,20 @@ impl ObsEngine {
             .build()
     }
 
-    /// Règle l'intervalle des images clés de l'encodeur vidéo de la sortie, avant son démarrage.
-    fn set_keyframe_interval(&self, output: &ObsOutputRef, seconds: i64) -> Result<(), EngineError> {
+    /// Règle l'encodeur vidéo de la sortie avant son démarrage, en une seule mise à jour : intervalle des images clés
+    /// et, en Performance P4 ou P3 avec NVENC, les réglages allégés (clés de `plugins/obs-nvenc/nvenc-properties.c`
+    /// d'OBS 32.1.0 ; x264 et les autres encodeurs ne les reçoivent pas, leur « preset » n'a pas les mêmes valeurs).
+    fn set_encoder_settings(&self, output: &ObsOutputRef) -> Result<(), EngineError> {
         let encoder = output
             .attached_video_encoder()
             .map_err(backend)?
             .ok_or_else(|| EngineError::Backend("aucun encodeur vidéo".into()))?;
         let mut settings = self.context.data().map_err(backend)?;
-        settings.bulk_update().set_int("keyint_sec", seconds).apply().map_err(backend)?;
+        let mut update = settings.bulk_update().set_int("keyint_sec", KEYFRAME_INTERVAL_SEC);
+        if self.encoding != Encoding::Quality && encoder.id().to_string().contains("nvenc") {
+            update = update.set_string("preset", self.encoding.id()).set_string("multipass", "disabled").set_bool("lookahead", false);
+        }
+        update.apply().map_err(backend)?;
         encoder.update_settings(settings).map_err(backend)
     }
 
@@ -405,6 +413,7 @@ impl ObsEngine {
             webcam_image: studio_core::webcam_image::WebcamImage::default(),
             webcam_filter: RefCell::new(None),
             canvas,
+            encoding: Encoding::default(),
             chat_file: None,
             chat_emote_srcs: RefCell::new(Vec::new()),
             chat_emote_files: vec![None; crate::chat_layer::MAX_EMOTE_SLOTS],
@@ -2024,6 +2033,10 @@ impl StreamEngine for ObsEngine {
         self.slide_warned = false;
     }
 
+    fn set_encoding(&mut self, encoding: Encoding) {
+        self.encoding = encoding;
+    }
+
     fn start_stream(&mut self, cfg: StreamConfig) -> Result<(), EngineError> {
         if self.output.is_some() {
             return Err(EngineError::AlreadyStreaming);
@@ -2032,6 +2045,11 @@ impl StreamEngine for ObsEngine {
         // La clé ne doit jamais atteindre le journal, même si libobs la cite dans un message.
         diag::register_secret(&cfg.stream_key);
         diag::info(&format!("démarrage du flux (débit {} kbit/s)", cfg.bitrate_kbps));
+        diag::info(match self.encoding {
+            Encoding::Quality => "encodage : Qualité",
+            Encoding::P4 => "encodage : Performance P4",
+            Encoding::P3 => "encodage : Performance P3",
+        });
         self.stream_counter += 1;
         let name = format!("studio_stream_{}", self.stream_counter);
         // Encodeur H.264 matériel (NVENC) en priorité, x264 en repli : choisi par libobs-simple
@@ -2047,9 +2065,9 @@ impl StreamEngine for ObsEngine {
             })?;
         // Une image clé toutes les 2 s, comme Twitch le demande : le service `rtmp_custom` de libobs-simple n'applique
         // pas les recommandations du service, et NVENC (comme x264) met sinon une image clé toutes les 250 images.
-        // `obs_encoder_update` fusionne : seul `keyint_sec` change. Un échec garde le réglage par défaut (journalisé).
-        if let Err(e) = self.set_keyframe_interval(&output, KEYFRAME_INTERVAL_SEC) {
-            diag::error(&format!("sortie de diffusion : intervalle des images clés non appliqué : {e}"));
+        // `obs_encoder_update` fusionne : seules les clés données changent. Un échec garde les réglages par défaut (journalisé).
+        if let Err(e) = self.set_encoder_settings(&output) {
+            diag::error(&format!("sortie de diffusion : réglages de l'encodeur non appliqués : {e}"));
         }
         output.start().map_err(|e| {
             diag::error(&format!("sortie de diffusion : démarrage impossible : {e}"));

@@ -18,7 +18,7 @@ use studio_twitch::HttpTwitch;
 
 use crate::chat::HttpChatBackend;
 use crate::core::{AppCore, AppDeps};
-use crate::dto::{ChatPairingDto, LoginPollDto, LevelsDto, LoginState, MicrophonesDto, VoiceOutputsDto, StatusDto, WebcamsDto};
+use crate::dto::{ChatPairingDto, LoginPollDto, LevelsDto, LoginState, MicrophonesDto, VoiceOutputsDto, StatusDto, EtatDto, WebcamsDto};
 use crate::error::CommandError;
 use crate::persist::default_scenes_path;
 
@@ -404,6 +404,11 @@ impl AppHost {
         self.core()?.set_output_format(format)
     }
 
+    /// Commande `set_encoding`.
+    pub fn set_encoding(&self, encoding: &str) -> Result<(), CommandError> {
+        self.core()?.set_encoding(encoding)
+    }
+
     /// Commande `set_webcam_image`.
     pub fn set_webcam_image(&self, brightness: i32, contrast: i32, warmth: i32, tint: i32) -> Result<(), CommandError> {
         self.core()?.set_webcam_image(brightness, contrast, warmth, tint)
@@ -534,6 +539,12 @@ impl AppHost {
             });
         }
         Ok(status)
+    }
+
+    /// Réponse de la commande `get_status` : `get_status` et l'encodage choisi.
+    pub async fn get_etat(&self) -> Result<EtatDto, CommandError> {
+        let status = self.get_status().await?;
+        Ok(EtatDto { status, encoding: self.core()?.encoding().id().to_string() })
     }
 
     /// Commande `login_poll` : une fois connecté, le tchat de l'iPad démarre en arrière-plan.

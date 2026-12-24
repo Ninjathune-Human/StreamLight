@@ -172,6 +172,8 @@ export interface Status {
   previewDetached: boolean;
   /** Format de l'image diffusée : « 4:3 », « 16:9 » (défaut) ou « 21:9 ». */
   outputFormat: string;
+  /** Encodage du prochain direct : « qualite » (défaut), « p4 » ou « p3 ». */
+  encoding: string;
   /** Avertissement français à montrer (fichier de scènes rétabli, moteur simulé) ; absent s'il n'y en a pas. */
   warning?: string;
 }
@@ -396,6 +398,8 @@ export interface Api {
   setWebcamImage(brightness: number, contrast: number, warmth: number, tint: number): Promise<void>;
   /** Commande `set_output_format { format }` : « 4:3 », « 16:9 » ou « 21:9 » ; refusée pendant un direct. */
   setOutputFormat(format: string): Promise<void>;
+  /** Commande `set_encoding { encoding }` : « qualite », « p4 » ou « p3 » ; refusée pendant un direct. */
+  setEncoding(encoding: string): Promise<void>;
   /** Commande `set_webcam { name }` : choisit la caméra pour toutes les scènes (`null` : automatique, caméra physique d'abord). */
   setWebcam(name: string | null): Promise<void>;
   /** Commande `list_voice_outputs` -> VoiceOutputs */
@@ -563,6 +567,7 @@ export function tauriApi(tauri: TauriGlobal): Api {
     setResultFrame: (f) => call('set_result_frame', { x: f.x, y: f.y, width: f.width, height: f.height, visible: f.visible }),
     listWebcams: () => call('list_webcams'),
     setOutputFormat: (format) => call('set_output_format', { format }),
+    setEncoding: (encoding) => call('set_encoding', { encoding }),
     setWebcamImage: (brightness, contrast, warmth, tint) => call('set_webcam_image', { brightness, contrast, warmth, tint }),
     setWebcam: (name) => call('set_webcam', { name }),
     listProfiles: () => call('list_profiles'),
@@ -928,6 +933,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   let previewWindowError: string | null = null;
   let previewDetached = false;
   let outputFormat = '16:9';
+  let encoding = 'qualite';
   let micChoice: string | null = null;
   let voiceChoice: string | null = o.voiceOutput ?? null;
   let pauseMute = false;
@@ -1312,6 +1318,11 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       if (streaming) throw new ApiError("Arrêtez le direct avant de changer le format de l'image.", 'en_direct');
       outputFormat = format;
     },
+    async setEncoding(choix) {
+      log('set_encoding', { encoding: choix });
+      if (streaming) throw new ApiError("Arrêtez le direct avant de changer l'encodage.", 'en_direct');
+      encoding = choix;
+    },
     async setWebcam(name) {
       log('set_webcam', { name });
       webcamChoice = name;
@@ -1411,7 +1422,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
         statusFailures -= 1;
         throw new Error('État indisponible');
       }
-      return { streaming, webcamPresent: webcam, loggedIn, currentScene: current, previewDetached, outputFormat, ...(o.warning ? { warning: o.warning } : {}) };
+      return { streaming, webcamPresent: webcam, loggedIn, currentScene: current, previewDetached, outputFormat, encoding, ...(o.warning ? { warning: o.warning } : {}) };
     },
     async loginStart() {
       log('login_start');

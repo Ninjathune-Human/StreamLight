@@ -21,7 +21,7 @@ use studio_chat_server::{generate_token, pairing_url, pump, qr_svg, serve_listen
 use studio_core::bots::BotFilter;
 use studio_core::config::Config;
 use studio_core::scene::{ItemKind, Scene};
-use studio_engine::{snapshot, EngineError, StreamConfig, StreamEngine};
+use studio_engine::{snapshot, Encoding, EngineError, StreamConfig, StreamEngine};
 use studio_twitch::auth::{
     http_client, poll_device_flow, refresh_and_store, start_device_flow, AuthError, DeviceCode,
     PollResult, Token, TokenStore, TWITCH_ID_URL,
@@ -289,9 +289,10 @@ pub struct AppCore {
     audio_path: PathBuf,
     /// Réglages d'image de la webcam par caméra (du profil actif).
     webcam_images: Mutex<std::collections::BTreeMap<String, studio_core::webcam_image::WebcamImage>>,
-    /// Format de la sortie vidéo (`sortie.json`, absent pour 16/9) et format courant.
+    /// Réglages de la sortie vidéo (`sortie.json`, absent quand tout est au défaut) : format et encodage courants.
     format_path: PathBuf,
     output_format: Mutex<studio_core::format::OutputFormat>,
+    encoding: Mutex<Encoding>,
     /// Dossier des musiques de l'utilisateur (`musiques`, à côté des scènes).
     music_dir: PathBuf,
     mic_pref: Mutex<Option<String>>,
@@ -415,6 +416,11 @@ fn read_webcam_choice(path: &std::path::Path) -> Option<String> {
 /// Format de la sortie vidéo enregistré (`sortie.json`) ; absent ou illisible : 16/9, sans erreur.
 fn read_output_format(path: &std::path::Path) -> studio_core::format::OutputFormat {
     read_saved_name(path, "format").and_then(|id| studio_core::format::OutputFormat::from_id(&id)).unwrap_or_default()
+}
+
+/// Encodage enregistré (`sortie.json`) ; absent, illisible ou inconnu : Qualité.
+fn read_encoding(path: &std::path::Path) -> Encoding {
+    read_saved_name(path, "encodage").and_then(|id| Encoding::from_id(&id)).unwrap_or_default()
 }
 
 /// Clé d'une caméra dans `image-webcam.json` : son nom, ou la chaîne vide pour le choix automatique.
@@ -625,6 +631,7 @@ impl AppCore {
         let audio_path = deps.scenes_path.with_file_name("audio.json");
         let format_path = deps.scenes_path.with_file_name("sortie.json");
         let output_format = read_output_format(&format_path);
+        let encoding = read_encoding(&format_path);
         let mic_pref = read_saved_name(&audio_path, "microphone");
         let voice_pref = read_saved_name(&audio_path, "voiceOutput");
         let window_path = deps.scenes_path.with_file_name("preview_window.json");
@@ -754,6 +761,7 @@ impl AppCore {
             webcam_images: Mutex::new(webcam_images),
             format_path,
             output_format: Mutex::new(output_format),
+            encoding: Mutex::new(encoding),
             music_dir,
             mic_pref: Mutex::new(mic_pref),
             voice_pref: Mutex::new(voice_pref),
@@ -1908,6 +1916,7 @@ impl AppCore {
         if self.start_cancelled(id) {
             return Err(Self::cancelled_error());
         }
+        engine.set_encoding(*lock(&self.encoding));
         engine.start_stream(cfg).map_err(|e| engine_error(&e, Some(&secret)))?;
         let now = self.now();
         *lock(&self.phase) = Phase::Live(now);
@@ -2168,15 +2177,45 @@ impl AppCore {
         *lock(&self.output_format) = format;
         self.overlay.set_canvas(format.size());
         self.overlay_wake.notify_one();
-        let saved = if format == studio_core::format::OutputFormat::default() {
-            match std::fs::remove_file(&self.format_path) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-                _ => Ok(()),
-            }
-        } else {
-            std::fs::write(&self.format_path, serde_json::json!({ "format": format.id() }).to_string())
+        self.save_output().map_err(|_| CommandError::new("enregistrement", "Le format de l'image n'a pas pu être enregistré sur le disque."))
+    }
+
+    /// Encodage du prochain direct.
+    pub fn encoding(&self) -> Encoding {
+        *lock(&self.encoding)
+    }
+
+    /// Commande `set_encoding { encoding }` : « qualite », « p4 » ou « p3 ». Refusée pendant un direct, appliquée au
+    /// prochain démarrage.
+    pub fn set_encoding(&self, id: &str) -> Result<(), CommandError> {
+        let Some(encoding) = Encoding::from_id(id) else {
+            return Err(CommandError::new("configuration_invalide", "Encodage inconnu : choisissez Qualité, Performance P4 ou Performance P3."));
         };
-        saved.map_err(|_| CommandError::new("enregistrement", "Le format de l'image n'a pas pu être enregistré sur le disque."))
+        if self.is_streaming() {
+            return Err(CommandError::new("en_direct", "Arrêtez le direct avant de changer l'encodage."));
+        }
+        *lock(&self.encoding) = encoding;
+        self.save_output().map_err(|_| CommandError::new("enregistrement", "L'encodage n'a pas pu être enregistré sur le disque."))
+    }
+
+    /// Écrit `sortie.json` : seuls les réglages hors défaut ; le fichier est effacé quand les deux sont au défaut.
+    fn save_output(&self) -> std::io::Result<()> {
+        let format = *lock(&self.output_format);
+        let encoding = self.encoding();
+        let mut saved = serde_json::Map::new();
+        if format != studio_core::format::OutputFormat::default() {
+            saved.insert("format".into(), format.id().into());
+        }
+        if encoding != Encoding::default() {
+            saved.insert("encodage".into(), encoding.id().into());
+        }
+        if !saved.is_empty() {
+            return std::fs::write(&self.format_path, serde_json::Value::Object(saved).to_string());
+        }
+        match std::fs::remove_file(&self.format_path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
     }
 
     /// Commande `get_stats` : lit le cache des spectateurs, sans aucun appel réseau.

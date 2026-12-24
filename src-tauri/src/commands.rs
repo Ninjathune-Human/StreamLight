@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use studio_app::{
     AppHost, ChannelDto, ChatPairingDto, CommandError, ConfigDto, DeviceCodeDto, LevelsDto, LoginPollDto, MicrophonesDto, ProfilesDto, CategoryDto, VoiceOutputsDto,
-    ChatLayerFullDto, PauseMuteDto, PreviewWindowDto, StatsDto, StyledSceneDto, StatusDto, SubAlertDto, ThemeDto, UpdateDto, WebcamsDto,
+    ChatLayerFullDto, PauseMuteDto, PreviewWindowDto, StatsDto, StyledSceneDto, EtatDto, SubAlertDto, ThemeDto, UpdateDto, WebcamsDto,
 };
 use tauri::{Manager, State};
 
@@ -79,8 +79,8 @@ async fn get_stats(host: State<'_, Arc<AppHost>>) -> Result<StatsDto, CommandErr
 }
 
 #[tauri::command]
-async fn get_status(host: State<'_, Arc<AppHost>>) -> Result<StatusDto, CommandError> {
-    host.get_status().await
+async fn get_status(host: State<'_, Arc<AppHost>>) -> Result<EtatDto, CommandError> {
+    host.get_etat().await
 }
 
 #[tauri::command]
@@ -569,6 +569,8 @@ pub fn handlers<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
     let texte = crate::commands_text::handler::<R>();
     // Les deux commandes des raccourcis clavier globaux des scènes vivent dans `commands_raccourcis`.
     let raccourcis = crate::commands_raccourcis::handler::<R>();
+    // `set_encoding` vit dans `commands_sortie`.
+    let sortie = crate::commands_sortie::handler::<R>();
     let principal = crate::commands_theme::typer::<R, _>(tauri::generate_handler![
         list_scenes,
         apply_scene,
@@ -638,6 +640,8 @@ pub fn handlers<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
             texte(invoke)
         } else if crate::commands_raccourcis::est_raccourcis(invoke.message.command()) {
             raccourcis(invoke)
+        } else if crate::commands_sortie::est_sortie(invoke.message.command()) {
+            sortie(invoke)
         } else {
             principal(invoke)
         }

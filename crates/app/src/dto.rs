@@ -353,6 +353,15 @@ pub struct StatusDto {
     pub warning: Option<String>,
 }
 
+/// Cliché d'état donné à l'interface (`get_status`) : le statut et les réglages de sortie ajoutés depuis.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct EtatDto {
+    #[serde(flatten)]
+    pub status: StatusDto,
+    /// Encodage du prochain direct : « qualite », « p4 » ou « p3 ».
+    pub encoding: String,
+}
+
 /// Position et taille de la fenêtre d'aperçu natif, en pixels physiques (mémorisées d'un lancement à l'autre).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct PreviewWindowDto {

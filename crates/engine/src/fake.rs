@@ -5,7 +5,7 @@ use studio_core::scene::{ItemKind, Scene, Transform};
 
 use crate::chat_layer::{ChatFrame, ChatLayer};
 
-use crate::{clamp_volume, AudioChannel, EngineError, EngineStats, StreamConfig, StreamEngine};
+use crate::{clamp_volume, AudioChannel, Encoding, EngineError, EngineStats, StreamConfig, StreamEngine};
 
 /// Appel de glissement vu par le moteur factice.
 #[derive(Debug, Clone, PartialEq)]
@@ -43,6 +43,9 @@ pub struct FakeEngine {
     slide_log: Arc<Mutex<Vec<SlideEvent>>>,
     alert: Arc<Mutex<AlertRecord>>,
     format: Arc<Mutex<studio_core::format::OutputFormat>>,
+    encoding: Encoding,
+    /// Encodage du dernier direct démarré (`None` : aucun).
+    started_encoding: Arc<Mutex<Option<Encoding>>>,
     /// Filtre d'image de la webcam : `None` tant qu'aucune valeur non neutre n'est venue, ensuite toujours posé.
     webcam_filter: Arc<Mutex<Option<studio_core::webcam_image::WebcamImage>>>,
     webcam_images: Arc<Mutex<Vec<studio_core::webcam_image::WebcamImage>>>,
@@ -103,7 +106,7 @@ const FAKE_STATS: EngineStats = EngineStats {
 impl FakeEngine {
     /// Moteur avec webcam disponible.
     pub fn new() -> Self {
-        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, native_rect: None, mic_choice: None, voice_choice: None, voice_volume: 1.0, muted: [false; 4], music_volume: 1.0, music_on_air: false, music_dir: None, transition_plays: Arc::new(Mutex::new(Vec::new())), shader_styles: Arc::default(), theme_chain: Arc::default(), slide_log: Arc::default(), alert: Arc::default(), format: Arc::default(), webcam_filter: Arc::default(), webcam_images: Arc::default(), camera: Default::default(), shared: Default::default(), countdowns: Vec::new(), countdown_start: None, texts: Arc::default(), fonts: Arc::default(), themes: Vec::new(), chat_layer: ChatLayer::new(), chat: Arc::default(), chat_emotes: Vec::new(), output_frames: Arc::default() }
+        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, native_rect: None, mic_choice: None, voice_choice: None, voice_volume: 1.0, muted: [false; 4], music_volume: 1.0, music_on_air: false, music_dir: None, transition_plays: Arc::new(Mutex::new(Vec::new())), shader_styles: Arc::default(), theme_chain: Arc::default(), slide_log: Arc::default(), alert: Arc::default(), format: Arc::default(), encoding: Encoding::default(), started_encoding: Arc::default(), webcam_filter: Arc::default(), webcam_images: Arc::default(), camera: Default::default(), shared: Default::default(), countdowns: Vec::new(), countdown_start: None, texts: Arc::default(), fonts: Arc::default(), themes: Vec::new(), chat_layer: ChatLayer::new(), chat: Arc::default(), chat_emotes: Vec::new(), output_frames: Arc::default() }
     }
 
     /// Moteur dont la scène à l'antenne signale ces problèmes de sources.
@@ -169,6 +172,11 @@ impl FakeEngine {
     /// Compteurs de sortie simulés (tests) : `Some((images, perdues))` pendant un direct simulé.
     pub fn output_frames_handle(&self) -> Arc<Mutex<Option<(u64, u64)>>> {
         self.output_frames.clone()
+    }
+
+    /// Encodage avec lequel le dernier direct a démarré : tests.
+    pub fn started_encoding_handle(&self) -> Arc<Mutex<Option<Encoding>>> {
+        self.started_encoding.clone()
     }
 
     /// Volets de transition lancés (fichiers vidéo, dans l'ordre) : tests.
@@ -330,6 +338,7 @@ impl StreamEngine for FakeEngine {
         }
         cfg.validate()?;
         self.streaming = true;
+        *self.started_encoding.lock().unwrap() = Some(self.encoding);
         Ok(())
     }
 
@@ -470,6 +479,10 @@ impl StreamEngine for FakeEngine {
         if filter.is_some() || !image.is_neutral() {
             *filter = Some(image);
         }
+    }
+
+    fn set_encoding(&mut self, encoding: Encoding) {
+        self.encoding = encoding;
     }
 
     fn set_output_format(&mut self, format: studio_core::format::OutputFormat) -> Result<(), EngineError> {

@@ -65,6 +65,31 @@ pub enum AudioChannel {
     Voice,
 }
 
+/// Réglage de l'encodeur vidéo (Paramètres > Diffusion). `Quality` garde les réglages d'OBS ; `P4` et `P3` allègent
+/// NVENC : ce préréglage, une seule passe, sans anticipation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Encoding {
+    #[default]
+    Quality,
+    P4,
+    P3,
+}
+
+impl Encoding {
+    /// Identifiant échangé avec l'interface et enregistré dans `sortie.json`.
+    pub fn id(self) -> &'static str {
+        match self {
+            Encoding::Quality => "qualite",
+            Encoding::P4 => "p4",
+            Encoding::P3 => "p3",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Encoding> {
+        [Encoding::Quality, Encoding::P4, Encoding::P3].into_iter().find(|e| e.id() == id)
+    }
+}
+
 /// Paramètres de diffusion. `Debug` est écrit à la main : la clé de diffusion ne doit jamais
 /// apparaître dans les journaux.
 #[derive(Clone, PartialEq, Eq)]
@@ -180,6 +205,8 @@ pub trait StreamEngine {
     fn output_format(&self) -> studio_core::format::OutputFormat {
         studio_core::format::OutputFormat::default()
     }
+    /// Encodage du prochain direct : donné juste avant `start_stream`.
+    fn set_encoding(&mut self, _encoding: Encoding) {}
     /// Réglages d'image de la webcam (luminosité, contraste, balance des blancs) de la caméra choisie : appliqués
     /// à la source partagée sans reconstruire de scène, pendant un direct comme hors direct. Neutre : image inchangée.
     fn set_webcam_image(&mut self, _image: studio_core::webcam_image::WebcamImage) {}
