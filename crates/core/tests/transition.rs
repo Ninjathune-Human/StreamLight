@@ -36,6 +36,17 @@ fn un_manifeste_valide_est_lu() {
     assert_eq!(t.video, d.join("transition.webm"));
 }
 
+/// Kits Éclipse, Mirage et Arcade Remix : chaque transition livrée se charge (1600 ms, coupe à 800 ms).
+#[test]
+fn les_transitions_livrees_eclipse_mirage_et_arcade_remix_du_depot_sont_valides() {
+    for id in ["eclipse", "mirage", "arcade-remix"] {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../transitions").join(id);
+        let t = load_transition(&dir).unwrap_or_else(|e| panic!("transition {id} : {e}"));
+        assert_eq!((t.id.as_str(), t.duration_ms, t.cut_ms), (id, 1600, 800));
+        assert_eq!(t.video, dir.join("transition.webm"));
+    }
+}
+
 #[test]
 fn un_manifeste_invalide_est_refuse() {
     let dir = temp_dir("bad");

@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "id": "arcade-remix",
+  "name": { "fr": "Arcade Remix", "en": "Arcade Remix" },
+  "author": "Claude (Anthropic), pour StreamLight",
+  "licence": "MIT",
+  "fps": 60,
+  "duration_s": 24,
+  "text_color": "#ffffff",
+  "accent": "#ffd23f",
+  "scenes": {
+    "starting": { "video": "starting.mp4", "poster": "starting.jpg", "duration_s": 36 },
+    "pause": { "video": "pause.mp4", "poster": "pause.jpg", "duration_s": 20 },
+    "ending": { "video": "ending.mp4", "poster": "ending.jpg", "duration_s": 24 }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "id": "eclipse",
+  "name": { "fr": "Éclipse", "en": "Eclipse" },
+  "author": "Claude (Anthropic), pour StreamLight",
+  "licence": "MIT",
+  "fps": 60,
+  "duration_s": 24,
+  "text_color": "#fff4dc",
+  "accent": "#ffb648",
+  "scenes": {
+    "starting": { "video": "starting.mp4", "poster": "starting.jpg" },
+    "pause": { "video": "pause.mp4", "poster": "pause.jpg", "duration_s": 20 },
+    "ending": { "video": "ending.mp4", "poster": "ending.jpg" }
+  }
+}

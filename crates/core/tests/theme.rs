@@ -103,6 +103,17 @@ fn le_theme_livre_arcade_du_depot_est_valide() {
     assert_eq!(t.clips.len(), 3);
 }
 
+/// Kits Éclipse, Mirage et Arcade Remix : chaque thème livré se charge, avec ses trois boucles.
+#[test]
+fn les_themes_livres_eclipse_mirage_et_arcade_remix_du_depot_sont_valides() {
+    for id in ["eclipse", "mirage", "arcade-remix"] {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes").join(id);
+        let t = load_theme(&dir).unwrap_or_else(|e| panic!("thème {id} : {e}"));
+        assert_eq!(t.id, id);
+        assert_eq!(t.clips.len(), 3, "{id}");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Thèmes personnels (import de fonds)
 

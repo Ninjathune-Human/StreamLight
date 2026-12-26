@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "id": "mirage",
+  "name": { "fr": "Mirage", "en": "Mirage" },
+  "author": "Claude (Anthropic), pour StreamLight",
+  "licence": "MIT",
+  "fps": 60,
+  "duration_s": 24,
+  "text_color": "#f3e9d6",
+  "accent": "#f77f00",
+  "scenes": {
+    "starting": { "video": "starting.mp4", "poster": "starting.jpg" },
+    "pause": { "video": "pause.mp4", "poster": "pause.jpg" },
+    "ending": { "video": "ending.mp4", "poster": "ending.jpg" }
+  }
+}
