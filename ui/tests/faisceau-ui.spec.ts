@@ -1,4 +1,5 @@
 // Thème Faisceau dans la fenêtre principale : réglage « Enchaînement » du menu Thème et trois nouvelles transitions de scène.
+import { readdirSync, readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 
 interface Call { cmd: string; args: any }
@@ -33,7 +34,17 @@ test('transitions de scène : Rubans, Vent de sable et Éclat de soleil se chois
   // Elles viennent après Glissement, dans cet ordre.
   await page.locator('#transition-bouton').click();
   const ids = await page.locator('#transition-menu [data-transition]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.transition));
-  expect(ids.slice(-4)).toEqual(['glissement', 'rubans', 'sable', 'lumiere']);
+  expect(ids.slice(4, 8)).toEqual(['glissement', 'rubans', 'sable', 'lumiere']);
+});
+
+test('transitions de scène : chaque transition livrée du dépôt est proposée dans le menu, sous le nom de son manifeste', async ({ page }) => {
+  await open(page);
+  await page.locator('#transition-bouton').click();
+  const dossier = new URL('../../transitions/', import.meta.url);
+  for (const id of readdirSync(dossier)) {
+    const nom = JSON.parse(readFileSync(new URL(`${id}/transition.json`, dossier), 'utf8')).name.fr as string;
+    await expect(page.locator(`#transition-menu [data-transition="${id}"]`), id).toHaveText(nom);
+  }
 });
 
 test('menu Thème : « Enchaînement » n\'apparaît que pour Faisceau, au même endroit, entre les thèmes et « Importer… »', async ({ page }) => {

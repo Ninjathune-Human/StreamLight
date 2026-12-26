@@ -95,6 +95,9 @@ function main(): void {
     { id: 'rubans', name: 'Rubans' },
     { id: 'sable', name: 'Vent de sable' },
     { id: 'lumiere', name: 'Éclat de soleil' },
+    { id: 'eclipse', name: 'Éclipse' },
+    { id: 'mirage', name: 'Mirage' },
+    { id: 'arcade-remix', name: 'Arcade Remix' },
   ];
   const transitionNom = (id: string | undefined): string => TRANSITIONS.find((t) => t.id === (id ?? null))?.name ?? 'Aucune';
 
@@ -2737,7 +2740,7 @@ function main(): void {
     return b;
   }
 
-  // Transition de la scène : huit choix fixes (Aucune, Tuiles, Briques, Faisceau, Glissement, Rubans, Vent de sable, Éclat de soleil), enregistrés avec la scène.
+  // Transition de la scène : choix fixes de la liste TRANSITIONS (toute transition livrée doit y figurer), enregistrés avec la scène.
   const transitionMenu: Menu = { button: $('transition-bouton'), panel: $('transition-menu'), onOpen: () => fillTransitionMenu(), flottant: true };
   menus.push(transitionMenu);
   transitionMenu.button.addEventListener('click', () => toggle(transitionMenu));

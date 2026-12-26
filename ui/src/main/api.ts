@@ -140,7 +140,7 @@ export interface Scene {
   id?: string;
   name: string;
   items: SceneItem[];
-  /** Transition jouée à l'arrivée sur la scène (`tuiles`, `briques`, `faisceau`, `glissement`, `rubans`, `sable`, `lumiere`) ; absente : coupe franche. */
+  /** Transition jouée à l'arrivée sur la scène (`tuiles`, `briques`, `faisceau`, `glissement`, `rubans`, `sable`, `lumiere`, `eclipse`, `mirage`, `arcade-remix`) ; absente : coupe franche. */
   transition?: string;
   /** Raccourci clavier global qui choisit la scène (`Ctrl+Alt+Digit1` : touches physiques, voir `raccourci.ts`) ; absent : aucun. */
   shortcut?: string;
