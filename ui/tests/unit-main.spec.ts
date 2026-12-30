@@ -286,6 +286,10 @@ test.describe('reducteur de scenes', () => {
     expect(reduce(s, { type: 'addMusic', file: 'Autre.ogg' })).toBe(s);
     s = reduce(s, { type: 'setMusic', index: 1, file: 'Autre.ogg' });
     expect(currentScene(s)!.items[1]!.kind).toEqual({ type: 'Music', file: 'Autre.ogg' });
+    // removeMusic retire le fichier de toutes les scenes, et la selection avec lui.
+    const sans = reduce(s, { type: 'removeMusic', file: 'Autre.ogg' });
+    expect(sans.scenes.some((x) => x.items.some((i) => i.kind.type === 'Music'))).toBe(false);
+    expect(sans.selected).toBeNull();
     // setMusic ne touche que les elements Musique ; le deplacement d'une musique est ignore.
     expect(reduce(s, { type: 'setMusic', index: 0, file: 'x.mp3' })).toBe(s);
     expect(reduce(s, { type: 'setTransform', index: 1, transform: { x: 0.2, y: 0.2, w: 0.3, h: 0.3 } })).toBe(s);
@@ -435,7 +439,8 @@ async function callEverything(api: ReturnType<typeof tauriApi>): Promise<void> {
   await api.getLevels();
   await api.listThemes();
   await api.listMusic();
-  await api.openMusicFolder();
+  await api.addMusic(['C:\\a.mp3']);
+  await api.removeMusic('a.mp3', 'jeu');
   await api.getChatLayer();
   await api.setChatLayer({ shown: true, x: 0.1, y: 0.2, w: 0.3, h: 0.4 });
   await api.getSubAlert();
@@ -475,7 +480,7 @@ async function callEverything(api: ReturnType<typeof tauriApi>): Promise<void> {
 test.describe('tauriApi : noms de commandes et clés d\'arguments', () => {
   test('chaque commande appelée existe dans commands.rs, avec exactement les clés camelCase de ses paramètres', async () => {
     const contract = rustContract();
-    expect(contract.size).toBe(60);
+    expect(contract.size).toBe(61);
     const { tauri, log } = fakeTauri();
     await callEverything(tauriApi(tauri));
     expect(log.map((l) => l.cmd).sort()).toEqual([...contract.keys()].sort());
@@ -551,6 +556,21 @@ test.describe('tauriApi : noms de commandes et clés d\'arguments', () => {
     await expect(tauriApi(fakeTauri().tauri).pickBackgroundFile()).rejects.toThrow();
   });
 
+  test('pickMusicFiles : plusieurs fichiers, dossier Musique à défaut du dernier dossier, annulation', async () => {
+    const seen: { multiple: boolean; defaultPath?: string; filters: { extensions: string[] }[] }[] = [];
+    let answer: string[] | null = ['D:\\Sons\\a.mp3', 'D:\\Sons\\b.wav'];
+    const { tauri } = fakeTauri();
+    tauri.dialog = { open: async (o) => { seen.push(o); return answer; } };
+    tauri.path = { audioDir: async () => 'C:\\Musique' };
+    const api = tauriApi(tauri);
+    expect(await api.pickMusicFiles(null)).toEqual(answer);
+    answer = null;
+    expect(await api.pickMusicFiles('D:\\Sons')).toEqual([]);
+    expect(seen.map((o) => o.defaultPath)).toEqual(['C:\\Musique', 'D:\\Sons']);
+    expect(seen[0]!.multiple).toBe(true);
+    expect(seen[0]!.filters[0]!.extensions).toEqual(['wav', 'mp3', 'ogg', 'flac', 'm4a']);
+  });
+
   test('sans API d\'événements, onCloseRequested ne lève rien', async () => {
     const { tauri } = fakeTauri();
     expect(() => tauriApi(tauri).onCloseRequested(() => undefined)).not.toThrow();
@@ -561,7 +581,7 @@ test.describe('tauriApi : noms de commandes et clés d\'arguments', () => {
       permissions: (string | { identifier: string })[];
     };
     const ids = cap.permissions.map((p) => (typeof p === 'string' ? p : p.identifier)).sort();
-    expect(ids).toEqual(['core:event:allow-listen', 'core:event:allow-unlisten', 'dialog:allow-open', 'drag:default', 'opener:allow-open-url']);
+    expect(ids).toEqual(['core:event:allow-listen', 'core:event:allow-unlisten', 'core:path:allow-resolve-directory', 'dialog:allow-open', 'drag:default', 'opener:allow-open-url']);
   });
 
   test('les valeurs passent telles quelles (scène, canal, volume, configuration)', async () => {

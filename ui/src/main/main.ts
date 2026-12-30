@@ -187,6 +187,7 @@ function main(): void {
     ['circle', { cx: '10', cy: '8.33', r: '5.83' }],
     ['path', { d: 'M7.92 7.5v1.25M12.08 7.5v1.25M10 14.17v3.33' }],
   ];
+  const CROIX: Forme[] = [['path', { d: 'M5.83 5.83l8.34 8.34M14.17 5.83l-8.34 8.34' }]];
   const NOTE: Forme[] = [
     ['path', { d: 'M7.5 15V4.17l9.17 -1.67v10.83' }],
     ['circle', { cx: '5.42', cy: '15', r: '2.08' }],
@@ -3089,7 +3090,8 @@ function main(): void {
     }
   }
 
-  // Fichier de la musique de la scène : une ligne par fichier du dossier des musiques, un clic (« Aucune » retire la musique).
+  // Fichier de la musique de la scène : une ligne par fichier de la liste, un clic (« Aucune » retire la musique de la scène).
+  const DOSSIER_MUSIQUES = 'streamlight.dossierMusiques';
   const musiqueMenu: Menu = { button: $('musique-bouton'), panel: $('musique-menu'), onOpen: () => void fillMusicMenu(), flottant: true };
   menus.push(musiqueMenu);
   musiqueMenu.button.addEventListener('click', () => toggle(musiqueMenu));
@@ -3141,18 +3143,64 @@ function main(): void {
       });
       return b;
     };
-    const dossier = document.createElement('button');
-    dossier.type = 'button';
-    dossier.className = 'btn';
-    dossier.dataset.variant = 'discret';
-    dossier.id = 'musique-dossier';
-    dossier.append(el('span', '', 'Ouvrir le dossier des musiques'));
-    dossier.addEventListener('click', () => {
-      api.openMusicFolder().catch((e: unknown) => showError(e));
-    });
-    const vide = files.length === 0 ? [el('p', 'menu-note', 'Le dossier des musiques est vide. Déposez-y des fichiers wav, mp3, ogg, flac ou m4a, puis rouvrez cette liste.')] : [];
-    musiqueMenu.panel.replaceChildren(ligne(null), ...noms.map((nom) => ligne(nom)), ...vide, dossier);
+    const rang = (nom: string): HTMLElement => {
+      const r = el('div', 'musique-rang');
+      const retirer = document.createElement('button');
+      retirer.type = 'button';
+      retirer.className = 'btn fiche-icone';
+      retirer.dataset.variant = 'discret';
+      retirer.dataset.retirer = nom;
+      retirer.setAttribute('aria-label', `Supprimer « ${nom} » de la liste`);
+      retirer.title = 'Supprimer de la liste';
+      retirer.append(pictogramme(CROIX));
+      retirer.addEventListener('click', () => void retirerMusique(nom));
+      r.append(ligne(nom), retirer);
+      return r;
+    };
+    const ajouter = document.createElement('button');
+    ajouter.type = 'button';
+    ajouter.className = 'btn';
+    ajouter.dataset.variant = 'discret';
+    ajouter.id = 'musique-ajouter';
+    ajouter.append(el('span', '', 'Ajouter des musiques…'));
+    ajouter.addEventListener('click', () => void ajouterMusiques(ajouter));
+    musiqueMenu.panel.replaceChildren(ligne(null), ...noms.map(rang), el('hr', 'filet'), ajouter);
     replacer(musiqueMenu);
+  }
+  /** Sélecteur de Windows, dans le dernier dossier utilisé ; les fichiers choisis s'ajoutent à la liste, qui reste ouverte. */
+  async function ajouterMusiques(bouton: HTMLButtonElement): Promise<void> {
+    if (bouton.getAttribute('aria-busy') === 'true') return;
+    bouton.setAttribute('aria-busy', 'true');
+    try {
+      const chemins = await api.pickMusicFiles(stockage()?.getItem(DOSSIER_MUSIQUES) ?? null);
+      if (chemins.length === 0) return;
+      stockage()?.setItem(DOSSIER_MUSIQUES, chemins[0]!.replace(/[\\/][^\\/]*$/, ''));
+      await api.addMusic(chemins);
+    } catch (e) {
+      showError(e);
+    } finally {
+      bouton.removeAttribute('aria-busy');
+      await fillMusicMenu();
+    }
+  }
+  async function retirerMusique(nom: string): Promise<void> {
+    try {
+      // Les enregistrements en attente d'abord : le contrôle « sert à une autre scène » lit les scènes enregistrées.
+      await saving;
+      await api.removeMusic(nom, currentScene(state)?.id ?? '');
+      abortDrag();
+      dispatch({ type: 'removeMusic', file: nom });
+      renderItems();
+      renderTools(true);
+      renderMode();
+      const scene = currentScene(state);
+      if (scene) repaintVignette(scene);
+    } catch (e) {
+      showError(e);
+    }
+    await fillMusicMenu();
+    // Le rang retiré emportait le focus.
+    $('musique-ajouter').focus();
   }
 
   // Ajouter : un seul bouton sous la liste des calques ; son menu propose les quatre calques. Le calque ajouté est sélectionné, donc déplié.

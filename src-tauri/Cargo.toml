@@ -29,6 +29,8 @@ tauri-build = "2"
 tauri = { version = "2", features = ["image-png"] }
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
+# Corbeille de Windows, pour les musiques retirées de la liste.
+trash = "5.4.2"
 studio-app = { path = "../crates/app" }
 studio-core = { path = "../crates/core" }
 studio-engine = { path = "../crates/engine" }

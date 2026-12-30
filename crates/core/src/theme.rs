@@ -92,9 +92,12 @@ pub fn is_valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+/// Longueur maximale d'un nom de fichier, en octets.
+pub const MAX_NAME_BYTES: usize = 100;
+
 /// Nom de fichier simple : jamais de séparateur ni de `..` (un manifeste ne sort pas de son dossier).
 pub fn is_plain_file_name(n: &str) -> bool {
-    !n.is_empty() && n.len() <= 100 && !n.contains(['/', '\\', ':']) && n != "." && n != ".."
+    !n.is_empty() && n.len() <= MAX_NAME_BYTES && !n.contains(['/', '\\', ':']) && n != "." && n != ".."
 }
 
 /// Lit le manifeste d'un dossier de thème et en contrôle les fichiers. L'erreur est une phrase pour le journal.

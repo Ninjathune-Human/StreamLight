@@ -1272,7 +1272,7 @@ impl ObsEngine {
         let path = self.music_dir.as_ref().map(|d| d.join(file)).filter(|p| p.is_file());
         let Some(path) = path else {
             diag::warn(&format!("scène « {key} » : musique « {file} » introuvable, aucune musique"));
-            slot.issues.push(format!("La musique « {file} » est introuvable : déposez-la dans le dossier des musiques."));
+            slot.issues.push(format!("La musique « {file} » est introuvable : ajoutez-la de nouveau dans le menu Musique."));
             return Ok(());
         };
         let mut settings = self.context.data().map_err(backend)?;

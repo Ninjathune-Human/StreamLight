@@ -19,6 +19,7 @@ export type Action =
   | { type: 'addCountdown'; durationSecs: number }
   | { type: 'addMusic'; file: string }
   | { type: 'setMusic'; index: number; file: string }
+  | { type: 'removeMusic'; file: string }
   | { type: 'setTransition'; transition: string | null }
   | { type: 'setShortcut'; shortcut: string | null }
   | { type: 'setText'; index: number; text: string }
@@ -162,6 +163,14 @@ export function reduce(s: State, a: Action): State {
       if (!valid(a.index) || items[a.index]!.kind.type !== 'Music') return s;
       const next = items.map((it, i) => (i === a.index ? { ...it, kind: { type: 'Music' as const, file: a.file } } : it));
       return withItems(s, next, s.selected);
+    }
+    case 'removeMusic': {
+      // Le fichier a quitté la liste : aucune scène ne le garde.
+      const garde = (it: SceneItem) => it.kind.type !== 'Music' || it.kind.file !== a.file;
+      const retire = items.findIndex((it) => !garde(it));
+      let selected = s.selected;
+      if (selected !== null && retire >= 0 && selected >= retire) selected = selected === retire ? null : selected - 1;
+      return { ...s, selected, scenes: s.scenes.map((x) => (x.items.every(garde) ? x : { ...x, items: x.items.filter(garde) })) };
     }
     case 'setTransition': {
       if (!scene) return s;

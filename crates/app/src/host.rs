@@ -468,9 +468,20 @@ impl AppHost {
         Ok(self.core()?.list_music())
     }
 
-    /// Commande `open_music_folder` : crée le dossier et renvoie son chemin (l'ouverture est faite par `src-tauri`).
-    pub fn open_music_folder(&self) -> Result<std::path::PathBuf, CommandError> {
-        self.core()?.open_music_folder()
+    /// Commande `add_music { paths }` : la copie tourne hors du fil asynchrone.
+    pub async fn add_music(&self, paths: Vec<std::path::PathBuf>) -> Result<(), CommandError> {
+        let core = self.core()?;
+        tokio::task::spawn_blocking(move || core.add_music(&paths))
+            .await
+            .map_err(|_| CommandError::new("musique", "Ajout impossible : le traitement a été interrompu."))?
+    }
+
+    /// Commande `remove_music { file, scene }` ; `discard` (Corbeille) est fourni par `src-tauri`.
+    pub async fn remove_music(&self, file: String, scene: String, discard: fn(&std::path::Path) -> bool) -> Result<(), CommandError> {
+        let core = self.core()?;
+        tokio::task::spawn_blocking(move || core.remove_music(&file, &scene, discard))
+            .await
+            .map_err(|_| CommandError::new("musique", "Suppression impossible : le traitement a été interrompu."))?
     }
 
     /// Commande `get_chat_layer` : la boîte et la taille du texte.

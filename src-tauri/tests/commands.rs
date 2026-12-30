@@ -273,7 +273,7 @@ fn micro_muet_et_niveaux_ont_les_bonnes_cles_camel_case() {
 }
 
 #[test]
-fn musique_list_music_open_music_folder_et_canal_music_ont_les_bonnes_formes() {
+fn musique_list_music_add_music_remove_music_et_canal_music_ont_les_bonnes_formes() {
     let (_app, w) = window(true);
     let list = invoke(&w, "list_music", json!({})).unwrap();
     assert!(list.is_array(), "{list}");
@@ -284,13 +284,10 @@ fn musique_list_music_open_music_folder_et_canal_music_ont_les_bonnes_formes() {
     let lv = invoke(&w, "get_levels", json!({})).unwrap();
     assert_eq!(lv["musicMuted"], json!(true), "{lv}");
     assert!(lv.get("music").is_some() && lv.get("musicAvailable").is_some(), "{lv}");
-    // Hors Windows l'ouverture de l'explorateur est refusée avec un code, jamais un plantage.
-    let opened = invoke(&w, "open_music_folder", json!({}));
-    if cfg!(windows) {
-        assert!(opened.is_ok(), "{opened:?}");
-    } else {
-        assert_eq!(opened.unwrap_err()["code"], json!("dossier_musiques"));
-    }
+    let refused = invoke(&w, "add_music", json!({ "paths": ["note.txt"] })).unwrap_err();
+    assert_eq!(refused["code"], json!("musique"), "{refused}");
+    let refused = invoke(&w, "remove_music", json!({ "file": "../a.mp3", "scene": "" })).unwrap_err();
+    assert_eq!(refused["code"], json!("musique"), "{refused}");
 }
 
 #[test]

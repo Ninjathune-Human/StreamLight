@@ -98,7 +98,7 @@ pub(crate) fn load_profile(files: &ProfileFiles, output_size: (u32, u32), music_
             studio_engine::diag::warn(&format!("musique « {} » introuvable (scène « {} »)", m.1, m.0));
         }
         let list = missing.iter().map(|(scene, file)| format!("« {file} » (scène « {scene} »)")).collect::<Vec<_>>().join(", ");
-        let note = format!("Musique introuvable : {list}. Déposez le fichier dans le dossier des musiques.");
+        let note = format!("Musique introuvable : {list}. Ajoutez-la de nouveau dans le menu Musique de la scène.");
         loaded.warning = Some(match loaded.warning.take() {
             Some(w) => format!("{w} {note}"),
             None => note,

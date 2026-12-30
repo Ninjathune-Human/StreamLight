@@ -132,7 +132,7 @@ test('9. concentricite des menus : rayon de l\'option = rayon du menu moins la m
         rayon,
         options: options.map((o) => {
           const ob = o.getBoundingClientRect();
-          return { nom: `${o.id ? '#' + o.id : '.' + String(o.className).replace(/\s+/g, '.')}`, marge: ob.left - mb.left - parseFloat(c.borderLeftWidth), rayon: parseFloat(getComputedStyle(o).borderTopLeftRadius) };
+          return { nom: `${o.id ? '#' + o.id : '.' + String(o.className).replace(/\s+/g, '.')}`, marge: Math.min(ob.left - mb.left - parseFloat(c.borderLeftWidth), mb.right - ob.right - parseFloat(c.borderRightWidth)), rayon: parseFloat(getComputedStyle(o).borderTopLeftRadius) };
         }),
       };
     }, menu);

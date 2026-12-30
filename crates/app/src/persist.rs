@@ -127,6 +127,11 @@ pub(crate) fn backup_path(path: &Path) -> PathBuf {
     }
 }
 
+/// Scènes d'un fichier qu'on ne fait que consulter : rien n'est écrit ni mis de côté ; illisible ou absent, aucune scène.
+pub(crate) fn peek_scenes(path: &Path) -> Vec<Scene> {
+    read(path).map(|(scenes, ..)| scenes).unwrap_or_default()
+}
+
 /// Lit les scènes. Fichier absent : scènes par défaut sans avertissement (premier lancement).
 /// Contenu inutilisable : défauts avec avertissement, l'ancien fichier est mis de côté
 /// (`.illisible-<horodatage>`) sans jamais être supprimé. Erreur d'accès : défauts avec
