@@ -2024,20 +2024,77 @@ fn les_scenes_existantes_restent_lisibles_et_sans_musique() {
 }
 
 #[tokio::test]
-async fn list_music_donne_les_fichiers_valides_et_open_music_folder_cree_le_dossier() {
+async fn list_music_donne_les_fichiers_valides() {
     let e = env(Opts::default());
     let dir = e.dir.join("musiques");
     assert!(!dir.exists());
     assert!(e.app.list_music().is_empty(), "dossier absent : liste vide, sans erreur");
-    let path = e.app.open_music_folder().unwrap();
-    assert_eq!(path, dir);
-    assert!(dir.is_dir());
+    std::fs::create_dir_all(&dir).unwrap();
     for n in ["b.WAV", "a.mp3", "z.txt", "c.ogg"] {
         std::fs::write(dir.join(n), b"x").unwrap();
     }
     let big = std::fs::File::create(dir.join("gros.flac")).unwrap();
     big.set_len(200 * 1024 * 1024 + 1).unwrap();
     assert_eq!(e.app.list_music(), ["a.mp3", "b.WAV", "c.ogg"]);
+}
+
+#[tokio::test]
+async fn add_music_ajoute_les_bons_fichiers_et_nomme_les_refuses() {
+    let e = env(Opts::default());
+    let source = e.dir.join("sons");
+    std::fs::create_dir_all(&source).unwrap();
+    for n in ["a.mp3", "b.wav", "note.txt"] {
+        std::fs::write(source.join(n), n).unwrap();
+    }
+    e.app.add_music(&[source.join("a.mp3")]).unwrap();
+    let err = e.app.add_music(&[source.join("note.txt"), source.join("b.wav")]).unwrap_err();
+    assert!(err.message.contains("note.txt") && !err.message.contains("b.wav"), "{}", err.message);
+    assert_eq!(e.app.list_music(), ["a.mp3", "b.wav"]);
+    assert!(source.join("a.mp3").is_file(), "l'original reste en place");
+}
+
+#[tokio::test]
+async fn remove_music_retire_le_fichier_et_la_musique_de_la_scene_sauf_si_une_autre_s_en_sert() {
+    let e = env(Opts::default());
+    let dir = e.dir.join("musiques");
+    std::fs::create_dir_all(&dir).unwrap();
+    for n in ["a.mp3", "b.mp3"] {
+        std::fs::write(dir.join(n), n).unwrap();
+    }
+    let jeter = |p: &std::path::Path| std::fs::remove_file(p).is_ok();
+    let id = |nom: &str| e.app.list_scenes().into_iter().find(|s| s.name == nom).unwrap().id;
+    let musique = |nom: &str| e.app.list_scenes().into_iter().find(|s| s.name == nom).unwrap().items.iter().any(|i| matches!(i.kind, ItemKindDto::Music { .. }));
+    e.app.save_scene(music_scene("Attente", "a.mp3")).unwrap();
+    e.app.save_scene(music_scene("Autre", "a.mp3")).unwrap();
+    // Une autre scène s'en sert : refus nommé, rien ne change.
+    let err = e.app.remove_music("a.mp3", &id("Attente"), jeter).unwrap_err();
+    assert_eq!(err.code, "musique_utilisee");
+    assert!(err.message.contains("Autre"), "{}", err.message);
+    assert!(musique("Attente") && dir.join("a.mp3").is_file());
+    // La Corbeille refuse : la scène garde sa musique.
+    e.app.save_scene(music_scene("Autre", "b.mp3")).unwrap();
+    assert!(e.app.remove_music("a.mp3", &id("Attente"), |_| false).is_err());
+    assert!(musique("Attente"));
+    e.app.remove_music("a.mp3", &id("Attente"), jeter).unwrap();
+    assert!(!musique("Attente") && musique("Autre"));
+    assert_eq!(e.app.list_music(), ["b.mp3"]);
+    assert!(e.app.remove_music("../x.mp3", "", jeter).is_err());
+}
+
+#[tokio::test]
+async fn remove_music_refuse_un_fichier_utilise_par_un_autre_profil() {
+    let e = env(Opts::default());
+    let dir = e.dir.join("musiques");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.mp3"), b"x").unwrap();
+    let premier = e.app.create_profile().await.unwrap().active.unwrap();
+    e.app.rename_profile(&premier, "WoW").await.unwrap();
+    e.app.save_scene(music_scene("Taverne", "a.mp3")).unwrap();
+    e.app.create_profile().await.unwrap();
+    let scenes: Vec<String> = e.app.list_scenes().into_iter().filter(|s| s.items.iter().any(|i| matches!(i.kind, ItemKindDto::Music { .. }))).map(|s| s.id).collect();
+    assert!(scenes.is_empty(), "le nouveau profil part des scènes livrées : {scenes:?}");
+    let err = e.app.remove_music("a.mp3", "", |_| panic!("rien ne doit être supprimé")).unwrap_err();
+    assert!(err.message.contains("Taverne") && err.message.contains("WoW"), "{}", err.message);
 }
 
 #[tokio::test]

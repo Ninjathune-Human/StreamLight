@@ -868,7 +868,7 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .theme-enchainement-titre { padding-inline: 12px; color: var(--text-2); font-size: var(--t-3); }
 .theme-enchainement-choix { justify-content: flex-start; }
 .theme-enchainement-choix[aria-checked="true"] { background: var(--surface-2); font-weight: 650; }
-#theme-menu .filet { inline-size: 100%; block-size: 1px; margin: 4px 0; border: 0; background: var(--line); }
+#theme-menu .filet, #musique-menu .filet { inline-size: 100%; block-size: 1px; margin: 4px 0; border: 0; background: var(--line); }
 .theme-affiche { inline-size: 64px; block-size: 36px; object-fit: cover; border-radius: var(--r-objet); flex: none; box-shadow: 0 0 0 1px var(--line); }
 
 /* Coupure : rouge quand le son est coupé */
@@ -931,9 +931,14 @@ svg[viewBox="0 0 20 20"] * { vector-effect: non-scaling-stroke; }
 .resultat-etat { margin: 0; padding: 12px 16px; color: var(--toile-texte); font-size: var(--t-4); line-height: 1.4; max-inline-size: 36ch; }
 .resultat-etat:empty { display: none; }
 
-/* Musique : liste des fichiers dans le menu Ajouter, menu du fichier dans le réglage, note au trait sur la vignette */
+/* Musique : menu des fichiers dans le réglage, note au trait sur la vignette */
 .menu-note[hidden] { display: none; }
 .menu-note { margin: 0; padding: 4px calc(.75rem + var(--k-btn) * var(--k-btn) * var(--h) / 2 * (1 - pi / 4)) 8px; max-inline-size: 18rem; font-size: var(--t-3); color: var(--text-2); }
+/* Un rang : le fichier, puis sa croix */
+.musique-rang { display: flex; gap: 2px; min-inline-size: 0; }
+.musique-rang > [role="option"] { flex: 1; min-inline-size: 0; }
+.musique-rang > .fiche-icone { --btn-h: var(--h); color: var(--text-2); }
+#musique-ajouter { justify-content: flex-start; }
 #musique-menu .btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-inline-size: 0; }
 #musique-menu { inline-size: max-content; min-inline-size: max-content; max-inline-size: min(22rem, calc(100vw - 24px)); }
 #transition-menu, .duree-menu { inline-size: max-content; min-inline-size: max-content; max-inline-size: min(22rem, calc(100vw - 24px)); }

@@ -1,11 +1,12 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "Fenêtre principale : écouter l'événement de fermeture demandée, ouvrir dans le navigateur du système le seul lien d'activation de Twitch, ouvrir le sélecteur de fichier (import de fonds), et lancer le glisser-déposer natif d'un raccourci de scène.",
+  "description": "Fenêtre principale : écouter l'événement de fermeture demandée, ouvrir dans le navigateur du système le seul lien d'activation de Twitch, ouvrir le sélecteur de fichier (import de fonds, ajout de musiques, ouvert dans le dossier Musique), et lancer le glisser-déposer natif d'un raccourci de scène.",
   "windows": ["main"],
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
+    "core:path:allow-resolve-directory",
     "dialog:allow-open",
     "drag:default",
     {

@@ -1800,12 +1800,57 @@ impl AppCore {
         names
     }
 
-    /// Commande `open_music_folder` : crée le dossier au besoin et renvoie son chemin ; l'ouverture dans l'explorateur
-    /// est faite par la fenêtre native (`src-tauri`).
-    pub fn open_music_folder(&self) -> Result<PathBuf, CommandError> {
-        std::fs::create_dir_all(&self.music_dir)
-            .map_err(|_| CommandError::new("dossier_musiques", "Le dossier des musiques n'a pas pu être créé."))?;
-        Ok(self.music_dir.clone())
+    /// Commande `add_music { paths }` : copie les fichiers choisis dans le dossier des musiques. Un fichier refusé
+    /// n'empêche pas les autres ; l'erreur nomme les refusés. Travail bloquant.
+    pub fn add_music(&self, paths: &[PathBuf]) -> Result<(), CommandError> {
+        let refused: Vec<String> = paths
+            .iter()
+            .filter_map(|p| {
+                let why = studio_core::music::add_music(&self.music_dir, p).err()?;
+                Some(format!("« {} » : {why}", p.file_name().unwrap_or_default().to_string_lossy()))
+            })
+            .collect();
+        if refused.is_empty() {
+            return Ok(());
+        }
+        Err(CommandError::new("musique", format!("Musique non ajoutée. {}.", refused.join(", "))))
+    }
+
+    /// Commande `remove_music { file, scene }` : retire un fichier de la liste et de la scène `scene` (identifiant) si
+    /// elle l'utilise. Refusée tant qu'une autre scène, d'un profil ou d'un autre, s'en sert. `discard` se débarrasse
+    /// du fichier (Corbeille de Windows) ; s'il échoue, la scène retrouve sa musique. Travail bloquant.
+    pub fn remove_music(&self, file: &str, scene: &str, discard: impl FnOnce(&std::path::Path) -> bool) -> Result<(), CommandError> {
+        if !studio_core::music::is_valid_music_name(file) {
+            return Err(CommandError::new("musique", "Le nom du fichier de musique est invalide."));
+        }
+        let uses = |s: &Scene| s.items.iter().any(|i| matches!(&i.kind, ItemKind::Music { file: f } if f == file));
+        let used_by = |who: String| CommandError::new("musique_utilisee", format!("« {file} » sert à {who}. Choisissez-y d'abord une autre musique."));
+        let scenes = lock(&self.book).scenes.clone();
+        if let Some(s) = scenes.iter().find(|s| s.id != scene && uses(s)) {
+            return Err(used_by(format!("la scène « {} »", s.name)));
+        }
+        let profiles = lock(&self.profiles).clone();
+        for p in profiles.profiles.iter().filter(|p| profiles.active.as_deref() != Some(p.id.as_str())) {
+            let path = ProfileFiles::new(studio_core::profile_dirs::profile_dir(&self.data_dir, &p.id)).scenes();
+            if let Some(s) = crate::persist::peek_scenes(&path).iter().find(|s| uses(s)) {
+                return Err(used_by(format!("la scène « {} » du profil « {} »", s.name, p.name)));
+            }
+        }
+        // La scène d'abord : à l'antenne, le moteur tient le fichier ouvert.
+        let before = scenes.into_iter().find(uses);
+        if let Some(s) = &before {
+            let mut without = s.clone();
+            without.items.retain(|i| !matches!(i.kind, ItemKind::Music { .. }));
+            self.save_scene_inner(without, false)?;
+        }
+        let path = self.music_dir.join(file);
+        if !path.is_file() || discard(&path) {
+            return Ok(());
+        }
+        if let Some(s) = before {
+            self.save_scene_inner(s, false)?;
+        }
+        Err(CommandError::new("musique", format!("« {file} » n'a pas pu être supprimée.")))
     }
 
     // -----------------------------------------------------------------------------------------

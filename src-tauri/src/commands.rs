@@ -307,12 +307,22 @@ async fn list_music(host: State<'_, Arc<AppHost>>) -> Result<Vec<String>, Comman
     host.inner().list_music()
 }
 
-/// Crée le dossier des musiques au besoin et l'ouvre dans l'explorateur de Windows (`explorer.exe <dossier>`, sans
-/// plugin ni dépendance : le chemin vient du coeur, jamais de la fenêtre).
 #[tauri::command]
-async fn open_music_folder(host: State<'_, Arc<AppHost>>) -> Result<(), CommandError> {
-    let dir = host.inner().open_music_folder()?;
-    open_folder(&dir, "dossier_musiques", "Le dossier des musiques")
+async fn add_music(host: State<'_, Arc<AppHost>>, paths: Vec<std::path::PathBuf>) -> Result<(), CommandError> {
+    host.inner().add_music(paths).await
+}
+
+#[tauri::command]
+async fn remove_music(host: State<'_, Arc<AppHost>>, file: String, scene: String) -> Result<(), CommandError> {
+    host.inner().remove_music(file, scene, to_trash).await
+}
+
+/// Envoie un fichier à la Corbeille. Un fil neuf : l'API de Windows (COM) exige un fil au mode d'appartement libre.
+fn to_trash(path: &std::path::Path) -> bool {
+    let path = path.to_path_buf();
+    std::thread::spawn(move || trash::delete(path).map_err(|e| studio_engine::diag::warn(&format!("musique : Corbeille refusée ({e})"))).is_ok())
+        .join()
+        .unwrap_or(false)
 }
 
 /// Chemin du fichier raccourci d'une scène (un `.url` vers `streamlight://scene/<id>`), créé ou mis à jour au
@@ -620,7 +630,8 @@ pub fn handlers<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
         check_update,
         install_update,
         list_music,
-        open_music_folder,
+        add_music,
+        remove_music,
         scene_shortcut,
         set_scene_icon,
         open_shortcuts_folder,

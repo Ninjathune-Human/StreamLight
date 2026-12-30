@@ -424,8 +424,12 @@ export interface Api {
   installUpdate(): Promise<void>;
   /** Commande `list_music` -> noms de fichiers du dossier des musiques (wav, mp3, ogg, flac, m4a). */
   listMusic(): Promise<string[]>;
-  /** Commande `open_music_folder` : ouvre le dossier des musiques dans l'explorateur (créé au besoin). */
-  openMusicFolder(): Promise<void>;
+  /** Dialogue natif de choix de musiques, ouvert dans `dossier` (défaut : Musique de Windows) ; liste vide si l'utilisateur annule. */
+  pickMusicFiles(dossier: string | null): Promise<string[]>;
+  /** Commande `add_music { paths }` : copie ces fichiers dans la liste ; l'erreur nomme les refusés, les autres sont ajoutés. */
+  addMusic(paths: string[]): Promise<void>;
+  /** Commande `remove_music { file, scene }` : retire le fichier de la liste et de cette scène ; refusée si une autre scène s'en sert. */
+  removeMusic(file: string, scene: string): Promise<void>;
   /** Commande `get_chat_layer` -> ChatLayer : tchat à l'antenne, affiché ou non, et sa boîte commune (masqué par défaut). */
   getChatLayer(): Promise<ChatLayer>;
   /** Commande `set_chat_layer { layer }` : enregistre l'état, la boîte (fractions du cadre) et la taille du texte (pour cent, absente : inchangée), communes à toutes les scènes. */
@@ -489,11 +493,16 @@ export const TCHAT_REQUEST_EVENT = 'tchat-demande';
 export interface TauriGlobal {
   core: { invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> };
   event?: { listen(name: string, handler: (e: unknown) => void): Promise<unknown> };
+  /** Dossiers connus du système. */
+  path?: { audioDir(): Promise<string> };
   /** Plugin `tauri-plugin-dialog` : `open` rend le chemin choisi, ou `null` si le dialogue est annulé. */
   /** Plugin `tauri-plugin-drag` (API globale) : lance un glisser-déposer natif de fichiers. */
   drag?: { startDrag(item: { item: string[]; icon: string; mode?: 'copy' | 'move' }, onEvent?: (result: unknown) => void): Promise<void> };
-  dialog?: { open(options: { multiple: boolean; directory: boolean; filters: { name: string; extensions: string[] }[] }): Promise<string | string[] | null> };
+  dialog?: { open(options: { multiple: boolean; directory: boolean; defaultPath?: string; filters: { name: string; extensions: string[] }[] }): Promise<string | string[] | null> };
 }
+
+/** Extensions des musiques (mêmes que le côté Rust : crates/core/src/music.rs). */
+export const MUSIC_EXTENSIONS = ['wav', 'mp3', 'ogg', 'flac', 'm4a'];
 
 /** Extensions acceptées par « Importer… » (mêmes que le côté Rust : crates/app/src/theme_import.rs). */
 export const BACKGROUND_EXTENSIONS = ['zip', 'mp4', 'webm', 'mov', 'mkv', 'png', 'jpg', 'jpeg', 'gif'];
@@ -602,7 +611,19 @@ export function tauriApi(tauri: TauriGlobal): Api {
     checkUpdate: () => call('check_update'),
     installUpdate: () => call('install_update'),
     listMusic: () => call('list_music'),
-    openMusicFolder: () => call('open_music_folder'),
+    pickMusicFiles: async (dossier) => {
+      const dialog = tauri.dialog;
+      if (!dialog) throw new ApiError("Le choix d'un fichier n'est pas disponible ici.", 'dialogue');
+      try {
+        const defaultPath = dossier ?? (await tauri.path?.audioDir());
+        const picked = await dialog.open({ multiple: true, directory: false, defaultPath, filters: [{ name: 'Musiques', extensions: MUSIC_EXTENSIONS }] });
+        return picked === null ? [] : [picked].flat();
+      } catch (e) {
+        throw toError(e);
+      }
+    },
+    addMusic: (paths) => call('add_music', { paths }),
+    removeMusic: (file, scene) => call('remove_music', { file, scene }),
     getChatLayer: async () => normalizeChatLayer(await call<Partial<ChatLayer> | null>('get_chat_layer')),
     setChatLayer: (layer) => call('set_chat_layer', { layer }),
     getSubAlert: async () => normalizeSubAlert(await call<Partial<SubAlert> | null>('get_sub_alert')),
@@ -1234,8 +1255,26 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       log('list_music');
       return [...musicFiles];
     },
-    async openMusicFolder() {
-      log('open_music_folder');
+    async pickMusicFiles(dossier) {
+      log('pick_music_files', { dossier });
+      return o.importMode === 'annule' ? [] : ['D:\\Sons\\Choubidou wha.mp3', 'D:\\Sons\\Lofi.ogg'];
+    },
+    async addMusic(paths) {
+      log('add_music', { paths });
+      for (const p of paths) {
+        const nom = p.split('\\').at(-1)!;
+        if (!musicFiles.includes(nom)) musicFiles.push(nom);
+      }
+      if (o.importMode === 'refus') throw new ApiError('Musique non ajoutée. « gros.wav » : fichier trop lourd (200 Mo au plus).', 'musique');
+    },
+    async removeMusic(file, scene) {
+      log('remove_music', { file, scene });
+      const sert = (s: Scene): boolean => s.items.some((i) => i.kind.type === 'Music' && i.kind.file === file);
+      const autre = scenes.find((s) => s.id !== scene && sert(s));
+      if (autre) throw new ApiError(`« ${file} » sert à la scène « ${autre.name} ». Choisissez-y d'abord une autre musique.`, 'musique_utilisee');
+      for (const s of scenes) if (sert(s)) s.items = s.items.filter((i) => i.kind.type !== 'Music');
+      const i = musicFiles.indexOf(file);
+      if (i >= 0) musicFiles.splice(i, 1);
     },
     async getChatLayer() {
       log('get_chat_layer');

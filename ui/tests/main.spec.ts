@@ -3555,7 +3555,7 @@ test('musique : la ligne Musique des calques ouvre le choix du fichier du dossie
   await page.locator('#musique-bouton').click();
   const menu = page.locator('#musique-menu');
   await expect(menu.locator('[role="option"]')).toHaveText(['Aucune', 'Attente douce.mp3', 'Ambiance.ogg', 'Générique de fin.wav']);
-  await expect(menu.getByRole('button', { name: 'Ouvrir le dossier des musiques' })).toBeVisible();
+  await expect(menu.getByRole('button', { name: 'Ajouter des musiques…' })).toBeVisible();
   await insideViewport(page, menu, 'menu des musiques');
   for (const f of await menu.locator('.btn').all()) expect((await hit(f)).height).toBeGreaterThanOrEqual(44);
   await menu.locator('[data-fichier="Ambiance.ogg"]').click();
@@ -3605,17 +3605,58 @@ test('musique : le réglage est un menu du fichier avec encoche, le choix est en
   expect((await lastSaved(page)).items.some((i) => i.kind.type === 'Music')).toBe(false);
 });
 
-test('musique : dossier vide, un message et le bouton qui ouvre le dossier ; le bouton existe aussi quand il y a des fichiers', async ({ page }) => {
+test('musique : « Ajouter des musiques… » ajoute les fichiers choisis à la liste, qui reste ouverte, et rouvre le même dossier la fois suivante', async ({ page }) => {
   await open(page, '?musiques=aucune');
   await page.locator('#musique-bouton').click();
   const menu = page.locator('#musique-menu');
   await expect(menu.locator('[data-fichier]')).toHaveCount(0);
-  await expect(menu).toContainText('Le dossier des musiques est vide');
-  await insideViewport(page, menu, 'menu des musiques, dossier vide');
-  const ouvrir = menu.getByRole('button', { name: 'Ouvrir le dossier des musiques' });
-  expect((await hit(ouvrir)).height).toBeGreaterThanOrEqual(44);
-  await ouvrir.click();
-  expect(await calls(page, 'open_music_folder')).toHaveLength(1);
+  const ajouter = menu.getByRole('button', { name: 'Ajouter des musiques…' });
+  expect((await hit(ajouter)).height).toBeGreaterThanOrEqual(44);
+  await ajouter.click();
+  await expect(menu.locator('[data-fichier]')).toHaveText(['Choubidou wha.mp3', 'Lofi.ogg']);
+  await expect(menu).toBeVisible();
+  await insideViewport(page, menu, 'menu des musiques');
+  expect((await calls(page, 'add_music')).map((c) => c.args)).toEqual([{ paths: ['D:\\Sons\\Choubidou wha.mp3', 'D:\\Sons\\Lofi.ogg'] }]);
+  await ajouter.click();
+  await expect.poll(async () => (await calls(page, 'pick_music_files')).map((c) => c.args)).toEqual([{ dossier: null }, { dossier: 'D:\\Sons' }]);
+  await menu.locator('[data-fichier="Lofi.ogg"]').click();
+  await expect(page.locator('#musique-nom')).toHaveText('Lofi.ogg');
+});
+
+test('musique : sélecteur annulé, rien ne change ; fichier refusé, le message s\'affiche et les autres sont dans la liste', async ({ page }) => {
+  await open(page, '?import=annule');
+  await page.locator('#musique-bouton').click();
+  await page.locator('#musique-ajouter').click();
+  await expect(page.locator('#musique-menu [data-fichier]')).toHaveCount(3);
+  expect(await calls(page, 'add_music')).toHaveLength(0);
+  await open(page, '?import=refus');
+  await page.locator('#musique-bouton').click();
+  await page.locator('#musique-ajouter').click();
+  await expect(page.locator('#alerte')).toContainText('gros.wav');
+  await expect(page.locator('#musique-menu [data-fichier]')).toHaveCount(5);
+});
+
+test('musique : la croix retire un fichier de la liste, et de la scène qui le joue ; un fichier d\'une autre scène est refusé avec son nom', async ({ page }) => {
+  await open(page, '?scene=Pause');
+  await ajouterMusique(page, 0);
+  await page.locator('#musique-bouton').click();
+  const menu = page.locator('#musique-menu');
+  const croix = menu.locator('[data-retirer="Ambiance.ogg"]');
+  expect((await hit(croix)).height).toBeGreaterThanOrEqual(44);
+  await croix.click();
+  await expect(menu.locator('[data-fichier]')).toHaveText(['Attente douce.mp3', 'Générique de fin.wav']);
+  await expect(page.locator('#musique-nom')).toHaveText('Attente douce.mp3');
+  await menu.locator('[data-retirer="Attente douce.mp3"]').click();
+  await expect(menu.locator('[data-fichier]')).toHaveText(['Générique de fin.wav']);
+  await expect(page.locator('#musique-nom')).toHaveText('Aucune');
+  await expect(sceneBtn(page, 'Pause').locator('.vignette-musique')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await ajouterMusique(page, 0);
+  await sceneBtn(page, 'Fin').click();
+  await page.locator('#musique-bouton').click();
+  await menu.locator('[data-retirer]').click();
+  await expect(page.locator('#alerte')).toContainText('Pause');
+  await expect(menu.locator('[data-fichier]')).toHaveCount(1);
 });
 
 test('musique : la barre d\'ajout n\'a pas d\'entrée Musique ; « Aucune » retire la musique et garde le réglage, à la même place sur toutes les scènes', async ({ page }) => {
