@@ -188,7 +188,7 @@ test('2. Parametres : Camera, Micro et Vocal ont la meme hauteur, le meme rayon 
   const rot = await page.locator('#camera-bouton .encoche').evaluate((e) => getComputedStyle(e).rotate);
   expect(rot).toBe('180deg');
   const ordre = await page.locator('.reglages-liste > div > dt').allTextContents();
-  expect(ordre.slice(0, 4)).toEqual(['Caméra', 'Micro', 'Vocal', 'Format']);
+  expect(ordre.slice(0, 5)).toEqual(['Écran', 'Caméra', 'Micro', 'Vocal', 'Format']);
 });
 
 // ---- 3. Surface flottante ---------------------------------------------------------------------------------------

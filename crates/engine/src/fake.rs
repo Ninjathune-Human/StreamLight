@@ -27,6 +27,7 @@ pub struct FakeEngine {
     last_tick: Option<std::time::SystemTime>,
     issues: Vec<String>,
     webcam_choice: Option<String>,
+    screen_choice: Arc<Mutex<Option<crate::select::Screen>>>,
     native: Option<(isize, u32, u32)>,
     native_rect: Option<(i32, i32, u32, u32, bool)>,
     mic_choice: Option<String>,
@@ -106,7 +107,7 @@ const FAKE_STATS: EngineStats = EngineStats {
 impl FakeEngine {
     /// Moteur avec webcam disponible.
     pub fn new() -> Self {
-        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, native: None, native_rect: None, mic_choice: None, voice_choice: None, voice_volume: 1.0, muted: [false; 4], music_volume: 1.0, music_on_air: false, music_dir: None, transition_plays: Arc::new(Mutex::new(Vec::new())), shader_styles: Arc::default(), theme_chain: Arc::default(), slide_log: Arc::default(), alert: Arc::default(), format: Arc::default(), encoding: Encoding::default(), started_encoding: Arc::default(), webcam_filter: Arc::default(), webcam_images: Arc::default(), camera: Default::default(), shared: Default::default(), countdowns: Vec::new(), countdown_start: None, texts: Arc::default(), fonts: Arc::default(), themes: Vec::new(), chat_layer: ChatLayer::new(), chat: Arc::default(), chat_emotes: Vec::new(), output_frames: Arc::default() }
+        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, screen_choice: Arc::default(), native: None, native_rect: None, mic_choice: None, voice_choice: None, voice_volume: 1.0, muted: [false; 4], music_volume: 1.0, music_on_air: false, music_dir: None, transition_plays: Arc::new(Mutex::new(Vec::new())), shader_styles: Arc::default(), theme_chain: Arc::default(), slide_log: Arc::default(), alert: Arc::default(), format: Arc::default(), encoding: Encoding::default(), started_encoding: Arc::default(), webcam_filter: Arc::default(), webcam_images: Arc::default(), camera: Default::default(), shared: Default::default(), countdowns: Vec::new(), countdown_start: None, texts: Arc::default(), fonts: Arc::default(), themes: Vec::new(), chat_layer: ChatLayer::new(), chat: Arc::default(), chat_emotes: Vec::new(), output_frames: Arc::default() }
     }
 
     /// Moteur dont la scène à l'antenne signale ces problèmes de sources.
@@ -151,6 +152,11 @@ impl FakeEngine {
     /// Dernier rectangle de l'affichage natif : (x, y, largeur, hauteur, visible).
     pub fn native_placement(&self) -> Option<(i32, i32, u32, u32, bool)> {
         self.native_rect
+    }
+
+    /// Écran choisi reçu par le moteur (partagé pour que les tests le lisent après coup).
+    pub fn screen_choice_handle(&self) -> Arc<Mutex<Option<crate::select::Screen>>> {
+        self.screen_choice.clone()
     }
 
     /// Dernière caméra choisie par nom.
@@ -504,6 +510,14 @@ impl StreamEngine for FakeEngine {
     fn levels(&mut self) -> Option<(f32, f32)> {
         let l = |m: bool, v: f32| if m { 0.0 } else { v };
         Some((l(self.muted[0], 0.5), l(self.muted[1], 0.25)))
+    }
+
+    fn screens(&self) -> Vec<crate::select::Screen> {
+        [("ecran-pc", "AW3423DW"), ("ecran-tv", "LG TV")].map(|(id, name)| crate::select::Screen { id: id.into(), name: name.into() }).to_vec()
+    }
+
+    fn set_screen(&mut self, screen: Option<crate::select::Screen>) {
+        *self.screen_choice.lock().unwrap() = screen;
     }
 
     fn webcam_devices(&self) -> Vec<String> {

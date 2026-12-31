@@ -24,6 +24,7 @@ use libobs_wrapper::display::{MiscDisplayTrait, ObsDisplayCreationData, ObsDispl
 use libobs_wrapper::enums::{ObsAlignment, ObsBoundsType, ObsLogLevel};
 use libobs_wrapper::logger::ObsLogger;
 use libobs_wrapper::graphics::Vec2;
+use libobs_wrapper::runtime::ObsRuntime;
 use libobs_wrapper::scenes::{ObsSceneItemRef, ObsSceneRef, ObsTransformInfoBuilder, SceneItemTrait};
 use libobs_wrapper::signals::SignalReceiver;
 use libobs_wrapper::sources::{AudioMonitoringType, ObsFaderScale, ObsFilterRef, ObsMediaSourceExt, ObsPeakMeterType, ObsSourceAudioExt, ObsSourceRef, ObsSourceTrait, ObsVolumeMeter, VolumeMeterFrame};
@@ -35,7 +36,7 @@ use crate::audio::{level_from_db, pick_audio_device, selectable_names, MeterDiag
 use crate::camera::{CameraStep, SharedCamera};
 use crate::diag;
 use crate::preview::{item_scale, SizeLog};
-use crate::select::{pick_avatar_window, pick_monitor, pick_webcam_preferred, Device};
+use crate::select::{pick_avatar_window, pick_monitor_preferred, pick_webcam_preferred, screens, Device, Screen};
 use crate::{clamp_volume, to_canvas_rect, AudioChannel, Encoding, EngineError, EngineStats, StreamConfig, StreamEngine};
 
 /// Images par seconde de la sortie (la taille du canevas dépend du format choisi : `ObsEngine::canvas`).
@@ -136,6 +137,10 @@ struct Slot {
     /// Éléments Écran et Webcam de la scène (rang parmi les éléments visibles, élément, miroir) : ce que le Glissement
     /// déplace.
     slide_items: Vec<(usize, SourceItem, bool)>,
+    /// Captures d'écran de la scène, moniteur sur lequel elles sont réglées et avertissement éventuel.
+    screens: Vec<ObsSourceRef>,
+    screen_id: String,
+    screen_issue: Option<String>,
     /// Vrai quand le Glissement a déplacé des éléments : ils retrouvent leur place enregistrée à la prochaine mise à
     /// l'antenne.
     slid: bool,
@@ -203,6 +208,9 @@ pub struct ObsEngine {
     /// Caméra choisie par l'utilisateur (nom) et dernière liste vue.
     webcam_pref: Option<String>,
     webcam_names: RefCell<Vec<String>>,
+    /// Écran choisi par l'utilisateur (`None` : écran principal) et source qui sert à lister les écrans.
+    screen_pref: Option<Screen>,
+    screen_probe: RefCell<Option<ObsSourceRef>>,
     /// Affichage natif du programme (fenêtre d'aperçu), s'il y en a un.
     native_display: Option<ObsDisplayRef>,
     /// Dernier rectangle placé (x, y, largeur, hauteur) et visibilité de l'affichage natif.
@@ -375,6 +383,8 @@ impl ObsEngine {
             webcam_found: Cell::new(true),
             webcam_pref: None,
             webcam_names: RefCell::new(Vec::new()),
+            screen_pref: None,
+            screen_probe: RefCell::new(None),
             native_display: None,
             native_rect: None,
             native_visible: false,
@@ -633,11 +643,15 @@ impl ObsEngine {
         slot.issues.clear();
         slot.avatar_pending = None;
         slot.slide_items.clear();
+        slot.screens.clear();
+        slot.screen_id.clear();
+        slot.screen_issue = None;
         slot.slid = false;
         diag::info(&format!("scène « {} » : construction ({} éléments)", s.name, s.items.len()));
         for (i, it) in s.items.iter().enumerate() {
             self.add_item(slot, key, i, it)?;
         }
+        self.configure_screens(slot);
         slot.mic = Some(self.audio_item(slot, key, false)?);
         slot.desktop = Some(self.audio_item(slot, key, true)?);
         // Le Vocal vient après le bureau : sa liste de sorties vient de la source du bureau. Un échec ne bloque pas la scène.
@@ -1139,8 +1153,8 @@ impl ObsEngine {
                 let item = self
                     .add_source(&mut slot.scene, SRC_SCREEN, name, Some(settings))
                     .map_err(|e| self.failed("capture d'écran", e))?;
-                self.configure_screen(&item, &mut slot.issues)?;
                 self.place(&item, &it.transform, false)?;
+                slot.screens.push(item.inner_source().clone());
                 slot.slide_items.push((index, item, false));
                 Ok(())
             }
@@ -1448,31 +1462,66 @@ impl ObsEngine {
         Ok(())
     }
 
-    /// Choisit l'écran principal pour la capture. Sans écran listé, la source reste créée et le
-    /// problème est signalé.
-    fn configure_screen(&self, item: &SourceItem, issues: &mut Vec<String>) -> Result<(), EngineError> {
-        let monitors = list_devices(item.inner_source(), "monitor_id").unwrap_or_else(|e| {
+    /// Moniteurs branchés, lus à chaque appel sur une source jamais montrée (donc sans capture) : relire les propriétés
+    /// de la source à l'antenne la réinitialiserait.
+    fn monitors(&self, runtime: &ObsRuntime) -> Vec<Device> {
+        let mut probe = self.screen_probe.borrow_mut();
+        let listed = match &*probe {
+            Some(src) => list_devices(src, "monitor_id"),
+            None => ObsSourceRef::new_from_info(SourceInfo::new(SRC_SCREEN, "liste des écrans", None, None), runtime.clone())
+                .and_then(|src| list_devices(probe.insert(src), "monitor_id")),
+        };
+        listed.unwrap_or_else(|e| {
             diag::warn(&format!("écran : liste des moniteurs illisible : {e}"));
             Vec::new()
-        });
-        diag::info(&format!("écran : moniteurs vus par libobs : {}", describe(&monitors)));
-        let Some(i) = pick_monitor(&monitors) else {
-            diag::error("écran : aucun moniteur listé par la capture");
-            issues.push("La capture d'écran ne voit aucun écran : elle risque de rester noire.".to_string());
-            return Ok(());
-        };
-        diag::info(&format!("écran : moniteur choisi \"{}\"", monitors[i].name));
-        let mut data = self.context.data().map_err(backend)?;
-        data.bulk_update()
-            .set_string("monitor_id", monitors[i].id.as_str())
-            .set_int("method", CAPTURE_METHOD_WGC)
-            .apply()
-            .map_err(backend)?;
-        if let Err(e) = item.inner_source().update_settings(data) {
-            diag::error(&format!("écran : réglage du moniteur refusé : {e}"));
-            issues.push("La capture d'écran n'a pas pu être réglée : elle risque de rester noire.".to_string());
+        })
+    }
+
+    /// Règle les captures d'écran du slot sur l'écran choisi, sinon sur l'écran principal. Sans effet sur une capture
+    /// déjà réglée sur le bon écran. Sans écran listé, la source reste créée et le problème est signalé.
+    fn configure_screens(&self, slot: &mut Slot) {
+        if slot.screens.is_empty() {
+            return;
         }
-        Ok(())
+        let monitors = self.monitors(slot.scene.runtime());
+        let (picked, missing) = pick_monitor_preferred(&monitors, self.screen_pref.as_ref().map(|s| s.id.as_str()));
+        let Some(i) = picked else {
+            diag::error("écran : aucun moniteur listé par la capture");
+            slot.screen_issue = Some("La capture d'écran ne voit aucun écran : elle risque de rester noire.".to_string());
+            return;
+        };
+        slot.screen_issue = self
+            .screen_pref
+            .as_ref()
+            .filter(|_| missing)
+            .map(|s| format!("L'écran choisi ({}) est éteint ou débranché : l'écran principal est diffusé à sa place.", s.name));
+        if slot.screen_id == monitors[i].id {
+            return;
+        }
+        diag::info(&format!("écran : moniteurs vus par libobs : {} ; choisi \"{}\"", describe(&monitors), monitors[i].name));
+        for src in &slot.screens {
+            let result = self.context.data().and_then(|mut data| {
+                data.bulk_update()
+                    .set_string("monitor_id", monitors[i].id.as_str())
+                    .set_int("method", CAPTURE_METHOD_WGC)
+                    .apply()?;
+                src.update_settings(data)
+            });
+            if let Err(e) = result {
+                diag::error(&format!("écran : réglage du moniteur refusé : {e}"));
+                slot.screen_issue = Some("La capture d'écran n'a pas pu être réglée : elle risque de rester noire.".to_string());
+                return;
+            }
+        }
+        slot.screen_id = monitors[i].id.clone();
+    }
+
+    /// `configure_screens` sur une scène déjà construite : l'écran choisi a pu changer, s'allumer ou s'éteindre.
+    fn refresh_screens(&mut self, key: &str) {
+        if let Some(mut slot) = self.slots.remove(key) {
+            self.configure_screens(&mut slot);
+            self.slots.insert(key.to_string(), slot);
+        }
     }
 
     fn apply_volume_to(&mut self, key: &str) {
@@ -1875,6 +1924,19 @@ impl StreamEngine for ObsEngine {
         studio_core::format::OutputFormat::ALL.into_iter().find(|f| f.size() == self.canvas).unwrap_or_default()
     }
 
+    fn screens(&self) -> Vec<Screen> {
+        self.slots.values().next().map(|slot| screens(&self.monitors(slot.scene.runtime()))).unwrap_or_default()
+    }
+
+    fn set_screen(&mut self, screen: Option<Screen>) {
+        diag::info(&format!("écran : choix de l'utilisateur : {}", screen.as_ref().map_or("automatique", |s| s.name.as_str())));
+        self.screen_pref = screen;
+        // Les captures changent d'écran en place, sans coupure ; les autres scènes suivent à leur passage à l'antenne.
+        if let Some(key) = self.current.clone() {
+            self.refresh_screens(&key);
+        }
+    }
+
     fn set_webcam_image(&mut self, image: studio_core::webcam_image::WebcamImage) {
         self.webcam_image = image.clamped();
         self.apply_webcam_image();
@@ -1908,7 +1970,7 @@ impl StreamEngine for ObsEngine {
         self.current
             .as_ref()
             .and_then(|k| self.slots.get(k))
-            .map(|s| s.issues.clone())
+            .map(|s| s.issues.iter().chain(&s.screen_issue).cloned().collect())
             .unwrap_or_default()
     }
 
@@ -1989,6 +2051,9 @@ impl StreamEngine for ObsEngine {
                     music: None,
                     chat: None,
                     slide_items: Vec::new(),
+                    screens: Vec::new(),
+                    screen_id: String::new(),
+                    screen_issue: None,
                     slid: false,
                     transition: None,
                     transition_shader: None,
@@ -2009,6 +2074,8 @@ impl StreamEngine for ObsEngine {
             }
             self.slots.insert(key.clone(), slot);
             built?;
+        } else {
+            self.refresh_screens(&key);
         }
         // Glissement : positions de départ réglées AVANT que la scène n'apparaisse ; sans départ, des éléments laissés
         // hors place par un glissement précédent retrouvent leur place enregistrée.
@@ -2042,6 +2109,9 @@ impl StreamEngine for ObsEngine {
             return Err(EngineError::AlreadyStreaming);
         }
         cfg.validate()?;
+        if let Some(key) = self.current.clone() {
+            self.refresh_screens(&key);
+        }
         // La clé ne doit jamais atteindre le journal, même si libobs la cite dans un message.
         diag::register_secret(&cfg.stream_key);
         diag::info(&format!("démarrage du flux (débit {} kbit/s)", cfg.bitrate_kbps));

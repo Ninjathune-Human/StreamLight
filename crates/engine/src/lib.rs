@@ -196,6 +196,13 @@ pub trait StreamEngine {
     fn set_webcam_device(&mut self, _name: Option<String>) -> Result<(), EngineError> {
         Ok(())
     }
+    /// Écrans allumés, lus à chaque appel (une TV peut s'allumer en cours de séance).
+    fn screens(&self) -> Vec<select::Screen> {
+        Vec::new()
+    }
+    /// Choisit l'écran capté par toutes les scènes (`None` : écran principal), à chaud, même pendant un direct. Un écran
+    /// absent donne un avertissement et un repli sur l'écran principal.
+    fn set_screen(&mut self, _screen: Option<select::Screen>) {}
     /// Format de l'image diffusée (4/3, 16/9, 21/9) : reconfigure la vidéo du moteur et reconstruit les scènes.
     /// Refusé pendant un direct. Le format de départ est 16/9.
     fn set_output_format(&mut self, _format: studio_core::format::OutputFormat) -> Result<(), EngineError> {

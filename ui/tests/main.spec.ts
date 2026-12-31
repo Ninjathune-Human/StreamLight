@@ -4059,7 +4059,7 @@ test('glisser : la ligne « Ouvrir le dossier des raccourcis » est toujours au 
     return menu.locator('dl > div > dt').allTextContents();
   };
   const sansMaj = await rangees('');
-  expect(sansMaj).toEqual(['Caméra', 'Micro', 'Vocal', 'Format', 'Encodage', 'En pause', 'Stream Deck', 'iPad', 'Version 0.1.21']);
+  expect(sansMaj).toEqual(['Écran', 'Caméra', 'Micro', 'Vocal', 'Format', 'Encodage', 'En pause', 'Stream Deck', 'iPad', 'Version 0.1.21']);
   expect(await rangees('?maj=disponible')).toEqual(sansMaj);
   const bouton = page.getByRole('button', { name: 'Ouvrir le dossier des raccourcis' });
   await expect(bouton).toBeVisible();

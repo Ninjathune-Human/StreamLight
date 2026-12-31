@@ -264,6 +264,17 @@ export interface Levels {
   voiceAvailable: boolean;
 }
 
+/** Réponse de `list_screens` : écrans allumés et écran diffusé choisi (`null` : écran principal). */
+export interface Screens {
+  devices: Screen[];
+  selected: Screen | null;
+}
+
+export interface Screen {
+  id: string;
+  name: string;
+}
+
 /** Réponse de `list_webcams` : caméras vues par libobs et caméra choisie (`null` : automatique). */
 export interface Webcams {
   devices: string[];
@@ -392,6 +403,10 @@ export interface Api {
   updateConfig(clientId: string, channelLogin: string): Promise<boolean>;
   /** Commande `set_result_frame { x, y, width, height, visible }` : place l'affichage natif dans le cadre « Résultat » (sans effet s'il est détaché). */
   setResultFrame(frame: ResultFrame): Promise<void>;
+  /** Commande `list_screens` -> Screens */
+  listScreens(): Promise<Screens>;
+  /** Commande `set_screen { id }` : choisit l'écran diffusé (`null` : écran principal). */
+  setScreen(id: string | null): Promise<void>;
   /** Commande `list_webcams` -> Webcams */
   listWebcams(): Promise<Webcams>;
   /** Commande `set_webcam_image { brightness, contrast, warmth, tint }` : règle l'image de la caméra choisie, tout de suite. */
@@ -574,6 +589,8 @@ export function tauriApi(tauri: TauriGlobal): Api {
     setConfig: (clientId, channelLogin) => call('set_config', { clientId, channelLogin }),
     updateConfig: (clientId, channelLogin) => call('update_config', { clientId, channelLogin }),
     setResultFrame: (f) => call('set_result_frame', { x: f.x, y: f.y, width: f.width, height: f.height, visible: f.visible }),
+    listScreens: () => call('list_screens'),
+    setScreen: (id) => call('set_screen', { id }),
     listWebcams: () => call('list_webcams'),
     setOutputFormat: (format) => call('set_output_format', { format }),
     setEncoding: (encoding) => call('set_encoding', { encoding }),
@@ -979,6 +996,8 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   let mockLevels: { available: boolean; mic: number; desktop: number; music: number; voice: number; voiceAvailable: boolean } = { available: true, mic: 0.5, desktop: 0.25, music: 0.4, voice: 0.3, voiceAvailable: true };
   const musicFiles = o.musicFiles ?? (o.longNames ? ['Full[120] A Emulation 1.wav', 'Attente douce.mp3', 'Ambiance.ogg'] : ['Attente douce.mp3', 'Ambiance.ogg', 'Générique de fin.wav']);
   let webcamChoice: string | null = null;
+  const mockScreens: Screen[] = [{ id: 'ecran-pc', name: 'AW3423DW' }, { id: 'ecran-tv', name: 'LG TV' }];
+  let screenChoice: Screen | null = null;
   const webcamImages = new Map<string, WebcamImage>();
   const calls: MockCall[] = [];
   let closeHandler: (() => void) | null = null;
@@ -1343,6 +1362,14 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     async closePreviewWindow() {
       log('close_preview_window');
       previewDetached = false;
+    },
+    async listScreens() {
+      log('list_screens');
+      return { devices: clone(mockScreens), selected: screenChoice };
+    },
+    async setScreen(id) {
+      log('set_screen', { id });
+      screenChoice = mockScreens.find((s) => s.id === id) ?? null;
     },
     async listWebcams() {
       log('list_webcams');

@@ -116,3 +116,7 @@ Demande de l'utilisateur : recevoir trois kits de scènes sur le PC par la mise 
 ## 2026-12-30 : ajouter et supprimer des musiques depuis le menu Musique
 
 Demande de l'utilisateur : choisir d'autres musiques dans un dossier, les additionner à la liste, pouvoir les en supprimer. « Ajouter des musiques… » remplace « Ouvrir le dossier des musiques » (une fonction, un seul chemin) : sélecteur de Windows à choix multiple, fichiers copiés dans le dossier de l'application. La croix d'un rang envoie la copie à la Corbeille (crate `trash`, MIT) et retire la musique de la scène affichée ; refus nommé si une autre scène, de ce profil ou d'un autre, s'en sert.
+
+## 2026-12-31 : choix de l'écran diffusé
+
+Demande de l'utilisateur : en double écran (jeu sur la TV, StreamLight sur le PC), choisir l'écran capté. Ligne « Écran » en tête de Paramètres > Sources, un seul choix pour toutes les scènes et tous les profils (`sortie.json`, clés `ecran` et `ecranNom`), changeable pendant un direct. VÉRIFIÉ dans OBS 32.1.0 (plugins/win-capture/duplicator-monitor-capture.c) : `monitor_id` est l'identifiant Windows du moniteur (indépendant de la définition et de la place), le libellé contient les deux, donc c'est l'identifiant qui est enregistré ; `update` change d'écran en place. Écran choisi absent : repli sur l'écran principal avec avertissement, vérifié à chaque changement de scène et au démarrage du direct (pas de surveillance continue).

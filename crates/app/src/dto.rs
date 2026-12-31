@@ -386,6 +386,25 @@ pub struct MicrophonesDto {
     pub selected: Option<String>,
 }
 
+/// `list_screens` : écrans allumés et écran choisi pour la capture (`None` : écran principal), même s'il est absent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ScreensDto {
+    pub devices: Vec<ScreenDto>,
+    pub selected: Option<ScreenDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ScreenDto {
+    pub id: String,
+    pub name: String,
+}
+
+impl From<studio_engine::select::Screen> for ScreenDto {
+    fn from(s: studio_engine::select::Screen) -> Self {
+        Self { id: s.id, name: s.name }
+    }
+}
+
 /// `list_voice_outputs` : sorties audio vues par libobs (sans « Par défaut ») et sortie choisie pour le Vocal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

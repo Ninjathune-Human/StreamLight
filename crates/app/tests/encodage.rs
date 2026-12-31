@@ -1,5 +1,5 @@
 //! Choix Qualité, Performance P4 ou Performance P3 (spec 2026-12-24) : enregistré dans `sortie.json` avec le format, refusé pendant un
-//! direct, donné au moteur au démarrage. Moteur simulé, ni Tauri ni Windows.
+//! direct, donné au moteur au démarrage. Et choix de l'écran capté, dans le même fichier. Moteur simulé, ni Tauri ni Windows.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr};
@@ -73,6 +73,10 @@ fn temp_dir() -> PathBuf {
 fn core_in(dir: &Path) -> (Arc<AppCore>, Arc<Mutex<Option<Encoding>>>) {
     let engine = FakeEngine::new();
     let started = engine.started_encoding_handle();
+    (core_avec(dir, engine), started)
+}
+
+fn core_avec(dir: &Path, engine: FakeEngine) -> Arc<AppCore> {
     let store = Arc::new(MemoryStore::default());
     store
         .store_token(&Token {
@@ -91,7 +95,7 @@ fn core_in(dir: &Path) -> (Arc<AppCore>, Arc<Mutex<Option<Encoding>>>) {
     );
     deps.settings.chat_host = Some(IpAddr::V4(Ipv4Addr::LOCALHOST));
     deps.settings.chat_port = 0;
-    (Arc::new(AppCore::new(deps)), started)
+    Arc::new(AppCore::new(deps))
 }
 
 fn sortie(dir: &Path) -> Option<serde_json::Value> {
@@ -167,4 +171,31 @@ async fn le_direct_demarre_avec_l_encodage_choisi_et_le_changement_y_est_refuse(
         assert_eq!(*started.lock().unwrap(), Some(attendu));
         app.stop_stream();
     }
+}
+
+#[tokio::test]
+async fn l_ecran_choisi_est_donne_au_moteur_meme_en_direct_et_au_lancement_suivant() {
+    let dir = temp_dir();
+    let engine = FakeEngine::new();
+    let recu = engine.screen_choice_handle();
+    let app = core_avec(&dir, engine);
+    assert_eq!(app.list_screens().selected, None);
+    app.set_encoding("p4").unwrap();
+    app.start_stream().await.unwrap();
+    app.set_screen(Some("ecran-tv".into())).unwrap();
+    assert_eq!(recu.lock().unwrap().as_ref().unwrap().id, "ecran-tv");
+    assert_eq!(sortie(&dir), Some(serde_json::json!({ "encodage": "p4", "ecran": "ecran-tv", "ecranNom": "LG TV" })));
+    // Écran éteint : refusé, choix inchangé.
+    assert_eq!(app.set_screen(Some("absent".into())).unwrap_err().code, "configuration_invalide");
+    assert_eq!(app.list_screens().selected.unwrap().name, "LG TV");
+    drop(app);
+
+    let engine = FakeEngine::new();
+    let recu = engine.screen_choice_handle();
+    let app = core_avec(&dir, engine);
+    app.apply_initial_scene();
+    assert_eq!(recu.lock().unwrap().as_ref().unwrap().id, "ecran-tv");
+    app.set_screen(None).unwrap();
+    assert_eq!(*recu.lock().unwrap(), None);
+    assert_eq!(sortie(&dir), Some(serde_json::json!({ "encodage": "p4" })));
 }

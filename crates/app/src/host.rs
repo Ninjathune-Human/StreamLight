@@ -18,7 +18,7 @@ use studio_twitch::HttpTwitch;
 
 use crate::chat::HttpChatBackend;
 use crate::core::{AppCore, AppDeps};
-use crate::dto::{ChatPairingDto, LoginPollDto, LevelsDto, LoginState, MicrophonesDto, VoiceOutputsDto, StatusDto, EtatDto, WebcamsDto};
+use crate::dto::{ChatPairingDto, LoginPollDto, LevelsDto, LoginState, MicrophonesDto, ScreensDto, VoiceOutputsDto, StatusDto, EtatDto, WebcamsDto};
 use crate::error::CommandError;
 use crate::persist::default_scenes_path;
 
@@ -407,6 +407,16 @@ impl AppHost {
     /// Commande `set_encoding`.
     pub fn set_encoding(&self, encoding: &str) -> Result<(), CommandError> {
         self.core()?.set_encoding(encoding)
+    }
+
+    /// Commande `list_screens`.
+    pub fn list_screens(&self) -> Result<ScreensDto, CommandError> {
+        Ok(self.core()?.list_screens())
+    }
+
+    /// Commande `set_screen`.
+    pub fn set_screen(&self, id: Option<String>) -> Result<(), CommandError> {
+        self.core()?.set_screen(id)
     }
 
     /// Commande `set_webcam_image`.
