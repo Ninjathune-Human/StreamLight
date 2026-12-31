@@ -1,5 +1,5 @@
 use studio_engine::diag::{redact, register_secret, utc_stamp, LogFile};
-use studio_engine::select::{is_virtual_camera, pick_monitor, pick_webcam, Device};
+use studio_engine::select::{is_virtual_camera, pick_monitor, pick_monitor_preferred, pick_webcam, screens, Device};
 
 fn dev(name: &str, id: &str) -> Device {
     Device { name: name.into(), id: id.into(), disabled: false }
@@ -69,6 +69,32 @@ fn le_moniteur_principal_est_choisi() {
     assert_eq!(pick_monitor(&list), Some(1));
     assert_eq!(pick_monitor(&[dev("A", "a"), dev("B", "b")]), Some(0));
     assert_eq!(pick_monitor(&[]), None);
+}
+
+#[test]
+fn l_ecran_choisi_prime_et_l_ecran_principal_le_remplace_s_il_est_absent() {
+    let list = [dev("AW3423DW: 3440x1440 @ 0,0 (Primary Monitor)", "pc"), dev("LG TV: 3840x2160 @ 3440,0", "tv")];
+    assert_eq!(pick_monitor_preferred(&list, Some("tv")), (Some(1), false));
+    assert_eq!(pick_monitor_preferred(&list, None), (Some(0), false));
+    assert_eq!(pick_monitor_preferred(&list[..1], Some("tv")), (Some(0), true));
+    assert_eq!(pick_monitor_preferred(&[], Some("tv")), (None, true));
+}
+
+#[test]
+fn les_ecrans_portent_le_nom_du_modele_et_les_doublons_un_numero() {
+    let mut invite = dev("Select a display", "DUMMY");
+    invite.disabled = true;
+    let list = [
+        invite,
+        dev("LG TV: 3840x2160 @ 0,0 (Primary Monitor)", "a"),
+        dev("DELL: 1920x1080 @ 1,0", "b"),
+        dev("DELL: 1920x1080 @ 2,0", "c"),
+        dev("[OBS: Unknown]: 800x600 @ 3,0", "d"),
+        dev(": 800x600 @ -1920,0", "e"),
+    ];
+    let noms: Vec<(String, String)> = screens(&list).into_iter().map(|s| (s.id, s.name)).collect();
+    let attendu = [("a", "LG TV"), ("b", "DELL 1"), ("c", "DELL 2"), ("d", "Écran 1"), ("e", "Écran 2")];
+    assert_eq!(noms, attendu.map(|(i, n)| (i.to_string(), n.to_string())));
 }
 
 #[test]

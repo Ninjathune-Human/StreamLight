@@ -188,6 +188,19 @@ fn list_webcams_et_set_webcam_prennent_name_en_camel_case() {
 }
 
 #[test]
+fn list_screens_et_set_screen_prennent_id_et_refusent_un_ecran_absent() {
+    let (_app, w) = window(true);
+    let l = invoke(&w, "list_screens", json!({})).unwrap();
+    assert_eq!(l["selected"], json!(null));
+    let tv = l["devices"][1].clone();
+    invoke(&w, "set_screen", json!({ "id": tv["id"] })).unwrap();
+    assert_eq!(invoke(&w, "list_screens", json!({})).unwrap()["selected"], tv);
+    assert!(invoke(&w, "set_screen", json!({ "id": "absent" })).is_err());
+    invoke(&w, "set_screen", json!({ "id": null })).unwrap();
+    assert_eq!(invoke(&w, "list_screens", json!({})).unwrap()["selected"], json!(null));
+}
+
+#[test]
 fn set_output_format_prend_format_et_le_statut_le_rend_en_camel_case() {
     let (_app, w) = window(true);
     invoke(&w, "set_output_format", json!({ "format": "21:9" })).unwrap();

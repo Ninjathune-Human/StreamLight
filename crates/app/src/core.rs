@@ -21,6 +21,7 @@ use studio_chat_server::{generate_token, pairing_url, pump, qr_svg, serve_listen
 use studio_core::bots::BotFilter;
 use studio_core::config::Config;
 use studio_core::scene::{ItemKind, Scene};
+use studio_engine::select::Screen;
 use studio_engine::{snapshot, Encoding, EngineError, StreamConfig, StreamEngine};
 use studio_twitch::auth::{
     http_client, poll_device_flow, refresh_and_store, start_device_flow, AuthError, DeviceCode,
@@ -37,7 +38,7 @@ use profile_files::{load_profile, LoadedProfile, ProfileFiles};
 use crate::chat::{ChatBackend, ChatRuntime};
 use crate::dto::{
     validate_scene_list, ChannelDto, ChatPairingDto, DeviceCodeDto, LoginPollDto, LoginState,
-    CategoryDto, ChatLayerDto, ChatLayerFullDto, LevelsDto, MicrophonesDto, ProfileDto, ProfileStatusDto, ProfilesDto, VoiceOutputsDto, PauseMuteDto, PreviewWindowDto, SceneDto, StatsDto, StatusDto, SubAlertDto, ThemeChainDto, ThemeDto, WebcamsDto, MAX_SCENES,
+    CategoryDto, ChatLayerDto, ChatLayerFullDto, LevelsDto, MicrophonesDto, ProfileDto, ProfileStatusDto, ProfilesDto, VoiceOutputsDto, PauseMuteDto, PreviewWindowDto, SceneDto, ScreensDto, StatsDto, StatusDto, SubAlertDto, ThemeChainDto, ThemeDto, WebcamsDto, MAX_SCENES,
 };
 use crate::error::CommandError;
 use crate::net::lan_address;
@@ -289,10 +290,11 @@ pub struct AppCore {
     audio_path: PathBuf,
     /// Réglages d'image de la webcam par caméra (du profil actif).
     webcam_images: Mutex<std::collections::BTreeMap<String, studio_core::webcam_image::WebcamImage>>,
-    /// Réglages de la sortie vidéo (`sortie.json`, absent quand tout est au défaut) : format et encodage courants.
+    /// Réglages de la sortie vidéo (`sortie.json`, absent quand tout est au défaut) : format, encodage et écran capté courants.
     format_path: PathBuf,
     output_format: Mutex<studio_core::format::OutputFormat>,
     encoding: Mutex<Encoding>,
+    screen_pref: Mutex<Option<Screen>>,
     /// Dossier des musiques de l'utilisateur (`musiques`, à côté des scènes).
     music_dir: PathBuf,
     mic_pref: Mutex<Option<String>>,
@@ -421,6 +423,11 @@ fn read_output_format(path: &std::path::Path) -> studio_core::format::OutputForm
 /// Encodage enregistré (`sortie.json`) ; absent, illisible ou inconnu : Qualité.
 fn read_encoding(path: &std::path::Path) -> Encoding {
     read_saved_name(path, "encodage").and_then(|id| Encoding::from_id(&id)).unwrap_or_default()
+}
+
+/// Écran capté enregistré (`sortie.json`) ; absent ou illisible : écran principal.
+fn read_screen(path: &std::path::Path) -> Option<Screen> {
+    Some(Screen { id: read_saved_name(path, "ecran")?, name: read_saved_name(path, "ecranNom")? })
 }
 
 /// Clé d'une caméra dans `image-webcam.json` : son nom, ou la chaîne vide pour le choix automatique.
@@ -632,6 +639,7 @@ impl AppCore {
         let format_path = deps.scenes_path.with_file_name("sortie.json");
         let output_format = read_output_format(&format_path);
         let encoding = read_encoding(&format_path);
+        let screen_pref = read_screen(&format_path);
         let mic_pref = read_saved_name(&audio_path, "microphone");
         let voice_pref = read_saved_name(&audio_path, "voiceOutput");
         let window_path = deps.scenes_path.with_file_name("preview_window.json");
@@ -762,6 +770,7 @@ impl AppCore {
             format_path,
             output_format: Mutex::new(output_format),
             encoding: Mutex::new(encoding),
+            screen_pref: Mutex::new(screen_pref),
             music_dir,
             mic_pref: Mutex::new(mic_pref),
             voice_pref: Mutex::new(voice_pref),
@@ -1439,6 +1448,8 @@ impl AppCore {
         let image = self.webcam_image_of(&pref);
         let _ = lock(&self.engine).set_webcam_image(image);
         let _ = lock(&self.engine).set_webcam_device(pref);
+        let screen = lock(&self.screen_pref).clone();
+        lock(&self.engine).set_screen(screen);
         let mic = lock(&self.mic_pref).clone();
         let _ = lock(&self.engine).set_microphone_device(mic);
         let voice = lock(&self.voice_pref).clone();
@@ -2243,7 +2254,28 @@ impl AppCore {
         self.save_output().map_err(|_| CommandError::new("enregistrement", "L'encodage n'a pas pu être enregistré sur le disque."))
     }
 
-    /// Écrit `sortie.json` : seuls les réglages hors défaut ; le fichier est effacé quand les deux sont au défaut.
+    /// Commande `list_screens` : écrans allumés en ce moment et choix enregistré.
+    pub fn list_screens(&self) -> ScreensDto {
+        let devices = lock(&self.engine).screens().into_iter().map(Into::into).collect();
+        ScreensDto { devices, selected: lock(&self.screen_pref).clone().map(Into::into) }
+    }
+
+    /// Commande `set_screen { id }` : choisit l'écran capté par toutes les scènes (`None` : écran principal), tout de
+    /// suite, en direct comme hors direct. Le choix vaut pour tous les profils.
+    pub fn set_screen(&self, id: Option<String>) -> Result<(), CommandError> {
+        let screen = match id {
+            None => None,
+            Some(id) => {
+                let found = lock(&self.engine).screens().into_iter().find(|s| s.id == id);
+                Some(found.ok_or_else(|| CommandError::new("configuration_invalide", "Cet écran est éteint ou débranché."))?)
+            }
+        };
+        lock(&self.engine).set_screen(screen.clone());
+        *lock(&self.screen_pref) = screen;
+        self.save_output().map_err(|_| CommandError::new("enregistrement", "Le choix de l'écran n'a pas pu être enregistré sur le disque."))
+    }
+
+    /// Écrit `sortie.json` : seuls les réglages hors défaut ; le fichier est effacé quand tous sont au défaut.
     fn save_output(&self) -> std::io::Result<()> {
         let format = *lock(&self.output_format);
         let encoding = self.encoding();
@@ -2253,6 +2285,10 @@ impl AppCore {
         }
         if encoding != Encoding::default() {
             saved.insert("encodage".into(), encoding.id().into());
+        }
+        if let Some(screen) = lock(&self.screen_pref).clone() {
+            saved.insert("ecran".into(), screen.id.into());
+            saved.insert("ecranNom".into(), screen.name.into());
         }
         if !saved.is_empty() {
             return std::fs::write(&self.format_path, serde_json::Value::Object(saved).to_string());

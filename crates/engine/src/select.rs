@@ -58,6 +58,45 @@ pub fn pick_monitor(devices: &[Device]) -> Option<usize> {
         .or_else(|| devices.iter().position(usable))
 }
 
+/// Comme `pick_monitor`, mais l'écran choisi (son `monitor_id`) prime. S'il est éteint ou débranché, repli sur l'écran
+/// principal et `true` en second.
+pub fn pick_monitor_preferred(devices: &[Device], preferred: Option<&str>) -> (Option<usize>, bool) {
+    let Some(id) = preferred else { return (pick_monitor(devices), false) };
+    match devices.iter().position(|d| !d.disabled && d.id == id) {
+        Some(i) => (Some(i), false),
+        None => (pick_monitor(devices), true),
+    }
+}
+
+/// Un écran proposé à l'utilisateur.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Screen {
+    /// Identifiant de Windows (`monitor_id`) : il ne change ni avec la définition, ni avec la place de l'écran.
+    pub id: String,
+    pub name: String,
+}
+
+/// Écrans utilisables, avec le seul nom du modèle : libobs donne « LG TV: 3840x2160 @ 3440,0 (Primary Monitor) ».
+/// Deux écrans du même nom sont numérotés.
+pub fn screens(devices: &[Device]) -> Vec<Screen> {
+    let mut list: Vec<Screen> = devices
+        .iter()
+        .filter(|d| !d.disabled && !d.id.trim().is_empty())
+        .map(|d| {
+            let name = d.name.rsplit_once(": ").map_or(d.name.as_str(), |(model, _)| model).trim();
+            let name = if name.is_empty() || name == "[OBS: Unknown]" { "Écran" } else { name };
+            Screen { id: d.id.clone(), name: name.to_string() }
+        })
+        .collect();
+    let names: Vec<String> = list.iter().map(|s| s.name.clone()).collect();
+    for (i, s) in list.iter_mut().enumerate() {
+        if names.iter().filter(|n| **n == names[i]).count() > 1 {
+            s.name = format!("{} {}", names[i], names[..=i].iter().filter(|n| **n == names[i]).count());
+        }
+    }
+    list
+}
+
 /// Titre que la page avatar donne à sa fenêtre en mode Incrustation ; le navigateur y ajoute son nom
 /// (« StreamLight Avatar - Brave »), d'où une recherche par inclusion.
 pub const AVATAR_WINDOW_TITLE: &str = "StreamLight Avatar";

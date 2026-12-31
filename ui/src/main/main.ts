@@ -2032,6 +2032,39 @@ function main(): void {
     nom.textContent = texte;
     bouton.title = texte;
   }
+  // Écran diffusé : la liste est relue à chaque ouverture (une TV s'allume en cours de séance).
+  const ecranBouton = $('ecran-bouton');
+  const ecranMenu = $('ecran-menu');
+  const ecran: Menu = { button: ecranBouton, panel: ecranMenu, onOpen: () => void fillEcrans() };
+  const poserEcran = (nom: string | undefined): void => poserNom(ecranBouton, $('ecran-nom'), nom ?? 'automatique');
+  async function fillEcrans(): Promise<void> {
+    try {
+      const w = await api.listScreens();
+      poserEcran(w.selected?.name);
+      const choix = [{ id: null, name: 'Automatique (écran principal)' }, ...w.devices];
+      ecranMenu.replaceChildren(...choix.map(({ id, name }) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn';
+        b.dataset.variant = 'discret';
+        b.setAttribute('role', 'option');
+        b.setAttribute('aria-selected', String(id === (w.selected?.id ?? null)));
+        b.append(el('span', '', name));
+        b.addEventListener('click', () => {
+          closeMenu(ecran, true);
+          api.setScreen(id).then(() => {
+            poserEcran(id === null ? undefined : name);
+            return refreshStatus();
+          }).catch((e: unknown) => showError(e));
+        });
+        return b;
+      }));
+    } catch (e) {
+      showError(e);
+    }
+  }
+  ecranBouton.addEventListener('click', () => toggle(ecran));
+
   // Choix de la caméra (global, enregistré par le backend) : uniquement dans le panneau de la webcam.
   const cameraBouton = $('camera-bouton');
   const cameraMenu = $('camera-menu');
@@ -3614,7 +3647,7 @@ function main(): void {
   connexionBouton.addEventListener('click', () => toggle(login));
 
   // Menu du compte (connecté) : la seule entrée est la modification de l'identifiant.
-  menus.push(camera);
+  menus.push(ecran, camera);
   menus.push(format, encodage);
   const twitchMenu: Menu = { button: twitchEtat, panel: $('twitch-menu'), onOpen: () => profils.surOuverture(), onClose: () => profils.surFermeture() };
   menus.push(twitchMenu);
@@ -4526,6 +4559,7 @@ function main(): void {
     startSeparateurH();
     startResultFrame();
     startLevels();
+    api.listScreens().then((w) => poserEcran(w.selected?.name)).catch(() => undefined);
     api.listWebcams().then((w) => {
       poserNom(cameraBouton, cameraNom, w.selected ?? 'automatique');
       for (const { cle } of IMAGE_REGLAGES) poserImage(cle, w.image[cle]);
