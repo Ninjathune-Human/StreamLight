@@ -366,6 +366,8 @@ test.describe('ressemblance avec la référence validée (images réduites à 32
 });
 
 test.describe('transitions de scène : Rubans, Vent de sable, Éclat de soleil (1600 ms, coupe à 800 ms)', () => {
+  // WebGL logiciel : environ 30 s par test sur une machine GitHub lente.
+  test.setTimeout(120_000);
   const FORMATS = [['16/9', 480, 270], ['4/3', 360, 270], ['21/9', 630, 270]] as const;
   for (const [style, mode] of [['rubans', 4], ['sable', 5], ['lumiere', 6]] as const) {
     for (const [nom, l, h] of FORMATS) {
