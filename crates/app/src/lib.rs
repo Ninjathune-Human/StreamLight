@@ -25,7 +25,7 @@ pub mod theme_import;
 pub mod update;
 
 pub use crate::core::{
-    AppCore, AppDeps, AppSettings, Clock, DEFAULT_BITRATE_KBPS, DEFAULT_CHAT_PORT, DEFAULT_INGEST_URL,
+    AppCore, AppDeps, AppSettings, Clock, DEFAULT_CHAT_PORT, DEFAULT_INGEST_URL,
     DEFAULT_VIEWER_POLL,
 };
 pub use chat::{ChatBackend, HttpChatBackend};

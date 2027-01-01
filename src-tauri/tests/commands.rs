@@ -201,6 +201,17 @@ fn list_screens_et_set_screen_prennent_id_et_refusent_un_ecran_absent() {
 }
 
 #[test]
+fn set_video_output_prend_video_et_le_statut_le_rend_en_camel_case() {
+    let (_app, w) = window(true);
+    let avant = invoke(&w, "get_status", json!({})).unwrap()["video"].clone();
+    let video = json!({ "height": 720, "fps": 30, "bitrateKbps": 4500, "hdrBrightness": 20 });
+    invoke(&w, "set_video_output", json!({ "video": video })).unwrap();
+    assert_eq!(invoke(&w, "get_status", json!({})).unwrap()["video"], video);
+    assert!(invoke(&w, "set_video_output", json!({ "video": { "height": 721, "fps": 30, "bitrateKbps": 4500, "hdrBrightness": 0 } })).is_err());
+    invoke(&w, "set_video_output", json!({ "video": avant })).unwrap();
+}
+
+#[test]
 fn set_output_format_prend_format_et_le_statut_le_rend_en_camel_case() {
     let (_app, w) = window(true);
     invoke(&w, "set_output_format", json!({ "format": "21:9" })).unwrap();

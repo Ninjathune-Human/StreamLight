@@ -328,13 +328,13 @@ test('Paramètres : quatre rubriques, réglages alignés dans une colonne fixe, 
   await expect(panneau.locator('.reglages-rub')).toHaveCount(4);
   await expect(page.locator('#ipad-qr')).toBeVisible();
   await calme(page);
-  const ids = ['#camera-bouton', '#micro-bouton', '#vocal-bouton', '#format-bouton', '#pause-muet', '#raccourcis-dossier', '#ipad-qr', '#maj-chercher'];
+  const ids = ['#camera-bouton', '#micro-bouton', '#vocal-bouton', '#pause-muet', '#raccourcis-dossier', '#ipad-qr', '#maj-chercher'];
   const xs: number[] = [];
   for (const id of ids) xs.push(await gauche(page.locator(id)));
   for (const [i, x] of xs.entries()) expect(Math.abs(x - xs[0]!), ids[i]).toBeLessThanOrEqual(0.5);
   // Les menus occupent toute la colonne des commandes : panneau de 26 rem, retrait de 16 px, libellés de 120 px et écart de 12 px (charte des formes, section 7).
   const rem = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
-  for (const id of ['#camera-bouton', '#micro-bouton', '#vocal-bouton', '#format-bouton']) {
+  for (const id of ['#camera-bouton', '#micro-bouton', '#vocal-bouton']) {
     const b = await page.locator(id).boundingBox();
     expect(b!.width, id).toBeCloseTo(26 * rem - 2 * 16 - 120 - 12, 0);
   }

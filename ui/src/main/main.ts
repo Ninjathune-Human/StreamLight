@@ -1,4 +1,4 @@
-import { DEFAULT_CHAT_LAYER, TEXT_SCALE_MAX, TEXT_SCALE_MIN, TEXT_SCALE_STEP, clampTextScale, errorCode, errorMessage, selectApi, toError, type Api, type Channel, type ChatLayer, type SubAlert, type Config, type WebcamImage, type Webcams, type ResultFrame, type Scene, type SceneItem, type StatsSnapshot, type Status, type TextRender, type TextStyle, type ThemeChain, type ThemeInfo, type UpdateInfo, TEXT_SIZE_MAX, TEXT_SIZE_MIN } from './api';
+import { DEFAULT_CHAT_LAYER, TEXT_SCALE_MAX, TEXT_SCALE_MIN, TEXT_SCALE_STEP, clampTextScale, errorCode, errorMessage, selectApi, toError, type Api, type Channel, type ChatLayer, type SubAlert, type Config, type WebcamImage, type Webcams, type ResultFrame, type Scene, type SceneItem, type StatsSnapshot, type Status, type TextRender, type TextStyle, type ThemeChain, type ThemeInfo, type UpdateInfo, type VideoOutput, TEXT_SIZE_MAX, TEXT_SIZE_MIN } from './api';
 import { formatCountdown, formatDuration, minutesFromSeconds, secondsFromMinutes, DEFAULT_MINUTES } from './clock';
 import { ArmedConfirm } from './confirm';
 import { HANDLES, SNAP_PX, moveRect, resizeRect, snapMove, snapResize, type Handle, type Rect } from './geometry';
@@ -1748,7 +1748,7 @@ function main(): void {
     }
   }
 
-  // Taille du texte du tchat : un curseur dans la ligne Tchat dépliée, au dessin des réglages de la section Vidéo.
+  // Taille du texte du tchat : un curseur dans la ligne Tchat dépliée, au dessin des réglages de la section Webcam.
   let tailleEnvoi: ReturnType<typeof setTimeout> | null = null;
   function envoyerTaille(): Promise<void> {
     tailleEnvoi = null;
@@ -1937,22 +1937,139 @@ function main(): void {
     if (ouvert) faireVoir(ouvert);
   }
 
-  // Format de l'image diffusée (4:3, 16:9, 21:9) : une ligne de Paramètres, inactive pendant un direct.
-  const formatBouton = $('format-bouton');
-  const formatMenu = $('format-menu');
-  const formatRaison = $('format-raison');
-  const format: Menu = { button: formatBouton, panel: formatMenu, onOpen: () => fillFormats() };
-  /** Pose le rapport du cadre (Plan, vignettes, Résultat) et l'état de la ligne ; appelée à chaque état reçu. */
+  /** Flèches gauche et droite dans un groupe de boutons à choix unique. */
+  function flechesGroupe(groupe: HTMLElement): void {
+    groupe.addEventListener('keydown', (ev) => {
+      const boutons = [...groupe.querySelectorAll<HTMLElement>('.segment')];
+      const i = boutons.indexOf(document.activeElement as HTMLElement);
+      if (i < 0 || (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight')) return;
+      ev.preventDefault();
+      const to = boutons[(i + (ev.key === 'ArrowRight' ? 1 : boutons.length - 1)) % boutons.length]!;
+      to.focus();
+      to.click();
+    });
+  }
+
+  // Section Vidéo : réglages de la sortie, verrouillés pendant un direct sauf la luminosité HDR.
+  const videoPanneau = $('video-panneau');
+  const CHOIX_VIDEO: Array<{ cle: 'format' | 'height' | 'fps' | 'encodage'; nom: string; choix: Array<{ id: string; texte: string; nom?: string; aide?: string }> }> = [
+    { cle: 'format', nom: 'Format', choix: Object.keys(FORMAT_SIZES).map((id) => ({ id, texte: id })) },
+    { cle: 'height', nom: 'Définition', choix: ['720', '900', '1080'].map((id) => ({ id, texte: `${id}p` })) },
+    { cle: 'fps', nom: 'Images par seconde', choix: ['30', '60'].map((id) => ({ id, texte: id })) },
+    { cle: 'encodage', nom: 'Encodage', choix: [
+      { id: 'qualite', texte: 'Qualité', aide: 'Image la plus fine, encodeur plus chargé.' },
+      { id: 'p4', texte: 'P4', nom: 'Performance P4', aide: 'Encodeur moins chargé et moins de latence, image très légèrement moins fine.' },
+      { id: 'p3', texte: 'P3', nom: 'Performance P3', aide: 'Encodeur le moins chargé, image un peu moins fine.' },
+    ] },
+  ];
+  const CURSEURS_VIDEO = [
+    { cle: 'bitrateKbps', nom: 'Débit, kb/s', min: 2000, max: 8000, pas: 500, neutre: 6000, aide: 'Twitch conseille 6 000 kb/s au plus.' },
+    { cle: 'hdrBrightness', nom: 'Luminosité HDR', min: -100, max: 100, pas: 1, neutre: 0, aide: "Pour un écran en HDR dans Windows : éclaircit ou assombrit l'image diffusée. Sans effet sur un écran SDR." },
+  ] as const;
+  let video: VideoOutput = { height: 1080, fps: 60, bitrateKbps: 6000, hdrBrightness: 0 };
+  let videoMinuteur: ReturnType<typeof setTimeout> | null = null;
+  let videoEnvois = 0;
+  async function envoyerVideo(): Promise<void> {
+    videoMinuteur = null;
+    videoEnvois += 1;
+    try {
+      await api.setVideoOutput(video);
+      status = { ...status, video };
+    } catch (e) {
+      showError(e);
+      video = status.video ?? video;
+    }
+    videoEnvois -= 1;
+    renderVideo();
+  }
+  /** Envois limités en cadence (un par 50 ms au plus), le dernier valant toujours. */
+  function reglerVideo(part: Partial<VideoOutput>): void {
+    video = { ...video, ...part };
+    videoMinuteur ??= setTimeout(() => void envoyerVideo(), 50);
+    renderVideo();
+  }
+  function choisirVideo(cle: (typeof CHOIX_VIDEO)[number]['cle'], id: string): void {
+    if (cle === 'format') {
+      api.setOutputFormat(id).then(() => {
+        status = { ...status, outputFormat: id };
+        renderFormat();
+      }, showError);
+    } else if (cle === 'encodage') {
+      api.setEncoding(id).then(() => {
+        status = { ...status, encoding: id };
+        renderVideo();
+      }, showError);
+    } else reglerVideo({ [cle]: Number(id) });
+  }
+  const lignesChoix = CHOIX_VIDEO.map(({ cle, nom, choix }) => {
+    const ligne = el('div', 'image-ligne');
+    const lib = el('span', 'video-lib', nom);
+    lib.id = `video-${cle}-lib`;
+    const groupe = el('div', 'groupe');
+    groupe.id = `video-${cle}`;
+    groupe.setAttribute('role', 'radiogroup');
+    groupe.setAttribute('aria-labelledby', lib.id);
+    for (const c of choix) {
+      const b = el('button', 'segment', c.texte);
+      b.type = 'button';
+      b.dataset.choix = c.id;
+      b.setAttribute('role', 'radio');
+      if (c.nom) b.setAttribute('aria-label', c.nom);
+      if (c.aide) b.title = c.nom ? `${c.nom} : ${c.aide}` : c.aide;
+      b.addEventListener('click', () => {
+        if (!status.streaming && b.getAttribute('aria-checked') !== 'true') choisirVideo(cle, c.id);
+      });
+      groupe.append(b);
+    }
+    flechesGroupe(groupe);
+    ligne.append(lib, groupe);
+    return ligne;
+  });
+  const lignesCurseur = CURSEURS_VIDEO.map(({ cle, nom, min, max, pas, neutre, aide }) => {
+    const ligne = el('div', 'image-ligne');
+    ligne.title = aide;
+    const c = document.createElement('input');
+    c.type = 'range';
+    c.id = `video-${cle}`;
+    c.className = 'image-curseur';
+    c.min = String(min);
+    c.max = String(max);
+    c.step = String(pas);
+    const lib = el('label', '', nom);
+    lib.htmlFor = c.id;
+    const sortie = el('output', '');
+    sortie.htmlFor.add(c.id);
+    c.addEventListener('input', () => reglerVideo({ [cle]: Number(c.value) }));
+    c.addEventListener('dblclick', () => { if (!c.disabled) reglerVideo({ [cle]: neutre }); });
+    ligne.append(lib, c, sortie);
+    return ligne;
+  });
+  videoPanneau.append(...lignesChoix.slice(0, 3), lignesCurseur[0]!, lignesChoix[3]!, lignesCurseur[1]!);
+  const nombreVideo = new Intl.NumberFormat('fr-FR');
+  function renderVideo(): void {
+    if (status.video && videoMinuteur === null && videoEnvois === 0) video = status.video;
+    const choisi = { format: status.outputFormat, height: String(video.height), fps: String(video.fps), encodage: status.encoding };
+    for (const { cle } of CHOIX_VIDEO) {
+      for (const b of $(`video-${cle}`).querySelectorAll<HTMLElement>('.segment')) {
+        b.setAttribute('aria-checked', String(b.dataset.choix === choisi[cle]));
+        b.setAttribute('aria-disabled', String(status.streaming));
+      }
+    }
+    for (const { cle } of CURSEURS_VIDEO) {
+      const c = $<HTMLInputElement>(`video-${cle}`);
+      c.value = String(video[cle]);
+      c.nextElementSibling!.textContent = nombreVideo.format(video[cle]);
+      c.disabled = status.streaming && cle === 'bitrateKbps';
+    }
+    $('video-verrou').hidden = !status.streaming;
+  }
+  /** Pose le rapport du cadre (Plan, vignettes, Résultat) et la section Vidéo ; appelée à chaque état reçu. */
   function renderFormat(): void {
     const f = FORMAT_SIZES[status.outputFormat] ?? FORMAT_SIZES['16:9']!;
     const root = document.documentElement.style;
     root.setProperty('--ratio', `${f.w} / ${f.h}`);
     root.setProperty('--ratio-n', String(f.ratio));
-    $('format-nom').textContent = status.outputFormat;
-    formatBouton.setAttribute('aria-disabled', String(status.streaming));
-    formatRaison.hidden = !status.streaming;
-    if (status.streaming) closeMenu(format);
-    renderEncodage();
+    renderVideo();
     // Le format change la largeur du cadre en pixels de l'image : les retours à la ligne sont à refaire.
     if (formatDessine !== status.outputFormat) {
       formatDessine = status.outputFormat;
@@ -1960,73 +2077,6 @@ function main(): void {
     }
   }
   let formatDessine = '';
-  function fillFormats(): void {
-    formatMenu.replaceChildren(...Object.keys(FORMAT_SIZES).map((id) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'btn';
-      b.dataset.variant = 'discret';
-      b.dataset.format = id;
-      b.setAttribute('role', 'option');
-      b.setAttribute('aria-selected', String(id === status.outputFormat));
-      b.append(el('span', '', id));
-      b.addEventListener('click', () => {
-        closeMenu(format, true);
-        api.setOutputFormat(id).then(() => {
-          status = { ...status, outputFormat: id };
-          renderFormat();
-          return refreshStatus();
-        }).catch((e: unknown) => showError(e));
-      });
-      return b;
-    }));
-  }
-  formatBouton.addEventListener('click', () => {
-    if (status.streaming) return;
-    toggle(format);
-  });
-
-  // Encodage du prochain direct : même ligne que Format.
-  const ENCODAGES = [
-    { id: 'qualite', nom: 'Qualité', aide: 'Image la plus fine, encodeur plus chargé.' },
-    { id: 'p4', nom: 'Performance P4', aide: 'Encodeur moins chargé et moins de latence, image très légèrement moins fine.' },
-    { id: 'p3', nom: 'Performance P3', aide: 'Encodeur le moins chargé, image un peu moins fine.' },
-  ] as const;
-  const encodageBouton = $('encodage-bouton');
-  const encodageMenu = $('encodage-menu');
-  const encodage: Menu = { button: encodageBouton, panel: encodageMenu, onOpen: () => fillEncodages() };
-  function renderEncodage(): void {
-    $('encodage-nom').textContent = ENCODAGES.find((e) => e.id === status.encoding)?.nom ?? 'Qualité';
-    encodageBouton.setAttribute('aria-disabled', String(status.streaming));
-    $('encodage-raison').hidden = !status.streaming;
-    if (status.streaming) closeMenu(encodage);
-  }
-  function fillEncodages(): void {
-    encodageMenu.replaceChildren(...ENCODAGES.map(({ id, nom, aide }) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'btn';
-      b.dataset.variant = 'discret';
-      b.dataset.encodage = id;
-      b.title = aide;
-      b.setAttribute('role', 'option');
-      b.setAttribute('aria-selected', String(id === status.encoding));
-      b.append(el('span', '', nom));
-      b.addEventListener('click', () => {
-        closeMenu(encodage, true);
-        api.setEncoding(id).then(() => {
-          status = { ...status, encoding: id };
-          renderEncodage();
-          return refreshStatus();
-        }).catch((e: unknown) => showError(e));
-      });
-      return b;
-    }));
-  }
-  encodageBouton.addEventListener('click', () => {
-    if (status.streaming) return;
-    toggle(encodage);
-  });
 
   /** Nom du choix dans sa pastille : l'ellipse coupe un nom long, le nom complet se lit dans title. */
   function poserNom(bouton: HTMLElement, nom: HTMLElement, texte: string): void {
@@ -2529,15 +2579,7 @@ function main(): void {
   for (const b of texteAlignement.querySelectorAll<HTMLElement>('[data-align]')) {
     b.addEventListener('click', () => appliquer({ align: b.dataset.align as TextStyle['align'] }));
   }
-  texteAlignement.addEventListener('keydown', (ev) => {
-    const boutons = [...texteAlignement.querySelectorAll<HTMLElement>('[data-align]')];
-    const i = boutons.indexOf(document.activeElement as HTMLElement);
-    if (i < 0 || (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight')) return;
-    ev.preventDefault();
-    const to = boutons[(i + (ev.key === 'ArrowRight' ? 1 : boutons.length - 1)) % boutons.length]!;
-    to.focus();
-    to.click();
-  });
+  flechesGroupe(texteAlignement);
 
   texteCouleur.addEventListener('input', () => appliquer({ color: texteCouleur.value.toLowerCase() }, false));
   texteCouleur.addEventListener('change', () => {
@@ -3054,7 +3096,7 @@ function main(): void {
     { cle: 'warmth', nom: 'Balance des blancs' },
     { cle: 'tint', nom: 'Teinte' },
   ];
-  // Image : les trois réglages de la webcam sont dans la section Vidéo du volet de droite (réglage unique, toujours visible).
+  // Image : les réglages de la webcam sont dans la section Webcam du volet de droite (réglage unique, toujours visible).
   const imagePanneau = $('image-panneau');
   const imageValeurs: WebcamImage = { brightness: 0, contrast: 0, warmth: 0, tint: 0 };
   const imageCurseurs = new Map<keyof WebcamImage, HTMLInputElement>();
@@ -3656,7 +3698,6 @@ function main(): void {
 
   // Menu du compte (connecté) : la seule entrée est la modification de l'identifiant.
   menus.push(ecran, camera);
-  menus.push(format, encodage);
   const twitchMenu: Menu = { button: twitchEtat, panel: $('twitch-menu'), onOpen: () => profils.surOuverture(), onClose: () => profils.surFermeture() };
   menus.push(twitchMenu);
   const profils = initProfils({

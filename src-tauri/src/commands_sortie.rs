@@ -5,12 +5,13 @@
 use std::sync::Arc;
 
 use studio_app::dto::ScreensDto;
+use studio_core::format::VideoOutput;
 use studio_app::{AppHost, CommandError};
 use tauri::ipc::Invoke;
 use tauri::State;
 
 /// Noms des commandes de ce module (pour aiguiller un appel vers `handler`).
-const NOMS: [&str; 3] = ["set_encoding", "list_screens", "set_screen"];
+const NOMS: [&str; 4] = ["set_encoding", "set_video_output", "list_screens", "set_screen"];
 
 /// Vrai si la commande appartient a ce module.
 pub fn est_sortie(nom: &str) -> bool {
@@ -21,6 +22,12 @@ pub fn est_sortie(nom: &str) -> bool {
 #[tauri::command]
 async fn set_encoding(host: State<'_, Arc<AppHost>>, encoding: String) -> Result<(), CommandError> {
     host.inner().set_encoding(&encoding)
+}
+
+/// Règle la sortie vidéo : définition, images par seconde, débit et luminosité d'un écran HDR.
+#[tauri::command]
+async fn set_video_output(host: State<'_, Arc<AppHost>>, video: VideoOutput) -> Result<(), CommandError> {
+    host.inner().set_video_output(video)
 }
 
 /// Écrans allumés et écran choisi pour la capture.
@@ -37,5 +44,5 @@ async fn set_screen(host: State<'_, Arc<AppHost>>, id: Option<String>) -> Result
 
 /// Gestionnaire des commandes de ce module.
 pub fn handler<R: tauri::Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
-    crate::commands_theme::typer::<R, _>(tauri::generate_handler![set_encoding, list_screens, set_screen])
+    crate::commands_theme::typer::<R, _>(tauri::generate_handler![set_encoding, set_video_output, list_screens, set_screen])
 }

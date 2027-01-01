@@ -22,6 +22,8 @@ use studio_core::bots::BotFilter;
 use studio_core::config::Config;
 use studio_core::scene::{ItemKind, Scene};
 use studio_engine::select::Screen;
+use serde::Deserialize;
+use studio_core::format::VideoOutput;
 use studio_engine::{snapshot, Encoding, EngineError, StreamConfig, StreamEngine};
 use studio_twitch::auth::{
     http_client, poll_device_flow, refresh_and_store, start_device_flow, AuthError, DeviceCode,
@@ -47,8 +49,6 @@ use crate::persist::SceneFile;
 /// Adresse de diffusion : variante sécurisée `url_template_secure` de l'entrée « Default » de
 /// https://ingest.twitch.tv/ingests, sans la clé (elle est transmise à part).
 pub const DEFAULT_INGEST_URL: &str = "rtmps://ingest.global-contribute.live-video.net/app";
-/// Débit vidéo par défaut, en kbit/s (maximum conseillé par Twitch pour la plupart des chaînes).
-pub const DEFAULT_BITRATE_KBPS: u32 = 6000;
 /// Port par défaut du serveur de tchat de l'iPad.
 pub const DEFAULT_CHAT_PORT: u16 = 7878;
 /// Intervalle d'interrogation des spectateurs (choix documenté : 30 s, voir DECISIONS.md).
@@ -65,7 +65,6 @@ pub type Clock = Arc<dyn Fn() -> SystemTime + Send + Sync>;
 #[derive(Debug, Clone)]
 pub struct AppSettings {
     pub ingest_url: String,
-    pub bitrate_kbps: u32,
     /// Adresse d'écoute du tchat ; `None` : adresse du poste sur le réseau local.
     pub chat_host: Option<IpAddr>,
     /// Port d'écoute ; 0 laisse le système choisir (tests).
@@ -87,7 +86,6 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             ingest_url: DEFAULT_INGEST_URL.to_string(),
-            bitrate_kbps: DEFAULT_BITRATE_KBPS,
             chat_host: None,
             chat_port: DEFAULT_CHAT_PORT,
             viewer_poll_interval: DEFAULT_VIEWER_POLL,
@@ -294,6 +292,7 @@ pub struct AppCore {
     format_path: PathBuf,
     output_format: Mutex<studio_core::format::OutputFormat>,
     encoding: Mutex<Encoding>,
+    video: Mutex<VideoOutput>,
     screen_pref: Mutex<Option<Screen>>,
     /// Dossier des musiques de l'utilisateur (`musiques`, à côté des scènes).
     music_dir: PathBuf,
@@ -420,6 +419,16 @@ fn read_webcam_choice(path: &std::path::Path) -> Option<String> {
 /// Format de la sortie vidéo enregistré (`sortie.json`) ; absent ou illisible : 16/9, sans erreur.
 fn read_output_format(path: &std::path::Path) -> studio_core::format::OutputFormat {
     read_saved_name(path, "format").and_then(|id| studio_core::format::OutputFormat::from_id(&id)).unwrap_or_default()
+}
+
+/// Réglages de la sortie vidéo enregistrés (`sortie.json`) ; absents, illisibles ou hors bornes : ceux d'origine.
+fn read_video_output(path: &std::path::Path) -> VideoOutput {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| VideoOutput::deserialize(v.get("video")?).ok())
+        .filter(|v| v.is_valid())
+        .unwrap_or_default()
 }
 
 /// Encodage enregistré (`sortie.json`) ; absent, illisible ou inconnu : Qualité.
@@ -641,6 +650,7 @@ impl AppCore {
         let format_path = deps.scenes_path.with_file_name("sortie.json");
         let output_format = read_output_format(&format_path);
         let encoding = read_encoding(&format_path);
+        let video = read_video_output(&format_path);
         let screen_pref = read_screen(&format_path);
         let mic_pref = read_saved_name(&audio_path, "microphone");
         let voice_pref = read_saved_name(&audio_path, "voiceOutput");
@@ -723,6 +733,11 @@ impl AppCore {
                 studio_engine::diag::warn(&format!("format de sortie {} refusé par le moteur : {e}", output_format.id()));
             }
         }
+        if video != VideoOutput::default() {
+            if let Err(e) = engine.set_video_output(video) {
+                studio_engine::diag::warn(&format!("sortie vidéo refusée par le moteur : {e}"));
+            }
+        }
         engine.set_chat_layer(chat_layer.shown, chat_layer.rect());
         if let Some(a) = &alert {
             // Avant la première scène : les éléments de l'alerte se placent à la construction.
@@ -772,6 +787,7 @@ impl AppCore {
             format_path,
             output_format: Mutex::new(output_format),
             encoding: Mutex::new(encoding),
+            video: Mutex::new(video),
             screen_pref: Mutex::new(screen_pref),
             music_dir,
             mic_pref: Mutex::new(mic_pref),
@@ -1993,7 +2009,7 @@ impl AppCore {
         let cfg = StreamConfig {
             rtmp_url: self.settings.ingest_url.clone(),
             stream_key: key.expose().to_string(),
-            bitrate_kbps: self.settings.bitrate_kbps,
+            bitrate_kbps: self.video_output().bitrate_kbps,
         };
         let secret = cfg.stream_key.clone();
         // Ordre des verrous : moteur puis phase. Le contrôle et le lancement se font sous le
@@ -2284,6 +2300,24 @@ impl AppCore {
         self.save_output().map_err(|_| CommandError::new("enregistrement", "L'encodage n'a pas pu être enregistré sur le disque."))
     }
 
+    /// Réglages de la sortie vidéo.
+    pub fn video_output(&self) -> VideoOutput {
+        *lock(&self.video)
+    }
+
+    /// Commande `set_video_output { video }`. Pendant un direct, seule la luminosité HDR peut changer.
+    pub fn set_video_output(&self, video: VideoOutput) -> Result<(), CommandError> {
+        if !video.is_valid() {
+            return Err(CommandError::new("configuration_invalide", "Réglage vidéo inconnu."));
+        }
+        if self.is_streaming() && (VideoOutput { hdr_brightness: video.hdr_brightness, ..self.video_output() }) != video {
+            return Err(CommandError::new("en_direct", "Arrêtez le direct avant de changer la sortie vidéo."));
+        }
+        lock(&self.engine).set_video_output(video).map_err(|e| engine_error(&e, None))?;
+        *lock(&self.video) = video;
+        self.save_output().map_err(|_| CommandError::new("enregistrement", "Les réglages vidéo n'ont pas pu être enregistrés sur le disque."))
+    }
+
     /// Commande `list_screens` : écrans allumés en ce moment et choix enregistré.
     pub fn list_screens(&self) -> ScreensDto {
         let devices = lock(&self.engine).screens().into_iter().map(Into::into).collect();
@@ -2315,6 +2349,9 @@ impl AppCore {
         }
         if encoding != Encoding::default() {
             saved.insert("encodage".into(), encoding.id().into());
+        }
+        if self.video_output() != VideoOutput::default() {
+            saved.insert("video".into(), serde_json::to_value(self.video_output())?);
         }
         if let Some(screen) = lock(&self.screen_pref).clone() {
             saved.insert("ecran".into(), screen.id.into());
