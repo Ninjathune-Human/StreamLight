@@ -144,6 +144,8 @@ export interface Scene {
   transition?: string;
   /** Raccourci clavier global qui choisit la scène (`Ctrl+Alt+Digit1` : touches physiques, voir `raccourci.ts`) ; absent : aucun. */
   shortcut?: string;
+  /** Son du jeu (tranche « Jeu ») coupé tant que la scène est à l'antenne ; absent : il passe. */
+  gameMuted?: boolean;
 }
 
 export interface EngineStats {
@@ -1339,12 +1341,13 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     async getLevels() {
       const onAirScene = scenes.find((sc) => sc.name === current);
       const musicOn = !!onAirScene?.items.some((it) => it.kind.type === 'Music');
+      const jeuMuet = muted.Desktop || onAirScene?.gameMuted === true;
       return {
         available: mockLevels.available,
         mic: muted.Mic ? 0 : mockLevels.mic,
-        desktop: muted.Desktop ? 0 : mockLevels.desktop,
+        desktop: jeuMuet ? 0 : mockLevels.desktop,
         micMuted: muted.Mic,
-        desktopMuted: muted.Desktop,
+        desktopMuted: jeuMuet,
         music: musicOn && !muted.Music ? mockLevels.music : 0,
         musicMuted: muted.Music,
         musicAvailable: mockLevels.available && musicOn,

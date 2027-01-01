@@ -2995,7 +2995,7 @@ test('calques : un rang par élément, le plus haut de l\'empilement en premier,
   expect(l2).toEqual([['Webcam', ''], ['Écran', '']]);
   // Les lignes de calque : le nom (qui déplie) et l'interrupteur afficher / masquer ; les fixes ont aussi leur pastille.
   await expect(page.locator('#calques > li.calque-item button')).toHaveCount(4);
-  await expect(page.locator('#calques .calque-interrupteur')).toHaveCount(4); // Tchat, Alerte de sub, Webcam, Écran
+  await expect(page.locator('#calques .calque-interrupteur')).toHaveCount(5); // Tchat, Alerte de sub, Webcam, Écran, Son du jeu
 });
 
 test('calques : cliquer un rang sélectionne l\'élément du Plan et inversement, Échap désélectionne', async ({ page }) => {
@@ -4232,6 +4232,33 @@ for (const [w, h] of [[1440, 900], [1280, 600], [2560, 1080]] as const) {
   });
 }
 
+// Son du jeu : coupé ou non par chaque scène (section Scène, sous « Musique »)
+
+test('son du jeu : actif par défaut, coupé par scène, enregistré avec elle et visible dans le mixeur', async ({ page }) => {
+  await open(page);
+  const son = page.getByRole('switch', { name: 'Son du jeu' });
+  await expect(son).toBeChecked();
+  await expect(page.locator('#muet-bureau')).toHaveText('On');
+  expect((await hit(son)).height).toBeGreaterThanOrEqual(43.9);
+  const m = await docBox(page.locator('#musique-bouton'));
+  const s = await docBox(son);
+  const t = await docBox(page.locator('#transition-bouton'));
+  expect(Math.abs(s.x - m.x), 'même abscisse que les autres réglages').toBeLessThanOrEqual(1);
+  expect(s.y).toBeGreaterThan(m.y);
+  expect(s.y).toBeLessThan(t.y);
+  await son.click();
+  await expect(son).not.toBeChecked();
+  expect(await lastSaved(page)).toMatchObject({ name: 'Démarrage', gameMuted: true });
+  await expect(page.locator('#muet-bureau')).toHaveText('Off');
+  await sceneBtn(page, 'Jeu').click();
+  await expect(son).toBeChecked();
+  await expect(page.locator('#muet-bureau')).toHaveText('On');
+  await sceneBtn(page, 'Démarrage').click();
+  await expect(son).not.toBeChecked();
+  await son.click();
+  expect('gameMuted' in (await lastSaved(page))).toBe(false);
+});
+
 // Transitions : une par scène, jouée à l'arrivée (réglage « Transition » de la section Scène, sous « Musique »)
 
 test('transition : le réglage Transition est toujours là, juste sous Musique, à la même place dans les six scènes, avec Aucune par défaut', async ({ page }) => {
@@ -5122,7 +5149,7 @@ test('fiche dépliable : la ligne Tchat porte l\'interrupteur du tchat (plus de 
 test('fiche dépliable : la musique d\'une scène se choisit dans la section Scène, sans interrupteur ; une musique masquée s\'affiche « Aucune » et se rend visible en choisissant un fichier', async ({ page }) => {
   await open(page, '?scene=Jeu&musiqueMasquee=1');
   await expect(page.locator('#musique-nom')).toHaveText('Aucune');
-  await expect(page.locator('#scene-reglages .calque-interrupteur')).toHaveCount(0);
+  await expect(page.locator('#scene-reglages .calque-interrupteur:not(#son-jeu)')).toHaveCount(0);
   await page.locator('#musique-bouton').click();
   await page.locator('#musique-menu [data-fichier="Ambiance.ogg"]').click();
   await expect(page.locator('#musique-nom')).toHaveText('Ambiance.ogg');

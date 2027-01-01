@@ -124,6 +124,9 @@ pub struct SceneDto {
     /// Raccourci clavier global de la scène (`Ctrl+Alt+Digit1`) ; absent : aucun (les anciens fichiers se lisent tels quels).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shortcut: Option<String>,
+    /// Son du jeu coupé tant que la scène est à l'antenne ; absent des anciens fichiers et omis tant qu'il est désactivé.
+    #[serde(rename = "gameMuted", default, skip_serializing_if = "is_false")]
+    pub game_muted: bool,
 }
 
 /// Arrondi à six décimales : évite d'afficher `0.7200000286102295` après le passage par `f32`.
@@ -144,6 +147,7 @@ impl From<&Scene> for SceneDto {
             name: s.name.clone(),
             transition: s.transition.clone(),
             shortcut: s.shortcut.clone(),
+            game_muted: s.game_muted,
             items: s
                 .items
                 .iter()
@@ -255,7 +259,7 @@ impl SceneDto {
         let transition = self.transition.filter(|t| !t.is_empty() && t.len() <= 40 && t.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'));
         // Un raccourci invalide (fichier modifié à la main) est écarté ; l'enregistrement d'une scène par l'interface le refuse avant.
         let shortcut = self.shortcut.and_then(|c| studio_core::shortcut::normalize(&c).ok());
-        Ok(Scene { id, name, items, transition, shortcut })
+        Ok(Scene { id, name, items, transition, shortcut, game_muted: self.game_muted })
     }
 }
 

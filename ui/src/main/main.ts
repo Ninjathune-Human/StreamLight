@@ -1062,7 +1062,7 @@ function main(): void {
     return { nom: theme === 'faisceau' ? `${nom} · ${ENCHAINEMENTS.find((c) => c.id === chaineCourante)?.name ?? ''}` : nom, theme };
   }
 
-  /** Section « Scène » : le fond, le fichier de la musique (« Aucune » quand elle manque ou qu'elle est masquée) et la transition d'entrée. */
+  /** Section « Scène » : le fond, le fichier de la musique (« Aucune » quand elle manque ou qu'elle est masquée), le son du jeu et la transition d'entrée. */
   function syncScene(): void {
     const items = currentScene(state)?.items ?? [];
     const fondNom = fondDe(items).nom;
@@ -1072,6 +1072,7 @@ function main(): void {
     const fichier = m && m.kind.type === 'Music' ? m.kind.file : 'Aucune';
     $('musique-nom').textContent = fichier;
     $('musique-bouton').title = fichier;
+    $('son-jeu').setAttribute('aria-checked', String(!currentScene(state)?.gameMuted));
     const trans = transitionNom(currentScene(state)?.transition);
     $('transition-nom').textContent = trans;
     $('transition-bouton').title = trans;
@@ -2773,6 +2774,13 @@ function main(): void {
     });
     return b;
   }
+
+  // Son du jeu : coupé tant que la scène est à l'antenne, pour ne pas se superposer à sa musique.
+  $('son-jeu').addEventListener('click', () => {
+    dispatch({ type: 'setGameMuted', muted: !currentScene(state)?.gameMuted });
+    syncScene();
+    persist();
+  });
 
   // Transition de la scène : choix fixes de la liste TRANSITIONS (toute transition livrée doit y figurer), enregistrés avec la scène.
   const transitionMenu: Menu = { button: $('transition-bouton'), panel: $('transition-menu'), onOpen: () => fillTransitionMenu(), flottant: true };

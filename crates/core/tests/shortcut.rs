@@ -5,7 +5,7 @@ use studio_core::scene::{default_scenes, Scene};
 use studio_core::shortcut::{conflict, normalize, registrations, to_plugin_format, Refusal};
 
 fn scene(id: &str, name: &str, shortcut: Option<&str>) -> Scene {
-    Scene { id: id.into(), name: name.into(), items: vec![], transition: None, shortcut: shortcut.map(str::to_string) }
+    Scene { id: id.into(), name: name.into(), items: vec![], transition: None, shortcut: shortcut.map(str::to_string), game_muted: false }
 }
 
 #[test]
