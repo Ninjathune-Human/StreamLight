@@ -156,8 +156,8 @@ test('5. aucun bouton « Détacher » ni « Rattacher » ; l\'en-tête du Résul
   await expect(entete.locator('button')).toHaveCount(0);
 });
 
-test('6. un message d\'alerte s\'affiche en bas du volet Audio et Vidéo sans rien déplacer, et son long texte va à la ligne', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
+test('6. un message d\'alerte s\'affiche en bas du volet Audio et Vidéo sans rien déplacer, et son long texte va à la ligne', async ({ page, hasTouch }) => {
+  await page.setViewportSize({ width: 1440, height: hasTouch ? 1000 : 900 });
   await open(page);
   await calme(page);
   const rects = () => page.evaluate(() => {
@@ -231,21 +231,23 @@ const fondu = (page: Page): Promise<string> =>
     return s.content === 'none' ? 'absent' : s.opacity;
   });
 
-test('7. un message qui déborde s\'efface en fondu vers le bas, le fondu disparaît en fin de défilement et pour un message court', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 940 });
+test('7. un message qui déborde s\'efface en fondu vers le bas, le fondu disparaît en fin de défilement et pour un message court', async ({ page, hasTouch }) => {
+  // Hauteur où il reste deux à trois lignes au bandeau sous Audio, Vidéo et Webcam (commandes plus hautes au doigt).
+  const juste = hasTouch ? 1290 : 1185;
+  await page.setViewportSize({ width: 1440, height: juste });
   await open(page);
   await montrerAvis(page, AVIS_LONG);
   const d = await page.evaluate(() => {
     const t = document.querySelector('#avis-texte')!;
     return { deborde: t.scrollHeight - t.clientHeight };
   });
-  expect(d.deborde, 'à 900 px de haut, le message long déborde').toBeGreaterThan(4);
+  expect(d.deborde, 'le message long déborde').toBeGreaterThan(4);
   expect(await fondu(page), 'fondu visible quand il reste du texte en dessous').toBe('1');
   await page.locator('#avis-texte').evaluate((t) => { t.scrollTop = t.scrollHeight; });
   await expect.poll(() => fondu(page), { message: 'plus de fondu en fin de défilement' }).toBe('0');
   await page.locator('#avis-texte').evaluate((t) => { t.scrollTop = 0; });
   await expect.poll(() => fondu(page), { message: 'le fondu revient en remontant' }).toBe('1');
-  await page.setViewportSize({ width: 1440, height: 1400 });
+  await page.setViewportSize({ width: 1440, height: 1700 });
   await expect.poll(() => fondu(page), { message: 'pas de fondu quand tout tient' }).toBe('0');
   await page.setViewportSize({ width: 1440, height: 700 });
   await expect.poll(() => page.evaluate(() => {
@@ -253,13 +255,13 @@ test('7. un message qui déborde s\'efface en fondu vers le bas, le fondu dispar
     return Math.abs(t.clientHeight - parseFloat(getComputedStyle(t).lineHeight)) <= 0.5;
   }), { message: 'au plus petit, le bandeau montre une ligne entière' }).toBe(true);
   expect(await fondu(page), 'la seule ligne visible reste nette').toBe('0');
-  await page.setViewportSize({ width: 1440, height: 940 });
+  await page.setViewportSize({ width: 1440, height: juste });
   await montrerAvis(page, 'Micro absent.');
   expect(await fondu(page), 'pas de fondu pour un message court').toBe('0');
 });
 
 test('8. le triangle reste à gauche du message ; les lignes et « Masquer » commencent au même bord que le texte', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 1400 });
+  await page.setViewportSize({ width: 1440, height: 1700 });
   await open(page);
   await montrerAvis(page, AVIS_LONG);
   const g = await page.evaluate(() => {

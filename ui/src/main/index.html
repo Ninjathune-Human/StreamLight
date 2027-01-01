@@ -93,14 +93,6 @@
         <section class="reglages-rub" aria-labelledby="rub-diffusion">
           <h3 id="rub-diffusion" class="reglages-titre">Diffusion</h3>
           <dl class="stats-liste reglages-liste">
-            <div><dt>Format</dt><dd><div class="ancre ancre-reglage">
-              <button id="format-bouton" class="btn btn-menu btn-compact" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="format-menu" aria-describedby="format-raison"><span id="format-nom" class="btn-menu-nom">16:9</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
-              <div id="format-menu" class="popover" role="listbox" aria-label="Format de l'image diffusée" hidden></div>
-            </div><p id="format-raison" class="legende" hidden>Impossible pendant un direct : arrêtez-le d'abord.</p></dd></div>
-            <div><dt>Encodage</dt><dd><div class="ancre ancre-reglage">
-              <button id="encodage-bouton" class="btn btn-menu btn-compact" data-variant="secondaire" type="button" aria-expanded="false" aria-controls="encodage-menu" aria-describedby="encodage-raison"><span id="encodage-nom" class="btn-menu-nom">Qualité</span><svg class="encoche" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
-              <div id="encodage-menu" class="popover" role="listbox" aria-label="Encodage du direct" hidden></div>
-            </div><p id="encodage-raison" class="legende" hidden>Impossible pendant un direct : arrêtez-le d'abord.</p></dd></div>
             <div><dt id="pause-lib">En pause</dt><dd class="reglage-bascule"><button id="pause-muet" class="calque-interrupteur interrupteur-ligne" type="button" role="switch" aria-checked="false" aria-labelledby="pause-lib pause-texte"><span class="interrupteur-piste" aria-hidden="true"></span></button><span id="pause-texte" class="reglage-bascule-texte">Couper le micro</span></dd></div>
           </dl>
         </section>
@@ -375,7 +367,11 @@
         </div>
       </section>
       <section class="video" aria-labelledby="video-titre">
-        <h2 id="video-titre" class="rubrique">Vidéo</h2>
+        <div class="video-entete"><h2 id="video-titre" class="rubrique">Vidéo</h2><p id="video-verrou" class="legende" hidden>Verrouillé pendant le direct</p></div>
+        <div id="video-panneau" class="image-panneau video-panneau"></div>
+      </section>
+      <section class="video" aria-labelledby="webcam-titre">
+        <h2 id="webcam-titre" class="rubrique">Webcam</h2>
         <div id="image-panneau" class="image-panneau" role="group" aria-label="Image de la webcam"></div>
       </section>
       <div id="avis" class="avis" role="status" hidden>

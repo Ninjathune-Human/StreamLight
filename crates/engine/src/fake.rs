@@ -44,6 +44,7 @@ pub struct FakeEngine {
     slide_log: Arc<Mutex<Vec<SlideEvent>>>,
     alert: Arc<Mutex<AlertRecord>>,
     format: Arc<Mutex<studio_core::format::OutputFormat>>,
+    video: Arc<Mutex<studio_core::format::VideoOutput>>,
     encoding: Encoding,
     /// Encodage du dernier direct démarré (`None` : aucun).
     started_encoding: Arc<Mutex<Option<Encoding>>>,
@@ -107,7 +108,7 @@ const FAKE_STATS: EngineStats = EngineStats {
 impl FakeEngine {
     /// Moteur avec webcam disponible.
     pub fn new() -> Self {
-        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, screen_choice: Arc::default(), native: None, native_rect: None, mic_choice: None, voice_choice: None, voice_volume: 1.0, muted: [false; 4], music_volume: 1.0, music_on_air: false, music_dir: None, transition_plays: Arc::new(Mutex::new(Vec::new())), shader_styles: Arc::default(), theme_chain: Arc::default(), slide_log: Arc::default(), alert: Arc::default(), format: Arc::default(), encoding: Encoding::default(), started_encoding: Arc::default(), webcam_filter: Arc::default(), webcam_images: Arc::default(), camera: Default::default(), shared: Default::default(), countdowns: Vec::new(), countdown_start: None, texts: Arc::default(), fonts: Arc::default(), themes: Vec::new(), chat_layer: ChatLayer::new(), chat: Arc::default(), chat_emotes: Vec::new(), output_frames: Arc::default() }
+        Self { webcam_present: true, scene: None, streaming: false, mic: 1.0, desktop: 1.0, ticks: 0, last_tick: None, issues: Vec::new(), webcam_choice: None, screen_choice: Arc::default(), native: None, native_rect: None, mic_choice: None, voice_choice: None, voice_volume: 1.0, muted: [false; 4], music_volume: 1.0, music_on_air: false, music_dir: None, transition_plays: Arc::new(Mutex::new(Vec::new())), shader_styles: Arc::default(), theme_chain: Arc::default(), slide_log: Arc::default(), alert: Arc::default(), format: Arc::default(), video: Arc::default(), encoding: Encoding::default(), started_encoding: Arc::default(), webcam_filter: Arc::default(), webcam_images: Arc::default(), camera: Default::default(), shared: Default::default(), countdowns: Vec::new(), countdown_start: None, texts: Arc::default(), fonts: Arc::default(), themes: Vec::new(), chat_layer: ChatLayer::new(), chat: Arc::default(), chat_emotes: Vec::new(), output_frames: Arc::default() }
     }
 
     /// Moteur dont la scène à l'antenne signale ces problèmes de sources.
@@ -189,6 +190,11 @@ impl FakeEngine {
     /// Format de sortie reçu par le moteur (partagé pour que les tests le lisent après coup).
     pub fn output_format_handle(&self) -> Arc<Mutex<studio_core::format::OutputFormat>> {
         self.format.clone()
+    }
+
+    /// Réglages de la sortie vidéo reçus par le moteur : tests.
+    pub fn video_output_handle(&self) -> Arc<Mutex<studio_core::format::VideoOutput>> {
+        self.video.clone()
     }
 
     /// État du filtre d'image posé sur la webcam (voir le champ) et suite des réglages reçus.
@@ -489,6 +495,11 @@ impl StreamEngine for FakeEngine {
 
     fn set_encoding(&mut self, encoding: Encoding) {
         self.encoding = encoding;
+    }
+
+    fn set_video_output(&mut self, video: studio_core::format::VideoOutput) -> Result<(), EngineError> {
+        *self.video.lock().unwrap() = video;
+        Ok(())
     }
 
     fn set_output_format(&mut self, format: studio_core::format::OutputFormat) -> Result<(), EngineError> {

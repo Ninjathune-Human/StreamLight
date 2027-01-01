@@ -37,10 +37,9 @@ use crate::camera::{CameraStep, SharedCamera};
 use crate::diag;
 use crate::preview::{item_scale, SizeLog};
 use crate::select::{pick_avatar_window, pick_monitor_preferred, pick_webcam_preferred, screens, Device, Screen};
+use studio_core::format::VideoOutput;
 use crate::{clamp_volume, to_canvas_rect, AudioChannel, Encoding, EngineError, EngineStats, StreamConfig, StreamEngine};
 
-/// Images par seconde de la sortie (la taille du canevas dépend du format choisi : `ObsEngine::canvas`).
-const CANVAS_FPS: u32 = 60;
 /// Intervalle des images clés du direct, en secondes (recommandation de Twitch).
 const KEYFRAME_INTERVAL_SEC: i64 = 2;
 /// Période des lignes de journal sur les images en retard pendant le direct.
@@ -139,6 +138,8 @@ struct Slot {
     slide_items: Vec<(usize, SourceItem, bool)>,
     /// Captures d'écran de la scène, moniteur sur lequel elles sont réglées et avertissement éventuel.
     screens: Vec<ObsSourceRef>,
+    /// Conversion HDR vers SDR posée sur chaque capture, dès que sa luminosité n'est plus au neutre.
+    hdr_filters: Vec<ObsFilterRef>,
     screen_id: String,
     screen_issue: Option<String>,
     /// Vrai quand le Glissement a déplacé des éléments : ils retrouvent leur place enregistrée à la prochaine mise à
@@ -269,6 +270,8 @@ pub struct ObsEngine {
     webcam_filter: RefCell<Option<ObsFilterRef>>,
     /// Taille du canevas de sortie : celle du format choisi (16/9 au départ), changée par `set_output_format`.
     canvas: (u32, u32),
+    /// Définition envoyée, images par seconde et luminosité HDR.
+    video: VideoOutput,
     /// Encodage du prochain direct.
     encoding: Encoding,
     chat_file: Option<std::path::PathBuf>,
@@ -300,14 +303,15 @@ impl Drop for ObsEngine {
 }
 
 impl ObsEngine {
-    /// Réglages vidéo de libobs pour une taille de canevas (base et sortie identiques, pas de mise à l'échelle).
-    fn video_info(canvas: (u32, u32)) -> libobs_wrapper::data::video::ObsVideoInfo {
+    /// Réglages vidéo de libobs : composition à la taille du canevas, réduite à la définition envoyée.
+    fn video_info(canvas: (u32, u32), video: VideoOutput) -> libobs_wrapper::data::video::ObsVideoInfo {
+        let (width, height) = video.size(canvas);
         ObsVideoInfoBuilder::new()
             .base_width(canvas.0)
             .base_height(canvas.1)
-            .output_width(canvas.0)
-            .output_height(canvas.1)
-            .fps_num(CANVAS_FPS)
+            .output_width(width)
+            .output_height(height)
+            .fps_num(video.fps)
             .fps_den(1)
             .build()
     }
@@ -332,7 +336,7 @@ impl ObsEngine {
     /// Démarre libobs (une seule instance par processus).
     pub fn new() -> Result<Self, EngineError> {
         let canvas = studio_core::format::OutputFormat::default().size();
-        let video = Self::video_info(canvas);
+        let video = Self::video_info(canvas, VideoOutput::default());
         // Journal : un fichier tournant dans %APPDATA%\obs-leger\logs, sans secret (voir `diag`).
         let log_dir = diag::default_dir();
         let log_path = log_dir.as_deref().and_then(|d| diag::init(d).ok());
@@ -423,6 +427,7 @@ impl ObsEngine {
             webcam_image: studio_core::webcam_image::WebcamImage::default(),
             webcam_filter: RefCell::new(None),
             canvas,
+            video: VideoOutput::default(),
             encoding: Encoding::default(),
             chat_file: None,
             chat_emote_srcs: RefCell::new(Vec::new()),
@@ -644,6 +649,7 @@ impl ObsEngine {
         slot.avatar_pending = None;
         slot.slide_items.clear();
         slot.screens.clear();
+        slot.hdr_filters.clear();
         slot.screen_id.clear();
         slot.screen_issue = None;
         slot.slid = false;
@@ -652,6 +658,7 @@ impl ObsEngine {
             self.add_item(slot, key, i, it)?;
         }
         self.configure_screens(slot);
+        self.apply_hdr(slot);
         slot.mic = Some(self.audio_item(slot, key, false)?);
         slot.desktop = Some(self.audio_item(slot, key, true)?);
         // Le Vocal vient après le bureau : sa liste de sorties vient de la source du bureau. Un échec ne bloque pas la scène.
@@ -1516,6 +1523,53 @@ impl ObsEngine {
         slot.screen_id = monitors[i].id.clone();
     }
 
+    /// Luminosité d'un écran HDR : filtre « hdr_tonemap_filter » d'OBS (Reinhard, son défaut), posé à la première valeur
+    /// non neutre puis mis à jour. Il laisse passer un écran SDR tel quel. Jamais bloquant.
+    fn apply_hdr(&self, slot: &mut Slot) {
+        let json = format!(r#"{{"sdr_white_level_nits":{}}}"#, self.video.sdr_white_nits());
+        let data = |src: &ObsSourceRef| libobs_wrapper::data::ObsData::from_json(&json, src.runtime().clone());
+        let neutral = self.video.hdr_brightness == 0;
+        for (i, src) in slot.screens.iter().enumerate() {
+            let result = match slot.hdr_filters.get(i) {
+                Some(f) => data(src).and_then(|d| f.update_settings(d)),
+                None if neutral => return,
+                None => data(src)
+                    .and_then(|d| ObsFilterRef::new("hdr_tonemap_filter", "luminosité HDR", Some(d.into()), None, src.runtime().clone()))
+                    .and_then(|f| src.apply_filter(&f).map(|()| f))
+                    .map(|f| slot.hdr_filters.push(f)),
+            };
+            if let Err(e) = result {
+                diag::warn(&format!("écran : luminosité HDR refusée par libobs : {e}"));
+                return;
+            }
+        }
+    }
+
+    /// Reconfigure la vidéo de libobs (`ObsContext::reset_video`, à chaud : même module graphique, aucune sortie
+    /// active), puis invalide toutes les scènes et reconstruit celle à l'antenne dans la nouvelle taille.
+    fn reset_video(&mut self, canvas: (u32, u32), video: VideoOutput) -> Result<(), EngineError> {
+        if self.output.is_some() {
+            return Err(EngineError::AlreadyStreaming);
+        }
+        let (width, height) = video.size(canvas);
+        diag::info(&format!("sortie vidéo : composition {}x{}, envoi {width}x{height}, {} images/s", canvas.0, canvas.1, video.fps));
+        self.context.reset_video(Self::video_info(canvas, video)).map_err(|e| {
+            diag::error(&format!("sortie vidéo : réglages refusés par libobs : {e}"));
+            backend(e)
+        })?;
+        self.canvas = canvas;
+        self.video = video;
+        // Les tailles en pixels de chaque scène (boîtes, texte, tchat) dépendent du canevas : tout est reconstruit.
+        let current_def = self.current.as_ref().and_then(|k| self.slots.get(k)).and_then(|s| s.def.clone());
+        for slot in self.slots.values_mut() {
+            slot.def = None;
+        }
+        match current_def {
+            Some(def) => self.apply_scene(&def),
+            None => Ok(()),
+        }
+    }
+
     /// `configure_screens` sur une scène déjà construite : l'écran choisi a pu changer, s'allumer ou s'éteindre.
     fn refresh_screens(&mut self, key: &str) {
         if let Some(mut slot) = self.slots.remove(key) {
@@ -1893,31 +1947,24 @@ impl StreamEngine for ObsEngine {
         }
     }
 
-    /// Reconfigure la vidéo de libobs (`ObsContext::reset_video`, à chaud : même module graphique, aucune sortie
-    /// active), puis invalide toutes les scènes et reconstruit celle à l'antenne dans la nouvelle taille.
     fn set_output_format(&mut self, format: studio_core::format::OutputFormat) -> Result<(), EngineError> {
-        if self.output.is_some() {
-            return Err(EngineError::AlreadyStreaming);
-        }
-        let canvas = format.size();
-        if canvas == self.canvas {
+        if format.size() == self.canvas {
             return Ok(());
         }
-        diag::info(&format!("format de sortie : {} ({}x{})", format.id(), canvas.0, canvas.1));
-        self.context.reset_video(Self::video_info(canvas)).map_err(|e| {
-            diag::error(&format!("format de sortie : la vidéo de libobs refuse {}x{} : {e}", canvas.0, canvas.1));
-            backend(e)
-        })?;
-        self.canvas = canvas;
-        // Les tailles en pixels de chaque scène (boîtes, texte, tchat) dépendent du canevas : tout est reconstruit.
-        let current_def = self.current.as_ref().and_then(|k| self.slots.get(k)).and_then(|s| s.def.clone());
-        for slot in self.slots.values_mut() {
-            slot.def = None;
+        self.reset_video(format.size(), self.video)
+    }
+
+    fn set_video_output(&mut self, video: VideoOutput) -> Result<(), EngineError> {
+        if (video.height, video.fps) != (self.video.height, self.video.fps) {
+            return self.reset_video(self.canvas, video);
         }
-        match current_def {
-            Some(def) => self.apply_scene(&def),
-            None => Ok(()),
+        self.video = video;
+        let mut slots = std::mem::take(&mut self.slots);
+        for slot in slots.values_mut() {
+            self.apply_hdr(slot);
         }
+        self.slots = slots;
+        Ok(())
     }
 
     fn output_format(&self) -> studio_core::format::OutputFormat {
@@ -2052,6 +2099,7 @@ impl StreamEngine for ObsEngine {
                     chat: None,
                     slide_items: Vec::new(),
                     screens: Vec::new(),
+                    hdr_filters: Vec::new(),
                     screen_id: String::new(),
                     screen_issue: None,
                     slid: false,

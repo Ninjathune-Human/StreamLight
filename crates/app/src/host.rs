@@ -409,6 +409,11 @@ impl AppHost {
         self.core()?.set_encoding(encoding)
     }
 
+    /// Commande `set_video_output`.
+    pub fn set_video_output(&self, video: studio_core::format::VideoOutput) -> Result<(), CommandError> {
+        self.core()?.set_video_output(video)
+    }
+
     /// Commande `list_screens`.
     pub fn list_screens(&self) -> Result<ScreensDto, CommandError> {
         Ok(self.core()?.list_screens())
@@ -562,10 +567,11 @@ impl AppHost {
         Ok(status)
     }
 
-    /// Réponse de la commande `get_status` : `get_status` et l'encodage choisi.
+    /// Réponse de la commande `get_status` : `get_status`, l'encodage et la sortie vidéo.
     pub async fn get_etat(&self) -> Result<EtatDto, CommandError> {
         let status = self.get_status().await?;
-        Ok(EtatDto { status, encoding: self.core()?.encoding().id().to_string() })
+        let core = self.core()?;
+        Ok(EtatDto { status, encoding: core.encoding().id().to_string(), video: core.video_output() })
     }
 
     /// Commande `login_poll` : une fois connecté, le tchat de l'iPad démarre en arrière-plan.

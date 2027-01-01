@@ -499,7 +499,7 @@ test('8. Paramètres : libellés de 120 px, adresse de l\'iPad sur une ligne, au
   }
   expect(lignes[0]!.ddR, 'la colonne finit au retrait de 16 px').toBeLessThanOrEqual(pb.x + pb.width - 16 + 0.5);
   // Les menus occupent toute la colonne des commandes.
-  for (const id of ['#camera-bouton', '#micro-bouton', '#format-bouton']) {
+  for (const id of ['#camera-bouton', '#micro-bouton', '#vocal-bouton']) {
     const b = (await page.locator(id).boundingBox())!;
     expect(b.width, `${id} : toute la colonne`).toBeCloseTo(lignes[0]!.ddW, 0);
     expect(b.height, `${id} : hauteur de commande`).toBeCloseTo(coarse ? 36 : 28, 0);

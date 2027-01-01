@@ -291,13 +291,13 @@ test('volet de droite : un net espace sépare la section Audio de la section Vid
   await page.setViewportSize(LARGE);
   await open(page);
   const mixeur = await docBox(page.locator('.mixeur'));
-  const video = await docBox(page.locator('.video'));
+  const video = await docBox(page.locator('.video').first());
   const gouttiere = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--gouttiere')));
   expect(gouttiere).toBeGreaterThan(0);
   expect(video.y - (mixeur.y + mixeur.height), 'écart entre les deux sections').toBeGreaterThanOrEqual(gouttiere - 0.5);
   await page.setViewportSize({ width: 390, height: 844 });
   const m2 = await docBox(page.locator('.mixeur'));
-  const v2 = await docBox(page.locator('.video'));
+  const v2 = await docBox(page.locator('.video').first());
   expect(v2.y - (m2.y + m2.height)).toBeGreaterThanOrEqual(gouttiere - 0.5);
 });
 

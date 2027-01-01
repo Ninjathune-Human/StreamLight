@@ -150,7 +150,7 @@ test('9. concentricite des menus : rayon de l\'option = rayon du menu moins la m
   await page.keyboard.press('Escape');
   // Parametres : Camera, Micro, Vocal, Format.
   await page.locator('#reglages-bouton').click();
-  for (const id of ['camera', 'micro', 'vocal', 'format']) {
+  for (const id of ['camera', 'micro', 'vocal']) {
     await page.locator(`#${id}-bouton`).click();
     await expect(page.locator(`#${id}-menu`)).toBeVisible();
     await verifier(`#${id}-menu`, `menu ${id}`);
@@ -177,6 +177,6 @@ test('9. concentricite des menus : rayon de l\'option = rayon du menu moins la m
   await page.locator('#pf-cat-champ').fill('wo');
   await expect(page.locator('#pf-cat-liste .pf-cat-opt').first()).toBeVisible();
   await verifier('#pf-cat-menu', 'liste des categories');
-  expect(menusVus).toBeGreaterThanOrEqual(10);
+  expect(menusVus).toBeGreaterThanOrEqual(9);
   expect(fautes).toEqual([]);
 });

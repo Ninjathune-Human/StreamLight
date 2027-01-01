@@ -364,6 +364,7 @@ pub struct EtatDto {
     pub status: StatusDto,
     /// Encodage du prochain direct : « qualite », « p4 » ou « p3 ».
     pub encoding: String,
+    pub video: studio_core::format::VideoOutput,
 }
 
 /// Position et taille de la fenêtre d'aperçu natif, en pixels physiques (mémorisées d'un lancement à l'autre).

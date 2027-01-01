@@ -188,7 +188,7 @@ test('2. Parametres : Camera, Micro et Vocal ont la meme hauteur, le meme rayon 
   const rot = await page.locator('#camera-bouton .encoche').evaluate((e) => getComputedStyle(e).rotate);
   expect(rot).toBe('180deg');
   const ordre = await page.locator('.reglages-liste > div > dt').allTextContents();
-  expect(ordre.slice(0, 5)).toEqual(['Écran', 'Caméra', 'Micro', 'Vocal', 'Format']);
+  expect(ordre.slice(0, 4)).toEqual(['Écran', 'Caméra', 'Micro', 'Vocal']);
 });
 
 // ---- 3. Surface flottante ---------------------------------------------------------------------------------------
@@ -243,7 +243,7 @@ test('3. surfaces flottantes : fond, filet, ombre et rayon identiques sur chaque
   await page.keyboard.press('Escape');
   await page.locator('#reglages-bouton').click();
   memeOmbre('parametres', (await lire('#reglages-panneau', 'panneau Parametres', 'panneau')).ombre);
-  for (const id of ['camera', 'micro', 'vocal', 'format']) {
+  for (const id of ['camera', 'micro', 'vocal']) {
     await page.locator(`#${id}-bouton`).click();
     await expect(page.locator(`#${id}-menu`)).toBeVisible();
     const r = await lire(`#${id}-menu`, `menu ${id}`, 'options');

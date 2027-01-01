@@ -4059,7 +4059,7 @@ test('glisser : la ligne « Ouvrir le dossier des raccourcis » est toujours au 
     return menu.locator('dl > div > dt').allTextContents();
   };
   const sansMaj = await rangees('');
-  expect(sansMaj).toEqual(['Écran', 'Caméra', 'Micro', 'Vocal', 'Format', 'Encodage', 'En pause', 'Stream Deck', 'iPad', 'Version 0.1.21']);
+  expect(sansMaj).toEqual(['Écran', 'Caméra', 'Micro', 'Vocal', 'En pause', 'Stream Deck', 'iPad', 'Version 0.1.21']);
   expect(await rangees('?maj=disponible')).toEqual(sansMaj);
   const bouton = page.getByRole('button', { name: 'Ouvrir le dossier des raccourcis' });
   await expect(bouton).toBeVisible();
@@ -4343,33 +4343,23 @@ test('transition : une scène peut avoir Tuiles et une autre Briques, sans touch
 // Format de la sortie vidéo : 4/3, 16/9 (défaut), 21/9
 const FORMATS: Array<[string, number]> = [['4:3', 1440 / 1080], ['16:9', 1920 / 1080], ['21:9', 2560 / 1080]];
 
+const segmentFormat = (page: Page, id: string) => page.locator(`#video-format [data-choix="${id}"]`);
+
 async function choisirFormat(page: Page, id: string): Promise<void> {
-  // Le panneau qui se ferme reste affiche le temps de son fondu (C2) : l'etat logique est aria-expanded.
-  if ((await page.locator('#reglages-bouton').getAttribute('aria-expanded')) !== 'true') await page.locator('#reglages-bouton').click();
-  await page.locator('#format-bouton').click();
-  await page.locator(`#format-menu [data-format="${id}"]`).click();
-  await page.keyboard.press('Escape');
+  await segmentFormat(page, id).click();
+  await expect(segmentFormat(page, id)).toHaveAttribute('aria-checked', 'true');
 }
 
-test('format : la ligne Format de Paramètres propose 4:3, 16:9, 21:9 avec encoche, 16:9 coché au départ, et le choix part au backend', async ({ page }) => {
+test('format : la section Vidéo propose 4:3, 16:9, 21:9, 16:9 coché au départ, et le choix part au backend', async ({ page }) => {
   await open(page);
-  await page.locator('#reglages-bouton').click();
-  const bouton = page.locator('#format-bouton');
-  await expect(page.locator('#reglages-panneau #format-bouton')).toHaveCount(1);
-  await expect(bouton).toContainText('16:9');
-  expect((await hit(bouton)).height).toBeGreaterThanOrEqual(44);
-  await bouton.click();
-  const menu = page.locator('#format-menu');
-  await insideViewport(page, menu, 'menu du format');
-  await expect(menu.locator('[role="option"]')).toHaveText(['4:3', '16:9', '21:9']);
-  await expect(menu.locator('[data-format="16:9"]')).toHaveAttribute('aria-selected', 'true');
-  expect(await menu.evaluate((e) => getComputedStyle(e, '::before').clipPath)).toContain('polygon');
-  for (const f of await menu.locator('.btn').all()) expect((await hit(f)).height).toBeGreaterThanOrEqual(44);
-  await menu.locator('[data-format="21:9"]').click();
+  await expect(page.locator('#reglages-panneau')).not.toContainText('Format');
+  const segments = page.getByRole('radiogroup', { name: 'Format' }).getByRole('radio');
+  await expect(segments).toHaveText(['4:3', '16:9', '21:9']);
+  await expect(segmentFormat(page, '16:9')).toHaveAttribute('aria-checked', 'true');
+  for (const s of await segments.all()) expect((await hit(s)).height).toBeGreaterThanOrEqual(44);
+  await choisirFormat(page, '21:9');
   expect((await calls(page, 'set_output_format')).at(-1)!.args).toEqual({ format: '21:9' });
-  await expect(bouton).toContainText('21:9');
-  await bouton.click();
-  await expect(menu.locator('[data-format="21:9"]')).toHaveAttribute('aria-selected', 'true');
+  await expect(segmentFormat(page, '16:9')).toHaveAttribute('aria-checked', 'false');
 });
 
 test('format : le Plan, les vignettes et le cadre du Résultat prennent le rapport de chaque format, sans débordement', async ({ page }) => {
@@ -4388,54 +4378,28 @@ test('format : le Plan, les vignettes et le cadre du Résultat prennent le rappo
 
 test('format : la ligne reste à sa place quel que soit le format, et le changement garde la mise en page des scènes', async ({ page }) => {
   await open(page);
-  await page.locator('#reglages-bouton').click();
-  await page.evaluate(async () => { await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); await Promise.all(document.getAnimations().filter((x) => x.effect?.getComputedTiming().iterations !== Infinity).map((x) => x.finished.catch(() => undefined))); });
-  const avant = await docBox(page.locator('#format-bouton'));
+  const avant = await docBox(page.locator('#video-format'));
   const blocs = await page.locator('#cadre .item').evaluateAll((els) => els.map((e) => (e as HTMLElement).style.cssText));
-  await page.keyboard.press('Escape');
+  // Sur une colonne (iPad), le cadre du Résultat est au-dessus de la section : seule sa hauteur la déplace.
+  const colonne = (page.viewportSize()?.width ?? 0) < 1000;
   for (const [id] of FORMATS) {
     await choisirFormat(page, id);
-    await page.locator('#reglages-bouton').click();
-    await page.evaluate(async () => { await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); await Promise.all(document.getAnimations().filter((x) => x.effect?.getComputedTiming().iterations !== Infinity).map((x) => x.finished.catch(() => undefined))); });
-    const b = await docBox(page.locator('#format-bouton'));
-    expect(Math.abs(b.x - avant.x) + Math.abs(b.y - avant.y), `${id} : même place`).toBeLessThanOrEqual(2);
-    await page.keyboard.press('Escape');
+    const b = await docBox(page.locator('#video-format'));
+    expect(Math.abs(b.x - avant.x), `${id} : même abscisse`).toBeLessThanOrEqual(2);
+    if (!colonne) expect(Math.abs(b.y - avant.y), `${id} : même place`).toBeLessThanOrEqual(2);
     // Les positions sont des fractions du cadre : elles ne changent pas avec le format.
     expect(await page.locator('#cadre .item').evaluateAll((els) => els.map((e) => (e as HTMLElement).style.cssText))).toEqual(blocs);
   }
 });
 
-test('format : pendant un direct la ligne est visible mais inactive et dit pourquoi, sans appel au backend', async ({ page }) => {
-  await open(page);
-  await direct(page).click();
-  await expect(direct(page)).toHaveText('Arrêter le direct');
-  await page.locator('#reglages-bouton').click();
-  const bouton = page.locator('#format-bouton');
-  await expect(bouton).toBeVisible();
-  await expect(bouton).toHaveAttribute('aria-disabled', 'true');
-  await expect(page.locator('#format-raison')).toBeVisible();
-  await expect(page.locator('#format-raison')).toContainText('direct');
-  await bouton.click({ force: true });
-  await expect(page.locator('#format-menu')).toBeHidden();
-  expect(await calls(page, 'set_output_format')).toHaveLength(0);
-  // Le direct arrêté, la ligne redevient active et la raison disparaît.
-  await page.keyboard.press('Escape');
-  await direct(page).click();
-  await direct(page).click();
-  await expect(direct(page)).toHaveText('Démarrer le direct');
-  await page.locator('#reglages-bouton').click();
-  await expect(bouton).not.toHaveAttribute('aria-disabled', 'true');
-  await expect(page.locator('#format-raison')).toBeHidden();
-});
-
 // Image de la webcam : luminosité, contraste, balance des blancs. Retouches v0.1.93 (demande du 14 décembre) : les trois curseurs sont dans la
-// section « Vidéo » du volet de droite (réglage unique, toujours visible), plus dans la fiche de la Webcam ni sous une rubrique « Image ».
+// section « Webcam » du volet de droite (réglage unique, toujours visible), plus dans la fiche de la Webcam ni sous une rubrique « Image ».
 const curseur = (page: Page, nom: string) => page.locator('#image-panneau').getByRole('slider', { name: nom });
 const IMAGE_CURSEURS = ['Luminosité', 'Contraste', 'Balance des blancs', 'Teinte'];
 
 const dernierReglage = async (page: Page) => (await calls(page, 'set_webcam_image')).at(-1)?.args;
 
-test('image webcam : la fiche de la Webcam ne garde que Miroir et Supprimer, les curseurs sont dans la section Vidéo du volet de droite', async ({ page }) => {
+test('image webcam : la fiche de la Webcam ne garde que Miroir et Supprimer, les curseurs sont dans la section Webcam du volet de droite', async ({ page }) => {
   await open(page, '?scene=Jeu%20%2B%20Webcam');
   await selectItem(page, 'webcam');
   await expect(page.locator('#image-bouton')).toHaveCount(0);
@@ -4453,7 +4417,7 @@ test('image webcam : la fiche de la Webcam ne garde que Miroir et Supprimer, les
   expect(avant.x + avant.width).toBeLessThanOrEqual(volet.x + volet.width + 0.5);
 });
 
-test('image webcam : trois curseurs avec leur valeur dans la section Vidéo, au clavier, double clic et Réinitialiser', async ({ page }) => {
+test('image webcam : trois curseurs avec leur valeur dans la section Webcam, au clavier, double clic et Réinitialiser', async ({ page }) => {
   await open(page, '?scene=Webcam');
   const panneau = page.locator('#image-panneau');
   expect(await panneau.evaluate((e) => getComputedStyle(e).position)).toBe('static');
@@ -4511,7 +4475,7 @@ test('image webcam : le réglage suit la caméra choisie et ne touche ni la scè
   expect((await calls(page, 'save_scene')).length).toBe(sauvegardes);
 });
 
-test('image webcam : la section Vidéo reste dans le volet de droite sans défilement horizontal, quelle que soit la sélection', async ({ page }) => {
+test('image webcam : la section Webcam reste dans le volet de droite sans défilement horizontal, quelle que soit la sélection', async ({ page }) => {
   await open(page, '?scene=Jeu%20%2B%20Webcam');
   const volet = await docBox(page.locator('#console'));
   for (const kind of ['webcam', 'screen']) {
@@ -5055,7 +5019,7 @@ test('fiche dépliable : chaque type de calque déplie ses propres réglages, sa
   l = await ouvre('Compte à rebours');
   await expect(l.locator('#outil-champ')).toBeHidden();
   await expect(l.locator('.pastille-duree')).toHaveText('5 min');
-  // Webcam : Miroir et Supprimer ; plus de rubrique Image (les trois curseurs sont dans la section Vidéo du volet de droite).
+  // Webcam : Miroir et Supprimer ; plus de rubrique Image (les trois curseurs sont dans la section Webcam du volet de droite).
   await sceneBtn(page, 'Jeu + Webcam').click();
   l = await ouvre('Webcam');
   await expect(l.locator('#outil-miroir')).toBeVisible();
@@ -5571,7 +5535,7 @@ test('retouche de la fiche : le compte à rebours déplié n\'a pas de champ de 
   expect((await lastSaved(page)).items.some((i) => (i as { mirror?: boolean }).mirror === true)).toBe(true);
 });
 
-test('retouche de la fiche : les trois curseurs d\'Image sont dans la section Vidéo du volet de droite, dans le flux, sans panneau flottant (plus de rubrique Image dans la fiche)', async ({ page }) => {
+test('retouche de la fiche : les trois curseurs d\'Image sont dans la section Webcam du volet de droite, dans le flux, sans panneau flottant (plus de rubrique Image dans la fiche)', async ({ page }) => {
   await open(page, '?scene=Jeu%20%2B%20Webcam');
   await sceneBtn(page, 'Jeu + Webcam').click();
   await ligneDe(page, 'Webcam').locator('.calque-bouton').click();
@@ -6722,7 +6686,6 @@ for (const [nom, w, h] of TAILLES_TEXTES) {
     const p = await Promise.all([
       texteDansForme(page, '#micro-nom', '#micro-bouton'),
       texteDansForme(page, '#vocal-nom', '#vocal-bouton'),
-      texteDansForme(page, '#format-nom', '#format-bouton'),
       texteDansForme(page, '#camera-nom', '#camera-bouton'),
     ]);
     expect(p.flatMap((r) => r.defauts), nom).toEqual([]);

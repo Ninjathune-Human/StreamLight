@@ -579,7 +579,7 @@ pub fn handlers<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
     let texte = crate::commands_text::handler::<R>();
     // Les deux commandes des raccourcis clavier globaux des scènes vivent dans `commands_raccourcis`.
     let raccourcis = crate::commands_raccourcis::handler::<R>();
-    // `set_encoding`, `list_screens` et `set_screen` vivent dans `commands_sortie`.
+    // `set_encoding`, `set_video_output`, `list_screens` et `set_screen` vivent dans `commands_sortie`.
     let sortie = crate::commands_sortie::handler::<R>();
     let principal = crate::commands_theme::typer::<R, _>(tauri::generate_handler![
         list_scenes,

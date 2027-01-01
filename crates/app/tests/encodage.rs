@@ -199,3 +199,35 @@ async fn l_ecran_choisi_est_donne_au_moteur_meme_en_direct_et_au_lancement_suiva
     assert_eq!(*recu.lock().unwrap(), None);
     assert_eq!(sortie(&dir), Some(serde_json::json!({ "encodage": "p4" })));
 }
+
+#[tokio::test]
+async fn la_sortie_video_est_enregistree_donnee_au_moteur_et_seule_la_luminosite_hdr_change_en_direct() {
+    use studio_core::format::VideoOutput;
+    let dir = temp_dir();
+    let app = core_avec(&dir, FakeEngine::new());
+    assert_eq!(app.video_output(), VideoOutput::default());
+    let choix = VideoOutput { height: 720, fps: 30, bitrate_kbps: 4500, hdr_brightness: 0 };
+    app.set_video_output(choix).unwrap();
+    let attendu = serde_json::json!({ "height": 720, "fps": 30, "bitrateKbps": 4500, "hdrBrightness": 0 });
+    assert_eq!(sortie(&dir), Some(serde_json::json!({ "video": attendu })));
+    assert_eq!(app.set_video_output(VideoOutput { height: 1440, ..choix }).unwrap_err().code, "configuration_invalide");
+    drop(app);
+
+    let engine = FakeEngine::new();
+    let recu = engine.video_output_handle();
+    let app = core_avec(&dir, engine);
+    assert_eq!(*recu.lock().unwrap(), choix, "relu au lancement");
+    app.start_stream().await.unwrap();
+    for refuse in [VideoOutput { height: 1080, ..choix }, VideoOutput { fps: 60, ..choix }, VideoOutput { bitrate_kbps: 6000, ..choix }] {
+        assert_eq!(app.set_video_output(refuse).unwrap_err().code, "en_direct");
+    }
+    let clair = VideoOutput { hdr_brightness: 40, ..choix };
+    app.set_video_output(clair).unwrap();
+    assert_eq!(*recu.lock().unwrap(), clair);
+    app.stop_stream();
+    app.set_video_output(VideoOutput::default()).unwrap();
+    assert_eq!(sortie(&dir), None);
+
+    std::fs::write(dir.join("sortie.json"), r#"{"video":{"height":9,"fps":60,"bitrateKbps":6000,"hdrBrightness":0}}"#).unwrap();
+    assert_eq!(core_avec(&dir, FakeEngine::new()).video_output(), VideoOutput::default());
+}

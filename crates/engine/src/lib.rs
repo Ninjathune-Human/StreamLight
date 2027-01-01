@@ -212,6 +212,11 @@ pub trait StreamEngine {
     fn output_format(&self) -> studio_core::format::OutputFormat {
         studio_core::format::OutputFormat::default()
     }
+    /// Définition envoyée et images par seconde (refusées pendant un direct si elles changent), et luminosité d'un
+    /// écran HDR (à chaud). Le débit est donné par `StreamConfig`.
+    fn set_video_output(&mut self, _video: studio_core::format::VideoOutput) -> Result<(), EngineError> {
+        Ok(())
+    }
     /// Encodage du prochain direct : donné juste avant `start_stream`.
     fn set_encoding(&mut self, _encoding: Encoding) {}
     /// Réglages d'image de la webcam (luminosité, contraste, balance des blancs) de la caméra choisie : appliqués
