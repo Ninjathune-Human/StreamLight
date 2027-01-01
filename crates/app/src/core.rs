@@ -336,6 +336,8 @@ pub struct AppCore {
     theme_chain: Mutex<studio_core::shader::Chain>,
     /// Vrai quand c'est la Pause qui a coupé le micro (donc c'est elle qui le rétablit en la quittant).
     muted_by_pause: std::sync::atomic::AtomicBool,
+    /// Vrai tant que le son du jeu est coupé par la scène à l'antenne (et non par l'utilisateur).
+    game_muted_by_scene: std::sync::atomic::AtomicBool,
     /// État d'exécution des comptes à rebours (jamais enregistré).
     countdown_run: Mutex<CountdownRun>,
     /// Aperçu natif sorti dans sa propre fenêtre (état lu par l'interface dans `get_status`).
@@ -802,6 +804,7 @@ impl AppCore {
             pause_path,
             theme_chain: Mutex::new(theme_chain),
             muted_by_pause: std::sync::atomic::AtomicBool::new(false),
+            game_muted_by_scene: std::sync::atomic::AtomicBool::new(false),
             countdown_run: Mutex::new(CountdownRun::default()),
             preview_detached: std::sync::atomic::AtomicBool::new(false),
             webcam_pref: Mutex::new(webcam_pref),
@@ -1205,9 +1208,24 @@ impl AppCore {
         } else if self.muted_by_pause.swap(false, std::sync::atomic::Ordering::SeqCst) {
             engine.set_muted(studio_engine::AudioChannel::Mic, false);
         }
+        self.sync_game_mute(&mut **engine, scene.game_muted);
         drop(engine);
         lock(&self.book).current = Some(scene.name);
         Ok(())
+    }
+
+    /// Coupe le son du jeu si la scène à l'antenne le demande, sinon le rétablit, sans toucher à une coupure
+    /// faite par l'utilisateur dans le mixeur.
+    fn sync_game_mute(&self, engine: &mut dyn StreamEngine, mute: bool) {
+        let channel = studio_engine::AudioChannel::Desktop;
+        if !mute {
+            if self.game_muted_by_scene.swap(false, Ordering::SeqCst) {
+                engine.set_muted(channel, false);
+            }
+        } else if !engine.muted(channel) {
+            engine.set_muted(channel, true);
+            self.game_muted_by_scene.store(true, Ordering::SeqCst);
+        }
     }
 
     /// Met `scene` à l'antenne et règle le départ des comptes à rebours : figés hors direct ; pendant un direct
@@ -1523,9 +1541,9 @@ impl AppCore {
     }
 
     /// Antenne vide : une scène sans calque, hors du carnet (aucune scène affichée), comme au lancement quand la
-    /// première scène ne peut pas être affichée. Un micro coupé par la Pause est rétabli.
+    /// première scène ne peut pas être affichée. Un micro coupé par la Pause et un son du jeu coupé par la scène sont rétablis.
     fn clear_on_air(&self) {
-        let empty = Scene { id: String::new(), name: "Antenne vide".into(), items: Vec::new(), transition: None, shortcut: None };
+        let empty = Scene { id: String::new(), name: "Antenne vide".into(), items: Vec::new(), transition: None, shortcut: None, game_muted: false };
         let mut engine = lock(&self.engine);
         if let Err(e) = self.put_on_air(&mut **engine, &empty) {
             studio_engine::diag::warn(&format!("profil : l'antenne n'a pas pu être vidée ({})", e.message));
@@ -1533,6 +1551,7 @@ impl AppCore {
         if self.muted_by_pause.swap(false, Ordering::SeqCst) {
             engine.set_muted(studio_engine::AudioChannel::Mic, false);
         }
+        self.sync_game_mute(&mut **engine, false);
     }
 
     /// Met à jour le texte des comptes à rebours de la scène à l'antenne (le moteur factice ne fait rien).
@@ -1579,7 +1598,7 @@ impl AppCore {
         // Tenu jusqu'à la fin : ni l'enregistrement, ni les raccourcis, ni la mise à l'antenne ne passent dans un
         // profil choisi entre-temps.
         let files = lock(&self.profile_files);
-        let (active, list) = {
+        let (active, game_mute_changed, list) = {
             let mut list = book.scenes.clone();
             // La scène se retrouve par son identifiant (un renommage garde le même), à défaut par son nom.
             let slot = list
@@ -1594,6 +1613,7 @@ impl AppCore {
                 }
             }
             let mut renamed_from = None;
+            let game_mute_changed = slot.is_some_and(|i| list[i].game_muted != scene.game_muted);
             match slot {
                 Some(i) => {
                     scene.id = list[i].id.clone();
@@ -1627,13 +1647,17 @@ impl AppCore {
                     *current = scene.name.clone();
                 }
             }
-            (book.current.as_deref() == Some(scene.name.as_str()), list)
+            (book.current.as_deref() == Some(scene.name.as_str()), game_mute_changed, list)
         };
         drop(book);
         sync_shortcuts(&self.shortcuts, &list);
         self.sync_global_shortcuts(&list);
         if active {
             let mut engine = lock(&self.engine);
+            // Seulement si l'option a changé : une autre retouche ne recoupe pas un son remis à la main dans le mixeur.
+            if game_mute_changed {
+                self.sync_game_mute(&mut **engine, scene.game_muted);
+            }
             self.put_on_air(&mut **engine, &scene)?;
         }
         Ok(())
@@ -1744,7 +1768,13 @@ impl AppCore {
 
     /// Commande `set_muted { channel, muted }`.
     pub fn set_muted(&self, channel: ChannelDto, muted: bool) {
-        lock(&self.engine).set_muted(channel.into(), muted);
+        let mut engine = lock(&self.engine);
+        engine.set_muted(channel.into(), muted);
+        if channel == ChannelDto::Desktop {
+            // Le choix fait dans le mixeur l'emporte : quitter la scène n'y touchera pas.
+            self.game_muted_by_scene.store(false, Ordering::SeqCst);
+        }
+        drop(engine);
         if channel == ChannelDto::Music {
             let _ = update_audio_json(&self.audio_path, |m| {
                 m.insert("musicMuted".into(), serde_json::Value::Bool(muted));

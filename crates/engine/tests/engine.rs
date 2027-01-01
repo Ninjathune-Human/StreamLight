@@ -57,6 +57,7 @@ fn scene_avec_element_webcam_construit_a_la_main() {
     let s = Scene {
         transition: None,
         shortcut: None,
+        game_muted: false,
         id: String::new(),
         name: "Perso".into(),
         items: vec![SceneItem { kind: ItemKind::Webcam, transform: Transform::FULL, mirror: false, visible: true }],

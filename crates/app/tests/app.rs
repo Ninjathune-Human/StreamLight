@@ -59,6 +59,7 @@ fn dto_with(kind: ItemKindDto, t: [f64; 4]) -> SceneDto {
         items: vec![SceneItemDto { kind, transform: TransformDto { x: t[0], y: t[1], w: t[2], h: t[3] }, mirror: false, visible: true }],
         transition: None,
         shortcut: None,
+        game_muted: false,
     }
 }
 
@@ -113,7 +114,7 @@ fn un_ancien_fichier_a_echeance_absolue_reste_lisible_avec_cinq_minutes() {
 #[test]
 fn validation_des_noms_du_texte_et_du_nombre_d_elements() {
     let item = || SceneItemDto { kind: ItemKindDto::Screen, transform: TransformDto { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, mirror: false, visible: true };
-    let named = |n: &str| SceneDto { id: String::new(), name: n.into(), items: vec![], transition: None, shortcut: None };
+    let named = |n: &str| SceneDto { id: String::new(), name: n.into(), items: vec![], transition: None, shortcut: None, game_muted: false };
     assert!(named("").into_scene().is_err());
     assert!(named("   ").into_scene().is_err());
     assert!(named(&"é".repeat(MAX_NAME_CHARS)).into_scene().is_ok());
@@ -133,7 +134,7 @@ fn validation_des_noms_du_texte_et_du_nombre_d_elements() {
 
 #[test]
 fn liste_de_scenes_noms_vides_ou_en_double_refuses() {
-    let s = |n: &str| Scene { id: String::new(), name: n.into(), items: vec![], transition: None, shortcut: None };
+    let s = |n: &str| Scene { id: String::new(), name: n.into(), items: vec![], transition: None, shortcut: None, game_muted: false };
     assert!(validate_scene_list(&[s("A"), s("B")]).is_ok());
     assert!(validate_scene_list(&[s("A"), s("A")]).is_err());
     assert!(validate_scene_list(&[s("A"), s(" ")]).is_err());
@@ -673,6 +674,7 @@ fn scene_dto(name: &str) -> SceneDto {
         items: vec![SceneItemDto { kind: ItemKindDto::Screen, transform: TransformDto { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, mirror: false, visible: true }],
         transition: None,
         shortcut: None,
+        game_muted: false,
     }
 }
 
@@ -882,6 +884,7 @@ async fn save_scene_refuse_les_scenes_invalides_sans_rien_changer() {
         items: vec![SceneItemDto { kind: ItemKindDto::Text { text: "a".repeat(501) }, transform: TransformDto { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, mirror: false, visible: true }],
         transition: None,
         shortcut: None,
+        game_muted: false,
     };
     let nan = SceneDto {
         id: String::new(),
@@ -889,6 +892,7 @@ async fn save_scene_refuse_les_scenes_invalides_sans_rien_changer() {
         items: vec![SceneItemDto { kind: ItemKindDto::Screen, transform: TransformDto { x: f64::NAN, y: 0.0, w: 1.0, h: 1.0 }, mirror: false, visible: true }],
         transition: None,
         shortcut: None,
+        game_muted: false,
     };
     for bad in [scene_dto(""), scene_dto("   "), too_many, long_text, nan] {
         let err = e.app.save_scene(bad).unwrap_err();
@@ -1694,8 +1698,8 @@ async fn les_noms_de_scene_sont_rognes_et_comparés_rognes() {
     assert_eq!(names.len(), 6, "« Jeu  » remplace « Jeu », pas de doublon");
     assert!(names.iter().all(|n| n == n.trim()));
     let two = [
-        studio_core::scene::Scene { id: String::new(), name: "A".into(), items: vec![], transition: None, shortcut: None },
-        studio_core::scene::Scene { id: String::new(), name: "A ".into(), items: vec![], transition: None, shortcut: None },
+        studio_core::scene::Scene { id: String::new(), name: "A".into(), items: vec![], transition: None, shortcut: None, game_muted: false },
+        studio_core::scene::Scene { id: String::new(), name: "A ".into(), items: vec![], transition: None, shortcut: None, game_muted: false },
     ];
     assert!(validate_scene_list(&two).is_err());
 }
@@ -1918,6 +1922,57 @@ async fn couper_le_micro_en_pause_est_desactive_par_defaut_puis_coupe_et_retabli
 }
 
 #[tokio::test]
+async fn une_scene_peut_couper_le_son_du_jeu_et_le_retablit_en_la_quittant() {
+    use studio_app::ChannelDto;
+    let dir = temp_dir();
+    let e = env_in(dir.clone(), Opts::default());
+    let coupe = || e.app.get_levels().desktop_muted;
+    let regler = |nom: &str, game_muted: bool| {
+        let scene = e.app.list_scenes().into_iter().find(|s| s.name == nom).unwrap();
+        e.app.save_scene(SceneDto { game_muted, ..scene }).unwrap();
+    };
+    e.app.apply_scene("Pause").unwrap();
+    assert!(!coupe(), "par défaut, aucune scène ne coupe le son du jeu");
+
+    // Réglée pendant qu'elle est à l'antenne : effet immédiat, dans les deux sens.
+    regler("Pause", true);
+    assert!(coupe());
+    regler("Pause", false);
+    assert!(!coupe());
+    // Réglée hors antenne : rien ne bouge avant l'arrivée de la scène.
+    regler("Fin", true);
+    assert!(!coupe());
+    regler("Pause", true);
+    e.app.apply_scene("Fin").unwrap();
+    assert!(coupe(), "d'une scène qui coupe à une autre, le son reste coupé");
+    e.app.apply_scene("Jeu").unwrap();
+    assert!(!coupe(), "quitter la scène rétablit le son");
+
+    // Une coupure faite dans le mixeur survit au passage par la scène.
+    e.app.set_muted(ChannelDto::Desktop, true);
+    e.app.apply_scene("Pause").unwrap();
+    e.app.apply_scene("Jeu").unwrap();
+    assert!(coupe());
+    e.app.set_muted(ChannelDto::Desktop, false);
+
+    // Le mixeur garde la main sur la scène : une autre retouche ne recoupe pas le son, et une coupure manuelle reste.
+    e.app.apply_scene("Pause").unwrap();
+    e.app.set_muted(ChannelDto::Desktop, false);
+    regler("Pause", true);
+    assert!(!coupe());
+    e.app.set_muted(ChannelDto::Desktop, true);
+    e.app.apply_scene("Jeu").unwrap();
+    assert!(coupe());
+
+    // L'option est enregistrée avec la scène ; elle n'apparaît dans le fichier que là où elle est activée.
+    let fichier = serde_json::to_string(&e.app.list_scenes()).unwrap();
+    assert_eq!(fichier.matches("gameMuted").count(), 2, "{fichier}");
+    let relu = env_in(dir, Opts::default());
+    let noms: Vec<String> = relu.app.list_scenes().into_iter().filter(|s| s.game_muted).map(|s| s.name).collect();
+    assert_eq!(noms, ["Pause", "Fin"]);
+}
+
+#[tokio::test]
 async fn les_themes_sont_listes_avec_leurs_affiches_et_le_catalogue_invalide_est_ignore() {
     let e = env(Opts::default());
     let themes = e.app.list_themes();
@@ -1985,6 +2040,7 @@ fn music_scene(name: &str, file: &str) -> SceneDto {
         items: vec![SceneItemDto { kind: ItemKindDto::Music { file: file.into() }, transform: TransformDto { x: 0.3, y: 0.3, w: 0.2, h: 0.2 }, mirror: true, visible: true }],
         transition: None,
         shortcut: None,
+        game_muted: false,
     }
 }
 

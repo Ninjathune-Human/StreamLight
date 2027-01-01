@@ -247,7 +247,7 @@ test('ajouter : un seul bouton, un menu de cinq options, les calques présents d
 });
 
 // 7. Section Scène : Musique et Transition.
-test('section Scène : Musique et Transition sont des menus, sans bascule ; « Aucune » retire la musique', async ({ page }) => {
+test('section Scène : Musique et Transition sont des menus, seul le son du jeu est une bascule ; « Aucune » retire la musique', async ({ page }) => {
   await open(page);
   await sceneBtn(page, 'Jeu').click();
   await expect(page.locator('#calques > li.calque-musique, #calques > li.calque-transition')).toHaveCount(0);
@@ -258,7 +258,7 @@ test('section Scène : Musique et Transition sont des menus, sans bascule ; « A
   await expect(section.locator('#theme-bouton')).toBeVisible();
   await expect(section.locator('#musique-bouton')).toBeVisible();
   await expect(section.locator('#transition-bouton')).toBeVisible();
-  await expect(section.locator('[role="switch"]')).toHaveCount(0);
+  await expect(section.locator('[role="switch"]')).toHaveCount(1);
   await expect(page.locator('#musique-nom')).toHaveText('Aucune');
   await expect(page.locator('#musique-bouton .encoche')).toHaveCount(1);
   await page.locator('#musique-bouton').click();

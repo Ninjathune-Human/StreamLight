@@ -22,6 +22,7 @@ export type Action =
   | { type: 'removeMusic'; file: string }
   | { type: 'setTransition'; transition: string | null }
   | { type: 'setShortcut'; shortcut: string | null }
+  | { type: 'setGameMuted'; muted: boolean }
   | { type: 'setText'; index: number; text: string }
   | { type: 'setMirror'; index: number; mirror: boolean }
   | { type: 'setVisible'; index: number; visible: boolean }
@@ -182,6 +183,12 @@ export function reduce(s: State, a: Action): State {
       if (!scene) return s;
       const { shortcut: _ancien, ...reste } = scene;
       const next: Scene = a.shortcut === null ? reste : { ...reste, shortcut: a.shortcut };
+      return { ...s, scenes: s.scenes.map((x) => (x.name === s.current ? next : x)) };
+    }
+    case 'setGameMuted': {
+      if (!scene) return s;
+      const { gameMuted: _ancien, ...reste } = scene;
+      const next: Scene = a.muted ? { ...reste, gameMuted: true } : reste;
       return { ...s, scenes: s.scenes.map((x) => (x.name === s.current ? next : x)) };
     }
     case 'setText': {
