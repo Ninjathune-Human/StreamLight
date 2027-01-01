@@ -531,6 +531,7 @@ test('9. poignées des séparateurs : 33 x 5 (horizontal) et 5 x 33 (vertical), 
   await open(page);
   const large = await page.evaluate(() => innerWidth >= 960);
   test.skip(!large, 'les séparateurs n\'existent pas en dessous de 960 px de large (iPad en portrait)');
+  await calme(page);
   const lire = (sel: string) => page.locator(sel).evaluate((e) => {
     const r = e.getBoundingClientRect();
     const c = getComputedStyle(e);

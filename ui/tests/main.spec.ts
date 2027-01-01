@@ -5823,6 +5823,8 @@ test('vocal : les noms réels des sorties tiennent dans Paramètres sur une lign
     await open(page, '?vocal=oui');
     await page.locator('#reglages-bouton').click();
     const panneau = page.locator('#reglages-panneau');
+    // Le panneau grandit de .97 a 1 a l'ouverture : mesure apres la fin de la transition.
+    await page.evaluate(async () => { await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); await Promise.all(document.getAnimations().filter((x) => x.effect?.getComputedTiming().iterations !== Infinity).map((x) => x.finished.catch(() => undefined))); });
     const p = await docBox(panneau);
     const bouton = page.locator('#vocal-bouton');
     const bb = await docBox(bouton);
